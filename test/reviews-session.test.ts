@@ -828,6 +828,50 @@ describe("blocking checks: fix or dispute", () => {
   });
 });
 
+describe("the per-edit checks run again at turn end", () => {
+  /** The agent stops: pi's last actionable boundary before the run settles. */
+  const stop = (pi: ReturnType<typeof session>) =>
+    pi.emit("agent_before_settle", { type: "agent_before_settle", outcome: "completed", entries: [], continue: false, context: {} }) as Promise<
+      { entries: Message[]; continue: boolean } | undefined
+    >;
+  const idOn = (pi: ReturnType<typeof session>, line: number) =>
+    pi.sent.map((message) => new RegExp(`- ([0-9a-f]+) src/user\\.ts:${String(line)} `).exec(message.content)?.[1]).find((id) => id !== undefined)!;
+
+  test("a finding disputed per edit is sent back at turn end with its dispute, and left standing with it; no reviewer runs there", async () => {
+    const model = fakeModel(makeDir("zita-model-"), [finding]);
+    process.argv[1] = model.script;
+    const root = zitaRepo({ "rules/casts.yml": castRule, "reviewers.json": JSON.stringify({ reviewers: [reviewer] }) });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "export const user = input as User;\nconsole.log(user.name);\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    await vi.waitFor(() => expect(idOn(pi, 1) && idOn(pi, 2)).toBeTruthy(), { timeout: 15_000, interval: 50 });
+    const decide = pi.tools[0]!;
+    expect((await decide.execute("c1", { findingId: idOn(pi, 1), decision: "dispute", reason: "input is already parsed by the caller" })).details.saved).toBe(true);
+    expect((await decide.execute("c2", { findingId: idOn(pi, 2), decision: "reject", reason: "user is never null" })).details.saved).toBe(true);
+    expect(model.calls()).toHaveLength(1);
+
+    // The rule runs again on the change: its finding still blocks, and the agent is sent back with the dispute shown.
+    const sentBack = await stop(pi);
+    expect(sentBack?.continue).toBe(true);
+    const message = sentBack!.entries[0]!.content;
+    expect(message).toContain("src/user.ts:1 DAT-6 · No blind casts: A cast tells the compiler to stop checking.");
+    expect(message).toContain("Already disputed by the agent: “input is already parsed by the caller”. A dispute clears nothing");
+    // Reviewers never run at a gate: no new model call, and the reviewer's finding is not raised again.
+    expect(model.calls()).toHaveLength(1);
+    expect(message).not.toContain("Null dereference");
+
+    // The agent disputes it again and changes nothing: the developer is shown the finding with its dispute.
+    const again = /- ([0-9a-f]+) src\/user\.ts:1 DAT-6/.exec(message)![1]!;
+    expect((await decide.execute("c3", { findingId: again, decision: "dispute", reason: "the caller parses it, see load.ts" })).details.saved).toBe(true);
+    expect(await stop(pi)).toBeUndefined();
+    const shown = pi.notifications.at(-1)!.message;
+    expect(shown).toContain("blocking problems left standing");
+    expect(shown).toContain("(src/user.ts:1) → choose-the-right-state\n  disputed by the agent: “the caller parses it, see load.ts”.");
+    expect(model.calls()).toHaveLength(1);
+  });
+});
+
 describe("the check manifest at session start", () => {
   const start = async (root: string) => {
     const pi = session(root);
