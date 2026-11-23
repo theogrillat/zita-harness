@@ -1,0 +1,22 @@
+id: prd-8-no-clobbered-updates
+check: PRD-8
+roles: [feature, registry, core, platform]
+exceptRoles: [ui-kit, wire-types]
+language: TypeScript
+message: "PRD-8: restoring the whole snapshot on error also undoes every change that landed in between. Undo only this mutation's own change, or invalidate the query and refetch. → choose-the-right-state › One async union"
+rule:
+  pattern: $CLIENT.setQueryData($KEY, $CONTEXT.$SNAPSHOT)
+constraints:
+  SNAPSHOT:
+    regex: "^(previous|prev|snapshot|old)"
+fixtures:
+  invalid:
+    - |
+      queryClient.setQueryData(key, context.previous);
+    - |
+      client.setQueryData(["sessions"], ctx.previousSessions);
+  valid:
+    - |
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
+    - |
+      queryClient.setQueryData(key, (current) => remove(current, id));

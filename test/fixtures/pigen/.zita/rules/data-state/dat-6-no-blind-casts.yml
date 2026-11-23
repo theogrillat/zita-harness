@@ -1,0 +1,23 @@
+id: dat-6-no-blind-casts
+check: DAT-6
+roles: [feature, registry, core, platform]
+exceptRoles: [test]
+language: TypeScript
+message: "DAT-6: a cast tells the compiler to stop checking. Parse the value with its Zod schema, narrow it with a check, or use satisfies. → choose-the-right-state › Only legal states"
+rule:
+  kind: as_expression
+  not:
+    pattern: $VALUE as const
+fixtures:
+  invalid:
+    - |
+      const health = body as HealthResponse;
+    - |
+      const node = value as unknown as Element;
+  valid:
+    - |
+      const modes = ["a", "b"] as const;
+    - |
+      const health = HealthResponseSchema.parse(body);
+    - |
+      const config = { port: 1 } satisfies Config;

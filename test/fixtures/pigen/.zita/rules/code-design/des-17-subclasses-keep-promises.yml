@@ -1,0 +1,18 @@
+id: des-17-subclasses-keep-promises
+check: DES-17
+roles: [feature, registry, core, platform]
+exceptRoles: [test]
+language: TypeScript
+message: "DES-17: a method that only throws 'not implemented' breaks the promise of the type it belongs to. Remove it from the interface, or split the interface so each implementer supports all of it. → deep-modules › One job"
+rule:
+  kind: throw_statement
+  regex: "(?i)not[ _-]?(yet[ _-]?)?(implemented|supported)"
+fixtures:
+  invalid:
+    - |
+      throw new Error("not implemented");
+    - |
+      throw new Error("Not yet supported");
+  valid:
+    - |
+      throw new SessionNotFoundError(id);

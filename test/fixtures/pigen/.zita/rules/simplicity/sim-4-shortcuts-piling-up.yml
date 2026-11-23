@@ -1,0 +1,27 @@
+id: sim-4-suppression-without-a-reason
+check: SIM-4
+roles: [feature, registry, core, platform]
+language: TypeScript
+message: "SIM-4: a suppression needs its reason on the same line, after the directive. Fix the finding, or say why this case is the exception. → quality-check"
+rule:
+  kind: comment
+  any:
+    - regex: '@ts-(expect-error|ignore|nocheck)\s*(\*/)?\s*$'
+    - regex: 'ast-grep-ignore(:\s*[\w-]+(\s*,\s*[\w-]+)*)?\s*(\*/)?\s*$'
+fixtures:
+  invalid:
+    - |
+      // @ts-expect-error
+      const a = sdk.hidden;
+    - |
+      // @ts-ignore
+      const b = 1;
+    - |
+      // ast-grep-ignore: dat-6-no-blind-casts
+      const c = 1;
+  valid:
+    - |
+      // @ts-expect-error the SDK types omit this field until 1.6
+      const a = sdk.hidden;
+    - |
+      // plain comment

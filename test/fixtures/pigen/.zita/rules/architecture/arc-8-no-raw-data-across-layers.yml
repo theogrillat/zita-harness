@@ -1,0 +1,70 @@
+id: arc-8-agent-sdks-only-in-adapters
+check: ARC-8
+roles: [feature, registry, core, platform]
+exceptRoles: [adapter]
+language: TypeScript
+message: "ARC-8: the pi SDK and the A2UI agent SDK are imported only in adapters/, which return pigen's own types. Add what you need to the adapter. → outside-services › Adapters are the seam"
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    has:
+      kind: string_fragment
+      regex: "^(@earendil-works/|@a2ui/agent($|/))"
+fixtures:
+  invalid:
+    - |
+      import { VERSION } from "@earendil-works/pi-coding-agent";
+    - |
+      import { A2uiGenerator } from "@a2ui/agent";
+  valid:
+    - |
+      import type { PiRuntime } from "@/common/adapters/pi-runtime";
+    - |
+      import { A2uiSurface } from "@a2ui/react/v0_9";
+---
+id: arc-8-a2ui-renderer-only-in-catalog
+check: ARC-8
+roles: [feature, registry, core, ui-kit, wire-types]
+exceptRoles: [adapter]
+language: TypeScript
+message: "ARC-8: the A2UI renderer packages are imported only in packages/catalog and in web adapters/. Everything else uses the catalog's own exports. → outside-services › Adapters are the seam"
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    has:
+      kind: string_fragment
+      regex: "^@a2ui/(react|web_core)($|/)"
+fixtures:
+  invalid:
+    - |
+      import { A2uiSurface } from "@a2ui/react/v0_9";
+    - |
+      import { MessageProcessor } from "@a2ui/web_core/v0_9";
+  valid:
+    - |
+      import { SessionSurface } from "@pigen/catalog";
+---
+id: arc-8-no-raw-records
+check: ARC-8
+roles: [action, wire-types]
+exceptRoles: [test]
+language: TypeScript
+message: "ARC-8: only typed values cross layers. Replace the open record with a named type or a Zod schema from packages/protocol. → server-use-case › Parse at the edge"
+rule:
+  kind: generic_type
+  regex: '^Record<\s*string\s*,\s*(unknown|any)\s*>$'
+fixtures:
+  invalid:
+    - |
+      export function run(options: Record<string, unknown>): void {}
+    - |
+      type Bag = Record<string, any>;
+  valid:
+    - |
+      export function run(command: StartSessionCommand): StartSessionResult { return start(command); }

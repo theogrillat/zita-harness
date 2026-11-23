@@ -1,0 +1,300 @@
+{
+  "fea-1-nothing-reaches-into-a-feature": {
+    "fires": ["apps/web/src/common/x.ts", "apps/server/src/session/x.ts"],
+    "silent": ["apps/web/src/app/routes/x.ts", "apps/web/src/features/h/x.ts"]
+  },
+  "fea-1-feature-imports-through-alias": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["apps/web/src/app/x.ts"]
+  },
+  "fea-6-platform-never-imports-up": {
+    "fires": ["apps/server/src/common/x.ts"],
+    "silent": ["apps/server/src/features/h/x.ts"]
+  },
+  "fea-11-fetch-only-in-the-api-client": {
+    "fires": [
+      "apps/web/src/features/h/x.ts",
+      "apps/server/src/features/h/actions/x.ts"
+    ],
+    "silent": [
+      "apps/web/src/common/adapters/api-client.ts",
+      "apps/server/src/common/adapters/x.ts",
+      "apps/web/src/features/h/x.test.ts"
+    ]
+  },
+  "fea-11-event-source-only-in-the-stream-client": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["apps/web/src/common/adapters/stream.ts"]
+  },
+  "fea-11-toasts-through-notifications": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["apps/web/src/common/notifications.ts"]
+  },
+  "fea-11-server-data-through-atoms": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["apps/web/src/features/h/x.test.ts", "apps/server/src/x.ts"]
+  },
+  "fea-11-tokens-not-literals": {
+    "fires": ["apps/web/src/features/h/x.ts", "packages/catalog/src/x.ts"],
+    "silent": ["packages/ui/src/x.ts"]
+  },
+  "arc-1-domain-imports-nothing-above": {
+    "fires": ["apps/server/src/features/h/domain/x.ts"],
+    "silent": [
+      "apps/server/src/features/h/actions/x.ts",
+      "apps/server/src/features/h/domain/x.test.ts"
+    ]
+  },
+  "arc-1-adapters-import-nothing-above": {
+    "fires": ["apps/server/src/common/adapters/x.ts"],
+    "silent": ["apps/server/src/app/x.ts"]
+  },
+  "arc-1-actions-import-nothing-above": {
+    "fires": ["apps/server/src/features/h/actions/x.ts"],
+    "silent": ["apps/server/src/app/x.ts"]
+  },
+  "arc-1-only-registries-know-the-app": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["apps/web/src/app/x.ts", "apps/web/src/features/h/x.test.ts"]
+  },
+  "arc-3-action-imports-action": {
+    "fires": ["apps/server/src/features/h/actions/x.ts"],
+    "silent": ["apps/server/src/features/h/routes.ts"]
+  },
+  "arc-3-one-exported-function-per-action": {
+    "fires": ["apps/server/src/features/h/actions/x.ts"],
+    "silent": ["apps/server/src/common/x.ts"]
+  },
+  "arc-4-actions-import-only-adapter-types": {
+    "fires": ["apps/server/src/features/h/actions/x.ts"],
+    "silent": [
+      "apps/server/src/features/h/adapters/x.ts",
+      "apps/server/src/app/create-app.ts",
+      "apps/server/src/features/h/actions/x.test.ts"
+    ]
+  },
+  "arc-4-receive-dependencies": {
+    "fires": [
+      "apps/server/src/features/h/actions/x.ts",
+      "apps/web/src/features/h/x.ts"
+    ],
+    "silent": ["apps/server/src/app/main.ts"]
+  },
+  "arc-6-thin-handlers": {
+    "fires": ["apps/server/src/features/h/routes.ts"],
+    "silent": ["apps/server/src/features/h/actions/x.ts"]
+  },
+  "arc-6-thin-route-files": {
+    "fires": ["apps/web/src/app/routes/x.ts"],
+    "silent": ["apps/web/src/features/h/x.ts"]
+  },
+  "arc-7-no-unknown-in-contracts": {
+    "fires": ["packages/protocol/src/x.ts"],
+    "silent": ["apps/server/src/common/x.ts"]
+  },
+  "arc-8-agent-sdks-only-in-adapters": {
+    "fires": [
+      "apps/server/src/features/h/actions/x.ts",
+      "packages/catalog/src/x.ts"
+    ],
+    "silent": ["apps/server/src/common/adapters/x.ts"]
+  },
+  "arc-8-a2ui-renderer-only-in-catalog": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["packages/catalog/src/x.ts", "apps/web/src/common/adapters/x.ts"]
+  },
+  "arc-8-no-raw-records": {
+    "fires": [
+      "apps/server/src/features/h/actions/x.ts",
+      "packages/protocol/src/x.ts"
+    ],
+    "silent": ["apps/server/src/common/x.ts"]
+  },
+  "arc-9-strict-wire-schemas": {
+    "fires": ["packages/protocol/src/x.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "arc-11-wire-types-live-in-protocol": {
+    "fires": ["apps/web/src/features/h/x.ts", "apps/server/src/x.ts"],
+    "silent": ["packages/protocol/src/x.ts"]
+  },
+  "arc-12-action-declares-its-result": {
+    "fires": ["apps/server/src/features/h/actions/x.ts"],
+    "silent": ["apps/server/src/features/h/domain/x.ts"]
+  },
+  "arc-12-actions-return-their-errors": {
+    "fires": ["apps/server/src/features/h/actions/x.ts"],
+    "silent": ["apps/server/src/common/adapters/x.ts"]
+  },
+  "arc-16-pure-domain-imports": {
+    "fires": [
+      "apps/server/src/features/h/domain/x.ts",
+      "apps/web/src/features/h/domain/x.ts"
+    ],
+    "silent": [
+      "apps/server/src/features/h/actions/x.ts",
+      "apps/server/src/features/h/domain/x.test.ts"
+    ]
+  },
+  "arc-16-pure-domain-calls": {
+    "fires": ["apps/server/src/features/h/domain/x.ts"],
+    "silent": [
+      "apps/server/src/features/h/actions/x.ts",
+      "apps/server/src/features/h/domain/x.test.ts"
+    ]
+  },
+  "dat-2-second-boolean-field": {
+    "fires": ["apps/server/src/x.ts"],
+    "silent": ["apps/server/src/x.test.ts"]
+  },
+  "dat-2-second-boolean-state": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "dat-3-async-status-in-state": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "dat-3-fetch-in-effect": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "dat-4-default-hides-a-missing-case": {
+    "fires": ["apps/server/src/x.ts"],
+    "silent": ["apps/server/src/x.test.ts"]
+  },
+  "dat-4-if-chain-on-a-discriminant": {
+    "fires": ["apps/server/src/x.ts"],
+    "silent": ["apps/server/src/x.test.ts"]
+  },
+  "dat-6-no-blind-casts": {
+    "fires": ["apps/server/src/x.ts"],
+    "silent": ["apps/server/src/x.test.ts"]
+  },
+  "dat-7-state-seeded-from-another-owner": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "dat-9-navigation-lives-in-the-url": {
+    "fires": ["apps/web/src/features/h/x.ts", "apps/web/src/app/routes/x.ts"],
+    "silent": ["packages/catalog/src/x.ts"]
+  },
+  "dat-10-shared-state-lives-in-atoms": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "dat-11-writes-in-a-row": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "dat-12-effect-that-only-sets-state": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "dat-13-flag-watched-by-an-effect": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "dat-15-effect-without-cleanup": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "des-3-methods-that-only-pass-along": {
+    "fires": ["apps/server/src/x.ts"],
+    "silent": ["apps/server/src/x.test.ts"]
+  },
+  "des-16-no-type-switch": {
+    "fires": ["apps/server/src/x.ts"],
+    "silent": ["apps/server/src/x.test.ts"]
+  },
+  "des-17-subclasses-keep-promises": {
+    "fires": ["apps/server/src/x.ts"],
+    "silent": ["apps/server/src/x.test.ts"]
+  },
+  "des-19-general-stays-general": {
+    "fires": ["packages/ui/src/x.ts"],
+    "silent": [
+      "packages/ui/src/components/ui/x.ts",
+      "packages/catalog/src/x.ts"
+    ]
+  },
+  "des-20-vague-name": {
+    "fires": ["apps/server/src/x.ts"],
+    "silent": ["apps/server/src/x.test.ts"]
+  },
+  "des-20-name-with-and": {
+    "fires": ["apps/server/src/x.ts"],
+    "silent": ["apps/server/src/x.test.ts"]
+  },
+  "sim-9-ask-or-tell-not-both": {
+    "fires": ["packages/catalog/src/x.ts", "apps/web/src/common/x.ts"],
+    "silent": ["apps/web/src/features/h/x.ts"]
+  },
+  "sim-10-dont-mutate-what-youre-given": {
+    "fires": ["apps/server/src/x.ts"],
+    "silent": ["apps/server/src/x.test.ts"]
+  },
+  "sim-14-talk-to-neighbours-only": {
+    "fires": ["apps/server/src/common/x.ts"],
+    "silent": ["apps/server/src/features/h/x.ts"]
+  },
+  "sim-15-transform-dont-loop": {
+    "fires": ["apps/server/src/x.ts"],
+    "silent": ["apps/server/src/x.test.ts"]
+  },
+  "tst-2-test-through-the-front-door": {
+    "fires": ["apps/server/src/features/h/h.test.ts"],
+    "silent": [
+      "apps/server/src/features/h/domain/x.test.ts",
+      "apps/server/src/features/h/x.ts"
+    ]
+  },
+  "tst-3-fake-only-outside-services": {
+    "fires": ["apps/server/src/features/h/h.test.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "tst-4-dont-check-calls-on-stubs": {
+    "fires": ["apps/server/src/features/h/h.test.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "tst-5-no-test-only-code-paths": {
+    "fires": ["apps/server/src/x.ts", "packages/catalog/src/x.ts"],
+    "silent": ["apps/server/src/x.test.ts", "apps/web/vite.config.ts"]
+  },
+  "tst-15-expected-values-are-written-down": {
+    "fires": ["apps/server/src/features/h/h.test.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "tst-16-no-logic-in-tests": {
+    "fires": ["apps/server/src/features/h/h.test.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "tst-17-no-snapshots-or-css-checks": {
+    "fires": ["apps/server/src/features/h/h.test.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "tst-20-tests-dont-share-state": {
+    "fires": ["apps/server/src/features/h/h.test.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "prd-1-every-call-has-a-timeout": {
+    "fires": ["apps/server/src/x.ts"],
+    "silent": ["apps/server/src/x.test.ts"]
+  },
+  "prd-8-no-clobbered-updates": {
+    "fires": ["apps/web/src/features/h/x.ts"],
+    "silent": ["apps/server/src/x.ts"]
+  },
+  "prd-13-no-secrets-in-logs": {
+    "fires": ["apps/server/src/x.ts"],
+    "silent": ["apps/server/src/x.test.ts"]
+  },
+  "prd-14-structured-logs": {
+    "fires": ["apps/server/src/x.ts"],
+    "silent": ["apps/server/src/x.test.ts"]
+  },
+  "prd-17-listen-on-loopback-only": {
+    "fires": ["apps/server/src/app/main.ts", "scripts/quality/x.ts"],
+    "silent": ["apps/server/src/x.test.ts"]
+  }
+}

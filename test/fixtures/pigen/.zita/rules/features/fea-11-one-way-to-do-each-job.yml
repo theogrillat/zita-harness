@@ -1,0 +1,110 @@
+id: fea-11-fetch-only-in-the-api-client
+check: FEA-11
+roles: [feature, registry, core, platform]
+exceptRoles: [adapter, test]
+language: TypeScript
+message: "FEA-11: fetch is called only in adapters/: the API client on the web, the outside-service adapters on the server. Use the adapter, or add what you need to it. → outside-services › Adapters are the seam"
+rule:
+  pattern: fetch($$$ARGS)
+fixtures:
+  invalid:
+    - |
+      const response = await fetch("/api/health", { signal });
+  valid:
+    - |
+      const health = await apiClient.getHealth(signal);
+---
+id: fea-11-event-source-only-in-the-stream-client
+check: FEA-11
+roles: [feature, registry, core, platform]
+exceptRoles: [adapter, test]
+language: TypeScript
+message: "FEA-11: the event stream is opened in one place, the stream adapter. Read session events from its atoms. → outside-services › Adapters are the seam"
+rule:
+  pattern: new EventSource($$$ARGS)
+fixtures:
+  invalid:
+    - |
+      const source = new EventSource("/api/events");
+  valid:
+    - |
+      const events = useAtomValue(sessionEventsAtom);
+---
+id: fea-11-toasts-through-notifications
+check: FEA-11
+roles: [feature, registry, core, platform]
+exceptRoles: [adapter]
+language: TypeScript
+message: "FEA-11: toasts go through the notifications service, the only module that imports sonner. → frontend-dialect › The house services"
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    has:
+      kind: string_fragment
+      regex: "^sonner$"
+fixtures:
+  invalid:
+    - |
+      import { toast } from "sonner";
+  valid:
+    - |
+      import { notifications } from "@/common/notifications";
+---
+id: fea-11-server-data-through-atoms
+check: FEA-11
+roles: [feature, registry, core, platform]
+exceptRoles: [ui-kit, wire-types, test]
+language: TypeScript
+message: "FEA-11: server data is read through Jotai query atoms (atomWithQuery, atomWithMutation), not through TanStack Query hooks. → choose-the-right-state › One async union"
+rule:
+  kind: import_statement
+  all:
+    - has:
+        field: source
+        has:
+          kind: string_fragment
+          regex: "^@tanstack/react-query$"
+    - has:
+        stopBy: end
+        kind: import_specifier
+        regex: "^use[A-Z]"
+fixtures:
+  invalid:
+    - |
+      import { useQuery } from "@tanstack/react-query";
+    - |
+      import { QueryClient, useMutation } from "@tanstack/react-query";
+  valid:
+    - |
+      import { QueryClient } from "@tanstack/react-query";
+    - |
+      import { atomWithQuery } from "jotai-tanstack-query";
+---
+id: fea-11-tokens-not-literals
+check: FEA-11
+roles: [feature, registry, core, platform]
+exceptRoles: [ui-kit, wire-types]
+language: TypeScript
+message: "FEA-11: colours come from the design tokens (bg-primary, text-muted-foreground, var(--border)), never from a literal. Add a token in packages/ui if one is missing. → frontend-dialect › Tokens, not literals"
+rule:
+  kind: string_fragment
+  any:
+    - regex: "^#[0-9a-fA-F]{3,8}$"
+    - regex: '-\[#[0-9a-fA-F]{3,8}\]'
+    - regex: '\b(rgb|rgba|hsl|hsla|oklch)\('
+fixtures:
+  invalid:
+    - |
+      const className = "text-[#ff0000]";
+    - |
+      const style = { color: "#fff" };
+    - |
+      const fill = "rgb(0, 0, 0)";
+  valid:
+    - |
+      const className = "bg-primary text-muted-foreground";
+    - |
+      const anchor = "#section";
