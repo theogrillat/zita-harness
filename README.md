@@ -264,7 +264,7 @@ The repo maps its paths onto them in `.zita/roles.json`, one map per project:
 }
 ```
 
-A file on the list plays no role and sits in no project, so FEA-8 does not report it as a file with no role. No check reports on it, whatever kind: rules, lint, the type check, reviewers, the turn-end checks, the tool checks, the code scans and the push gates. A change to it alone is no change. The tools still see it where the code needs it: a file that imports a generated one still types, and the push gates' copy of the tree holds it. `/zita status` and `zita roles` list the patterns and how many files they match.
+A file on the list plays no role and sits in no project, so FEA-8 does not report it as a file with no role. No check reports on it, whatever kind: rules, lint, the type check, reviewers, the turn-end checks, the tool checks, the code scans and the push gates. A change to it alone is no change. One exception: the secrets scan (PRD-13) still reads it, and a secret in it still stops the commit. A key committed in a vendored or generated folder leaks like any other: that is a production risk, not a judgement of code someone wrote. The tools still see it where the code needs it: a file that imports a generated one still types, and the push gates' copy of the tree holds it. `/zita status` and `zita roles` list the patterns and how many files they match.
 
 With no `roles.json`, no role is mapped and zita stays on. An invalid one maps no role and gives one warning at session start.
 
