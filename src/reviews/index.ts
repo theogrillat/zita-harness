@@ -50,7 +50,6 @@ import {
 } from "./review-runner.js";
 import { ReviewStore, type Finding } from "./review-store.js";
 import {
-  DEFAULT_REVIEWERS,
   loadReviewers,
   matchingReviewers,
   reviewerKey,
@@ -168,6 +167,8 @@ export interface ReviewSetup {
   zitaDir(cwd: string): string;
   /** zita's folder for the repo holding `cwd`: logs and task-start copies go under it. */
   stateDir(cwd: string): string;
+  /** The check IDs the repo marks `applied`. A reviewer none of whose IDs is applied is off. */
+  appliedChecks(cwd: string): Promise<ReadonlySet<string>>;
 }
 
 export default function pairProgrammer(
@@ -207,7 +208,7 @@ export default function pairProgrammer(
   const cancelJobs = new Map<AbortController, () => void>();
   let store = new ReviewStore(appendReviewEntry);
   let admission = new FindingAdmission(store);
-  let reviewers: readonly ReviewerConfig[] = DEFAULT_REVIEWERS;
+  let reviewers: readonly ReviewerConfig[] = [];
   let root = process.cwd();
   let baseline: TaskBaseline | undefined;
   let baselineSession: string | undefined;
@@ -852,7 +853,11 @@ export default function pairProgrammer(
     if (session !== generation) return;
     try {
       const loaded = await loadReviewers(setup.zitaDir(ctx.cwd));
-      if (session === generation) reviewers = loaded;
+      const applied = await setup.appliedChecks(ctx.cwd);
+      if (session === generation)
+        reviewers = loaded.filter((reviewer) =>
+          reviewer.checks.some((id) => applied.has(id)),
+        );
     } catch (error) {
       if (session !== generation) return;
       reviewers = [];
