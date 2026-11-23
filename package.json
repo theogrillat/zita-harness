@@ -9,6 +9,7 @@
   ],
   "files": [
     "dist",
+    "paradigms",
     "README.md"
   ],
   "pi": {
