@@ -108,7 +108,33 @@ Only `applied` checks run, whatever their kind. These are flagged, and none of t
 
 With no `checks.json`, zita stays on, every ID has no status, and nothing tied to an ID runs. A file that is not valid JSON or has the wrong shape counts the same, and is named in the warning. When anything is flagged, zita warns once at session start with the counts.
 
-`/zita status` prints the role map (each project with its patterns per role, the roles no project maps, and how many of the repo's files play no role), then, per ID: its name, status, reason and what enforces it here (the reviewers that list it and the rules that name it, `nothing yet`, or `off` when it is not applied; a reviewer or rule whose roles are unmapped shows `(off: role not mapped)`). Then every flag, the refused rules, then the counts by status.
+`/zita status` prints the role map (each project with its patterns per role, the roles no project maps, and how many of the repo's files play no role), then, per ID: its name, status, whether it blocks, its reason and what enforces it here (the reviewers that list it and the rules that name it, each tagged `(blocks)` or `(does not block)`, `nothing yet`, or `off` when it is not applied; a reviewer or rule whose roles are unmapped shows `(off: role not mapped)`). Then every flag, the refused rules, the findings the agent disputed in this session with its reasons, then the counts by status.
+
+## Blocking checks: fix or dispute
+
+Each check is blocking or non-blocking. The agent decides on each finding with `zita_decide(findingId, decision, reason)`, and the decisions it may take depend on that:
+
+| Finding from | `accept` | `reject` | `dispute` |
+|---|---|---|---|
+| a blocking check | "I will fix it" | refused | taken |
+| a non-blocking check | taken | taken, and it stands | refused |
+
+A refused decision is not recorded: the tool says why, and the agent's next tool call stays held until it decides again. Every decision needs a reason.
+
+A dispute is for a finding the agent believes is wrong. It is recorded with its reason and shown as the same card as the other decisions, marked `disputed`. It releases the hold, so the agent goes on, but it clears nothing: the finding stays open, cannot be decided again, and `/zita status` lists it with its reason. What a disputed finding does at turn end, commit and push comes with the gates.
+
+By default, findings from rules, lint and the type check block, and findings from reviewers do not; each turn-end check says per finding whether it blocks. A repo overrides this per check ID, for every finding of that ID whatever produced it, with `blocking` in `.zita/checks.json`:
+
+```json
+{
+  "checks": {
+    "DAT-6": { "status": "applied", "blocking": false },
+    "DAT-5": { "status": "applied", "blocking": true }
+  }
+}
+```
+
+A rule names one ID. A reviewer lists several, and its finding names none of them, so it blocks when any applied ID it lists blocks. Blocking belongs to the manifest only: a rule or a reviewer cannot make itself non-blocking. `/zita status` shows `default`, `yes (override)` or `no (override)` per ID, and counts the overrides.
 
 ## Roles
 
@@ -145,7 +171,7 @@ With no `roles.json`, no role is mapped and zita stays on. An invalid one maps n
 
 ## Reviewers
 
-When zita is active, LLM reviewers run in the background after each successful `write` or `edit`. Their findings are injected into the agent's context, and the agent's next tool call is refused until it accepts or rejects each finding with `zita_decide(findingId, decision, reason)`. Every decided finding shows in the transcript as a card: the reviewer, the file and line, the finding, the decision and the agent's reason. Accepted and rejected findings use the same card, and the cards are stored in the session, so they come back after a reload or a resume. The feed lists them too.
+When zita is active, LLM reviewers run in the background after each successful `write` or `edit`. Their findings are injected into the agent's context, and the agent's next tool call is refused until it decides on each finding with `zita_decide(findingId, decision, reason)`: accept or reject, or, for a finding from a blocking check, accept or dispute (see [Blocking checks](#blocking-checks-fix-or-dispute)). Every decided finding shows in the transcript as a card: the reviewer, the file and line, the finding, the decision and the agent's reason. Accepted, rejected and disputed findings use the same card, and the cards are stored in the session, so they come back after a reload or a resume. The feed lists them too.
 
 The reviewers are read from `.zita/reviewers.json`. Without it, no reviewer runs. A `pair-programmer.reviewers.json` at the repo root is ignored.
 
@@ -204,7 +230,7 @@ fixtures:
 
 Unknown keys are refused. A rule that names no check ID, an ID zita does not define, a role zita does not define, or a pattern the engine cannot compile is refused, and so is a second rule with a name already taken. The other rules still load. zita warns once at session start, naming each refused rule and why, and `/zita status` lists them.
 
-After each successful `write` or `edit`, the rules whose ID is `applied` and whose roles the file plays run on it. Each match is a finding that goes through the same mechanism as a reviewer's: filtered by the same outside service when the change did not cause it, injected, held until `zita_decide`, and shown as the same card, with the rule's `id` where a reviewer's name goes. A finding's title is its check ID and name; its text is the rule's message and the skill that teaches the fix. At most ten findings per rule and file revision are kept, matches on changed lines first. A rule whose ID is not `applied`, or none of whose roles is mapped, does not run.
+After each successful `write` or `edit`, the rules whose ID is `applied` and whose roles the file plays run on it. Each match is a finding that goes through the same mechanism as a reviewer's: filtered by the same outside service when the change did not cause it, injected, held until `zita_decide`, and shown as the same card (a rule's finding blocks by default: it is fixed or disputed, never rejected), with the rule's `id` where a reviewer's name goes. A finding's title is its check ID and name; its text is the rule's message and the skill that teaches the fix. At most ten findings per rule and file revision are kept, matches on changed lines first. A rule whose ID is not `applied`, or none of whose roles is mapped, does not run.
 
 ### `zita test-rules`
 
@@ -235,7 +261,7 @@ The checks need only git and the role map. Each runs only when its ID is `applie
 
 A check that crashes is a blocking finding that says it did not run.
 
-When a run has a blocking finding, the agent is sent back once with every finding of the run, blocking or not. They go through the reviewers' decision step: the agent's other tool calls are refused until it decides each one with `zita_decide`, and each decision shows as the same card, labelled `turn-end check`. Until blocking findings can only be fixed or disputed, the agent accepts (it will fix) or rejects (with the reason).
+When a run has a blocking finding, the agent is sent back once with every finding of the run, blocking or not. They go through the reviewers' decision step: the agent's other tool calls are refused until it decides each one with `zita_decide`, and each decision shows as the same card, labelled `turn-end check`. A blocking finding is fixed (accept) or disputed, a non-blocking one accepted or rejected (see [Blocking checks](#blocking-checks-fix-or-dispute)). Each turn-end check says per finding whether it blocks; the repo's `blocking` override for the ID replaces that, except for a finding that says its check did not run, which always blocks.
 
 When the agent stops again having changed nothing, and no blocking finding is new, the turn ends and zita shows the developer what is left standing. An edit makes it a new change: it is checked again and can be sent back again. A run with only non-blocking findings sends nothing back and is only recorded. With the reviews toggled off (`/zita toggle`), the agent is not sent back and the developer is shown the blocking findings.
 
@@ -244,7 +270,7 @@ Every run goes to the findings log, `findings.jsonl` in zita's folder for the ch
 ## Commands
 
 - `/zita`: says whether zita is active here, which `.zita/` it found, and for each skill whether it carries the repo's applied part or is hidden by another skill.
-- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, reason and what enforces it (reviewers, rules and the turn-end checks), then the flags, the refused rules and the counts by status.
+- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, whether it blocks (overrides marked), reason and what enforces it (reviewers, rules and the turn-end checks), then the flags, the refused rules, the open disputes and the counts by status.
 - `/zita unlock`: opens `.zita/` to the agent for this session.
 - `/zita lock`: closes it again.
 - `/zita align-harness [args]`: opens `.zita/` for this session and starts the `align-harness` skill.
