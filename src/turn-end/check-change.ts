@@ -13,7 +13,7 @@ import type { Court } from "../judged/judge.ts";
 import { JUDGED_CHECKS, runJudgedChecks } from "../judged/run.ts";
 import { codeSettings, readConfig, type CodeSettings } from "../config.ts";
 import { readManifest } from "../manifest.ts";
-import { readRoleMap } from "../roles.ts";
+import { isUnread, readRoleMap, type RoleMap } from "../roles.ts";
 import { readThresholds } from "../thresholds.ts";
 import type { TypeCheck } from "../type-check.ts";
 
@@ -52,6 +52,31 @@ function withOverrides(run: CheckRun, overrides: BlockingOverrides): CheckRun {
       finding.message.startsWith(CHECK_FAILED) ? finding : { ...finding, blocking: overrides.get(finding.check) ?? finding.blocking },
     ),
   };
+}
+
+/**
+ * The change without the files no check reads: no check sees them changed,
+ * counts their lines or reads their diff. The tree itself stays whole, so a
+ * tool still resolves an import to a generated file.
+ */
+export function withoutUnread(repo: Repo, roles: RoleMap): Repo {
+  if (roles.unread.length === 0) return repo;
+  const read = (file: { path: string }) => !isUnread(roles, file.path);
+  return {
+    files: repo.files,
+    filesAtBase: repo.filesAtBase,
+    changedFiles: repo.changedFiles.filter(read),
+    addedLines: repo.addedLines.filter(read),
+    removedLines: repo.removedLines.filter(read),
+    read: (path) => repo.read(path),
+    readAtBase: (path) => repo.readAtBase(path),
+  };
+}
+
+/** The run without the findings on a file no check reads, whatever check found them. */
+export function withoutUnreadFindings(run: CheckRun, roles: RoleMap): CheckRun {
+  if (roles.unread.length === 0) return run;
+  return { ...run, findings: run.findings.filter((finding) => finding.file === undefined || !isUnread(roles, finding.file)) };
 }
 
 /** The repo's library names for the code scans; none when `zita.json` cannot be read. */
@@ -146,8 +171,9 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   ];
   if (ids.length === 0) return null;
 
-  const change = readChange(gitRoot, roles.base, ids);
-  if (!("read" in change)) return { run: change, size: { files: 0, lines: 0 }, fingerprint: "unread" };
+  const read = readChange(gitRoot, roles.base, ids);
+  if (!("read" in read)) return { run: read, size: { files: 0, lines: 0 }, fingerprint: "unread" };
+  const change = withoutUnread(read, roles);
   if (change.changedFiles.length === 0) return null;
   const limits = thresholds.values;
   const tools = await withToolbox({ base: roles.base, gitRoot, roles, applied: manifest.applied, stateDir, settings, thresholds: limits }, (toolbox) =>
@@ -162,7 +188,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
     await runCodeChecks(change, roles, code, types),
   );
   return {
-    run: await withDisputes(stateDir, withOverrides(run, manifest.overrides)),
+    run: await withDisputes(stateDir, withOverrides(withoutUnreadFindings(run, roles), manifest.overrides)),
     size: changeSize(change),
     fingerprint: fingerprintOf(change),
   };
