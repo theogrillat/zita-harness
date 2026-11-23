@@ -1,10 +1,10 @@
-import type { TurnEndCheck } from "../findings.ts";
+import type { GitCheck } from "../findings.ts";
 
 /** A file named after nothing: its name, up to the first dot, is one of these. */
 const VAGUE_FILE = /(^|\/)(utils?|helpers?|misc|shared|stuff|common)\.[^/]+$/;
 
 /** Every file that plays a role and is named after nothing. */
-export const vagueFileNamesCheck: TurnEndCheck = {
+export const vagueFileNamesCheck: GitCheck = {
   id: "DES-20",
   roles: [],
   run(repo, layout) {

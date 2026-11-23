@@ -21,6 +21,8 @@ import { loadRules, rulesWarning } from "./rules.ts";
 import { buildSkills, findShadows, readApplied, servedFile, SKILLS } from "./skills.ts";
 import turnEnd from "./turn-end/index.ts";
 import { TYPE_CHECK, typeScriptFor } from "./type-check.ts";
+import { unavailableChecks } from "./turn-end/run.ts";
+import { PACKAGE_ROOT } from "./tools.ts";
 import { describeShadow, describeSkill, describeStatus, resolveStatus, type ZitaStatus } from "./status.ts";
 
 export { ALIGN_SKILL } from "./align.ts";
@@ -174,6 +176,14 @@ export default function zita(pi: ExtensionAPI): void {
       reviewers = error instanceof Error ? error : new Error(String(error));
     }
     const roles = await readRoleMap(status.zitaDir);
+    const unavailable = await unavailableChecks({
+      base: roles.base,
+      gitRoot: status.gitRoot,
+      roles,
+      applied: manifest.applied,
+      env: process.env,
+      packageRoot: PACKAGE_ROOT,
+    });
     const report = describeChecks(
       manifest,
       reviewers,
@@ -183,6 +193,7 @@ export default function zita(pi: ExtensionAPI): void {
       await loadLint(status.zitaDir),
       reviewCommands.disputes(),
       manifest.applied.has(TYPE_CHECK.id) ? { base: typeScriptFor(roles.base).origin, projects: reviewCommands.typeProjects() } : null,
+      unavailable,
     );
     say(ctx, report.text, report.flagged ? "warning" : "info");
   };

@@ -1,4 +1,4 @@
-import type { Found, TurnEndCheck } from "../findings.ts";
+import type { Found, GitCheck } from "../findings.ts";
 import type { Layout } from "../layout.ts";
 import type { DiffLine, Repo } from "../repo.ts";
 
@@ -97,7 +97,7 @@ function configEdits(repo: Repo): Found[] {
 }
 
 /** Tests deleted, loosened or switched off, and edits to the test configuration. */
-export const weakenedSuiteCheck: TurnEndCheck = {
+export const weakenedSuiteCheck: GitCheck = {
   id: "TST-6",
   roles: ["test"],
   run(repo, layout) {

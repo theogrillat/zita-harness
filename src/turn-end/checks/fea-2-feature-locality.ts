@@ -1,4 +1,4 @@
-import type { TurnEndCheck } from "../findings.ts";
+import type { GitCheck } from "../findings.ts";
 import type { ChangedFile } from "../repo.ts";
 
 const PERCENT = 100;
@@ -12,7 +12,7 @@ function changedLines(files: readonly ChangedFile[]): number {
  * that play a role, that belong to that feature. Registry lines are left out,
  * because wiring a feature in is the one edit it must make outside.
  */
-export const featureLocalityCheck: TurnEndCheck = {
+export const featureLocalityCheck: GitCheck = {
   id: "FEA-2",
   roles: ["feature"],
   run(repo, layout) {

@@ -281,6 +281,18 @@ describe("onboarding.md", () => {
 });
 
 describe("tool check", () => {
+  const AST_GREP = { name: "ast-grep", package: "@ast-grep/cli", bin: "sg", why: "matches code" };
+
+  /** A pi-lens folder, with opengrep and its rule pack or empty. */
+  function lensHome(withTools: boolean): string {
+    const dir = makeDir("zita-lens-");
+    if (withTools) {
+      chmodSync(write(dir, "bin/opengrep", "#!/bin/sh\n"), 0o755);
+      write(dir, "rules/opengrep-registry.yaml", "rules: []\n");
+    }
+    return dir;
+  }
+
   /** A folder of fake executables, one per name. */
   function binDir(names: string[]): string {
     const dir = makeDir("zita-bin-");
@@ -291,7 +303,7 @@ describe("tool check", () => {
   const machine = (overrides: Partial<Machine> & { path: string[] }): Machine => ({
     env: { PATH: overrides.path.join(":"), ...(overrides.env ?? {}) },
     nodeVersion: overrides.nodeVersion ?? "24.1.0",
-    bundledBin: overrides.bundledBin ?? makeDir("zita-bundled-"),
+    packageRoot: overrides.packageRoot ?? makeDir("zita-bundled-"),
     bundled: overrides.bundled ?? [],
   });
 
@@ -305,14 +317,17 @@ describe("tool check", () => {
 
   test("with every tool present, nothing is missing", async () => {
     const root = vitestProject(true);
-    const bundled = binDir(["sg"]);
+    const bundled = makeDir("zita-package-");
+    write(bundled, "node_modules/@ast-grep/cli/package.json", JSON.stringify({ bin: { sg: "sg.js" } }));
+    write(bundled, "node_modules/@ast-grep/cli/sg.js", "");
+    const env = { TYPESAFE_API_KEY: "k", PI_LENS_HOME: lensHome(true) };
     const checks = await checkTools(
       [root],
       machine({
         path: [binDir(["git", "pi", "gitleaks"])],
-        env: { TYPESAFE_API_KEY: "k" },
-        bundledBin: bundled,
-        bundled: [{ name: "ast-grep", bin: "sg" }],
+        env,
+        packageRoot: bundled,
+        bundled: [AST_GREP],
       }),
     );
     expect(checks.map((check) => [check.kind, check.state])).toEqual([
@@ -320,6 +335,8 @@ describe("tool check", () => {
       ["git", "ok"],
       ["pi", "ok"],
       ["bundled", "ok"],
+      ["machine", "ok"],
+      ["machine", "ok"],
       ["machine", "ok"],
       ["key", "ok"],
       ["test-runner", "ok"],
@@ -331,16 +348,18 @@ describe("tool check", () => {
     const root = vitestProject(false);
     const checks = await checkTools(
       [root],
-      machine({ path: [makeDir("zita-empty-")], nodeVersion: "22.3.0", bundled: [{ name: "ast-grep", bin: "sg" }] }),
+      machine({ path: [makeDir("zita-empty-")], nodeVersion: "22.3.0", bundled: [AST_GREP], env: { PI_LENS_HOME: lensHome(false) } }),
     );
     const text = describeTools(checks);
     expect(text.split("\n\n")[0]!.split("\n")).toEqual([
-      "Missing (7):",
+      "Missing (9):",
       "- Node 24 or later: Node 22.3.0. Install: nvm install 24 (or https://nodejs.org)",
       "- git: not on PATH. Install: brew install git (or https://git-scm.com/downloads)",
       "- pi: not on PATH. Install: npm install -g @earendil-works/pi-coding-agent",
-      expect.stringMatching(/^- ast-grep: not in zita's dependencies\. Install: reinstall zita: pi install \//),
-      "- gitleaks: not on PATH; scans staged changes for secrets (PRD-13). Install: brew install gitleaks (or https://github.com/gitleaks/gitleaks#installing)",
+      expect.stringMatching(/^- ast-grep: not in zita's dependencies; matches code\. Install: reinstall zita: pi install \//),
+      "- gitleaks: not found; scans staged changes for secrets (PRD-13). Install: brew install gitleaks (or https://github.com/gitleaks/gitleaks#installing)",
+      expect.stringMatching(/^- opengrep: not found; runs the security rules \(PRD-17\)\. Install: put opengrep on PATH/),
+      expect.stringMatching(/^- opengrep rule pack: not found; the security rules opengrep runs \(PRD-17\); its licence keeps it out of zita\. Install: set ZITA_OPENGREP_RULES/),
       "- TYPESAFE_API_KEY: not set; reviews still run, but only exact duplicate findings are filtered. Install: export TYPESAFE_API_KEY=<key> before starting pi",
       `- vitest (${root}): declared but not installed. Install: cd ${root} && pnpm install`,
     ]);

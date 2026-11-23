@@ -44,9 +44,12 @@ export async function checkStage(stage: HookStage, dir: string, { out, err }: Ou
   if (status.state === "invalid") err(`${describeStatus(status)} The ${stage} is not checked.`);
   if (status.state !== "active") return 0;
 
-  const checked = await checkChange(status.gitRoot, status.zitaDir, stage);
+  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, repoHome(status.gitRoot));
   if (checked === null) return 0;
   const { run, size } = checked;
+  // A check that cannot run here is said, never silently skipped.
+  if (run.unavailable.length > 0)
+    out([`zita: ${plural(run.unavailable.length, "check")} did not run at this ${stage}:`, ...run.unavailable.map((off) => `- ${off.check}: ${off.reason}`)].join("\n"));
   const blocking = run.findings.filter((finding) => finding.blocking);
   const others = run.findings.filter((finding) => !finding.blocking);
   if (blocking.length === 0) {

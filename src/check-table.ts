@@ -26,11 +26,20 @@ function reviewerName(reviewer: ReviewerConfig, index: number): string {
  * What runs for one ID in this repo, each enforcer tagged with whether its
  * findings block. A check that is not applied runs nothing.
  */
-function enforcement(id: string, manifest: Manifest, reviewers: readonly ReviewerConfig[] | Error, roles: RoleMap, rules: RuleSet, lint: LintSet): string {
+function enforcement(
+  id: string,
+  manifest: Manifest,
+  reviewers: readonly ReviewerConfig[] | Error,
+  roles: RoleMap,
+  rules: RuleSet,
+  lint: LintSet,
+  unavailable: ReadonlyMap<string, string>,
+): string {
   if (!manifest.applied.has(id)) return "off";
   /** `blocking` is undefined when each finding says for itself, as the turn-end checks' do with no override. */
-  const tagged = (name: string, unmapped: boolean, blocking: boolean | undefined) => {
+  const tagged = (name: string, unmapped: boolean, blocking: boolean | undefined, off: string | null = null) => {
     if (unmapped) return `${name} (off: role not mapped)`;
+    if (off !== null) return `${name} (off: ${off})`;
     if (blocking === undefined) return `${name} (blocking set per finding)`;
     return `${name} (${blocking ? "blocks" : "does not block"})`;
   };
@@ -57,7 +66,14 @@ function enforcement(id: string, manifest: Manifest, reviewers: readonly Reviewe
   if (id === TYPE_CHECK.id) names.push(tagged("type check", false, blocks("types", [id], manifest.overrides)));
   const turnEnd = TURN_END_CHECKS.find((check) => check.id === id);
   if (turnEnd !== undefined)
-    names.unshift(tagged("turn-end check", unmappedRoles(roles, turnEnd.roles).length > 0, manifest.overrides.get(id)));
+    names.unshift(
+      tagged(
+        turnEnd.stages?.length === 1 ? `${turnEnd.stages[0]!} check` : "turn-end check",
+        unmappedRoles(roles, turnEnd.roles).length > 0,
+        manifest.overrides.get(id),
+        unavailable.has(id) ? "tool missing" : null,
+      ),
+    );
   return names.length > 0 ? names.join(", ") : "nothing yet";
 }
 
@@ -105,7 +121,8 @@ function describeTypes(types: TypeCheckState, root: string): string[] {
  * reviewer list, or the error that kept it from loading; `rules` the repo's
  * rules, with the ones refused listed after the flags; `lint` the repo's lint
  * mapping, its refusals listed likewise; `disputes` the findings
- * the agent disputed in this session, still open.
+ * the agent disputed in this session, still open; `unavailable` the applied
+ * checks that cannot run here, such as for a missing tool, with the reason.
  */
 export function describeChecks(
   manifest: Manifest,
@@ -116,6 +133,7 @@ export function describeChecks(
   lint: LintSet,
   disputes: readonly { finding: Finding; reason: string }[] = [],
   types: TypeCheckState | null = null,
+  unavailable: ReadonlyMap<string, string> = new Map(),
 ): CheckReport {
   const lines: string[] = [];
   if (manifest.problem === "missing") lines.push(`No ${manifest.file}: no check ID has a status.`);
@@ -130,7 +148,7 @@ export function describeChecks(
     row.status ?? "NO STATUS",
     blockingCell(row.blocking),
     row.reason ?? NONE,
-    enforcement(row.check.id, manifest, reviewers, roles, rules, lint),
+    enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable),
   ]);
   lines.push(...table([["ID", "Check", "Status", "Blocks", "Reason", "Enforced by"], ...rows]));
   lines.push(
@@ -157,6 +175,11 @@ export function describeChecks(
   if (lint.refused.length > 0) {
     lines.push("", `Refused lint rules (${String(lint.refused.length)}), from ${lint.file}; they do not run:`);
     for (const refusal of lint.refused) lines.push(`- ${refusal.rule}: ${refusal.problem}`);
+  }
+
+  if (unavailable.size > 0) {
+    lines.push("", `Off here, though applied (${String(unavailable.size)}):`);
+    for (const [id, reason] of unavailable) lines.push(`- ${id}: ${reason}`);
   }
 
   lines.push("", `Open disputes in this session: ${String(disputes.length)}`);

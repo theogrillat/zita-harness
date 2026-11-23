@@ -1,7 +1,7 @@
-import type { TurnEndCheck } from "../findings.ts";
+import type { GitCheck } from "../findings.ts";
 
 /** Core and platform lines changed by a change that also touches a feature. Tests left out. */
-export const coreChurnCheck: TurnEndCheck = {
+export const coreChurnCheck: GitCheck = {
   id: "FEA-3",
   roles: ["feature"],
   run(repo, layout) {

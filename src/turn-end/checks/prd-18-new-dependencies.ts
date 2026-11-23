@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { TurnEndCheck } from "../findings.ts";
+import type { GitCheck } from "../findings.ts";
 
 const ManifestSchema = z.looseObject({
   dependencies: z.record(z.string(), z.string()).default({}),
@@ -26,7 +26,7 @@ function dependencyNames(manifest: string | null): string[] {
 }
 
 /** Packages a change added to any `package.json`. */
-export const newDependenciesCheck: TurnEndCheck = {
+export const newDependenciesCheck: GitCheck = {
   id: "PRD-18",
   roles: [],
   run(repo) {

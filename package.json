@@ -40,7 +40,10 @@
     "@ast-grep/napi": "^0.51.3",
     "@biomejs/wasm-nodejs": "2.6.8",
     "@typesafe-ai/sdk": "^0.6.0",
+    "dependency-cruiser": "^18.8.0",
     "diff": "^9.0.0",
+    "jscpd": "^5.4.3",
+    "knip": "^6.46.1",
     "minimatch": "^10.2.6",
     "pino": "^10.4.0",
     "typescript": "^6.0.3",
@@ -51,6 +54,7 @@
     "@earendil-works/pi-coding-agent": "^1.5.0",
     "@earendil-works/pi-tui": "^1.6.0",
     "@types/node": "^24.0.0",
+    "@vitest/coverage-v8": "^5.1.1",
     "typebox": "^1.4.7",
     "vitest": "^5.0.1"
   }

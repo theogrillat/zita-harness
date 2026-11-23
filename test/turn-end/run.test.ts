@@ -2,37 +2,53 @@ import { execFileSync } from "node:child_process";
 import { describe, expect, test } from "vitest";
 import { baseCommit, defaultBranch, gitRepo } from "../../src/turn-end/git-repo.ts";
 import { fingerprintOf, isRepeat } from "../../src/turn-end/repeat.ts";
-import { runChecks, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
+import { GIT_CHECKS, runChecks, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
+import { fakeTools } from "./fake-tools.ts";
 import { makeRepo, write } from "../helpers.ts";
 import { fakeRepo, mapOf, pigenMap } from "./fake-repo.ts";
 
-const ALL = new Set(TURN_END_CHECKS.map((check) => check.id));
+const ALL = TURN_END_CHECKS.map((check) => check.id);
 
 describe("running the checks", () => {
-  test("runs only the checks whose ID is applied, and stamps each finding with its ID", () => {
+  test("runs only the checks whose ID is applied, and stamps each finding with its ID", async () => {
     const repo = fakeRepo({ head: { "apps/web/src/common/utils.ts": "x" } });
 
-    const run = runChecks(repo, pigenMap(), new Set(["DES-20", "FEA-3"]));
+    const run = await runChecks(repo, fakeTools({ roles: pigenMap(), applied: ["DES-20", "FEA-3"] }));
 
     expect(run.ran).toEqual(["DES-20", "FEA-3"]);
     expect(run.findings).toMatchObject([{ check: "DES-20", blocking: true, file: "apps/web/src/common/utils.ts" }]);
   });
 
-  test("leaves off a check that needs a role no project maps", () => {
+  test("leaves off a check that needs a role no project maps", async () => {
     const repo = fakeRepo({ head: { "src/a.ts": "export function a() {}" } });
     const map = mapOf([{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }]);
 
-    const run = runChecks(repo, map, ALL);
+    const run = await runChecks(repo, fakeTools({ roles: map, applied: ALL }), GIT_CHECKS);
 
     expect(run.roleNotMapped).toEqual(["FEA-10", "FEA-2", "FEA-3", "FEA-9", "TST-10", "TST-6", "TST-9"]);
     expect(run.ran).toEqual(["CTX-1", "DES-20", "FEA-8", "PRD-18", "SIM-4"]);
   });
 
-  test("a check that crashes is a blocking finding that says it did not run", () => {
+  test("leaves off, with the reason, a check whose tool is missing", async () => {
+    const repo = fakeRepo({ head: { "src/a.ts": "export function a() {}" } });
+    const tools = fakeTools({ roles: pigenMap(), applied: ALL });
+
+    const run = await runChecks(repo, tools, TURN_END_CHECKS.filter((check) => ["PRD-13", "PRD-17", "BLD-2", "TST-8"].includes(check.id)));
+
+    expect(run.ran).toEqual([]);
+    expect(run.unavailable.map((off) => off.check)).toEqual(["BLD-2", "TST-8", "PRD-13", "PRD-17"]);
+    expect(run.unavailable.find((off) => off.check === "PRD-13")!.reason).toBe(
+      "gitleaks is not on this machine. Install: brew install gitleaks (or https://github.com/gitleaks/gitleaks#installing)",
+    );
+    expect(run.unavailable.find((off) => off.check === "BLD-2")!.reason).toContain("the repo has no vitest installed");
+    expect(tools.calls).toEqual([]);
+  });
+
+  test("a check that crashes is a blocking finding that says it did not run", async () => {
     const repo = fakeRepo({ head: { "a.ts": "x" } });
     const crashing = { id: "SIM-4", roles: [], run: () => { throw new Error("boom"); } };
 
-    const run = runChecks(repo, pigenMap(), ALL, [crashing]);
+    const run = await runChecks(repo, fakeTools({ roles: pigenMap(), applied: ALL }), [crashing]);
 
     expect(run.findings).toEqual([{ check: "SIM-4", blocking: true, message: "the check itself failed, so it did not run: boom" }]);
   });

@@ -58,7 +58,7 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
 
   pi.on("agent_before_settle", async (event: AgentBeforeSettleEvent, ctx) => {
     if (event.outcome !== "completed") return undefined;
-    const checked = await checkChange(setup.gitRoot(ctx.cwd), setup.zitaDir(ctx.cwd), "turn-end");
+    const checked = await checkChange(setup.gitRoot(ctx.cwd), setup.zitaDir(ctx.cwd), "turn-end", setup.stateDir(ctx.cwd));
     if (checked === null) return undefined;
     const { run, size, fingerprint } = checked;
 

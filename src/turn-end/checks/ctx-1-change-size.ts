@@ -1,4 +1,4 @@
-import type { TurnEndCheck } from "../findings.ts";
+import type { GitCheck } from "../findings.ts";
 import type { Repo } from "../repo.ts";
 
 /** Lockfiles a package manager writes. They are not written by hand, so they are not size. */
@@ -35,7 +35,7 @@ export function changeSize(repo: Repo): { files: number; lines: number } {
   };
 }
 
-export const changeSizeCheck: TurnEndCheck = {
+export const changeSizeCheck: GitCheck = {
   id: "CTX-1",
   roles: [],
   run(repo) {
