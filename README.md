@@ -108,7 +108,7 @@ Only `applied` checks run, whatever their kind. These are flagged, and none of t
 
 With no `checks.json`, zita stays on, every ID has no status, and nothing tied to an ID runs. A file that is not valid JSON or has the wrong shape counts the same, and is named in the warning. When anything is flagged, zita warns once at session start with the counts.
 
-`/zita status` prints the role map (each project with its patterns per role, the roles no project maps, and how many of the repo's files play no role), then, per ID: its name, status, reason and what enforces it here (the reviewers that list it, `nothing yet`, or `off` when it is not applied; a reviewer whose roles are unmapped shows `(off: role not mapped)`). Then every flag, then the counts by status.
+`/zita status` prints the role map (each project with its patterns per role, the roles no project maps, and how many of the repo's files play no role), then, per ID: its name, status, reason and what enforces it here (the reviewers that list it and the rules that name it, `nothing yet`, or `off` when it is not applied; a reviewer or rule whose roles are unmapped shows `(off: role not mapped)`). Then every flag, the refused rules, then the counts by status.
 
 ## Roles
 
@@ -173,10 +173,47 @@ An invalid `reviewers.json` gives one warning at session start naming the file a
 
 Findings the change did not cause are filtered by an outside model service (TypeSafe's Jev). Set `TYPESAFE_API_KEY` before starting pi. Without it, reviews still run, but only exact duplicate findings are filtered.
 
+## Rules
+
+A rule is a code pattern that enforces one check ID in this repo. zita brings the engine ([ast-grep](https://ast-grep.github.io/)): the repo writes its rules as YAML files under `.zita/rules/` (any depth, `.yml` or `.yaml`, several rules per file separated by `---`). One reader loads them, for the per-edit run and for `zita test-rules`.
+
+```yaml
+id: no-blind-casts
+check: DAT-6
+roles: [domain, feature]
+exceptRoles: [test]
+language: TypeScript
+message: A cast tells the compiler to stop checking. Parse or narrow the value instead.
+rule:
+  kind: as_expression
+  not:
+    pattern: $VALUE as const
+fixtures:
+  invalid:
+    - const user = input as User;
+  valid:
+    - const sizes = [1, 2] as const;
+```
+
+- `id` (required) names the rule: lowercase words joined by hyphens, unique in the repo.
+- `check` (required) is the zita check ID the rule enforces. A repo can write as many rules for one ID as its stack needs, but no rule without one.
+- `roles` (required, at least one) and `exceptRoles` (optional) scope the rule like a reviewer: it reads the files that play one of its roles and none of its `exceptRoles`. A rule names no path.
+- `language` is `TypeScript`, `Tsx`, `JavaScript`, `Html` or `Css`. A `TypeScript` rule also reads `.tsx` files, with the TSX grammar.
+- `rule`, and the optional `constraints` and `utils`, are ast-grep's own rule syntax.
+- `fixtures` (required) holds examples of code the rule must flag (`invalid`) and code it must accept (`valid`), at least one of each.
+
+Unknown keys are refused. A rule that names no check ID, an ID zita does not define, a role zita does not define, or a pattern the engine cannot compile is refused, and so is a second rule with a name already taken. The other rules still load. zita warns once at session start, naming each refused rule and why, and `/zita status` lists them.
+
+After each successful `write` or `edit`, the rules whose ID is `applied` and whose roles the file plays run on it. Each match is a finding that goes through the same mechanism as a reviewer's: filtered by the same outside service when the change did not cause it, injected, held until `zita_decide`, and shown as the same card, with the rule's `id` where a reviewer's name goes. A finding's title is its check ID and name; its text is the rule's message and the skill that teaches the fix. At most ten findings per rule and file revision are kept, matches on changed lines first. A rule whose ID is not `applied`, or none of whose roles is mapped, does not run.
+
+### `zita test-rules`
+
+`zita test-rules`, run anywhere inside the repo, runs every rule on its own fixtures, whatever its ID's status. It prints `ok` or `FAIL` per rule, with each example that no longer behaves, and `REFUSED` for each refused rule. It exits 1 when any rule fails or is refused, and 0 otherwise (also when zita is off there, after saying why). The command is the package's `bin`: `dist/cli.js` in zita's folder; `pi install` puts nothing on the shell's path, so call it by its full path (`node <zita>/dist/cli.js test-rules`).
+
 ## Commands
 
 - `/zita`: says whether zita is active here, which `.zita/` it found, and for each skill whether it carries the repo's applied part or is hidden by another skill.
-- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, reason and what enforces it, then the flags and the counts by status.
+- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, reason and what enforces it (reviewers and rules), then the flags, the refused rules and the counts by status.
 - `/zita unlock`: opens `.zita/` to the agent for this session.
 - `/zita lock`: closes it again.
 - `/zita align-harness [args]`: opens `.zita/` for this session and starts the `align-harness` skill.
@@ -203,4 +240,4 @@ npm test          # builds dist/, then runs the vitest suite
 npm run typecheck
 ```
 
-`test/extension.test.ts`, `test/closed.test.ts` and `test/reviews-session.test.ts` drive the extension through a fake pi API against temporary repos; for the reviewers, the model is a fake pi CLI and the outside model service is a fake. `test/reviews/` holds pi-pair-programmer's own tests. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. One test also loads `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls on `.zita/`, to check the refusal and the unlock in a real session. Your own pi settings are not touched.
+`test/extension.test.ts`, `test/closed.test.ts` and `test/reviews-session.test.ts` drive the extension through a fake pi API against temporary repos; for the reviewers, the model is a fake pi CLI and the outside model service is a fake. `test/rules.test.ts` runs the built `zita test-rules` on temporary repos and checks its exit code and output, and checks what the rule reader refuses. `test/reviews/` holds pi-pair-programmer's own tests. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. One test also loads `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls on `.zita/`, to check the refusal and the unlock in a real session. Your own pi settings are not touched.

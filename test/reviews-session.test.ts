@@ -64,10 +64,13 @@ process.stdin.on("end", () => {
   return { script, calls };
 }
 
+/** How to shut down each session a test started. */
+const started: (() => Promise<unknown>)[] = [];
+
 /**
  * Session seam: zita loaded into a fake pi, driven by pi's events for a session in `cwd`.
  * Pass the `entries` of an earlier instance to load zita again on the same session file,
- * as a reload or a resume does.
+ * as a reload or a resume does. Every session is shut down after the test.
  */
 function session(cwd: string, entries: unknown[] = []) {
   const handlers = new Map<string, Handler[]>();
@@ -124,6 +127,7 @@ function session(cwd: string, entries: unknown[] = []) {
     for (const handler of handlers.get(name) ?? []) result = (await handler(event, ctx)) ?? result;
     return result;
   };
+  started.push(() => emit("session_shutdown", { type: "session_shutdown" }));
   return {
     ctx,
     emit,
@@ -165,6 +169,8 @@ beforeEach(() => {
   service.mockClear();
 });
 afterEach(async () => {
+  // Shut every session down, so each one closes its log file.
+  for (const shutdown of started.splice(0)) await shutdown();
   process.argv[1] = argv1!;
   vi.unstubAllEnvs();
 });
@@ -464,6 +470,110 @@ describe("reviewers from .zita/", () => {
     await pi.emit("session_start", { type: "session_start", reason: "resume" });
     expect(pi.activeTools().filter((tool) => tool === "zita_decide")).toHaveLength(1);
     expect(pi.tools).toHaveLength(1);
+  });
+});
+
+/** A rule for DAT-6 that flags every cast but `as const`, in domain code. */
+const castRule = `id: no-blind-casts
+check: DAT-6
+roles: [domain]
+exceptRoles: [test]
+language: TypeScript
+message: A cast tells the compiler to stop checking. Parse or narrow the value instead.
+rule:
+  kind: as_expression
+  not:
+    pattern: $VALUE as const
+fixtures:
+  invalid:
+    - const user = input as User;
+  valid:
+    - const sizes = [1, 2] as const;
+`;
+
+describe("rules from .zita/rules/", () => {
+  /** A repo with zita on, the default role map, every ID applied unless `checks` says otherwise, and `rules` as one rule file. */
+  const repoWithRules = (rules: string, checks?: Record<string, unknown>) => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { ...allApplied(), ...checks } }));
+    writeRoles(root);
+    write(root, ".zita/rules/casts.yml", rules);
+    return root;
+  };
+
+  test("an edit that breaks a rule gives a finding with its ID and skill, held until it is decided, and shown as the same card", async () => {
+    const root = repoWithRules(castRule);
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([]);
+
+    // Neither a file outside the rule's roles nor one in its exceptRoles is checked.
+    write(root, "scripts/load.ts", "export const user = input as User;\n");
+    write(root, "src/user.test.ts", "export const user = input as User;\n");
+    write(root, "src/user.ts", "export const sizes = [1] as const;\nexport const user = input as User;\n");
+    for (const path of ["scripts/load.ts", "src/user.test.ts", "src/user.ts"])
+      await pi.emit("tool_result", { toolName: "edit", input: { path }, isError: false });
+
+    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    const [message] = pi.sent;
+    expect(message!.customType).toBe("zita-findings");
+    const lines = message!.content.split("\n").filter((line) => line.startsWith("- "));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^- [0-9a-f]+ src\/user\.ts:2 DAT-6 No blind casts$/);
+    expect(message!.content).toContain("input as User — A cast tells the compiler to stop checking.");
+    expect(message!.content).toContain("the choose-the-right-state skill teaches the fix");
+    const id = /- ([0-9a-f]+) src\/user\.ts:2/.exec(message!.content)![1]!;
+
+    // The same gate as a reviewer's finding: every other tool call waits for a decision.
+    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toMatchObject({ block: true });
+    const verdict = await pi.tools[0]!.execute("call-1", { findingId: id, decision: "accept", reason: "parse it with the schema" });
+    expect(verdict.details.saved).toBe(true);
+    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toBeUndefined();
+
+    const card = (pi.entries as Message[]).find((entry) => entry.customType === "zita-decision")!;
+    expect(pi.draw(card)![1]).toBe("  src/user.ts:2 · no-blind-casts · accepted");
+  });
+
+  test("a rule whose ID is not applied does not fire", async () => {
+    const root = repoWithRules(castRule, { "DAT-6": { status: "pending", reason: "too many casts today" } });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "export const user = input as User;\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    await new Promise((done) => setTimeout(done, 600));
+    expect(pi.sent).toEqual([]);
+    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toBeUndefined();
+  });
+
+  test("a rule with no ID or an unknown ID is refused at load and reported; the others still run", async () => {
+    const noId = castRule.replace("id: no-blind-casts\ncheck: DAT-6\n", "id: no-id\n");
+    const unknownId = castRule.replace("id: no-blind-casts\ncheck: DAT-6\n", "id: unknown-id\ncheck: XYZ-1\n");
+    const root = repoWithRules([noId, unknownId, castRule].join("---\n"));
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([
+      {
+        level: "warning",
+        message: [
+          `zita: 2 rules in ${join(root, ".zita/rules")} refused; they do not run:`,
+          "- no-id (casts.yml): check: the rule names no zita check ID",
+          "- unknown-id (casts.yml): check: XYZ-1 is not a zita check ID",
+        ].join("\n"),
+      },
+    ]);
+
+    write(root, "src/user.ts", "export const user = input as User;\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    expect(pi.sent[0]!.content.split("\n").filter((line) => line.startsWith("- "))).toHaveLength(1);
+
+    await pi.command("status");
+    const status = pi.notifications.at(-1)!;
+    expect(status.level).toBe("warning");
+    expect(status.message.split("\n").find((line) => line.startsWith("DAT-6 "))).toMatch(/rule no-blind-casts$/);
+    expect(status.message).toContain("Refused rules (2)");
+    expect(status.message).toContain("- unknown-id (casts.yml): check: XYZ-1 is not a zita check ID");
   });
 });
 
