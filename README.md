@@ -210,10 +210,41 @@ After each successful `write` or `edit`, the rules whose ID is `applied` and who
 
 `zita test-rules`, run anywhere inside the repo, runs every rule on its own fixtures, whatever its ID's status. It prints `ok` or `FAIL` per rule, with each example that no longer behaves, and `REFUSED` for each refused rule. It exits 1 when any rule fails or is refused, and 0 otherwise (also when zita is off there, after saying why). The command is the package's `bin`: `dist/cli.js` in zita's folder; `pi install` puts nothing on the shell's path, so call it by its full path (`node <zita>/dist/cli.js test-rules`).
 
+## Checks when a turn ends
+
+When the agent stops, before pi settles the run, zita checks the change itself. No hook file and no other extension is needed.
+
+The change is the working tree (committed, staged, unstaged and untracked files) against the commit where the branch left the repo's default branch. The default branch is the one a remote's `HEAD` names (`origin` first), else `init.defaultBranch` when that branch exists; with neither, the change is the working tree against `HEAD`. Only files under the folder holding `.zita/` count, `.zita/` itself left out. A turn with no change runs nothing.
+
+The checks need only git and the role map. Each runs only when its ID is `applied`, and is off when it needs a role no project maps (`/zita status` shows `turn-end check (off: role not mapped)`):
+
+| ID | What it reports | Blocking | Needs |
+|---|---|---|---|
+| CTX-1 | lines and files changed, lockfiles and `*.gen.*` files left out | no | |
+| DES-20 | a file that plays a role and is named `utils`, `helpers`, `misc`, `shared`, `stuff` or `common` | yes | |
+| FEA-10 | how much a touched feature grew, tests left out | no | feature |
+| FEA-2 | the share of changed lines inside each touched feature (its `<feature>` wire types count, registries do not) | no | feature |
+| FEA-3 | core and platform lines changed along with a feature | no | feature |
+| FEA-8 | a file inside a project's root that plays no role | yes | |
+| FEA-9 | files a new feature changed outside itself and the registries | no | feature |
+| PRD-18 | a dependency added to a `package.json` (workspace and file versions left out) | no | |
+| SIM-4 | a suppression comment added to a file that plays a role | no | |
+| TST-10 | a feature, per project, with no test outside its domain, actions and adapters | yes | feature, test |
+| TST-6 | a test deleted while its code stays, assertions removed, a test switched off or focused; an edit to a test runner's config (non-blocking) | yes | test |
+| TST-9 | an exported domain function no test in its folder names | yes | domain, test |
+
+A check that crashes is a blocking finding that says it did not run.
+
+When a run has a blocking finding, the agent is sent back once with every finding of the run, blocking or not. They go through the reviewers' decision step: the agent's other tool calls are refused until it decides each one with `zita_decide`, and each decision shows as the same card, labelled `turn-end check`. Until blocking findings can only be fixed or disputed, the agent accepts (it will fix) or rejects (with the reason).
+
+When the agent stops again having changed nothing, and no blocking finding is new, the turn ends and zita shows the developer what is left standing. An edit makes it a new change: it is checked again and can be sent back again. A run with only non-blocking findings sends nothing back and is only recorded. With the reviews toggled off (`/zita toggle`), the agent is not sent back and the developer is shown the blocking findings.
+
+Every run goes to the findings log, `findings.jsonl` in zita's folder for the checkout: a `run` line (size, outcome, which checks ran and which were off) and a `finding` line per finding. The outcome is `clean`, `recorded`, `sent-back` or `left-standing`.
+
 ## Commands
 
 - `/zita`: says whether zita is active here, which `.zita/` it found, and for each skill whether it carries the repo's applied part or is hidden by another skill.
-- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, reason and what enforces it (reviewers and rules), then the flags, the refused rules and the counts by status.
+- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, reason and what enforces it (reviewers, rules and the turn-end checks), then the flags, the refused rules and the counts by status.
 - `/zita unlock`: opens `.zita/` to the agent for this session.
 - `/zita lock`: closes it again.
 - `/zita align-harness [args]`: opens `.zita/` for this session and starts the `align-harness` skill.
@@ -226,7 +257,7 @@ When zita is off, the reviewer subcommands (`toggle`, `clear`, `feed`, `stats`) 
 
 ## Files on the machine
 
-zita keeps its own files in `zitaHome`: `$ZITA_HOME`, else `$PI_CODING_AGENT_DIR/zita`, else `~/.pi/agent/zita`. Machine-wide files sit directly inside it. Each repo gets `<zitaHome>/repos/<name>-<hash>/`, keyed by its git root. The reviewers keep their logs (`logs/`) and the copies of files taken at task start (`baselines/`) there.
+zita keeps its own files in `zitaHome`: `$ZITA_HOME`, else `$PI_CODING_AGENT_DIR/zita`, else `~/.pi/agent/zita`. Machine-wide files sit directly inside it. Each repo gets `<zitaHome>/repos/<name>-<hash>/`, keyed by its git root. The reviewers keep their logs (`logs/`) and the copies of files taken at task start (`baselines/`) there, and the turn-end checks their findings log (`findings.jsonl`). The key is the checkout's path, so each worktree has its own.
 
 ## Credits
 
@@ -240,4 +271,4 @@ npm test          # builds dist/, then runs the vitest suite
 npm run typecheck
 ```
 
-`test/extension.test.ts`, `test/closed.test.ts` and `test/reviews-session.test.ts` drive the extension through a fake pi API against temporary repos; for the reviewers, the model is a fake pi CLI and the outside model service is a fake. `test/rules.test.ts` runs the built `zita test-rules` on temporary repos and checks its exit code and output, and checks what the rule reader refuses. `test/reviews/` holds pi-pair-programmer's own tests. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. One test also loads `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls on `.zita/`, to check the refusal and the unlock in a real session. Your own pi settings are not touched.
+`test/turn-end/` runs each turn-end check on a fake repo read through pigen's role map, and reads a change from a real git repo. `test/extension.test.ts`, `test/closed.test.ts`, `test/reviews-session.test.ts` and `test/turn-end-session.test.ts` drive the extension through a fake pi API against temporary repos; for the reviewers, the model is a fake pi CLI and the outside model service is a fake. `test/rules.test.ts` runs the built `zita test-rules` on temporary repos and checks its exit code and output, and checks what the rule reader refuses. `test/reviews/` holds pi-pair-programmer's own tests. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. Two tests also load `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls: one checks the refusal and the unlock of `.zita/`, the other that a turn ending with a blocking finding is sent back once and ends on the unchanged second stop. Your own pi settings are not touched.
