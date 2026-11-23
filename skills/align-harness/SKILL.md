@@ -65,6 +65,7 @@ The roles are fixed. A repo cannot add one, rename one, or stretch one to cover 
 
 ```json
 {
+  "unread": ["**/*.gen.ts", "packages/ui/src/vendor/**"],
   "projects": [
     {
       "name": "server",
@@ -87,12 +88,13 @@ The roles are fixed. A repo cannot add one, rename one, or stretch one to cover 
 - `<feature>` appears at most once per pattern, alone in its segment or with plain text around it (`features/<feature>/**`, `wire/<feature>.ts`). Features can sit at the top of a project (`<feature>/**`): then exclude the folders that are not features.
 - A file can play several roles: a feature's action plays `feature` and `action`; a test inside a feature plays `feature` and `test`.
 - Nothing is inferred. `core` is a pattern like any other, usually "everything else in the app" (`**` minus the other folders).
+- `unread` (optional, at the top, one list per repo) holds globs relative to the folder holding `.zita/`: the generated and vendored files no check reads. A file on it plays no role, sits in no project, and FEA-8 does not flag it.
 
 ### How to map
 
 The checks read the map in a fixed way. Map so that they read the repo right, and keep the map as plain as the layout.
 
-- **Roles add up.** A file plays every role its place gives it. A test in a domain folder is `domain` and `test`; a fake of an adapter, kept with the adapters, is an `adapter`. The checks that must not read tests or fakes skip them through those roles. Do not exclude tests, fakes or generated files from the role of the folder they sit in: a file inside a project that plays no role is flagged every time a change touches it (FEA-8).
+- **Roles add up.** A file plays every role its place gives it. A test in a domain folder is `domain` and `test`; a fake of an adapter, kept with the adapters, is an `adapter`. The checks that must not read tests or fakes skip them through those roles. Do not exclude tests, fakes or generated files from the role of the folder they sit in: a file inside a project that plays no role is flagged every time a change touches it (FEA-8). Generated and vendored files go on the map's `unread` list instead: no check reads them, and FEA-8 does not flag them.
 - **Map by folder.** A pattern names folders, and at most a file-name convention the repo keeps everywhere (`*.test.ts`, `routes.ts`). Do not pick single files by reading them. A file that sits in the wrong folder for what it does is a gap to name, not a pattern to write.
 - **One project per app, one for the packages.** An app's source folder is a project. The packages under one folder are one project, rooted at that folder, with a pattern per package where their roles differ. A `**` pattern there also covers each package's config files, so FEA-8 has nothing to flag.
 - **Wire types play `wire-types`, never `feature`.** When the files are named after features, capture the name (`protocol/src/<feature>.ts`): the checks then count each with its feature. If a shared file there (an index, a helper) is captured too, keep the capture and name it as a gap. Marked `feature`, a wire file would make every feature that imports it look like it reaches into another feature.
@@ -106,14 +108,15 @@ List the files with `git ls-files`, and look at the layout of each project: wher
 
 ### Propose
 
-Write your proposal to a file outside the repo (in the system's temporary folder, never in `.zita/`), then run the role-map preview given in the message on it. The preview reads it through the same schema as `.zita/roles.json`. It shows, per project and role, the files that play it with examples and the features found; the files of each project that play no role; the folders in no project; the roles no project maps; and the checks that are off while they stay unmapped.
+Write your proposal to a file outside the repo (in the system's temporary folder, never in `.zita/`), then run the role-map preview given in the message on it. The preview reads it through the same schema as `.zita/roles.json`. It shows, per project and role, the files that play it with examples and the features found; the files of each project that play no role; the paths no check reads and the files they match; the folders in no project; the roles no project maps; and the checks that are off while they stay unmapped.
 
 Fix the proposal until it is valid. A pattern that matches no file is a mistake, or a role kept for code the layout already plans for (a `core` pattern in an app with no shared code yet): say which. Then show the developer, in your own words and with the preview's facts:
 
 1. The projects, and for each role its patterns, how many files play it and two or three example files. For `feature`, the features found.
-2. The files that play no role, and the folders in no project. Say what they are (config, scripts, generated code) and why they are left out.
-3. The roles you left unmapped, and the checks that turns off, as the preview lists them.
-4. What you were unsure of, as questions.
+2. The files that play no role, and the folders in no project. Say what they are (config, scripts) and why they are left out.
+3. The paths on the `unread` list and the files they match. Say what they are (generated, vendored) and why no check should read them.
+4. The roles you left unmapped, and the checks that turns off, as the preview lists them.
+5. What you were unsure of, as questions.
 
 Then stop and wait for the developer.
 
@@ -121,7 +124,7 @@ Rules for the proposal:
 
 - Map what is there. A role the repo does not have yet stays unmapped: do not point it at the nearest folder to switch a check on. Say which checks stay off until the repo grows that role.
 - Never suggest bending zita's roles to the repo: no role means something other than its definition here. Where a folder mixes roles (product code inside a `utils/`, an adapter inside a feature's UI), map it for what most of it is and name the mix as a gap the alignment will close; do not change the code in this run.
-- Leave out what no check should read: config files, scripts, generated and vendored code. Say so.
+- Leave out what no check should read: config files and scripts stay outside the projects; generated and vendored code goes on the `unread` list (globs relative to the folder holding `.zita/`, such as `**/*.gen.ts`). Say so.
 
 ### Correct
 
