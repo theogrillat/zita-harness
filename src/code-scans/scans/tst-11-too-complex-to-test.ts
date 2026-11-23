@@ -3,9 +3,6 @@ import { type CodeScan, findingAt, productionFiles } from "../code.ts";
 import { complexity, type FunctionLike, functionsIn, nameOf } from "../functions.ts";
 import { scopeOf } from "../scope.ts";
 
-const MIN_COMPLEXITY = 5;
-const MIN_COLLABORATORS = 3;
-
 /** The imported things a function calls on: the other code it has to coordinate. */
 function collaborators(fn: FunctionLike): Set<string> {
   const imported = new Set(
@@ -34,7 +31,7 @@ export const tooComplexToTestScan: CodeScan = {
   id: "TST-11",
   roles: [],
   blocking: false,
-  run(code, repo) {
+  run(code, repo, limits) {
     const scope = scopeOf("TST-11", code, repo);
     const matchCalls = new Set(code.settings.matchCalls);
     return productionFiles(code)
@@ -44,7 +41,7 @@ export const tooComplexToTestScan: CodeScan = {
       .flatMap((fn) => {
         const branches = complexity(fn, matchCalls);
         const others = collaborators(fn);
-        return branches >= MIN_COMPLEXITY && others.size >= MIN_COLLABORATORS
+        return branches >= limits["complex-function-complexity-min"] && others.size >= limits["complex-function-imports-min"]
           ? [
               findingAt(code, fn, {
                 blocking: false,

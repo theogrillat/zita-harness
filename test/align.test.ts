@@ -209,7 +209,7 @@ describe("onboarding.md", () => {
         `- ${a!}: blocks`,
         `- ${b!}: does not block`,
         "",
-        "zita reads no threshold overrides yet.",
+        "No threshold overridden.",
         "",
         GENERATED_END,
       ].join("\n"),

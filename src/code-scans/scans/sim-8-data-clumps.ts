@@ -2,14 +2,10 @@ import { type CodeScan, findingAt, productionFiles } from "../code.ts";
 import { type FunctionLike, functionsIn, namedParameters, nameOf } from "../functions.ts";
 import { scopeOf } from "../scope.ts";
 
-const CLUMP_SIZE = 3;
-const MIN_FUNCTIONS = 3;
-
-/** Every way to pick CLUMP_SIZE names out of a sorted list. */
-function triples(names: readonly string[]): string[][] {
-  return names.flatMap((first, firstIndex) =>
-    names.slice(firstIndex + 1).flatMap((second, offset) => names.slice(firstIndex + offset + CLUMP_SIZE - 1).map((third) => [first, second, third])),
-  );
+/** Every way to pick `size` names out of a sorted list, each in the list's order. */
+function groupsOf(names: readonly string[], size: number): string[][] {
+  if (size === 0) return [[]];
+  return names.flatMap((first, index) => groupsOf(names.slice(index + 1), size - 1).map((rest) => [first, ...rest]));
 }
 
 interface Clump {
@@ -18,21 +14,22 @@ interface Clump {
 }
 
 /**
- * Groups of three or more parameter names that appear together in three or
- * more signatures. Triples shared by the same functions are merged, so four
- * names travelling together are one clump, not four.
+ * Groups of `size` or more parameter names that appear together in
+ * `minFunctions` or more signatures (three and three by default). Groups
+ * shared by the same functions are merged, so four names travelling together
+ * are one clump, not four.
  */
-function dataClumps(functions: readonly FunctionLike[]): Clump[] {
-  const byTriple = new Map<string, FunctionLike[]>();
+function dataClumps(functions: readonly FunctionLike[], size: number, minFunctions: number): Clump[] {
+  const byGroup = new Map<string, FunctionLike[]>();
   for (const fn of functions) {
-    for (const triple of triples(namedParameters(fn).toSorted())) {
-      const key = triple.join(",");
-      byTriple.set(key, [...(byTriple.get(key) ?? []), fn]);
+    for (const group of groupsOf(namedParameters(fn).toSorted(), size)) {
+      const key = group.join(",");
+      byGroup.set(key, [...(byGroup.get(key) ?? []), fn]);
     }
   }
   const clumps = new Map<string, Clump>();
-  for (const [key, sharing] of byTriple) {
-    if (sharing.length < MIN_FUNCTIONS) continue;
+  for (const [key, sharing] of byGroup) {
+    if (sharing.length < minFunctions) continue;
     const group = sharing.map((fn) => `${fn.getSourceFile().getFilePath()}:${String(fn.getStart())}`).join(",");
     const clump = clumps.get(group) ?? { names: new Set(), functions: sharing };
     for (const name of key.split(",")) clump.names.add(name);
@@ -45,9 +42,10 @@ export const dataClumpsScan: CodeScan = {
   id: "SIM-8",
   roles: [],
   blocking: true,
-  run(code, repo) {
+  run(code, repo, limits) {
     const scope = scopeOf("SIM-8", code, repo);
-    return dataClumps(productionFiles(code).filter(scope.judges).flatMap(functionsIn)).flatMap((clump) => {
+    const functions = productionFiles(code).filter(scope.judges).flatMap(functionsIn);
+    return dataClumps(functions, limits["data-clump-parameters-min"], limits["data-clump-functions-min"]).flatMap((clump) => {
       const [first] = clump.functions;
       return first === undefined || !scope.reports(first)
         ? []

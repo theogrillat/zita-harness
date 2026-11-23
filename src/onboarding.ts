@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { countStatuses, type Manifest } from "./manifest.ts";
 import { ROLE_IDS, type RoleMap } from "./roles.ts";
 import type { Applied } from "./skills.ts";
+import { showValue, type ThresholdSet } from "./thresholds.ts";
 
 /** The progress file inside `.zita/`. */
 export const ONBOARDING_FILE = "onboarding.md";
@@ -39,6 +40,7 @@ export interface OnboardingFacts {
   manifest: Manifest;
   /** Each skill zita serves and what the repo's applied file holds. */
   skills: readonly { name: string; applied: Applied }[];
+  thresholds: ThresholdSet;
 }
 
 const plural = (count: number, one: string, many: string) => `${String(count)} ${count === 1 ? one : many}`;
@@ -58,6 +60,22 @@ function overrideLines(manifest: Manifest): string[] {
     "",
     ...[...manifest.overrides].map(([id, blocking]) => `- ${id}: ${blocking ? "blocks" : "does not block"}`),
   ];
+}
+
+function thresholdLines(set: ThresholdSet): string[] {
+  const lines =
+    set.overrides.length === 0
+      ? ["No threshold overridden."]
+      : [
+          `Overridden: ${plural(set.overrides.length, "threshold", "thresholds")}:`,
+          "",
+          ...set.overrides.map(
+            ({ threshold, value }) => `- ${threshold.name} (${threshold.checks.join(", ")}): ${showValue(threshold, value)}, zita's default ${showValue(threshold, threshold.default)}`,
+          ),
+        ];
+  if (set.problem !== null && set.problem !== "missing") lines.push("", `thresholds.json is invalid (${set.problem}); every threshold keeps zita's default.`);
+  else if (set.flags.length > 0) lines.push("", `${plural(set.flags.length, "flag", "flags")} in thresholds.json; \`/zita status\` lists them.`);
+  return lines;
 }
 
 function statusStage(manifest: Manifest): string {
@@ -85,7 +103,7 @@ function skillName(skill: OnboardingFacts["skills"][number]): string {
 
 /** The part zita writes, markers included. Built only from `.zita/`, so the same repo always gives the same text. */
 export function generatedPart(facts: OnboardingFacts): string {
-  const { roles, manifest, skills } = facts;
+  const { roles, manifest, skills, thresholds } = facts;
   const counts = countStatuses(manifest);
   const withFile = skills.filter((skill) => skill.applied.kind === "applied");
   const without = skills.filter((skill) => skill.applied.kind !== "applied");
@@ -124,7 +142,7 @@ export function generatedPart(facts: OnboardingFacts): string {
     "",
     ...overrideLines(manifest),
     "",
-    "zita reads no threshold overrides yet.",
+    ...thresholdLines(thresholds),
     "",
     GENERATED_END,
   );

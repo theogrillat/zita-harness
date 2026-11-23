@@ -8,6 +8,7 @@ import { describeRoleMap } from "./role-table.ts";
 import { unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 import { describeRefusal, ruleRoleNotMapped, type RuleSet } from "./rules.ts";
 import { CODE_SCANS } from "./code-scans/run.ts";
+import { describeThresholds, type ThresholdSet } from "./thresholds.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
 import { describeOrigin, TYPE_CHECK, type ProjectInfo, type TypeScriptOrigin } from "./type-check.ts";
 
@@ -136,7 +137,8 @@ function describeTypes(types: TypeCheckState, root: string): string[] {
  * rules, with the ones refused listed after the flags; `lint` the repo's lint
  * mapping, its refusals listed likewise; `disputes` the findings
  * the agent disputed in this session, still open; `unavailable` the applied
- * checks that cannot run here, such as for a missing tool, with the reason.
+ * checks that cannot run here, such as for a missing tool, with the reason;
+ * `thresholds` the repo's threshold overrides, each shown beside zita's default.
  */
 export function describeChecks(
   manifest: Manifest,
@@ -149,6 +151,7 @@ export function describeChecks(
   types: TypeCheckState | null = null,
   unavailable: ReadonlyMap<string, string> = new Map(),
   notTypeScript: readonly string[] = [],
+  thresholds: ThresholdSet | null = null,
 ): CheckReport {
   const lines: string[] = [];
   if (manifest.problem === "missing") lines.push(`No ${manifest.file}: no check ID has a status.`);
@@ -185,6 +188,8 @@ export function describeChecks(
     for (const flag of manifest.flags) lines.push(`- ${describeFlag(flag)}`);
   }
 
+  if (thresholds !== null) lines.push("", ...describeThresholds(thresholds));
+
   if (rules.refused.length > 0) {
     lines.push("", `Refused rules (${String(rules.refused.length)}), from ${rules.dir}; they do not run:`);
     for (const refusal of rules.refused) lines.push(`- ${describeRefusal(rules, refusal)}`);
@@ -215,6 +220,8 @@ export function describeChecks(
   );
   return {
     text: lines.join("\n"),
-    flagged: manifest.flags.length > 0 || (manifest.problem !== null && manifest.problem !== "missing") || reviewers instanceof Error || rules.refused.length > 0 || lintInvalid || lint.refused.length > 0 || (roles.problem !== null && roles.problem !== "missing"),
+    flagged:
+      manifest.flags.length > 0 ||
+      (thresholds !== null && (thresholds.flags.length > 0 || (thresholds.problem !== null && thresholds.problem !== "missing"))) || (manifest.problem !== null && manifest.problem !== "missing") || reviewers instanceof Error || rules.refused.length > 0 || lintInvalid || lint.refused.length > 0 || (roles.problem !== null && roles.problem !== "missing"),
   };
 }

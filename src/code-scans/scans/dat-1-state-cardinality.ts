@@ -2,9 +2,6 @@ import { Node, SyntaxKind, type Type } from "ts-morph";
 import { type Code, type CodeScan, findingAt, productionFiles } from "../code.ts";
 import { scopeOf } from "../scope.ts";
 
-/** A state with more combinations than this is reported. */
-const MAX_COMBINATIONS = 4;
-const MAX_DEPTH = 4;
 const BOOLEAN_VALUES = 2;
 
 /**
@@ -13,12 +10,12 @@ const BOOLEAN_VALUES = 2;
  * properties. Open parts (a string, a number, a list, a function) count as
  * one: they hold data, not modes.
  */
-function combinations(type: Type, node: Node, depth = 0): number {
-  if (depth > MAX_DEPTH) return 1;
+function combinations(type: Type, node: Node, maxDepth: number, depth = 0): number {
+  if (depth > maxDepth) return 1;
   if (type.isBoolean()) return BOOLEAN_VALUES;
-  if (type.isUnion()) return type.getUnionTypes().reduce((sum, member) => sum + combinations(member, node, depth + 1), 0);
+  if (type.isUnion()) return type.getUnionTypes().reduce((sum, member) => sum + combinations(member, node, maxDepth, depth + 1), 0);
   if (type.isObject() && !type.isArray() && type.getCallSignatures().length === 0) {
-    return type.getProperties().reduce((product, property) => product * combinations(property.getTypeAtLocation(node), node, depth + 1), 1);
+    return type.getProperties().reduce((product, property) => product * combinations(property.getTypeAtLocation(node), node, maxDepth, depth + 1), 1);
   }
   return 1;
 }
@@ -36,15 +33,15 @@ export const stateCardinalityScan: CodeScan = {
   id: "DAT-1",
   roles: [],
   blocking: false,
-  run(code, repo) {
+  run(code, repo, limits) {
     const scope = scopeOf("DAT-1", code, repo);
     return productionFiles(code)
       .filter(scope.judges)
       .flatMap((file) => [...file.getDescendantsOfKind(SyntaxKind.CallExpression), ...file.getInterfaces(), ...file.getTypeAliases()])
       .flatMap((site) => {
         const type = Node.isCallExpression(site) ? stateType(code, site) : site.getType();
-        const count = type === null ? 1 : combinations(type, site);
-        return count > MAX_COMBINATIONS && scope.reports(site)
+        const count = type === null ? 1 : combinations(type, site, limits["state-type-depth-max"]);
+        return count > limits["state-combinations-max"] && scope.reports(site)
           ? [
               findingAt(code, site, {
                 blocking: false,

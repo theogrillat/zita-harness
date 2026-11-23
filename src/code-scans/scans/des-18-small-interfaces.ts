@@ -3,10 +3,6 @@ import { type Code, type CodeScan, findingAt, productionFiles } from "../code.ts
 import { functionsIn } from "../functions.ts";
 import { scopeOf } from "../scope.ts";
 
-/** Below this size a type is small enough to take whole. */
-const MIN_MEMBERS = 4;
-const A_THIRD = 0.34;
-
 /** The members of our own object type a parameter has, or none for anything else. */
 function membersOf(parameter: ParameterDeclaration): string[] {
   const type = parameter.getType();
@@ -31,7 +27,7 @@ export const smallInterfacesScan: CodeScan = {
   id: "DES-18",
   roles: [],
   blocking: false,
-  run(code, repo) {
+  run(code, repo, limits) {
     const scope = scopeOf("DES-18", code, repo);
     return productionFiles(code)
       .filter(scope.judges)
@@ -41,7 +37,7 @@ export const smallInterfacesScan: CodeScan = {
       .flatMap((parameter) => {
         const members = membersOf(parameter);
         const read = membersRead(code, parameter);
-        return read !== null && read.size > 0 && members.length >= MIN_MEMBERS && read.size / members.length <= A_THIRD
+        return read !== null && read.size > 0 && members.length >= limits["interface-members-min"] && read.size / members.length <= limits["interface-read-share-max"]
           ? [
               findingAt(code, parameter, {
                 blocking: false,

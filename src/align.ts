@@ -10,6 +10,7 @@ import { writeOnboarding } from "./onboarding.ts";
 import { readRoleMap } from "./roles.ts";
 import { readApplied, SKILLS } from "./skills.ts";
 import type { ZitaStatus } from "./status.ts";
+import { readThresholds } from "./thresholds.ts";
 
 /** The skill `/zita align-harness` starts. */
 export const ALIGN_SKILL = "align-harness";
@@ -32,7 +33,7 @@ export async function refreshOnboarding(zitaDir: string) {
   const manifest = await readManifest(zitaDir);
   const skills = [];
   for (const skill of SKILLS) skills.push({ name: skill.name, applied: await readApplied(zitaDir, skill) });
-  return writeOnboarding(zitaDir, { roles, manifest, skills });
+  return writeOnboarding(zitaDir, { roles, manifest, skills, thresholds: await readThresholds(zitaDir) });
 }
 
 /** The folders of the repo's projects: from the role map, or the folder holding `.zita/` while no project is mapped. */

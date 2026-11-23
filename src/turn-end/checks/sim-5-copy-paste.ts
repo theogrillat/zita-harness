@@ -14,9 +14,7 @@ const ReportSchema = z.looseObject({
 export type CopyReport = z.infer<typeof ReportSchema>;
 type Duplicate = CopyReport["duplicates"][number];
 
-/** The smallest copy that counts, in tokens. */
-const MIN_TOKENS = "60";
-/** Across features a second copy is fine; the third is the signal to share. */
+/** Across features a second copy is fine; the third is the signal to share. The skill says so: a repo cannot move it. */
 const COPIES_ALLOWED_ACROSS_FEATURES = 2;
 
 export function readCopies(text: string): CopyReport {
@@ -72,7 +70,7 @@ export const copyPasteCheck: TurnEndCheck = {
     const run = await tools.exec(
       process.execPath,
       // Absolute paths: jscpd names files relative to the folder the files share, not to where it runs.
-      [jscpd, ...files, "--absolute", "--min-tokens", MIN_TOKENS, "--reporters", "json", "--output", output, "--silent"],
+      [jscpd, ...files, "--absolute", "--min-tokens", String(tools.thresholds["copy-tokens-min"]), "--reporters", "json", "--output", output, "--silent"],
       tools.base,
     );
     const report = await readReportFile("jscpd", join(output, "jscpd-report.json"), ReportSchema, run.error ?? (run.stderr || run.stdout));

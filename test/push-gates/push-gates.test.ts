@@ -17,11 +17,13 @@ import { depths, missedBugs, mutationTargets, withoutStyling } from "../../src/g
 import { renameHiddenNames } from "../../src/gates/tst-1-refactor-survival.ts";
 import { flakyTests } from "../../src/gates/tst-21-flaky-tests.ts";
 import { GATES } from "../../src/gates/index.ts";
+import { DEFAULT_THRESHOLDS, type Thresholds } from "../../src/thresholds.ts";
 import type { Repo } from "../../src/turn-end/repo.ts";
 import { checksOf } from "../../src/turn-end/run.ts";
 import { fakeCode } from "../code-scans/fake-code.ts";
 import { fakeRepo } from "../turn-end/fake-repo.ts";
 
+const MIN_SCORE = DEFAULT_THRESHOLDS["planted-bugs-caught-share-min"];
 const NOW = new Date("2026-01-01T00:00:00Z");
 const MS_PER_DAY = 86_400_000;
 const daysBefore = (days: number) => new Date(NOW.getTime() - days * MS_PER_DAY);
@@ -39,8 +41,8 @@ function fakeHistory(past: { commits?: readonly (readonly string[])[]; lineAgesI
 }
 
 /** Runs a history gate as the runner does: each finding stamped with its check ID. */
-function runGate(gate: HistoryGate, history: History, code: Code, repo: Repo) {
-  return gate.run(history, code, repo).map((found) => ({ check: gate.id, ...found }));
+function runGate(gate: HistoryGate, history: History, code: Code, repo: Repo, limits: Thresholds = DEFAULT_THRESHOLDS) {
+  return gate.run(history, code, repo, limits).map((found) => ({ check: gate.id, ...found }));
 }
 
 describe("where the gates run", () => {
@@ -67,7 +69,7 @@ describe("TST-7 would a bug make a test fail", () => {
   test("blocks when too few of the bugs planted in the new lines are caught", () => {
     const report = { files: { [FILE]: { mutants: [mutant(2, "Killed"), mutant(3, "Survived"), mutant(4, "NoCoverage", "false"), mutant(9, "Survived")] } } };
 
-    expect(missedBugs(report, new Map([[FILE, new Set([2, 3, 4])]]))).toEqual([
+    expect(missedBugs(report, new Map([[FILE, new Set([2, 3, 4])]]), MIN_SCORE)).toEqual([
       {
         blocking: true,
         file: FILE,
@@ -81,13 +83,13 @@ describe("TST-7 would a bug make a test fail", () => {
   test("only reports when most of them are caught", () => {
     const report = { files: { [FILE]: { mutants: [1, 2, 3, 4].map((line) => mutant(line, "Killed")).concat(mutant(5, "Survived")) } } };
 
-    expect(missedBugs(report, new Map([[FILE, new Set([1, 2, 3, 4, 5])]]))).toMatchObject([{ blocking: false }]);
+    expect(missedBugs(report, new Map([[FILE, new Set([1, 2, 3, 4, 5])]]), MIN_SCORE)).toMatchObject([{ blocking: false }]);
   });
 
   test("says nothing when every planted bug is caught, or the missed ones sit in old lines", () => {
     const report = { files: { [FILE]: { mutants: [mutant(2, "Killed"), mutant(9, "Survived")] } } };
 
-    expect(missedBugs(report, new Map([[FILE, new Set([2])]]))).toEqual([]);
+    expect(missedBugs(report, new Map([[FILE, new Set([2])]]), MIN_SCORE)).toEqual([]);
   });
 
   test("leaves styling alone: drops the bugs planted in a class name or a style value, and keeps the rest", () => {
@@ -340,6 +342,29 @@ describe("DES-15 one reason to change", () => {
     );
 
     expect(findings).toEqual([]);
+  });
+});
+
+describe("a repo's threshold overrides at the gates", () => {
+  test("TST-7 blocks by the share of caught bugs the repo asks for", () => {
+    const FILE = "apps/server/src/common/limits.ts";
+    const at = (line: number, status: string) => ({ mutatorName: "EqualityOperator", replacement: ">=", status, location: { start: { line, column: 1 } } });
+    const report = { files: { [FILE]: { mutants: [at(1, "Killed"), at(2, "Killed"), at(3, "Killed"), at(4, "Survived")] } } };
+    const added = new Map([[FILE, new Set([1, 2, 3, 4])]]);
+    expect(missedBugs(report, added, MIN_SCORE)).toMatchObject([{ blocking: true, message: /\(75% caught, 80% needed\)/ }]);
+    expect(missedBugs(report, added, 0.7)).toMatchObject([{ blocking: false, message: /\(75% caught, 70% needed\)/ }]);
+  });
+
+  test("DES-22 reads a file as hot from the changes the repo asks for", () => {
+    const HOT = "apps/server/src/common/router.ts";
+    const branchy = "export function route(a: number) {\n  if (a > 1) { return 1; }\n  return a > 3 ? 3 : 4;\n}";
+    const files = { [HOT]: `${branchy}\nexport const extra = 1;` };
+    const history = fakeHistory({ commits: [[HOT], [HOT], [HOT]] });
+    const repo = fakeRepo({ base: { [HOT]: branchy }, head: files });
+    expect(runGate(hotspotsGate, history, fakeCode(files), repo)).toEqual([]);
+    expect(runGate(hotspotsGate, history, fakeCode(files), repo, { ...DEFAULT_THRESHOLDS, "hotspot-changes-min": 3 })).toMatchObject([
+      { check: "DES-22", file: HOT, message: /^hotspot #1: changed 3 times/ },
+    ]);
   });
 });
 
