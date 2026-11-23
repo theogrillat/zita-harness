@@ -56,9 +56,9 @@ describe("running the checks", () => {
 
 describe("a turn-end run that repeats the one before", () => {
   const CLOCK = "apps/web/src/common/clock.ts";
-  const runOn = (content: string, blocking: string[]) => ({
+  const runOn = (content: string, sendsBack: string[]) => ({
     change: fingerprintOf(fakeRepo({ base: { [CLOCK]: "export const a = 1;" }, head: { [CLOCK]: content } })),
-    blocking,
+    sendsBack,
   });
 
   test("is a repeat when nothing was changed and no blocking finding is new", () => {
