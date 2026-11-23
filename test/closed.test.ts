@@ -2,7 +2,7 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import zita, { CLOSED_MESSAGE, OPENED_MESSAGE } from "../src/index.ts";
-import { loadExtension, makeContext, makeRepo, write } from "./helpers.ts";
+import { loadExtension, makeContext, makeDir, makeRepo, write } from "./helpers.ts";
 
 /** A repo with a valid `.zita/` holding one rules file. */
 function zitaRepo(): string {
@@ -158,7 +158,7 @@ describe("the developer opens and closes .zita/ for the session", () => {
     const ctx = makeContext(root);
     await commands.get("zita")!("open", ctx);
     expect(ctx.notifications).toEqual([
-      { message: 'Unknown /zita argument "open". Usage: /zita [status | unlock | lock | align-harness | toggle | clear | feed | stats]', level: "error" },
+      { message: 'Unknown /zita argument "open". Usage: /zita [status | unlock | lock | align-harness | onboarding | toggle | clear | feed | stats]', level: "error" },
     ]);
     expect(((await emit("tool_call", callsNamingZita[0], ctx)) as Result)?.block).toBe(true);
   });
@@ -167,35 +167,37 @@ describe("the developer opens and closes .zita/ for the session", () => {
 describe("/zita align-harness", () => {
   test("opens .zita/ for the session and starts the skill", async () => {
     const root = zitaRepo();
-    const { emit, commands, sent } = loadExtension(zita, { skills: ["align-harness"] });
+    const { emit, commands, sent } = loadExtension(zita);
     const ctx = makeContext(root);
 
     await commands.get("zita")!("align-harness", ctx);
     expect(ctx.notifications).toEqual([{ message: OPENED_MESSAGE, level: "warning" }]);
-    expect(sent).toEqual([{ content: "/skill:align-harness", options: { expandPromptTemplates: true } }]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.content).toMatch(/^<skill name="align-harness" location="[^"]+\/skills\/align-harness\/SKILL\.md">\n/);
+    expect(sent[0]!.options).toBeUndefined();
     for (const event of callsNamingZita) expect(await emit("tool_call", event, ctx), event.toolName).toBeUndefined();
   });
 
   test("passes its arguments to the skill, and queues it while the agent is busy", async () => {
     const root = zitaRepo();
-    const { commands, sent } = loadExtension(zita, { skills: ["align-harness"] });
+    const { commands, sent } = loadExtension(zita);
     await commands.get("zita")!("align-harness  role map", makeContext(root, "s", false));
-    expect(sent).toEqual([
-      { content: "/skill:align-harness role map", options: { expandPromptTemplates: true, deliverAs: "followUp" } },
-    ]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.content).toContain("</skill>\n\nStart the alignment of this repo. The developer adds: role map\n");
+    expect(sent[0]!.options).toEqual({ deliverAs: "followUp" });
   });
 
-  test("says so when the skill is not available, and still opens .zita/", async () => {
-    const root = zitaRepo();
+  test("outside a git repo, opens nothing and starts nothing", async () => {
+    const dir = makeDir();
     const { emit, commands, sent } = loadExtension(zita);
-    const ctx = makeContext(root);
+    const ctx = makeContext(dir);
     await commands.get("zita")!("align-harness", ctx);
     expect(sent).toEqual([]);
-    expect(ctx.notifications[1]).toEqual({
-      message: "The align-harness skill is not available in this pi session, so it was not started.",
-      level: "error",
-    });
-    expect(await emit("tool_call", callsNamingZita[0], ctx)).toBeUndefined();
+    expect(ctx.notifications).toEqual([
+      { message: `align-harness was not started: ${dir} is not inside a git repo, so there is nowhere to put .zita/.`, level: "error" },
+    ]);
+    write(dir, ".zita/zita.json", '{"version":1}');
+    expect(((await emit("tool_call", callsNamingZita[1], ctx)) as Result)?.block).toBe(true);
   });
 });
 
