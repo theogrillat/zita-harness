@@ -495,6 +495,17 @@ describe("reviewers from .zita/", () => {
   });
 });
 
+/** The decision lines in the findings log of the checkout at `root`. */
+const decisionsLogged = (root: string): Record<string, unknown>[] => {
+  const log = join(repoHome(root), "findings.jsonl");
+  if (!existsSync(log)) return [];
+  return readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+    .filter((record) => record["type"] === "decision");
+};
+
 /** A rule for DAT-6 that flags every cast but `as const`, in domain code. */
 const castRule = `id: no-blind-casts
 check: DAT-6
@@ -874,6 +885,36 @@ describe("blocking checks: fix or dispute", () => {
     expect(status).toContain("Open disputes in this session: 0");
   });
 
+  test("each decision goes to the findings log with its check, its source and its reason; a reviewer's counts only under an ID it covers", async () => {
+    const model = fakeModel(makeDir("zita-model-"), [
+      { ...finding, title: "DAT-5 Null read" },
+      { ...finding, line: 1, quote: "const user", title: "FEA-1 Reaches into a feature" },
+    ]);
+    process.argv[1] = model.script;
+    const root = repo();
+    const pi = session(root, [], [nulls]);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "const user = input as User;\nconsole.log(user.name);\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    const ids = () => [...pi.sent.map((message) => message.content).join("\n").matchAll(/- ([0-9a-f]+) src\/user\.ts:\d+ (\S+)/g)];
+    await vi.waitFor(() => expect(ids()).toHaveLength(3), { timeout: 15_000, interval: 50 });
+    const idOf = (title: string) => ids().find((match) => match[2] === title)![1]!;
+    const decide = pi.tools[0]!;
+    await decide.execute("c1", { findingId: idOf("DAT-5"), decision: "reject", reason: "user is never null here" });
+    await decide.execute("c2", { findingId: idOf("FEA-1"), decision: "accept", reason: "moving it" });
+    // The rule's finding is titled with its ID and name.
+    await decide.execute("c3", { findingId: idOf("DAT-6"), decision: "dispute", reason: "input is already parsed" });
+    // A refused decision is not logged.
+    await decide.execute("c4", { findingId: idOf("DAT-6"), decision: "accept", reason: "again" });
+
+    expect(decisionsLogged(root)).toEqual([
+      { type: "decision", time: expect.any(String), stage: "edit", source: "reviewer", check: "DAT-5", by: "nulls", blocking: false, decision: "reject", reason: "user is never null here", title: "DAT-5 Null read", file: "src/user.ts", line: 2 },
+      // FEA-1 is not an ID the reviewer covers: it counts under no check.
+      { type: "decision", time: expect.any(String), stage: "edit", source: "reviewer", check: null, by: "nulls", blocking: false, decision: "accept", reason: "moving it", title: "FEA-1 Reaches into a feature", file: "src/user.ts", line: 1 },
+      { type: "decision", time: expect.any(String), stage: "edit", source: "rule", check: "DAT-6", by: "no-blind-casts", blocking: true, decision: "dispute", reason: "input is already parsed", title: "DAT-6 No blind casts", file: "src/user.ts", line: 1 },
+    ]);
+  });
+
   test("a reviewer's finding is accepted or rejected by default, and blocks when the repo makes one of its IDs blocking", async () => {
     const model = fakeModel(makeDir("zita-model-"), [finding]);
     process.argv[1] = model.script;
@@ -940,6 +981,19 @@ describe("the per-edit checks run again at turn end", () => {
     expect(shown).toContain("blocking problems left standing");
     expect(shown).toContain("(src/user.ts:1) → choose-the-right-state\n  disputed by the agent: “the caller parses it, see load.ts”.");
     expect(model.calls()).toHaveLength(1);
+
+    // Every decision went to the findings log, per edit and at turn end, and the summary reads them.
+    expect(decisionsLogged(root).map(({ stage, source, check, decision, reason }) => [stage, source, check, decision, reason])).toEqual([
+      ["edit", "rule", "DAT-6", "dispute", "input is already parsed by the caller"],
+      // The shipped reviewer's title names no check ID: it counts under no check.
+      ["edit", "reviewer", null, "reject", "user is never null"],
+      ["turn-end", "rule", "DAT-6", "dispute", "the caller parses it, see load.ts"],
+    ]);
+    await pi.command("findings");
+    const summary = pi.notifications.at(-1)!;
+    expect(summary.level).toBe("info");
+    expect(summary.message).toContain("Findings: 2 runs (2 turn-end) and 3 decisions");
+    expect(summary.message).toMatch(/ 2 100% +DAT-6 No blind casts\n.*disputed \d{4}-\d{2}-\d{2}: “the caller parses it, see load.ts”/);
   });
 });
 

@@ -46,6 +46,7 @@ function toDecision(change: string, finding: CheckFinding): OutsideFinding {
     evidence: finding.dispute === undefined ? evidence : `${evidence} Already ${describeDispute(finding.dispute)}`,
     revision: change,
     origin: keyOf(finding),
+    by: finding.by,
   };
 }
 
