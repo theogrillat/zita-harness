@@ -59,7 +59,7 @@ Skills are rebuilt at every session start and `/reload`, so an edit to `.zita/` 
 
 pi keeps the first skill of a name it finds, and skills from an extension come last. A user or project skill with the same name as one of zita's hides zita's. zita warns at session start and in `/zita`, naming the skill pi kept. Remove it to get zita's.
 
-Served today: `choose-the-right-state`.
+Served today as paradigm plus applied: `choose-the-right-state`. The `align-harness` skill that `/zita align-harness` starts is not one of these. It comes in a later ticket, and until then the command says it is missing.
 
 ## `.zita/` is closed to the agent
 
