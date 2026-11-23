@@ -84,16 +84,30 @@ describe("/zita status", () => {
     expect(level).toBe("warning");
     expect(message.split("\n")[0]).toBe(`Check statuses from ${join(root, ".zita/checks.json")}`);
 
-    expect(row(message, "ID")).toEqual(["ID", "Check", "Status", "Reason", "Enforced by"]);
-    expect(row(message, "DAT-2")).toEqual(["DAT-2", "Flags that pile up", "applied", "-", "reviewer states, reviewer #2"]);
-    expect(row(message, "DAT-5")).toEqual(["DAT-5", 'No fake "nothing"', "applied", "-", "nothing yet"]);
+    expect(row(message, "ID")).toEqual(["ID", "Check", "Status", "Blocks", "Reason", "Enforced by"]);
+    expect(row(message, "DAT-2")).toEqual([
+      "DAT-2",
+      "Flags that pile up",
+      "applied",
+      "default",
+      "-",
+      "reviewer states (does not block), reviewer #2 (does not block)",
+    ]);
+    expect(row(message, "DAT-5")).toEqual(["DAT-5", 'No fake "nothing"', "applied", "default", "-", "nothing yet"]);
     // The turn-end checks enforce their IDs; one that needs a role no project maps is off.
-    expect(row(message, "TST-9")).toEqual(["TST-9", "Core rules have unit tests", "applied", "-", "turn-end check"]);
-    expect(row(message, "FEA-10")).toEqual(["FEA-10", "Features that keep growing", "applied", "-", "turn-end check (off: role not mapped)"]);
-    expect(row(message, "FEA-5")).toEqual(["FEA-5", "Hidden coupling", "pending", "history too short to read", "off"]);
-    expect(row(message, "PRD-17")).toEqual(["PRD-17", "Security findings", "not-applicable", "nothing listens on a port", "off"]);
-    expect(row(message, "TST-7")).toEqual(["TST-7", "Would a bug make it fail?", "pending", "-", "off"]);
-    expect(row(message, "SIM-1")).toEqual(["SIM-1", "No dead code", "NO STATUS", "-", "off"]);
+    expect(row(message, "TST-9")).toEqual(["TST-9", "Core rules have unit tests", "applied", "default", "-", "turn-end check (blocking set per finding)"]);
+    expect(row(message, "FEA-10")).toEqual([
+      "FEA-10",
+      "Features that keep growing",
+      "applied",
+      "default",
+      "-",
+      "turn-end check (off: role not mapped)",
+    ]);
+    expect(row(message, "FEA-5")).toEqual(["FEA-5", "Hidden coupling", "pending", "default", "history too short to read", "off"]);
+    expect(row(message, "PRD-17")).toEqual(["PRD-17", "Security findings", "not-applicable", "default", "nothing listens on a port", "off"]);
+    expect(row(message, "TST-7")).toEqual(["TST-7", "Would a bug make it fail?", "pending", "default", "-", "off"]);
+    expect(row(message, "SIM-1")).toEqual(["SIM-1", "No dead code", "NO STATUS", "default", "-", "off"]);
     // Every ID zita defines has a row, in zita's order.
     const listed = message.split("\n").flatMap((line) => /^([A-Z]{3}-\d+) /.exec(line)?.[1] ?? []);
     expect(listed).toEqual(CHECKS.map((check) => check.id));
@@ -150,7 +164,14 @@ describe("/zita status", () => {
       "Not mapped: registry, core, platform, adapter, domain, edge, wire-types, ui-kit, test. A check that needs only these is off: role not mapped.",
       "6 files: 3 play no role (1 in no project).",
     ]);
-    expect(row(message, "ARC-3")).toEqual(["ARC-3", "One use case per action", "applied", "-", "reviewer actions, reviewer edges (off: role not mapped)"]);
+    expect(row(message, "ARC-3")).toEqual([
+      "ARC-3",
+      "One use case per action",
+      "applied",
+      "default",
+      "-",
+      "reviewer actions (does not block), reviewer edges (off: role not mapped)",
+    ]);
   });
 
   test("says when roles.json is missing or invalid", async () => {
@@ -190,6 +211,61 @@ describe("/zita status", () => {
       new RegExp(`^${join(root, ".zita/checks.json").replaceAll(".", "\\.")} is invalid: checks\\.DAT-2\\.status: `),
     );
     expect(message.split("\n").at(-1)).toBe("109 check IDs: 0 applied, 0 not-applicable, 0 pending, 109 with no status.");
+  });
+
+  test("shows per ID whether it blocks, tags each enforcer, and marks every override", async () => {
+    const checks: Record<string, unknown> = {};
+    for (const check of CHECKS) checks[check.id] = { status: "applied" };
+    checks["DAT-6"] = { status: "applied", blocking: false };
+    checks["DAT-2"] = { status: "applied", blocking: true };
+    checks["FEA-5"] = { status: "pending", reason: "later", blocking: false };
+    const root = repoWith(JSON.stringify({ checks }), [
+      { name: "states", checks: ["DAT-2"], model: "current", prompt: "p", roles: ["domain"] },
+      { name: "nulls", checks: ["DAT-5"], model: "current", prompt: "q", roles: ["domain"] },
+    ]);
+    writeRoles(root);
+    const rule = (id: string, check: string) =>
+      [
+        `id: ${id}`,
+        `check: ${check}`,
+        "roles: [domain]",
+        "language: TypeScript",
+        "message: m",
+        "rule:",
+        "  kind: as_expression",
+        "fixtures:",
+        "  invalid:",
+        "    - const a = b as C;",
+        "  valid:",
+        "    - const a = b;",
+        "",
+      ].join("\n");
+    write(root, ".zita/rules/r.yml", [rule("casts", "DAT-6"), rule("absence", "DAT-5")].join("---\n"));
+
+    const { message, level } = await status(root);
+    expect(level).toBe("info");
+    // Defaults: a rule blocks, a reviewer does not.
+    expect(row(message, "DAT-5")).toEqual([
+      "DAT-5",
+      'No fake "nothing"',
+      "applied",
+      "default",
+      "-",
+      "reviewer nulls (does not block), rule absence (blocks)",
+    ]);
+    // Overrides apply to every finding of the ID, whatever its source, and are marked.
+    expect(row(message, "DAT-6")).toEqual(["DAT-6", "No blind casts", "applied", "no (override)", "-", "rule casts (does not block)"]);
+    expect(row(message, "DAT-2")).toEqual(["DAT-2", "Flags that pile up", "applied", "yes (override)", "-", "reviewer states (blocks)"]);
+    expect(row(message, "FEA-5")).toEqual(["FEA-5", "Hidden coupling", "pending", "no (override)", "later", "off"]);
+    expect(message).toContain("3 check IDs override zita's blocking default.");
+    expect(message).toContain("Blocks: by default, findings from rules, lint, the type check block (fix or dispute) and findings from reviewers do not");
+    expect(message).toContain("Open disputes in this session: 0");
+  });
+
+  test("a blocking key that is not true or false makes checks.json invalid", async () => {
+    const root = repoWith(JSON.stringify({ checks: { "DAT-2": { status: "applied", blocking: "no" } } }));
+    const { message } = await status(root);
+    expect(message.split("\n")[0]).toContain("is invalid: checks.DAT-2.blocking: ");
   });
 
   test("says why when zita is off", async () => {
