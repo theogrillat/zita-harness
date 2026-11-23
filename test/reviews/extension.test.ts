@@ -215,7 +215,6 @@ async function setup(
   notify: ReturnType<typeof vi.fn>;
   shortcuts: Map<string, (ctx: ExtensionContext) => void>;
   renderers: Map<string, unknown>;
-  rejectedCards: unknown[];
   setWidget: Mock<(key: string, content: string[] | undefined) => void>;
   status: () => string | undefined;
   entries: JournalEntry[];
@@ -260,7 +259,6 @@ async function setup(
   const hooks = new Map<string, Handler>();
   const shortcuts = new Map<string, (ctx: ExtensionContext) => void>();
   const renderers = new Map<string, unknown>();
-  const rejectedCards: unknown[] = [];
   const commands = new Map<
     string,
     Parameters<ExtensionAPI["registerCommand"]>[1]
@@ -319,10 +317,6 @@ async function setup(
         transcript.push(entry);
         return;
       }
-      if (customType === "zita-rejected") {
-        rejectedCards.push(data);
-        return;
-      }
       entryAttempts += 1;
       if (entryError !== undefined) throw entryError;
       if (customType !== "zita-review")
@@ -379,7 +373,6 @@ async function setup(
     setWidget,
     shortcuts,
     renderers,
-    rejectedCards,
     status: () => setWidget.mock.lastCall?.[1]?.[0],
     entries,
     statsEntries,
@@ -2314,9 +2307,14 @@ it.each(["pi", "omp"] as const)(
       verdict: "reject",
       reason: params.reason,
     });
-    expect(
-      environment.sendMessage.mock.calls.filter(([message]) => message.display),
-    ).toHaveLength(0);
+    const shown = environment.sendMessage.mock.calls.filter(
+      ([message]) => message.display,
+    );
+    expect(shown).toHaveLength(1);
+    expect(shown[0]?.[0]).toMatchObject({
+      customType: "zita-decision",
+      details: { decision: "reject", reason: params.reason },
+    });
     for (const call of gatedCalls) {
       expect(await environment.emit("tool_call", call)).toBeUndefined();
     }
@@ -3133,8 +3131,9 @@ it("omits the reviewer name from cards for findings restored from an earlier pro
     reason: "Still valid",
   });
   const card = environment.sendMessage.mock.calls.find(
-    ([message]) => message.customType === "zita-accepted",
+    ([message]) => message.customType === "zita-decision",
   );
+  expect(card?.[0].details).toBeDefined();
   expect(card?.[0].details).not.toHaveProperty("reviewer");
   await environment.emit("session_shutdown");
 });
@@ -3167,13 +3166,19 @@ it("narrates review progress above the editor without surfacing finding contents
       decision: "reject",
       reason: "Intentional",
     });
-  // Rejections stay in the opt-in review feed, never the transcript.
-  expect(environment.rejectedCards).toEqual([]);
-  expect(
-    environment.sendMessage.mock.calls.some(
-      ([message]) => message.customType === "zita-accepted",
-    ),
-  ).toBe(false);
+  // Rejections show in the transcript as the same card as acceptances.
+  const cards = environment.sendMessage.mock.calls.filter(
+    ([message]) => message.customType === "zita-decision",
+  );
+  expect(cards).toHaveLength(2);
+  for (const [message] of cards) {
+    expect(message.display).toBe(true);
+    expect(message.content).toContain("**Why rejected:** Intentional");
+    expect(message.details).toMatchObject({
+      decision: "reject",
+      reason: "Intentional",
+    });
+  }
   expect(environment.renderers.has("zita-rejected")).toBe(false);
   expect(environment.status()).toBe("◆ zita · watching");
   await environment.emit("session_shutdown");
@@ -3226,7 +3231,7 @@ it("restores delivered decisions after session start and removes decided finding
   ).toBe(true);
   expect(environment.sendMessage).toHaveBeenCalledWith(
     expect.objectContaining({
-      customType: "zita-accepted",
+      customType: "zita-decision",
       display: true,
     }),
     expect.objectContaining({ triggerTurn: false }),
@@ -3243,9 +3248,14 @@ it("restores delivered decisions after session start and removes decided finding
     file: "change.ts",
     line: 1,
     evidence: "broken — First issue",
+    decision: "accept",
     reason: "Confirmed by caller",
     reviewer: "gpt-5",
   });
+  expect(environment.renderers.get("zita-decision")).toBeTypeOf(
+    "function",
+  );
+  // Cards stored by sessions before every decision got one still render.
   expect(environment.renderers.get("zita-accepted")).toBeTypeOf(
     "function",
   );
@@ -3588,13 +3598,15 @@ it.each(["accept", "reject"] as const)(
         })
       ).details.saved,
     ).toBe(true);
-    const accepted = environment.sendMessage.mock.calls.filter(
-      ([message]) => message.customType === "zita-accepted",
+    const cards = environment.sendMessage.mock.calls.filter(
+      ([message]) => message.customType === "zita-decision",
     );
-    expect(accepted.map(([message]) => message.content)).toEqual(
+    expect(cards.map(([message]) => message.content)).toEqual(
       expect.arrayContaining([expect.stringContaining("New caller confirmed")]),
     );
-    expect(accepted).toHaveLength(decision === "accept" ? 2 : 1);
+    expect(
+      cards.map(([message]) => (message.details as { decision: string }).decision),
+    ).toEqual([decision, "accept"]);
     await environment.emit("session_start");
     expect(
       await environment.emit("tool_call", { toolName: "bash", input: {} }),
