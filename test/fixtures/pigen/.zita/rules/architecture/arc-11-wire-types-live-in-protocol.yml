@@ -1,0 +1,28 @@
+id: arc-11-wire-types-live-in-protocol
+check: ARC-11
+roles: [feature, registry, core, platform]
+exceptRoles: [wire-types]
+language: TypeScript
+message: "ARC-11: wire types are inferred from the Zod schemas in packages/protocol. Import the type from @pigen/protocol, or add its schema there. → frontend-dialect › Wire types come from protocol"
+rule:
+  any:
+    - kind: interface_declaration
+    - kind: type_alias_declaration
+  has:
+    field: name
+    regex: "(Response|Request|Payload|Dto)$"
+  inside:
+    kind: export_statement
+fixtures:
+  invalid:
+    - |
+      export interface HealthResponse { status: "ok" }
+    - |
+      export type StartSessionRequest = { cwd: string };
+  valid:
+    - |
+      import type { HealthResponse } from "@pigen/protocol";
+    - |
+      interface LocalRequest { id: string }
+    - |
+      export interface CheckHealthResult { piVersion: string }

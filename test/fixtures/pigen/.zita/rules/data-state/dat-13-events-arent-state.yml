@@ -1,0 +1,21 @@
+id: dat-13-flag-watched-by-an-effect
+check: DAT-13
+roles: [feature, registry, core, platform]
+exceptRoles: [ui-kit, wire-types]
+language: TypeScript
+message: "DAT-13: a flag that an effect watches and then resets is an event stored as state. Do the work in the handler that would have set the flag. → choose-the-right-state › Derive, don't sync"
+rule:
+  pattern: useEffect(() => { if ($FLAG) { $$$BODY } }, $$$DEPS)
+  has:
+    stopBy: end
+    pattern: $RESET(false)
+constraints:
+  RESET:
+    regex: "^set[A-Z]"
+fixtures:
+  invalid:
+    - |
+      useEffect(() => { if (shouldSubmit) { submit(form); setShouldSubmit(false); } }, [shouldSubmit]);
+  valid:
+    - |
+      useEffect(() => { if (visible) { track("seen"); } }, [visible]);

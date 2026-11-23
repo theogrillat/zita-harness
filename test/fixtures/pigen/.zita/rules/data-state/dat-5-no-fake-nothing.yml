@@ -1,0 +1,22 @@
+id: dat-5-no-fake-nothing
+check: DAT-5
+roles: [feature, registry, core, platform]
+language: TypeScript
+message: "DAT-5: an empty string stands in for 'no value'. Keep absence as null or undefined and handle it where it is shown. → choose-the-right-state › Only legal states"
+rule:
+  any:
+    - pattern: $A ?? ""
+    - pattern: $A || ""
+    - pattern: $A ?? ''
+    - pattern: $A || ''
+fixtures:
+  invalid:
+    - |
+      const label = name ?? "";
+    - |
+      const label = name || "";
+  valid:
+    - |
+      const label = name ?? null;
+    - |
+      const count = total ?? 0;

@@ -1,0 +1,53 @@
+id: arc-12-action-declares-its-result
+check: ARC-12
+roles: [action]
+exceptRoles: [test]
+language: TypeScript
+message: "ARC-12: an action file declares its contract. Name what it returns <Action>Result, next to the function. → server-use-case › One action per use case"
+rule:
+  kind: program
+  not:
+    has:
+      stopBy: end
+      any:
+        - kind: interface_declaration
+        - kind: type_alias_declaration
+      has:
+        field: name
+        regex: "Result$"
+fixtures:
+  invalid:
+    - |
+      export interface Health { piVersion: string }
+      export function checkHealth(): Health { return { piVersion: "1" }; }
+  valid:
+    - |
+      export interface CheckHealthResult { piVersion: string }
+      export function checkHealth(): CheckHealthResult { return { piVersion: "1" }; }
+    - |
+      export type StartSessionResult = { id: string };
+---
+id: arc-12-actions-return-their-errors
+check: ARC-12
+roles: [action]
+exceptRoles: [test]
+language: TypeScript
+message: "ARC-12: an action returns its expected failures as members of its result union, each with a kind. The handler then maps them in one exhaustive match, and the compiler finds the member a new error forgot. → server-use-case › Errors mapped once"
+rule:
+  kind: throw_statement
+fixtures:
+  invalid:
+    - |
+      export function startSession(command: StartSessionCommand): StartSessionResult {
+        throw new FolderNotFoundError(command.path);
+      }
+    - |
+      throw new Error("session not found");
+  valid:
+    - |
+      export type StartSessionResult =
+        | { kind: "started"; sessionId: string }
+        | { kind: "folder_not_found"; path: string };
+      export function startSession(command: StartSessionCommand): StartSessionResult {
+        return { kind: "folder_not_found", path: command.path };
+      }

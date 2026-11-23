@@ -1,0 +1,20 @@
+id: des-19-general-stays-general
+check: DES-19
+roles: [ui-kit]
+language: TypeScript
+message: "DES-19: packages/ui is a generic kit and knows no pigen words. Name it for what it draws, and keep the session-specific part in packages/catalog or in the feature. → deep-modules › General stays general"
+rule:
+  any:
+    - kind: identifier
+    - kind: type_identifier
+    - kind: property_identifier
+  regex: "(?i)(session|conversation|surface|a2ui|agent|toolcall)"
+fixtures:
+  invalid:
+    - |
+      export function SessionPanel() { return null; }
+    - |
+      const surfaceId = "a";
+  valid:
+    - |
+      export function Panel({ title }: { title: string }) { return title; }

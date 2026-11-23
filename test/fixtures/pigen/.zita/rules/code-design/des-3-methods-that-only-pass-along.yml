@@ -1,0 +1,45 @@
+id: des-3-methods-that-only-pass-along
+check: DES-3
+roles: [feature, registry, core, platform]
+exceptRoles: [test]
+language: TypeScript
+message: "DES-3: this method only forwards to a field, so the class adds a name and no behaviour. Let callers use the field's owner directly, or give the method something to hide. → deep-modules › Depth"
+rule:
+  kind: method_definition
+  has:
+    field: body
+    all:
+      - has:
+          nthChild: 1
+          kind: return_statement
+          has:
+            kind: call_expression
+            all:
+              - has:
+                  field: function
+                  regex: '^this\.\w+\.\w+$'
+              - has:
+                  field: arguments
+                  regex: '^\(\s*(\w+(\s*,\s*\w+)*)?\s*\)$'
+      - not:
+          has:
+            nthChild: 2
+fixtures:
+  invalid:
+    - |
+      class Sessions {
+        find(id: string) { return this.store.get(id); }
+      }
+    - |
+      class Sessions {
+        all() { return this.store.list(); }
+      }
+  valid:
+    - |
+      class Sessions {
+        find(id: string) { const session = this.store.get(id); return present(session); }
+      }
+    - |
+      class Sessions {
+        find(id: string) { return this.store.get(id.trim()); }
+      }

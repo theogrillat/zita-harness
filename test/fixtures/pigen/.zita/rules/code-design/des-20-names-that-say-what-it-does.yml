@@ -1,0 +1,60 @@
+id: des-20-vague-name
+check: DES-20
+roles: [feature, registry, core, platform]
+exceptRoles: [test]
+language: TypeScript
+message: "DES-20: this name says nothing about what the thing is or does. Name it after the one job it has; if no name fits, it has more than one job. → deep-modules › Names that explain"
+rule:
+  any:
+    - kind: variable_declarator
+    - kind: function_declaration
+    - kind: class_declaration
+    - kind: method_definition
+  has:
+    field: name
+    regex: "^(data|info|tmp|temp|obj|stuff|util|utils|helper|helpers|manager|handle|process)$|(Manager|Utils?|Helpers?)$"
+fixtures:
+  invalid:
+    - |
+      const data = await api.getHealth();
+    - |
+      class SessionManager {}
+    - |
+      function helper() {}
+    - |
+      const stringUtils = {};
+  valid:
+    - |
+      const health = await api.getHealth();
+    - |
+      function formatUptime(seconds: number) { return seconds; }
+    - |
+      const formData = new FormData();
+---
+id: des-20-name-with-and
+check: DES-20
+roles: [feature, registry, core, platform]
+exceptRoles: [test]
+language: TypeScript
+message: "DES-20: a name with 'And' in it admits two jobs. Split it into two functions, or name the one thing they do together. → deep-modules › Names that explain"
+rule:
+  any:
+    - kind: function_declaration
+    - kind: method_definition
+    - kind: variable_declarator
+  has:
+    field: name
+    regex: "[a-z0-9]And[A-Z]"
+fixtures:
+  invalid:
+    - |
+      function validateAndSave() {}
+    - |
+      const parseAndRender = () => {};
+  valid:
+    - |
+      function saveSession() {}
+    - |
+      const android = 1;
+    - |
+      const brandAnderson = 1;

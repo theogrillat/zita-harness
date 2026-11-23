@@ -1,0 +1,23 @@
+id: arc-7-no-unknown-in-contracts
+check: ARC-7
+roles: [wire-types]
+exceptRoles: [test]
+language: TypeScript
+message: "ARC-7: a wire contract names every shape. Replace unknown or any with the real schema, or a union of the shapes it can take. → server-use-case › Parse at the edge"
+rule:
+  any:
+    - kind: predefined_type
+      regex: "^(unknown|any)$"
+    - pattern: z.unknown()
+    - pattern: z.any()
+fixtures:
+  invalid:
+    - |
+      export type Payload = { value: unknown };
+    - |
+      export const EventSchema = z.object({ body: z.unknown() }).strict();
+    - |
+      export type Loose = { value: any };
+  valid:
+    - |
+      export const HealthSchema = z.object({ status: z.literal("ok") }).strict();

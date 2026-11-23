@@ -1,0 +1,23 @@
+id: arc-9-strict-wire-schemas
+check: ARC-9
+roles: [wire-types]
+exceptRoles: [test]
+language: TypeScript
+message: "ARC-9: a wire schema rejects keys it does not know. Write z.object({...}).strict() so a typo or a stale field fails at the edge. → server-use-case › Parse at the edge"
+rule:
+  pattern: z.object($$$ARGS)
+  not:
+    inside:
+      kind: member_expression
+      has:
+        field: property
+        regex: "^strict$"
+fixtures:
+  invalid:
+    - |
+      export const HealthSchema = z.object({ status: z.literal("ok") });
+    - |
+      export const Wrapped = z.array(z.object({ id: z.string() }));
+  valid:
+    - |
+      export const HealthSchema = z.object({ status: z.literal("ok") }).strict();

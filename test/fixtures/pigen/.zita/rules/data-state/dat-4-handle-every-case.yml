@@ -1,0 +1,67 @@
+id: dat-4-default-hides-a-missing-case
+check: DAT-4
+roles: [feature, registry, core, platform]
+exceptRoles: [test]
+language: TypeScript
+message: "DAT-4: a default branch hides the case you forgot when the union grows. Match the union with match(value).with(…).exhaustive(), one branch per member. → choose-the-right-state › Only legal states"
+rule:
+  kind: switch_default
+  not:
+    has:
+      stopBy: end
+      pattern: assertNever($$$ARGS)
+fixtures:
+  invalid:
+    - |
+      switch (event.kind) {
+        case "text": return 1;
+        default: return 0;
+      }
+  valid:
+    - |
+      switch (event.kind) {
+        case "text": return 1;
+        case "tool": return 2;
+        default: return assertNever(event);
+      }
+    - |
+      switch (event.kind) {
+        case "text": return 1;
+        case "tool": return 2;
+      }
+---
+id: dat-4-if-chain-on-a-discriminant
+check: DAT-4
+roles: [feature, registry, core, platform]
+exceptRoles: [test]
+language: TypeScript
+message: "DAT-4: an if chain on a discriminant is not checked for missing members. Match the union with match(value).with(…).exhaustive(). → choose-the-right-state › Only legal states"
+rule:
+  kind: if_statement
+  all:
+    - has:
+        field: condition
+        has:
+          pattern: $VALUE.$KEY === $FIRST
+    - has:
+        field: alternative
+        has:
+          kind: if_statement
+          has:
+            field: condition
+            has:
+              pattern: $VALUE.$KEY === $SECOND
+constraints:
+  KEY:
+    regex: "^(kind|type|status|state|mode|variant|role)$"
+fixtures:
+  invalid:
+    - |
+      if (event.kind === "text") { a(); } else if (event.kind === "tool") { b(); }
+    - |
+      if (event.status === "ok") { a(); } else if (event.status === "failed") { b(); } else { c(); }
+  valid:
+    - |
+      if (count === 0) { a(); } else if (count === 1) { b(); }
+    - |
+      if (event.kind === "text") { a(); }

@@ -1,0 +1,43 @@
+id: sim-10-dont-mutate-what-youre-given
+check: SIM-10
+roles: [feature, registry, core, platform]
+exceptRoles: [test]
+language: TypeScript
+message: "SIM-10: this changes an array the caller passed in, which the caller cannot see from the signature. Build a new array (toSorted, toReversed, toSpliced, spread, map, filter) and return it. → deep-modules › Honest functions"
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: member_expression
+    all:
+      - has:
+          field: object
+          kind: identifier
+          pattern: $PARAM
+      - has:
+          field: property
+          regex: "^(push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)$"
+  inside:
+    stopBy: end
+    any:
+      - kind: function_declaration
+      - kind: arrow_function
+      - kind: method_definition
+      - kind: function_expression
+    has:
+      field: parameters
+      has:
+        stopBy: end
+        kind: identifier
+        pattern: $PARAM
+fixtures:
+  invalid:
+    - |
+      function add(items: number[], item: number): void { items.push(item); }
+    - |
+      const order = (items: number[]) => { items.sort(); return items; };
+  valid:
+    - |
+      function sorted(items: number[]): number[] { return items.toSorted(); }
+    - |
+      function build(): number[] { const out: number[] = []; out.push(1); return out; }
