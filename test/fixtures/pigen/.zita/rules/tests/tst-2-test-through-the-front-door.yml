@@ -1,0 +1,28 @@
+id: tst-2-test-through-the-front-door
+check: TST-2
+roles: [test]
+exceptRoles: [domain]
+language: TypeScript
+message: "TST-2: a feature test goes through the front door: the route on the server, the rendered component on the web. Importing an action or a route file ties the test to the inside; a fake comes in through an adapter. Only domain/ code is unit tested directly. → testing › Through the front door"
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    has:
+      kind: string_fragment
+      regex: "(^|/)actions(/|$)|(^|/)routes$"
+fixtures:
+  invalid:
+    - |
+      import { checkHealth } from "./actions/check-health";
+    - |
+      import { healthRoutes } from "./routes";
+  valid:
+    - |
+      import { createApp } from "@/app/create-app";
+    - |
+      import { HealthStatus } from "./HealthStatus";
+    - |
+      import { type ApiClient, apiClientAtom } from "@/common/adapters/api-client";

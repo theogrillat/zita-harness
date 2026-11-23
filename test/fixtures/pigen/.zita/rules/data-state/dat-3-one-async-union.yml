@@ -1,0 +1,51 @@
+id: dat-3-async-status-in-state
+check: DAT-3
+roles: [feature, registry, core, platform]
+exceptRoles: [ui-kit, wire-types]
+language: TypeScript
+message: "DAT-3: loading, error and data are one state, owned by the query atom. Read isPending and isError from atomWithQuery or atomWithMutation instead of tracking them by hand. → choose-the-right-state › One async union"
+rule:
+  any:
+    - pattern: const [$NAME, $SETTER] = useState($$$ARGS)
+    - pattern: const [$NAME, $SETTER] = useState<$TYPE>($$$ARGS)
+constraints:
+  NAME:
+    regex: "^(is)?(loading|fetching|pending|submitting|saving|error|errors)$|^is(Loading|Fetching|Pending|Submitting|Saving|Error)$|Error$|Loading$"
+fixtures:
+  invalid:
+    - |
+      const [loading, setLoading] = useState(false);
+    - |
+      const [isFetching, setIsFetching] = useState(false);
+    - |
+      const [error, setError] = useState<Error | null>(null);
+    - |
+      const [saveError, setSaveError] = useState(null);
+  valid:
+    - |
+      const [draft, setDraft] = useState("");
+    - |
+      const health = useAtomValue(healthAtom);
+---
+id: dat-3-fetch-in-effect
+check: DAT-3
+roles: [feature, registry, core, platform]
+exceptRoles: [ui-kit, wire-types]
+language: TypeScript
+message: "DAT-3: an effect that fetches rebuilds caching, cancellation and error handling by hand. Add a method to the API client and read it through a query atom. → choose-the-right-state › One async union"
+rule:
+  pattern: useEffect($$$ARGS)
+  has:
+    stopBy: end
+    any:
+      - pattern: fetch($$$FETCH_ARGS)
+      - kind: await_expression
+fixtures:
+  invalid:
+    - |
+      useEffect(() => { fetch("/api/health", { signal }).then(setHealth); }, []);
+    - |
+      useEffect(() => { async function load() { const health = await apiClient.getHealth(signal); setHealth(health); } load(); }, []);
+  valid:
+    - |
+      useEffect(() => { document.title = title; }, [title]);

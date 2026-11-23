@@ -1,0 +1,35 @@
+id: sim-9-ask-or-tell-not-both
+check: SIM-9
+roles: [platform]
+exceptRoles: [test]
+language: TypeScript
+message: "SIM-9: this method changes the object and also returns a value, so a caller cannot ask without changing things. Split it into a command that returns nothing and a query that changes nothing. → deep-modules › Honest functions"
+rule:
+  kind: method_definition
+  all:
+    - has:
+        stopBy: end
+        kind: return_statement
+        regex: '^return\s+[^;\s]'
+    - has:
+        stopBy: end
+        kind: assignment_expression
+        has:
+          field: left
+          regex: '^this\.'
+    - not:
+        has:
+          field: name
+          regex: "^constructor$"
+fixtures:
+  invalid:
+    - |
+      class Counter {
+        next(): number { this.count = this.count + 1; return this.count; }
+      }
+  valid:
+    - |
+      class Counter {
+        increment(): void { this.count = this.count + 1; }
+        current(): number { return this.count; }
+      }

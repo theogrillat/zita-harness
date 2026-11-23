@@ -1,0 +1,26 @@
+id: tst-5-no-test-only-code-paths
+check: TST-5
+roles: [feature, registry, core, platform]
+exceptRoles: [test]
+language: TypeScript
+message: "TST-5: production code has no branch that only runs under test. Pass the difference in as a dependency, which the test replaces with a fake. → testing › Through the front door"
+rule:
+  any:
+    - pattern: process.env.VITEST
+    - pattern: process.env["VITEST"]
+    - pattern: process.env.NODE_ENV === "test"
+    - pattern: process.env["NODE_ENV"] === "test"
+    - pattern: import.meta.vitest
+    - pattern: import.meta.env.VITEST
+    - pattern: import.meta.env.MODE === "test"
+fixtures:
+  invalid:
+    - |
+      if (process.env.NODE_ENV === "test") { skip(); }
+    - |
+      const fake = import.meta.vitest ? stub : real;
+    - |
+      if (process.env["VITEST"]) { skip(); }
+  valid:
+    - |
+      const port = Number(process.env["PORT"] ?? DEFAULT_PORT);

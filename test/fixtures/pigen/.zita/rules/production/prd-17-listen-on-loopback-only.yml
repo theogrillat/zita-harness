@@ -1,0 +1,34 @@
+id: prd-17-listen-on-loopback-only
+check: PRD-17
+roles: [feature, registry, core, platform]
+exceptRoles: [test]
+language: TypeScript
+message: 'PRD-17: a server started without a loopback hostname listens on every network interface, and pigen has no login. Write hostname: "127.0.0.1" in the Bun.serve options, as a literal, so nothing off this machine can reach it. → server-use-case › Who can reach the server'
+rule:
+  pattern: Bun.serve($$$OPTIONS)
+  not:
+    has:
+      stopBy: end
+      kind: pair
+      all:
+        - has:
+            field: key
+            regex: "^hostname$"
+        - has:
+            field: value
+            regex: "^[\"'](127\\.0\\.0\\.1|::1)[\"']$"
+fixtures:
+  invalid:
+    - |
+      const server = Bun.serve({ port, fetch: app.fetch });
+    - |
+      Bun.serve({ hostname: "0.0.0.0", port, fetch });
+    - |
+      Bun.serve({ hostname: HOST, port, fetch });
+    - |
+      Bun.serve(options);
+  valid:
+    - |
+      const server = Bun.serve({ hostname: "127.0.0.1", port, fetch: app.fetch });
+    - |
+      Bun.serve({ port: 8787, hostname: "::1", fetch });

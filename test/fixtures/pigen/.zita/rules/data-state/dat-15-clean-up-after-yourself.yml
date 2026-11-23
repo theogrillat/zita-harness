@@ -1,0 +1,32 @@
+id: dat-15-effect-without-cleanup
+check: DAT-15
+roles: [feature, registry, core, platform]
+exceptRoles: [ui-kit, wire-types]
+language: TypeScript
+message: "DAT-15: this effect starts a listener, timer or subscription and never stops it. Return a function that removes it, so it ends with the component. → choose-the-right-state › Effects end with their owner"
+rule:
+  pattern: useEffect($$$ARGS)
+  has:
+    stopBy: end
+    any:
+      - pattern: $TARGET.addEventListener($$$LISTENER)
+      - pattern: setInterval($$$TIMER)
+      - pattern: $SOURCE.subscribe($$$SUBSCRIBER)
+      - pattern: $OBSERVER.observe($$$OBSERVED)
+  not:
+    has:
+      stopBy: end
+      kind: return_statement
+fixtures:
+  invalid:
+    - |
+      useEffect(() => { window.addEventListener("resize", onResize); }, []);
+    - |
+      useEffect(() => { setInterval(tick, 1000); }, []);
+    - |
+      useEffect(() => { observer.observe(node); }, [node]);
+  valid:
+    - |
+      useEffect(() => { window.addEventListener("resize", onResize); return () => { window.removeEventListener("resize", onResize); }; }, []);
+    - |
+      useEffect(() => { document.title = title; }, [title]);

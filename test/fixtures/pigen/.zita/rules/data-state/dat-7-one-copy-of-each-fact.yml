@@ -1,0 +1,25 @@
+id: dat-7-state-seeded-from-another-owner
+check: DAT-7
+roles: [feature, registry, core, platform]
+exceptRoles: [ui-kit, wire-types]
+language: TypeScript
+message: "DAT-7: this state is a copy of a fact that already has an owner (a prop, a query atom, the URL), and the two will drift. Read the owner directly, or compute from it during render. → choose-the-right-state › One owner per fact"
+rule:
+  any:
+    - pattern: useState(props.$FIELD)
+    - pattern: useState($QUERY.data)
+    - pattern: useState($QUERY.data.$FIELD)
+    - pattern: useState(searchParams.get($$$ARGS))
+    - pattern: useState(search.$FIELD)
+    - pattern: useState(params.$FIELD)
+fixtures:
+  invalid:
+    - |
+      const [name, setName] = useState(props.name);
+    - |
+      const [items, setItems] = useState(query.data);
+    - |
+      const [tab, setTab] = useState(searchParams.get("tab"));
+  valid:
+    - |
+      const [draft, setDraft] = useState("");

@@ -1,0 +1,23 @@
+id: tst-3-fake-only-outside-services
+check: TST-3
+roles: [test]
+language: TypeScript
+message: "TST-3: only outside services are faked, and a fake is passed in: the adapter through the app's dependencies, the API client through its atom. Module mocks replace code we own and hide real breakage. → testing › Fake only what you don't own"
+rule:
+  any:
+    - pattern: vi.mock($$$ARGS)
+    - pattern: vi.doMock($$$ARGS)
+    - pattern: vi.importMock($$$ARGS)
+    - pattern: vi.spyOn($$$ARGS)
+    - pattern: vi.stubGlobal($$$ARGS)
+fixtures:
+  invalid:
+    - |
+      vi.mock("@/common/api-client");
+    - |
+      vi.spyOn(apiClient, "getHealth");
+  valid:
+    - |
+      store.set(apiClientAtom, fakeApiClient);
+    - |
+      const app = createApp({ piRuntime: fakePiRuntime, startedAt, now });

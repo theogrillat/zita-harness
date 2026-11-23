@@ -1,0 +1,17 @@
+id: tst-4-dont-check-calls-on-stubs
+check: TST-4
+roles: [test]
+language: TypeScript
+message: "TST-4: assert on what came out (the response, the rendered text, the stored state), not on which calls were made. A call assertion breaks on every refactor and passes on wrong results. → testing › Fake only what you don't own"
+rule:
+  kind: property_identifier
+  regex: "^(toHaveBeenCalled|toHaveBeenCalledTimes|toHaveBeenCalledWith|toHaveBeenCalledOnce|toHaveBeenCalledExactlyOnceWith|toHaveBeenLastCalledWith|toHaveBeenNthCalledWith|toBeCalled|toBeCalledTimes|toBeCalledWith|toHaveReturned|toHaveReturnedWith)$"
+fixtures:
+  invalid:
+    - |
+      expect(getHealth).toHaveBeenCalledTimes(1);
+    - |
+      expect(send).toHaveBeenCalledWith("hello");
+  valid:
+    - |
+      expect(await response.json()).toEqual({ status: "ok" });

@@ -1,0 +1,27 @@
+id: dat-12-effect-that-only-sets-state
+check: DAT-12
+roles: [feature, registry, core, platform]
+exceptRoles: [ui-kit, wire-types]
+language: TypeScript
+message: "DAT-12: an effect that only sets state stores a value that could be computed. Compute it during render, or with useMemo if it is costly. → choose-the-right-state › Derive, don't sync"
+rule:
+  any:
+    - pattern: useEffect(() => { $SETTER($$$ARGS) }, $$$DEPS)
+    - pattern: useEffect(() => $SETTER($$$ARGS), $$$DEPS)
+    - pattern: useEffect(() => { $SETTER($$$ARGS); $SECOND($$$MORE) }, $$$DEPS)
+constraints:
+  SETTER:
+    regex: "^set[A-Z]"
+fixtures:
+  invalid:
+    - |
+      useEffect(() => { setFullName(first + " " + last); }, [first, last]);
+    - |
+      useEffect(() => setCount(items.length), [items]);
+    - |
+      useEffect(() => { setA(x); setB(y); }, [x, y]);
+  valid:
+    - |
+      useEffect(() => { document.title = title; }, [title]);
+    - |
+      const fullName = first + " " + last;

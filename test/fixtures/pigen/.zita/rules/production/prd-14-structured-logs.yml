@@ -1,0 +1,32 @@
+id: prd-14-structured-logs
+check: PRD-14
+roles: [feature, registry, core, platform]
+exceptRoles: [test]
+language: TypeScript
+message: 'PRD-14: a log line is a fixed event name plus fields, so it can be searched and counted: logger.info("session_started", { sessionId }). Move the interpolated values into the fields object. → server-use-case › Logs at the boundaries'
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        regex: '(^|\.)logger\.(debug|info|warn|error)$'
+    - has:
+        field: arguments
+        has:
+          nthChild: 1
+          any:
+            - kind: template_string
+              has:
+                kind: template_substitution
+            - kind: binary_expression
+fixtures:
+  invalid:
+    - |
+      logger.info(`listening on ${url}`);
+    - |
+      logger.error("failed: " + reason);
+  valid:
+    - |
+      logger.info("server_listening", { url });
+    - |
+      logger.info(`server_listening`);

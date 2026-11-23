@@ -1,0 +1,49 @@
+id: fea-1-nothing-reaches-into-a-feature
+check: FEA-1
+roles: [core, platform]
+language: TypeScript
+message: "FEA-1: only the registries in app/ may import a feature. Move the shared part to common/, or wire the feature in through its registry line. → feature-slices › Nothing reaches in"
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    has:
+      kind: string_fragment
+      regex: "(^|/)features(/|$)"
+fixtures:
+  invalid:
+    - |
+      import { HealthStatus } from "@/features/health/HealthStatus";
+    - |
+      export { healthAtom } from "../features/health/health-atoms";
+  valid:
+    - |
+      import { apiClientAtom } from "@/common/api-client";
+    - |
+      import { featured } from "./featured";
+---
+id: fea-1-feature-imports-through-alias
+check: FEA-1
+roles: [feature]
+language: TypeScript
+message: "FEA-1: a feature reaches its own files with relative paths and never imports another feature. Shared code goes to common/ on its third use. → feature-slices › Nothing reaches in"
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    has:
+      kind: string_fragment
+      regex: "^@/features/"
+fixtures:
+  invalid:
+    - |
+      import { sessionAtom } from "@/features/sessions/session-atoms";
+  valid:
+    - |
+      import { healthAtom } from "./health-atoms";
+    - |
+      import { apiClientAtom } from "@/common/api-client";
