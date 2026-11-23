@@ -31,6 +31,19 @@ export const TURN_END_CHECKS: readonly TurnEndCheck[] = [
   domainHasUnitTestsCheck,
 ];
 
+/**
+ * Where the single-run checks run: when the agent ends a turn, and in the git
+ * hooks at commit and push. Commit runs what needs no tests; push and turn end
+ * run everything.
+ */
+export const STAGES = ["turn-end", "commit", "push"] as const;
+export type Stage = (typeof STAGES)[number];
+
+/** The checks a stage runs. */
+export function checksOf(stage: Stage): readonly TurnEndCheck[] {
+  return stage === "commit" ? TURN_END_CHECKS.filter((check) => check.runsTests !== true) : TURN_END_CHECKS;
+}
+
 /** What one run of the checks did. */
 export interface CheckRun {
   /** The IDs whose check ran. */
