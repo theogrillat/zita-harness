@@ -126,7 +126,8 @@ function resolverFor(base: string, projects: TypeScriptProjects, typedPackages: 
         const options = projects.optionsNear(containingFile) ?? getCompilerOptions();
         const resolved = ts.resolveModuleName(moduleName, containingFile, options, moduleResolutionHost).resolvedModule;
         if (resolved === undefined) return undefined;
-        if (typedPackages.has(moduleName)) return resolved;
+        // A relative import is followed wherever it sits: inside a typed package, its files import each other.
+        if (typedPackages.has(moduleName) || moduleName.startsWith(".")) return resolved;
         return own(resolved.resolvedFileName) ? { ...resolved, isExternalLibraryImport: false } : undefined;
       }),
   });
