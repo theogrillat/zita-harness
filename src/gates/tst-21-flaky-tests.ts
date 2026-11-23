@@ -3,8 +3,6 @@ import { changedCode } from "../turn-end/checks/tests.ts";
 import { noRunner, oneAtATime, PUSH, runVitestIn, type TestOutcome } from "./common.ts";
 import { withScratchTree } from "./scratch-tree.ts";
 
-const RUNS = 3;
-
 /** TST-21: the tests that passed in some runs of the same code and failed in others. */
 export function flakyTests(runs: readonly (readonly TestOutcome[])[]): Found[] {
   const key = (test: TestOutcome) => `${test.file} ${test.name}`;
@@ -38,7 +36,7 @@ export const flakyTestsCheck: TurnEndCheck = {
     return oneAtATime(tools, () =>
       withScratchTree(tools, async (tree) => {
         const runs: TestOutcome[][] = [];
-        for (let index = 1; index <= RUNS; index += 1)
+        for (let index = 1; index <= tools.thresholds["flaky-test-reruns"]; index += 1)
           runs.push(await runVitestIn(tree, tools, ["related", "--run", ...changed, "--sequence.shuffle"], `rerun-${String(index)}`));
         return flakyTests(runs);
       }),

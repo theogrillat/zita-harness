@@ -2,8 +2,6 @@ import { type CallExpression, Node, SyntaxKind } from "ts-morph";
 import { type CodeScan, findingAt, testFiles } from "../code.ts";
 import { scopeOf } from "../scope.ts";
 
-const MAX_LINES = 30;
-const MAX_SETUP_STATEMENTS = 8;
 const TEST_CALL = /^(it|test)\b/;
 
 /** The body of each it(...) or test(...) in a file. */
@@ -22,7 +20,7 @@ export const smallTestsScan: CodeScan = {
   id: "TST-13",
   roles: ["test"],
   blocking: false,
-  run(code, repo) {
+  run(code, repo, limits) {
     const scope = scopeOf("TST-13", code, repo);
     return testFiles(code)
       .filter(scope.judges)
@@ -32,7 +30,7 @@ export const smallTestsScan: CodeScan = {
         const lines = call.getEndLineNumber() - call.getStartLineNumber() + 1;
         const firstAssertion = statements.findIndex((statement) => statement.getText().includes("expect("));
         const setup = firstAssertion === -1 ? statements.length : firstAssertion;
-        return lines > MAX_LINES || setup > MAX_SETUP_STATEMENTS
+        return lines > limits["test-lines-max"] || setup > limits["test-setup-statements-max"]
           ? [
               findingAt(code, call, {
                 blocking: false,

@@ -1,17 +1,16 @@
 import type { Code } from "../code-scans/code.ts";
 import type { Found } from "../turn-end/findings.ts";
 import type { Repo } from "../turn-end/repo.ts";
+import type { Thresholds } from "../thresholds.ts";
 import { commitsTouching, type History, type HistoryGate, isSharedProductionCode } from "./history.ts";
-
-/** Two features can share a need. A third one changing the same file is a pattern. */
-const MIN_FEATURES = 3;
 
 /**
  * DES-15: shared code should change for one reason. Here a reason is a
  * feature: this reports a changed core or platform file that past commits
- * changed alongside several different features.
+ * changed alongside several different features. Two features can share a
+ * need; by default a third one changing the same file is a pattern.
  */
-function run(history: History, code: Code, repo: Repo): Found[] {
+function run(history: History, code: Code, repo: Repo, limits: Thresholds): Found[] {
   const { layout } = code;
   const featureOf = (path: string): string | null => (layout.plays(path, "feature") ? layout.placeOf(path).feature : null);
   return repo.changedFiles
@@ -20,7 +19,7 @@ function run(history: History, code: Code, repo: Repo): Found[] {
     .flatMap((path): Found[] => {
       const commits = commitsTouching(history, path);
       const features = [...new Set(commits.flatMap((commit) => commit.files).map(featureOf).filter((feature) => feature !== null))].sort();
-      return features.length >= MIN_FEATURES
+      return features.length >= limits["shared-file-features-min"]
         ? [
             {
               blocking: false,

@@ -15,7 +15,7 @@ export const extractedTooEarlyScan: CodeScan = {
   id: "SIM-3",
   roles: [],
   blocking: false,
-  run(code, repo) {
+  run(code, repo, limits) {
     const scope = scopeOf("SIM-3", code, repo);
     return productionFiles(code)
       .filter((file) => scope.judges(file) && isSharedHome(code, code.pathOf(file)))
@@ -31,12 +31,16 @@ export const extractedTooEarlyScan: CodeScan = {
             .map((use) => code.pathOf(use))
             .filter((path) => !code.layout.plays(path, "test") && path !== code.pathOf(fn)),
         );
-        const [onlyCaller] = callers;
-        return callers.size === 1 && onlyCaller !== undefined
+        const min = limits["shared-function-callers-min"];
+        const names = [...callers].join(", ");
+        return callers.size > 0 && callers.size < min
           ? [
               findingAt(code, fn, {
                 blocking: false,
-                message: `${fn.getName() ?? "this function"} is new shared code with one caller, ${onlyCaller}. Keep it beside that caller until a second one needs it`,
+                message:
+                  callers.size === 1
+                    ? `${fn.getName() ?? "this function"} is new shared code with one caller, ${names}. Keep it beside that caller until a second one needs it`
+                    : `${fn.getName() ?? "this function"} is new shared code with ${String(callers.size)} callers, ${names}, and this repo shares code on its caller number ${String(min)}. Keep it beside them until then`,
                 fix: "design-doctrine › Reuse before you write",
               }),
             ]

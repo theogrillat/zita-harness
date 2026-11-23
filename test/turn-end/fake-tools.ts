@@ -1,5 +1,6 @@
 import { codeSettings, type CodeSettings } from "../../src/config.ts";
 import type { RoleMap } from "../../src/roles.ts";
+import { DEFAULT_THRESHOLDS, type Thresholds } from "../../src/thresholds.ts";
 import type { Toolbox } from "../../src/turn-end/toolbox.ts";
 import type { ToolRun } from "../../src/tools.ts";
 import { makeDir } from "../helpers.ts";
@@ -26,6 +27,7 @@ export function fakeTools(
     env?: NodeJS.ProcessEnv;
     packageRoot?: string;
     settings?: CodeSettings;
+    thresholds?: Thresholds;
     exec?: (call: ToolCall, scratch: string) => Partial<ToolRun> | void;
   },
 ): Toolbox & { calls: ToolCall[] } {
@@ -41,6 +43,7 @@ export function fakeTools(
     packageRoot: options.packageRoot ?? makeDir("zita-no-package-"),
     scratch,
     settings: options.settings ?? codeSettings(null),
+    thresholds: options.thresholds ?? DEFAULT_THRESHOLDS,
     calls,
     exec: (file, args, cwd) => {
       const call = { file, args, cwd };

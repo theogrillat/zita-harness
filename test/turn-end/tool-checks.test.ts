@@ -383,23 +383,32 @@ describe("SIM-5 no copy-paste", () => {
   });
 
   test("flags a second copy inside one feature", () => {
-    expect(copyPaste([duplicate("apps/web/src/features/health/A.tsx", "apps/web/src/features/health/B.tsx")], pigen())).toMatchObject([
+    expect(copyPaste([duplicate("apps/web/src/features/health/A.tsx", "apps/web/src/features/health/B.tsx")], pigen(), 2)).toMatchObject([
       { blocking: true, file: "apps/web/src/features/health/B.tsx", line: 5, fix: "design-doctrine › Reuse before you write" },
     ]);
   });
 
   test("flags a copy of platform code inside a feature", () => {
-    expect(copyPaste([duplicate("apps/web/src/common/clock.ts", "apps/web/src/features/health/A.tsx")], pigen())).toMatchObject([{ blocking: true }]);
+    expect(copyPaste([duplicate("apps/web/src/common/clock.ts", "apps/web/src/features/health/A.tsx")], pigen(), 2)).toMatchObject([{ blocking: true }]);
   });
 
   test("lets two features each keep their own copy, and flags the third", () => {
     const two = [duplicate("apps/web/src/features/health/A.tsx", "apps/web/src/features/session/B.tsx")];
-    expect(copyPaste(two, pigen())).toEqual([]);
+    expect(copyPaste(two, pigen(), 2)).toEqual([]);
     const three = [...two, duplicate("apps/web/src/features/health/A.tsx", "apps/server/src/features/windows/C.ts")];
-    expect(copyPaste(three, pigen())).toMatchObject([
+    expect(copyPaste(three, pigen(), 2)).toMatchObject([
       { file: "apps/web/src/features/session/B.tsx", message: expect.stringContaining("now exist in 3 features") },
       { file: "apps/server/src/features/windows/C.ts" },
     ]);
+  });
+
+  test("lets as many features keep a copy as the repo allows", () => {
+    const three = [
+      duplicate("apps/web/src/features/health/A.tsx", "apps/web/src/features/session/B.tsx"),
+      duplicate("apps/web/src/features/health/A.tsx", "apps/server/src/features/windows/C.ts"),
+    ];
+    expect(copyPaste(three, pigen(), 3)).toEqual([]);
+    expect(copyPaste(three, pigen(), 1)).toMatchObject([{ message: expect.stringContaining("now exist in 3 features, more than the 1 that may each keep a copy") }, {}]);
   });
 
   test("reads code that plays a role, tests left out", () => {

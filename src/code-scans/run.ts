@@ -26,6 +26,7 @@ import { dataClumpsScan } from "./scans/sim-8-data-clumps.ts";
 import { tooComplexToTestScan } from "./scans/tst-11-too-complex-to-test.ts";
 import { smallTestsScan } from "./scans/tst-13-small-tests.ts";
 import { outputsNotCallsScan } from "./scans/tst-14-outputs-not-calls.ts";
+import { DEFAULT_THRESHOLDS, type Thresholds } from "../thresholds.ts";
 import { projectsNotTypeScript } from "./typescript.ts";
 
 /** Every code scan: design, simplicity, state and tests. */
@@ -70,6 +71,7 @@ export interface CodeRun {
  * Runs every code scan whose ID is `applied` and whose roles are mapped, on
  * the TypeScript projects of the role map. `failed` makes the finding of a
  * scan that crashed, or could not run because the code could not be read.
+ * `limits` are the numbers the scans judge by.
  */
 export function runCodeScans(
   repo: Repo,
@@ -78,6 +80,7 @@ export function runCodeScans(
   settings: CodeSettings,
   failed: (check: string, reason: string) => CheckFinding,
   load: CodeLoader = loadCode,
+  limits: Thresholds = DEFAULT_THRESHOLDS,
 ): CodeRun {
   const run: CodeRun = { ran: [], roleNotMapped: [], notTypeScript: { projects: [], checks: [] }, findings: [] };
   const scans = CODE_SCANS.filter((scan) => applied.has(scan.id)).filter((scan) => {
@@ -102,7 +105,7 @@ export function runCodeScans(
   }
   for (const scan of scans) {
     try {
-      run.findings.push(...scan.run(code, repo).map((found) => ({ check: scan.id, ...found })));
+      run.findings.push(...scan.run(code, repo, limits).map((found) => ({ check: scan.id, ...found })));
     } catch (error) {
       run.findings.push(failed(scan.id, reason(error)));
     }
