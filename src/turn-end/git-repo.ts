@@ -1,0 +1,151 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import type { ChangedFile, DiffLine, Repo } from "./repo.ts";
+
+/** 256 MiB: room for a large diff, which would overflow Node's 1 MiB default. */
+const MAX_OUTPUT_BYTES = 268_435_456;
+const CHANGE_KINDS = { A: "added", M: "modified", D: "deleted" } as const;
+
+/** Runs git in `cwd` and returns what it printed, or null when it failed. */
+function tryGit(cwd: string, args: readonly string[]): string | null {
+  const run = spawnSync("git", ["-c", "core.quotePath=false", ...args], { cwd, encoding: "utf8", maxBuffer: MAX_OUTPUT_BYTES });
+  return run.status === 0 ? run.stdout : null;
+}
+
+function git(cwd: string, args: readonly string[]): string {
+  const output = tryGit(cwd, args);
+  if (output === null) throw new Error(`git ${args.join(" ")} failed`);
+  return output;
+}
+
+function lines(text: string): string[] {
+  return text.split("\n").filter((line) => line !== "");
+}
+
+/**
+ * The repo's default branch, as the repo names it: the branch a remote's HEAD
+ * points to (origin first), else `init.defaultBranch` when that branch exists.
+ * Null when the repo names none.
+ */
+export function defaultBranch(gitRoot: string): string | null {
+  const remotes = lines(tryGit(gitRoot, ["remote"]) ?? "").toSorted((a, b) => Number(b === "origin") - Number(a === "origin"));
+  for (const remote of remotes) {
+    const head = tryGit(gitRoot, ["symbolic-ref", "-q", "--short", `refs/remotes/${remote}/HEAD`])?.trim();
+    if (head) return head;
+  }
+  const configured = tryGit(gitRoot, ["config", "init.defaultBranch"])?.trim();
+  if (configured && tryGit(gitRoot, ["rev-parse", "-q", "--verify", `refs/heads/${configured}^{commit}`]) !== null) return configured;
+  return null;
+}
+
+/**
+ * The commit this work started from: where HEAD left the default branch. With
+ * no default branch, HEAD; with no commit at all, the empty tree.
+ */
+export function baseCommit(gitRoot: string): string {
+  const branch = defaultBranch(gitRoot);
+  const base = (branch === null ? null : tryGit(gitRoot, ["merge-base", "HEAD", branch])) ?? tryGit(gitRoot, ["rev-parse", "-q", "--verify", "HEAD^{commit}"]);
+  if (base !== null) return base.trim();
+  return git(gitRoot, ["hash-object", "-t", "tree", "--stdin"]).trim();
+}
+
+const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+
+/** Reads a zero-context unified diff into the lines it adds and removes. */
+function parseDiff(diff: string): { added: DiffLine[]; removed: DiffLine[] } {
+  const result = { added: [] as DiffLine[], removed: [] as DiffLine[] };
+  const cursor = { path: "", oldPath: "", oldLine: 0, newLine: 0, header: false };
+  for (const text of diff.split("\n")) {
+    // A file's header runs from `diff --git` to its first hunk; a removed `-- x` line is not one.
+    if (text.startsWith("diff --git ")) {
+      cursor.header = true;
+      continue;
+    }
+    const hunk = HUNK_HEADER.exec(text);
+    if (hunk) cursor.header = false;
+    if (cursor.header) {
+      if (text.startsWith("--- ")) cursor.oldPath = text.slice("--- a/".length);
+      // A deleted file's new side is /dev/null: its lines belong to the old path.
+      else if (text.startsWith("+++ ")) cursor.path = text === "+++ /dev/null" ? cursor.oldPath : text.slice("+++ b/".length);
+    } else if (hunk) {
+      cursor.oldLine = Number(hunk[1]);
+      cursor.newLine = Number(hunk[2]);
+    } else if (text.startsWith("+")) {
+      result.added.push({ path: cursor.path, line: cursor.newLine, text: text.slice(1) });
+      cursor.newLine += 1;
+    } else if (text.startsWith("-")) {
+      result.removed.push({ path: cursor.path, line: cursor.oldLine, text: text.slice(1) });
+      cursor.oldLine += 1;
+    }
+  }
+  return result;
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The working tree compared with where the branch left the default branch,
+ * seen from `base`, the folder holding `.zita/`. Paths are relative to `base`;
+ * files outside it and under `.zita/` are left out.
+ */
+export function gitRepo(gitRoot: string, base: string): Repo {
+  const prefix = relative(gitRoot, base).split(sep).join("/");
+  const toLocal = (path: string): string | null => {
+    const local = prefix === "" ? path : path.startsWith(`${prefix}/`) ? path.slice(prefix.length + 1) : null;
+    return local === null || local === ".zita" || local.startsWith(".zita/") ? null : local;
+  };
+  const local = (paths: readonly string[]) => paths.flatMap((path) => toLocal(path) ?? []);
+  const commit = baseCommit(gitRoot);
+
+  const kinds = new Map(
+    lines(git(gitRoot, ["diff", "--name-status", "--no-renames", commit])).map((line) => {
+      const [status = "", path = ""] = line.split("\t");
+      return [path, status === "A" || status === "D" ? status : "M"] as const;
+    }),
+  );
+  const tracked = lines(git(gitRoot, ["diff", "--numstat", "--no-renames", commit])).flatMap((line): ChangedFile[] => {
+    const [added = "0", deleted = "0", path = ""] = line.split("\t");
+    const at = toLocal(path);
+    // Binary files report "-" for both counts.
+    return at === null ? [] : [{ path: at, kind: CHANGE_KINDS[kinds.get(path) ?? "M"], added: Number(added) || 0, deleted: Number(deleted) || 0 }];
+  });
+  const read = (path: string): string | null => {
+    const full = join(base, path);
+    return isFile(full) ? readFileSync(full, "utf8") : null;
+  };
+  const untracked = local(lines(git(gitRoot, ["ls-files", "--others", "--exclude-standard"])));
+  // Lines as git counts them: a final newline ends the last line, it does not start another.
+  const untrackedLines = untracked.map((path) => {
+    const content = read(path) ?? "";
+    return content === "" ? [] : content.replace(/\n$/, "").split("\n");
+  });
+  const diff = parseDiff(git(gitRoot, ["diff", "--unified=0", "--no-renames", "--no-color", "--no-ext-diff", commit]));
+  const inScope = (diffLine: DiffLine): DiffLine[] => {
+    const at = toLocal(diffLine.path);
+    return at === null ? [] : [{ ...diffLine, path: at }];
+  };
+  const atBase = new Map<string, string | null>();
+
+  return {
+    files: local(lines(git(gitRoot, ["ls-files", "--cached", "--others", "--exclude-standard"]))).filter((path) => isFile(join(base, path))),
+    filesAtBase: local(lines(git(gitRoot, ["ls-tree", "-r", "--name-only", "--full-tree", commit]))),
+    changedFiles: [...tracked, ...untracked.map((path, index) => ({ path, kind: "added" as const, added: untrackedLines[index]!.length, deleted: 0 }))],
+    addedLines: [
+      ...diff.added.flatMap(inScope),
+      ...untracked.flatMap((path, index) => untrackedLines[index]!.map((text, at) => ({ path, line: at + 1, text }))),
+    ],
+    removedLines: diff.removed.flatMap(inScope),
+    read,
+    readAtBase: (path) => {
+      if (!atBase.has(path)) atBase.set(path, tryGit(gitRoot, ["show", `${commit}:${prefix === "" ? path : `${prefix}/${path}`}`]));
+      return atBase.get(path) ?? null;
+    },
+  };
+}
