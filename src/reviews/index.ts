@@ -151,14 +151,38 @@ function acceptedReview(finding: Finding, reason: string): string {
   return `**Accepted review · ${finding.title}**\n\n\`${finding.file}:${String(finding.line)}\`\n\n${finding.evidence}\n\n**Why accepted:** ${reason}`;
 }
 
-export default function pairProgrammer(pi: ExtensionAPI): void {
+/** Where a session's reviewers come from and where its files go. Read at each session start. */
+export interface ReviewSetup {
+  /** The `.zita/` directory whose `reviewers.json` applies to `cwd`. */
+  zitaDir(cwd: string): string;
+  /** zita's folder for the repo holding `cwd`: logs and task-start copies go under it. */
+  stateDir(cwd: string): string;
+}
+
+export default function pairProgrammer(
+  pi: ExtensionAPI,
+  setup: ReviewSetup,
+): void {
   const appendReviewEntry = (data: unknown): void => {
     pi.appendEntry("zita-review", data);
   };
   let logger: PairLogger | undefined;
-  const logging = (async () => {
-    logger = await createPairLogger(pi);
-  })();
+  let logging: Promise<void> = Promise.resolve();
+  let logDirectory: string | undefined;
+  let stateDir: string | undefined;
+  /** Opens the log for `directory`, closing the previous one when the repo changes. */
+  function openLog(directory: string): void {
+    if (directory === logDirectory) return;
+    logDirectory = directory;
+    const previous = logging;
+    logging = (async () => {
+      await previous;
+      const closing = logger;
+      logger = undefined;
+      await closing?.close();
+      logger = await createPairLogger(pi, { directory });
+    })();
+  }
   const statsView = new StatsView();
   const statusOverlay = new StatusOverlay();
   const feed = new ReviewFeed();
@@ -756,7 +780,13 @@ export default function pairProgrammer(pi: ExtensionAPI): void {
         replaceBaseline(undefined);
         baselineSession = header?.id;
         if (isFreshSession(event.reason, header, manager.getEntries?.())) {
-          const capture = await captureBaseline(root, controller.signal);
+          const capture = await captureBaseline(
+            root,
+            controller.signal,
+            stateDir === undefined
+              ? undefined
+              : path.join(stateDir, "baselines"),
+          );
           const captured =
             capture.status === "available" ? capture.baseline : undefined;
           if (session === generation) replaceBaseline(captured);
@@ -782,6 +812,8 @@ export default function pairProgrammer(pi: ExtensionAPI): void {
     const resolvedRoot = await realpath(ctx.cwd);
     if (session !== generation) return;
     root = resolvedRoot;
+    stateDir = setup.stateDir(ctx.cwd);
+    openLog(path.join(stateDir, "logs"));
     const manager = ctx.sessionManager as Partial<
       ExtensionContext["sessionManager"]
     >;
@@ -805,7 +837,7 @@ export default function pairProgrammer(pi: ExtensionAPI): void {
     await assessBaseline(event, ctx, session);
     if (session !== generation) return;
     try {
-      const loaded = await loadReviewers(ctx.cwd);
+      const loaded = await loadReviewers(setup.zitaDir(ctx.cwd));
       if (session === generation) reviewers = loaded;
     } catch (error) {
       if (session !== generation) return;
@@ -858,10 +890,14 @@ export default function pairProgrammer(pi: ExtensionAPI): void {
     baselineSession = undefined;
     const sessionId = accounting.stats.sessionId;
 
-    void (async () => {
-      await logging;
-      logger?.log("extension.shutdown", { sessionId });
-      await logger?.close();
+    logDirectory = undefined;
+    const previous = logging;
+    logging = (async () => {
+      await previous;
+      const closing = logger;
+      logger = undefined;
+      closing?.log("extension.shutdown", { sessionId });
+      await closing?.close();
     })();
   });
 

@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import {
   lstat,
+  mkdir,
   mkdtemp,
   open,
   opendir,
@@ -589,13 +590,15 @@ async function copyOverlay(
   root: string,
   files: Iterable<string>,
   signal: AbortSignal,
+  storageRoot: string,
 ): Promise<{
   overlay: Map<string, OverlayEntry>;
   storage: string;
 }> {
-  const storage = await attempt("storage-failed", () =>
-    mkdtemp(path.join(tmpdir(), "zita-baseline-")),
-  );
+  const storage = await attempt("storage-failed", async () => {
+    await mkdir(storageRoot, { recursive: true, mode: 0o700 });
+    return await mkdtemp(path.join(storageRoot, "zita-baseline-"));
+  });
   const overlay = new Map<string, OverlayEntry>();
   const buffer = Buffer.alloc(MAX_FILE_BYTES + 1);
   try {
@@ -631,9 +634,11 @@ async function copyOverlay(
   return { overlay, storage };
 }
 
+/** Copies of task-start files go in a fresh folder under `storageRoot` (the OS temp folder by default). */
 export async function captureBaseline(
   root: string,
   signal?: AbortSignal,
+  storageRoot: string = tmpdir(),
 ): Promise<BaselineCapture> {
   const deadline = AbortSignal.timeout(CAPTURE_TIMEOUT_MS);
   const captureSignal =
@@ -652,6 +657,7 @@ export async function captureBaseline(
       canonical,
       safeFiles(canonical, pinned.dirty),
       captureSignal,
+      storageRoot,
     );
     return {
       status: "available",

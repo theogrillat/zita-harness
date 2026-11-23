@@ -231,9 +231,14 @@ async function setup(
   directories.push(directory);
   const cwd = aliasedCwd ? path.join(directory, "aliased-cwd") : directory;
   if (aliasedCwd) await fsPromises.symlink(directory, cwd, "dir");
+  const state = await fsPromises.mkdtemp(
+    path.join(tmpdir(), "pair-programmer-state-"),
+  );
+  directories.push(state);
+  await fsPromises.mkdir(path.join(cwd, ".zita"));
   if (!useDefaults) {
     await fsPromises.writeFile(
-      path.join(cwd, "pair-programmer.reviewers.json"),
+      path.join(cwd, ".zita", "reviewers.json"),
       JSON.stringify({
         reviewers: [
           {
@@ -330,7 +335,10 @@ async function setup(
       entries.push(entry);
       transcript.push(entry);
     },
-  } as unknown as ExtensionAPI);
+  } as unknown as ExtensionAPI, {
+    zitaDir: (sessionCwd) => path.join(sessionCwd, ".zita"),
+    stateDir: () => state,
+  });
   if (decide === undefined) throw new Error("Decision tool not registered");
   const ctx = {
     cwd,
@@ -1210,7 +1218,7 @@ const inheritedProposal: ProposedFinding = {
 it("starts every reviewer at once and separates attribution and deduplication without adding model context", async () => {
   const environment = await setup("pi", false, false, async (cwd) => {
     await fsPromises.writeFile(
-      path.join(cwd, "pair-programmer.reviewers.json"),
+      path.join(cwd, ".zita", "reviewers.json"),
       JSON.stringify({
         reviewers: [0, 1, 2].map((index) => ({
           model: "current",
@@ -1548,7 +1556,7 @@ it("treats a stale host context as busy and ignores Pi agent end", async () => {
 it("cancels every in-flight reviewer on disable, whether it rejects or resolves late", async () => {
   const environment = await setup("pi", false, false, async (cwd) => {
     await fsPromises.writeFile(
-      path.join(cwd, "pair-programmer.reviewers.json"),
+      path.join(cwd, ".zita", "reviewers.json"),
       JSON.stringify({
         reviewers: [0, 1, 2].map((index) => ({
           model: "current",
@@ -3298,7 +3306,7 @@ it("restores delivered decisions after session start and removes decided finding
 it("reviews every written file at once and sends the next finding batch only after decisions", async () => {
   const environment = await setup();
   await fsPromises.writeFile(
-    path.join(environment.cwd, "pair-programmer.reviewers.json"),
+    path.join(environment.cwd, ".zita", "reviewers.json"),
     JSON.stringify({
       reviewers: [
         {
@@ -3398,7 +3406,7 @@ it("warns on invalid configuration without running unconfigured reviewers", asyn
   const file = path.join(environment.cwd, "change.ts");
   await fsPromises.writeFile(file, "export const value = 1;\n");
   await fsPromises.writeFile(
-    path.join(environment.cwd, "pair-programmer.reviewers.json"),
+    path.join(environment.cwd, ".zita", "reviewers.json"),
     "{bad JSON",
   );
   await environment.emit("session_start");
@@ -3637,7 +3645,7 @@ it("runs a configured explicit reviewer without an active host model", async () 
     exclude: [],
   };
   await fsPromises.writeFile(
-    path.join(environment.cwd, "pair-programmer.reviewers.json"),
+    path.join(environment.cwd, ".zita", "reviewers.json"),
     JSON.stringify({ reviewers: [reviewer] }),
   );
   await environment.emit("session_start");
@@ -3824,7 +3832,7 @@ it("stores one file's findings while dropping another file changed during dedupl
     exclude: [],
   };
   await fsPromises.writeFile(
-    path.join(environment.cwd, "pair-programmer.reviewers.json"),
+    path.join(environment.cwd, ".zita", "reviewers.json"),
     JSON.stringify({ reviewers: [reviewer] }),
   );
   await environment.emit("session_start");
@@ -4502,7 +4510,7 @@ it("reviews identical reviewer configurations once per revision", async () => {
     exclude: [],
   };
   await fsPromises.writeFile(
-    path.join(environment.cwd, "pair-programmer.reviewers.json"),
+    path.join(environment.cwd, ".zita", "reviewers.json"),
     JSON.stringify({ reviewers: [reviewer, reviewer, reviewer] }),
   );
   await environment.emit("session_start");
