@@ -1,0 +1,223 @@
+/**
+ * The import graph: the walls between roles, checked on resolved paths, and
+ * platform code shared too early. dependency-cruiser only reads the graph,
+ * with no rule of the repo's; the walls come from the role map. Each project
+ * is read on its own, with the nearest tsconfig.json above its root, so its
+ * path aliases resolve. One reading serves FEA-1, FEA-6, ARC-1 and FEA-7.
+ */
+import { writeFile } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { z } from "zod";
+import type { Found, TurnEndCheck } from "../findings.ts";
+import type { Layout } from "../layout.ts";
+import { readReport } from "../report.ts";
+import type { Repo } from "../repo.ts";
+import { inScanScope, type Toolbox } from "../toolbox.ts";
+import { DEPENDENCY_CRUISER, findUp, isReadable, locateBundled } from "../../tools.ts";
+import type { Role } from "../../roles.ts";
+
+const CruiseSchema = z.looseObject({
+  modules: z.array(
+    z.looseObject({
+      source: z.string(),
+      dependencies: z.array(z.looseObject({ resolved: z.string() })),
+    }),
+  ),
+});
+/** The graph dependency-cruiser prints: each module and what it imports, by path. */
+export type Graph = z.infer<typeof CruiseSchema>;
+
+export function readGraph(text: string): Graph {
+  return readReport("dependency-cruiser", text, CruiseSchema);
+}
+
+/** How dependency-cruiser reads the code: no rules, type-only imports count, generated and built files left out. */
+const CRUISE_OPTIONS = {
+  forbidden: [],
+  options: {
+    doNotFollow: { path: "node_modules" },
+    exclude: { path: ["\\.gen\\.[^/]+$", "(^|/)dist/"] },
+    // A type import is still a dependency.
+    tsPreCompilationDeps: true,
+    enhancedResolveOptions: { exportsFields: ["exports"], conditionNames: ["import", "types", "default"] },
+  },
+};
+
+/** The roots of the projects in the role map, relative to the base. */
+function projectRoots(tools: Toolbox): string[] {
+  return tools.roles.projects.map((project) => project.root);
+}
+
+/** Reads the graph of every project once per check run. */
+function graphs(tools: Toolbox): Promise<Graph[]> {
+  return tools.once("dependency-cruiser", async () => {
+    const cruiser = await locateBundled(DEPENDENCY_CRUISER, tools.packageRoot);
+    if (cruiser === null) throw new Error("dependency-cruiser is missing from zita's dependencies");
+    const config = join(tools.scratch, "dependency-cruiser.cjs");
+    await writeFile(config, `module.exports = ${JSON.stringify(CRUISE_OPTIONS)};\n`);
+    const read: Graph[] = [];
+    for (const root of projectRoots(tools)) {
+      const tsconfig = await findUp(join(tools.base, root), tools.base, (dir) => join(dir, "tsconfig.json"), isReadable);
+      const run = await tools.exec(
+        process.execPath,
+        [cruiser, root, "--config", config, ...(tsconfig === null ? [] : ["--ts-config", relative(tools.base, tsconfig)]), "--output-type", "json"],
+        tools.base,
+      );
+      if (run.error !== undefined) throw new Error(`dependency-cruiser did not start: ${run.error}`);
+      read.push(readGraph(run.stdout.trim() === "" ? run.stderr : run.stdout));
+    }
+    return read;
+  });
+}
+
+const not = (layout: Layout, path: string, ...roles: Role[]) => roles.every((role) => !layout.plays(path, role));
+const playsAny = (layout: Layout, path: string, roles: readonly Role[]) => roles.some((role) => layout.plays(path, role));
+
+/** Each import in the graph: who imports what. */
+function edges(graph: Graph): { from: string; to: string }[] {
+  return graph.modules.flatMap((module) => module.dependencies.map((dependency) => ({ from: module.source, to: dependency.resolved })));
+}
+
+/** Every module `from` reaches through its imports, itself left out. */
+function reachableFrom(graph: Graph, from: string): Set<string> {
+  const imports = new Map(graph.modules.map((module) => [module.source, module.dependencies.map((dependency) => dependency.resolved)]));
+  const seen = new Set<string>();
+  const queue = [...(imports.get(from) ?? [])];
+  while (queue.length > 0) {
+    const next = queue.shift()!;
+    if (next === from || seen.has(next)) continue;
+    seen.add(next);
+    queue.push(...(imports.get(next) ?? []));
+  }
+  return seen;
+}
+
+/** A wall a finding reports: what was imported, why it may not be, and where to read how to fix it. */
+function wall(file: string, to: string, message: string, fix: string): Found {
+  return { blocking: true, message: `imports ${to}: ${message}`, file, fix };
+}
+
+/** FEA-1: a feature is reached only through the registries, and never from another feature. */
+export function featureWalls(graph: Graph, layout: Layout): Found[] {
+  const fix = "feature-slices › Nothing reaches in";
+  return edges(graph).flatMap(({ from, to }): Found[] => {
+    if (!layout.plays(to, "feature")) return [];
+    const source = layout.placeOf(from);
+    const target = layout.placeOf(to);
+    if (layout.plays(from, "feature")) {
+      return source.project !== target.project || source.feature !== target.feature
+        ? [wall(from, to, "a feature imports another feature. Code two features need moves out of them on its third use; until then each feature keeps its own", fix)]
+        : [];
+    }
+    return layout.playsAnyRole(from) && !layout.plays(from, "registry")
+      ? [wall(from, to, "only the registries may import a feature", fix)]
+      : [];
+  });
+}
+
+/** FEA-6: platform code imports only platform code. */
+export function platformWalls(graph: Graph, layout: Layout): Found[] {
+  return edges(graph).flatMap(({ from, to }) =>
+    layout.plays(from, "platform") && layout.playsAnyRole(to) && !layout.plays(to, "platform")
+      ? [wall(from, to, "platform code imports only platform code and outside packages", "feature-slices › Shared on the third use")]
+      : [],
+  );
+}
+
+/** What each inner role must never reach, directly or through another module, and what to read about it. */
+const LAYERS: readonly { from: Role; above: readonly Role[]; message: string; fix: string }[] = [
+  {
+    from: "domain",
+    above: ["action", "adapter", "registry", "edge"],
+    message: "domain code reaches an action, adapter, entry point or registry, directly or through another module. The pure core takes values and returns values",
+    fix: "functional-core › Values in, values out",
+  },
+  {
+    from: "adapter",
+    above: ["action", "registry", "edge"],
+    message: "an adapter reaches an action, entry point or registry. It returns a value and lets the action decide",
+    fix: "server-use-case › The request path",
+  },
+  {
+    from: "action",
+    above: ["registry", "edge"],
+    message: "an action reaches an entry point or registry. The entry point calls the action, never the other way round",
+    fix: "server-use-case › The request path",
+  },
+];
+
+/** ARC-1: nothing below imports the registry, and inner layers never reach the layers above them. */
+export function layerWalls(graph: Graph, layout: Layout): Found[] {
+  const registry = edges(graph).flatMap(({ from, to }) =>
+    layout.plays(to, "registry") && layout.playsAnyRole(from) && not(layout, from, "registry", "test")
+      ? [wall(from, to, "the registry sits on top; nothing below imports it", "feature-slices › Wired in one place")]
+      : [],
+  );
+  const layers = LAYERS.flatMap((layer) =>
+    graph.modules
+      .map((module) => module.source)
+      .filter((from) => layout.plays(from, layer.from) && !layout.plays(from, "test"))
+      .flatMap((from) => [...reachableFrom(graph, from)].filter((to) => playsAny(layout, to, layer.above)).map((to) => wall(from, to, layer.message, layer.fix))),
+  );
+  return [...registry, ...layers];
+}
+
+/** Platform code a feature could have kept: not an adapter, not the UI kit, not wire types, not a test. */
+function couldLiveInAFeature(path: string, layout: Layout): boolean {
+  return layout.plays(path, "platform") && not(layout, path, "test", "adapter", "ui-kit", "wire-types");
+}
+
+/** FEA-7: platform modules whose only consumer is one feature. Reported, never blocking. */
+export function sharedTooEarly(graph: Graph, layout: Layout): Found[] {
+  return graph.modules
+    .map((module) => module.source)
+    .filter((path) => couldLiveInAFeature(path, layout))
+    .flatMap((path): Found[] => {
+      const consumers = graph.modules
+        .filter((module) => !layout.plays(module.source, "test") && module.dependencies.some((dependency) => dependency.resolved === path))
+        .map((module) => (layout.plays(module.source, "feature") ? layout.placeOf(module.source).feature : null));
+      const features = new Set(consumers);
+      const [only] = features;
+      return consumers.length > 0 && features.size === 1 && only !== undefined && only !== null
+        ? [
+            {
+              blocking: false,
+              message: `only feature "${only}" uses this platform module. Code is shared on its third use; until then it lives in the feature`,
+              file: path,
+              fix: "feature-slices › Shared on the third use",
+            },
+          ]
+        : [];
+    });
+}
+
+/** The findings of every project's graph, each once: projects can read the same module. */
+function acrossGraphs(read: readonly Graph[], layout: Layout, find: (graph: Graph, layout: Layout) => Found[]): Found[] {
+  const seen = new Set<string>();
+  return read.flatMap((graph) => find(graph, layout)).filter((found) => {
+    const key = JSON.stringify([found.file, found.message]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+async function unavailable(where: { packageRoot: string }): Promise<string | null> {
+  return (await locateBundled(DEPENDENCY_CRUISER, where.packageRoot)) === null ? "dependency-cruiser is missing from zita's dependencies. Reinstall zita" : null;
+}
+
+function graphCheck(id: string, roles: readonly Role[], find: (graph: Graph, layout: Layout) => Found[]): TurnEndCheck {
+  return {
+    id,
+    roles,
+    unavailable,
+    async run(repo: Repo, layout: Layout, tools: Toolbox) {
+      return inScanScope(acrossGraphs(await graphs(tools), layout, find), repo);
+    },
+  };
+}
+
+export const featureWallsCheck = graphCheck("FEA-1", ["feature"], featureWalls);
+export const platformWallsCheck = graphCheck("FEA-6", ["platform"], platformWalls);
+export const layerWallsCheck = graphCheck("ARC-1", [], layerWalls);
+export const sharedTooEarlyCheck = graphCheck("FEA-7", ["platform", "feature"], sharedTooEarly);

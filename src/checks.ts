@@ -149,6 +149,7 @@ export const CHECKS: readonly CheckDefinition[] = [
 
   // Build
   check("BLD-1", "No type errors", "quality-check", "The code compiles with each project's own compiler settings."),
+  check("BLD-2", "Tests pass", "quality-check", "Every test the change affects passes."),
 ];
 
 const BY_ID = new Map(CHECKS.map((definition) => [definition.id, definition]));

@@ -2,6 +2,7 @@ import { changeSize } from "./checks/ctx-1-change-size.ts";
 import { gitRepo } from "./git-repo.ts";
 import { fingerprintOf } from "./repeat.ts";
 import type { Repo } from "./repo.ts";
+import { withToolbox } from "./toolbox.ts";
 import { CHECK_FAILED, checksOf, runChecks, type CheckRun, type Stage } from "./run.ts";
 import type { BlockingOverrides } from "../blocking.ts";
 import { readManifest } from "../manifest.ts";
@@ -24,6 +25,7 @@ function readChange(gitRoot: string, base: string, ids: readonly string[]): Repo
     return {
       ran: [...ids],
       roleNotMapped: [],
+      unavailable: [],
       findings: ids.map((check) => ({ check, blocking: true, message: `${CHECK_FAILED}: the change could not be read (${reason})` })),
     };
   }
@@ -47,9 +49,9 @@ function withOverrides(run: CheckRun, overrides: BlockingOverrides): CheckRun {
  * The one engine behind the turn end and the git hooks: reads the repo's
  * statuses and role map, reads the change, and runs the stage's checks whose
  * ID is `applied`, with the repo's blocking overrides. Null when no such check exists or the change is empty:
- * nothing ran.
+ * nothing ran. The tools write their reports in a folder under `stateDir`, zita's folder for the checkout.
  */
-export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage): Promise<CheckedChange | null> {
+export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage, stateDir: string): Promise<CheckedChange | null> {
   const [manifest, roles] = await Promise.all([readManifest(zitaDir), readRoleMap(zitaDir)]);
   const checks = checksOf(stage);
   const applied = checks.map((check) => check.id).filter((id) => manifest.applied.has(id));
@@ -58,5 +60,6 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const change = readChange(gitRoot, roles.base, applied);
   if (!("read" in change)) return { run: change, size: { files: 0, lines: 0 }, fingerprint: "unread" };
   if (change.changedFiles.length === 0) return null;
-  return { run: withOverrides(runChecks(change, roles, manifest.applied, checks), manifest.overrides), size: changeSize(change), fingerprint: fingerprintOf(change) };
+  const run = await withToolbox({ base: roles.base, gitRoot, roles, applied: manifest.applied, stateDir }, (tools) => runChecks(change, tools, checks));
+  return { run: withOverrides(run, manifest.overrides), size: changeSize(change), fingerprint: fingerprintOf(change) };
 }

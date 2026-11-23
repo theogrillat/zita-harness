@@ -1,13 +1,11 @@
-import { constants } from "node:fs";
 import { access, readFile } from "node:fs/promises";
-import { delimiter, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { BUNDLED_TOOLS, isExecutable, locateBundled, MACHINE_TOOLS, PACKAGE_ROOT, which, type BundledTool } from "./tools.ts";
+
+export { which } from "./tools.ts";
 
 /** The oldest Node zita runs on. */
 export const MIN_NODE = 24;
-
-/** zita's package root, where its own tools are installed. */
-const PACKAGE_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 /** What kind of thing a tool check looks at. */
 export type ToolKind = "runtime" | "git" | "pi" | "bundled" | "machine" | "key" | "test-runner";
@@ -24,34 +22,6 @@ export interface ToolCheck {
   install: string;
 }
 
-/** A tool zita brings in its own dependencies. Later tickets add the analysers here. */
-export interface BundledTool {
-  name: string;
-  /** The binary name in zita's `node_modules/.bin`. */
-  bin: string;
-}
-
-/** A tool that must be on the machine, with what needs it and how to install it. */
-export interface MachineTool {
-  name: string;
-  bin: string;
-  why: string;
-  install: string;
-}
-
-/** The tools zita brings. None yet: the checks that use them come in later tickets. */
-export const BUNDLED_TOOLS: readonly BundledTool[] = [];
-
-/** The tools the machine must have. */
-export const MACHINE_TOOLS: readonly MachineTool[] = [
-  {
-    name: "gitleaks",
-    bin: "gitleaks",
-    why: "scans staged changes for secrets (PRD-13)",
-    install: "brew install gitleaks (or https://github.com/gitleaks/gitleaks#installing)",
-  },
-];
-
 /** The environment variable that holds the model service key. */
 export const MODEL_SERVICE_KEY = "TYPESAFE_API_KEY";
 
@@ -59,8 +29,8 @@ export const MODEL_SERVICE_KEY = "TYPESAFE_API_KEY";
 export interface Machine {
   env: NodeJS.ProcessEnv;
   nodeVersion: string;
-  /** Where zita's own `node_modules/.bin` is. */
-  bundledBin: string;
+  /** Where zita's own dependencies are looked for, up through each `node_modules`. */
+  packageRoot: string;
   /** The tools zita brings. */
   bundled: readonly BundledTool[];
 }
@@ -68,28 +38,9 @@ export interface Machine {
 export const thisMachine = (): Machine => ({
   env: process.env,
   nodeVersion: process.versions.node,
-  bundledBin: join(PACKAGE_ROOT, "node_modules", ".bin"),
+  packageRoot: PACKAGE_ROOT,
   bundled: BUNDLED_TOOLS,
 });
-
-async function isExecutable(file: string): Promise<boolean> {
-  try {
-    await access(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** The first `name` on `PATH` that can run, or `null`. */
-export async function which(name: string, env: NodeJS.ProcessEnv): Promise<string | null> {
-  for (const dir of (env["PATH"] ?? "").split(delimiter)) {
-    if (dir === "") continue;
-    const file = join(dir, name);
-    if (await isExecutable(file)) return file;
-  }
-  return null;
-}
 
 const ok = (kind: ToolKind, name: string, detail: string): ToolCheck => ({ kind, name, state: "ok", detail, install: "" });
 const missing = (kind: ToolKind, name: string, detail: string, install: string): ToolCheck => ({
@@ -192,14 +143,17 @@ export async function checkTools(projects: readonly string[], machine: Machine =
     await checkOnPath("pi", "pi", "pi", env, "npm install -g @earendil-works/pi-coding-agent"),
   ];
   for (const tool of machine.bundled) {
-    const file = join(machine.bundledBin, tool.bin);
+    const file = await locateBundled(tool, machine.packageRoot);
     checks.push(
-      (await isExecutable(file))
+      file !== null
         ? ok("bundled", tool.name, file)
-        : missing("bundled", tool.name, "not in zita's dependencies", `reinstall zita: pi install ${PACKAGE_ROOT}`),
+        : missing("bundled", tool.name, `not in zita's dependencies; ${tool.why}`, `reinstall zita: pi install ${PACKAGE_ROOT}`),
     );
   }
-  for (const tool of MACHINE_TOOLS) checks.push(await checkOnPath("machine", tool.name, tool.bin, env, tool.install, tool.why));
+  for (const tool of MACHINE_TOOLS) {
+    const found = await tool.locate(env);
+    checks.push(found !== null ? ok("machine", tool.name, found) : missing("machine", tool.name, `not found; ${tool.why}`, tool.install));
+  }
   checks.push(
     env[MODEL_SERVICE_KEY]
       ? ok("key", MODEL_SERVICE_KEY, "set")
