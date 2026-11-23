@@ -56,7 +56,11 @@ async function servedSkill(cwd: string, name = "choose-the-right-state") {
   expect(skillPaths).toHaveLength(SKILLS.length);
   const file = skillPaths!.find((path) => path.endsWith(join("skills", name, "SKILL.md")))!;
   expect(file).toBeDefined();
-  const { frontmatter, body } = parseFrontmatter<{ name: string; description: string }>(readFileSync(file, "utf8"));
+  const { frontmatter, body } = parseFrontmatter<{
+    name: string;
+    description: string;
+    "disable-model-invocation"?: boolean;
+  }>(readFileSync(file, "utf8"));
   return { file, frontmatter, body };
 }
 
@@ -319,11 +323,28 @@ describe("paradigm", () => {
     /\bpackages\//, /\bapps\//, /\bcommon\//, /\bfeatures\//, /\bdomain\//, /\badapters\//, /\bapp\//,
     /\bprotocol\b/i, /\bcatalog\b/i,
     /pigen/i, /belidor/i, /\bhush\b/i, /\bpi\b/i, /\bzita\b/i,
+    /\bjest\b/i, /testing library/i, /a2ui/i, /tailwind/i, /shadcn/i, /\bvi\.\w+/, /abortsignal/i, /eventsource/i,
+    /\bhttp\b/i, /\b[45]xx\b/i, /\bconsole\.\w+/, /@ts-/, /\bRecord</, /agents\.md/i, /routes\.ts/,
   ];
 
   test.each(SKILLS.map((skill) => skill.name))("%s names no language, library or repo", (name) => {
     const text = paradigm(name);
+    expect(text).not.toBe("");
     for (const pattern of named) expect(text, String(pattern)).not.toMatch(pattern);
+  });
+
+  test.each(SKILLS.map((skill) => [skill.name, skill.description]))("%s's description names no language, library or repo", (_name, description) => {
+    for (const pattern of named) expect(description, String(pattern)).not.toMatch(pattern);
+  });
+});
+
+describe("skills-retrospective", () => {
+  test("is hidden from the model, so only a person starts it", async () => {
+    const root = activeRepo();
+    expect((await servedSkill(root, "skills-retrospective")).frontmatter["disable-model-invocation"]).toBe(true);
+    for (const skill of SKILLS.filter((s) => s.name !== "skills-retrospective")) {
+      expect((await servedSkill(root, skill.name)).frontmatter["disable-model-invocation"], skill.name).toBeUndefined();
+    }
   });
 });
 
@@ -336,10 +357,11 @@ describe("in pigen", () => {
 
   test.each(SKILLS.map((skill) => skill.name))("%s is served with its paradigm, then pigen's applied part", async (name) => {
     const root = pigenRepo();
-    const applied = parseFrontmatter(readFileSync(join(PIGEN_ZITA, "skills", `${name}.md`), "utf8")).body.trim();
+    const file = parseFrontmatter<{ triggers?: string }>(readFileSync(join(PIGEN_ZITA, "skills", `${name}.md`), "utf8"));
+    const applied = file.body.trim();
     const { frontmatter, body } = await servedSkill(root, name);
     expect(frontmatter.name).toBe(name);
-    expect(frontmatter.description).toContain(" In this codebase, also: ");
+    if (file.frontmatter.triggers !== undefined) expect(frontmatter.description).toContain(" In this codebase, also: ");
     const paradigmAt = body.indexOf(paradigm(name));
     const headingAt = body.indexOf("\n## In this codebase\n");
     expect(paradigmAt).toBeGreaterThanOrEqual(0);

@@ -9,6 +9,8 @@ import { repoHome } from "./home.ts";
 export interface SkillDefinition {
   name: string;
   description: string;
+  /** Only a person starts it: pi hides it from the model, and `/skill:<name>` still works. */
+  personOnly?: boolean;
 }
 
 /** Every skill zita serves. */
@@ -52,6 +54,43 @@ export const SKILLS: readonly SkillDefinition[] = [
       "Use when adding, changing or deleting a feature, a route or a registry line; when code imports from " +
       "another feature; when creating a file or folder and choosing the role it plays (feature, registry, shared " +
       "code); when deciding whether code moves into shared code; or when a file has no obvious place.",
+  },
+  {
+    name: "testing",
+    description:
+      "Use when writing or changing a test (of an entry point, a screen or a domain rule), when adding a fake or a " +
+      "fixture, or when deciding what a change needs tested. Load it before replacing a module or spying on a " +
+      "function in a test, asserting that something was called, taking a snapshot, sharing mutable state between " +
+      "tests, or importing an action or an entry point directly in a test.",
+  },
+  {
+    name: "outside-services",
+    description:
+      "Use when calling a vendor's library, a model provider, a remote API, or the server and its event stream from " +
+      "a client; when handling a token or a key; or when adding a dependency. Load it whenever you would otherwise " +
+      "import a vendor outside an adapter, make a raw network call outside an adapter, write a retry loop, or make " +
+      "an outside call that cannot be cancelled.",
+  },
+  {
+    name: "server-use-case",
+    description:
+      "Use when writing or changing a server endpoint (a handler, its request and response schemas, an action, a " +
+      "failure and its status, a log line) or anything about who may call the server. Load it before reaching an " +
+      "adapter or domain code from a handler, throwing in an action, writing a catch-all, calling an action from " +
+      "another, printing to the console, or putting a value inside a log message.",
+  },
+  {
+    name: "quality-check",
+    description:
+      "Use when you are given a finding to fix, a message that points at a skill section, or a reviewer's finding " +
+      "to accept or reject.",
+  },
+  {
+    name: "skills-retrospective",
+    description:
+      "Use when the user asks for a skills retrospective. Turn recent check findings and learnings into skill " +
+      "improvements, and purge stale learnings, with the user's approval at every step.",
+    personOnly: true,
   },
 ];
 
@@ -129,7 +168,9 @@ export async function readApplied(zitaDir: string, skill: SkillDefinition): Prom
  */
 export function composeSkill(skill: SkillDefinition, paradigm: string, applied: Applied): string {
   const description = applied.kind === "applied" ? applied.description : skill.description;
-  const lines = ["---", `name: ${skill.name}`, `description: ${JSON.stringify(description)}`, "---", "", paradigm.trim(), ""];
+  const lines = ["---", `name: ${skill.name}`, `description: ${JSON.stringify(description)}`];
+  if (skill.personOnly === true) lines.push("disable-model-invocation: true");
+  lines.push("---", "", paradigm.trim(), "");
   if (applied.kind === "applied") {
     lines.push(
       APPLIED_HEADING,
