@@ -160,7 +160,7 @@ export function fakeHost(options: HostOptions = {}): FakeHost {
   };
 }
 
-/** Opens a capturing overlay such as `/pair-stats` on the host. */
+/** Opens a capturing overlay such as `/zita stats` on the host. */
 export function openCapturing(host: FakeHost): {
   closed: () => boolean;
   close: () => void;

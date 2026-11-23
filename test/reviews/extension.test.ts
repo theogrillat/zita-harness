@@ -127,7 +127,7 @@ interface DecisionTool {
 
 interface JournalEntry {
   type: "custom";
-  customType: "pair-programmer";
+  customType: "zita-review";
   data: {
     action: string;
     finding?: Finding;
@@ -307,20 +307,20 @@ async function setup(
         }
       : {}),
     appendEntry(customType: string, data: unknown) {
-      if (customType === "pair-programmer-stats") {
+      if (customType === "zita-review-stats") {
         if (entryError !== undefined) throw entryError;
         const entry = { type: "custom", customType, data };
         activeStatsEntries.push(entry);
         transcript.push(entry);
         return;
       }
-      if (customType === "pair-programmer-rejected") {
+      if (customType === "zita-rejected") {
         rejectedCards.push(data);
         return;
       }
       entryAttempts += 1;
       if (entryError !== undefined) throw entryError;
-      if (customType !== "pair-programmer")
+      if (customType !== "zita-review")
         throw new Error(`Unexpected entry ${customType}`);
       const entry: JournalEntry = {
         type: "custom",
@@ -457,7 +457,7 @@ async function openStatistics(environment: {
       component.dispose?.();
     },
   );
-  await environment.command("pair-stats");
+  await environment.command("stats");
   return lines;
 }
 
@@ -786,25 +786,25 @@ it("records why reviewer output was rejected before the review fails", async () 
 
 it("shows the current review state across toggles and session restoration", async () => {
   const environment = await setup();
-  expect(environment.status()).toBe("◆ pair · watching");
+  expect(environment.status()).toBe("◆ zita · watching");
 
-  await environment.command("pair-programmer");
-  expect(environment.status()).toBe("◆ pair · paused");
+  await environment.command("toggle");
+  expect(environment.status()).toBe("◆ zita · paused");
   await environment.emit("session_start", { reason: "startup" });
-  expect(environment.status()).toBe("◆ pair · paused");
+  expect(environment.status()).toBe("◆ zita · paused");
 
-  await environment.command("pair-programmer");
-  expect(environment.status()).toBe("◆ pair · watching");
+  await environment.command("toggle");
+  expect(environment.status()).toBe("◆ zita · watching");
   await environment.emit("session_shutdown");
   expect(environment.setWidget).toHaveBeenLastCalledWith(
-    "pair-programmer",
+    "zita-review",
     undefined,
   );
 });
 
 it("never wakes the main agent from idle lifecycle events while review is disabled", async () => {
   const environment = await setup("omp", false, true);
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
   await environment.emit("agent_settled");
   await environment.emit("agent_end");
   expect(environment.sendMessage).not.toHaveBeenCalled();
@@ -1404,14 +1404,14 @@ it("defers completions of a busy agent to the next boundary and wakes when its r
   expect(environment.sendMessage).not.toHaveBeenCalled();
   await environment.emit("turn_end");
   expect(environment.sendMessage).toHaveBeenLastCalledWith(
-    expect.objectContaining({ customType: "pair-programmer-findings" }),
+    expect.objectContaining({ customType: "zita-findings" }),
     { deliverAs: "nextTurn", triggerTurn: false },
   );
   environment.isIdle.mockReturnValue(true);
   await environment.emit("agent_settled");
   expect(environment.sendMessage).toHaveBeenCalledTimes(2);
   expect(environment.sendMessage).toHaveBeenLastCalledWith(
-    expect.objectContaining({ customType: "pair-programmer-findings" }),
+    expect.objectContaining({ customType: "zita-findings" }),
     { triggerTurn: true },
   );
   await environment.emit("agent_start");
@@ -1506,7 +1506,7 @@ it.each([
         ? [
             [
               expect.objectContaining({
-                customType: "pair-programmer-findings",
+                customType: "zita-findings",
               }),
               { deliverAs: "nextTurn", triggerTurn: true },
             ],
@@ -1539,7 +1539,7 @@ it("treats a stale host context as busy and ignores Pi agent end", async () => {
   await environment.emit("agent_end", { messages: [] });
   await environment.emit("agent_settled");
   environment.isIdle.mockReturnValue(true);
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
   await environment.emit("agent_settled");
   expect(environment.sendMessage).not.toHaveBeenCalled();
   await environment.emit("session_shutdown");
@@ -1585,7 +1585,7 @@ it("cancels every in-flight reviewer on disable, whether it rejects or resolves 
   await advanceReviews(() => {
     expect(reviewFile).toHaveBeenCalledTimes(3);
   });
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
   expect(
     vi
       .mocked(reviewFile)
@@ -1733,13 +1733,13 @@ it.each(["pi", "omp"] as const)(
         findings(environment.entries).map((finding) => finding.title),
       ).toEqual(Array.from({ length: 3 }, () => "Uncertain consequence"));
     });
-    await environment.command("pair-programmer");
+    await environment.command("toggle");
     const generated = path.join(environment.cwd, "generated.ts");
     await fsPromises.writeFile(
       generated,
       inheritedSource.replaceAll("displayProfile", "generatedProfile"),
     );
-    await environment.command("pair-programmer");
+    await environment.command("toggle");
     await fsPromises.rename(
       generated,
       path.join(environment.cwd, "generated-moved.ts"),
@@ -1793,7 +1793,7 @@ it.each(["revision", "off", "shutdown"] as const)(
     ).toBeUndefined();
     if (change === "revision")
       await fsPromises.writeFile(file, "export const fixed = true;\n");
-    else if (change === "off") await environment.command("pair-programmer");
+    else if (change === "off") await environment.command("toggle");
     else await environment.emit("session_shutdown");
     judgment.resolve(false);
     await vi.waitFor(() => {
@@ -1871,7 +1871,7 @@ it.each([
     history: [
       {
         type: "custom",
-        customType: "pair-programmer",
+        customType: "zita-review",
         data: { stage: "baseline" },
       },
     ],
@@ -2232,11 +2232,11 @@ it.each(["pi", "omp"] as const)(
     };
     const decisionCall =
       host === "pi"
-        ? { toolName: "pair_programmer_decide", input: params }
+        ? { toolName: "zita_decide", input: params }
         : {
             toolName: "write",
             input: {
-              path: "xd://pair_programmer_decide",
+              path: "xd://zita_decide",
               content: JSON.stringify(params),
             },
           };
@@ -2245,15 +2245,15 @@ it.each(["pi", "omp"] as const)(
       { toolName: "read", input: {} },
       { toolName: "bash", input: { command: "npm run check" } },
       { toolName: "todo", input: { op: "done", task: "Verify" } },
-      { toolName: "edit", input: { path: "xd://pair_programmer_decide" } },
+      { toolName: "edit", input: { path: "xd://zita_decide" } },
       { toolName: "write", input: {} },
       ...[
         file,
         "xd://another_tool",
-        "xd://pair_programmer_decide/",
-        "xd://pair_programmer_decide?extra=true",
+        "xd://zita_decide/",
+        "xd://zita_decide?extra=true",
         "xd://Pair_Programmer_Decide",
-        "xd://pair_programmer_decide_extra",
+        "xd://zita_decide_extra",
       ].map((target) => ({
         toolName: "write",
         input: { path: target, content: JSON.stringify(params) },
@@ -2265,8 +2265,8 @@ it.each(["pi", "omp"] as const)(
       });
     }
     for (const target of [
-      "xd://pair_programmer_decide",
-      " XD://pair_programmer_decide\n",
+      "xd://zita_decide",
+      " XD://zita_decide\n",
     ]) {
       expect(
         await environment.emit("tool_call", {
@@ -2324,9 +2324,9 @@ it("turns activity off and back on without changing reviewer configuration", asy
   const environment = await setup();
   const file = path.join(environment.cwd, "change.ts");
   await fsPromises.writeFile(file, "export const value = 1;\n");
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
   expect(environment.notify).toHaveBeenLastCalledWith(
-    "Pair Programmer off.",
+    "zita reviews off.",
     "info",
   );
   await environment.emit("tool_result", {
@@ -2336,9 +2336,9 @@ it("turns activity off and back on without changing reviewer configuration", asy
   });
   await vi.advanceTimersByTimeAsync(150);
   expect(reviewFile).not.toHaveBeenCalled();
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
   expect(environment.notify).toHaveBeenLastCalledWith(
-    "Pair Programmer on.",
+    "zita reviews on.",
     "info",
   );
   vi.mocked(reviewFile).mockResolvedValue([]);
@@ -2616,7 +2616,7 @@ it("discards ready findings if a changed source disappears before review", async
 });
 
 it.each(["pi", "omp"] as const)(
-  "%s /pair-clear cancels running and scheduled reviews without blocking fresh work",
+  "%s /zita clear cancels running and scheduled reviews without blocking fresh work",
   async (host) => {
     const environment = await setup(host, false, true);
     const running = path.join(environment.cwd, "running.ts");
@@ -2641,7 +2641,7 @@ it.each(["pi", "omp"] as const)(
     await vi.waitFor(() => {
       expect(realpathFinished.get(queued)).toBe(1);
     });
-    await environment.command("pair-clear");
+    await environment.command("clear");
     expect(vi.mocked(reviewFile).mock.calls[0]?.[0].signal.aborted).toBe(true);
     await vi.advanceTimersByTimeAsync(1000);
     expect(reviewFile).toHaveBeenCalledOnce();
@@ -2674,7 +2674,7 @@ it.each(["pi", "omp"] as const)(
 );
 
 it.each(["pi", "omp"] as const)(
-  "%s /pair-clear removes queued and outstanding findings across reloads",
+  "%s /zita clear removes queued and outstanding findings across reloads",
   async (host) => {
     const environment = await setup(host, false, true);
     const file = path.join(environment.cwd, "change.ts");
@@ -2700,7 +2700,7 @@ it.each(["pi", "omp"] as const)(
     ).toMatchObject({ block: true });
     const oldMessage = environment.sendMessage.mock.calls[0]?.[0];
     const priorReviews = persistedStats(environment.statsEntries).reviews;
-    await environment.command("pair-clear");
+    await environment.command("clear");
     expect(persistedStats(environment.statsEntries).reviews).toEqual(
       priorReviews,
     );
@@ -2735,7 +2735,7 @@ it("OMP does not treat an unavailable journal entry as a review reset", async ()
   const journal = environment.ctx.sessionManager.getEntries() as unknown[];
   journal.push({
     type: "custom",
-    customType: "pair-programmer",
+    customType: "zita-review",
     data: {
       action: "add",
       finding: {
@@ -2848,7 +2848,7 @@ it.each(["decision", "delivery", "context"])(
           messages: [
             {
               role: "custom",
-              customType: "pair-programmer-findings",
+              customType: "zita-findings",
               content: finding.id,
             },
           ],
@@ -2880,7 +2880,7 @@ it("aborts in-flight work when switched off and suppresses queued finding messag
   await advanceReviews(() => {
     expect(reviewFile).toHaveBeenCalledTimes(2);
   });
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
   expect(
     vi
       .mocked(reviewFile)
@@ -2906,7 +2906,7 @@ it("aborts in-flight work when switched off and suppresses queued finding messag
     messages: [
       {
         role: "custom",
-        customType: "pair-programmer-findings",
+        customType: "zita-findings",
         content: "Review findings:",
         display: true,
       },
@@ -2916,7 +2916,7 @@ it("aborts in-flight work when switched off and suppresses queued finding messag
   expect(suppressed).toEqual({
     messages: [{ role: "user", content: "Other conversation" }],
   });
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
   vi.mocked(reviewFile).mockResolvedValue([]);
   await environment.emit("tool_result", {
     toolName: "write",
@@ -2943,8 +2943,8 @@ it("starts fresh reviews after on even when an aborted reviewer never settles", 
   await advanceReviews(() => {
     expect(reviewFile).toHaveBeenCalledTimes(2);
   });
-  await environment.command("pair-programmer");
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
+  await environment.command("toggle");
   vi.mocked(reviewFile).mockResolvedValue([]);
   await environment.emit("tool_result", {
     toolName: "edit",
@@ -2971,11 +2971,11 @@ it("styles the status widget with the active host theme", async () => {
   Object.assign(environment.ctx.ui, {
     theme: { fg: (color: string, text: string) => `<${color}>${text}` },
   });
-  await environment.command("pair-programmer");
-  expect(environment.status()).toBe("<dim>\u{25C6} <muted>pair \u{B7} paused");
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
+  expect(environment.status()).toBe("<dim>\u{25C6} <muted>zita \u{B7} paused");
+  await environment.command("toggle");
   expect(environment.status()).toBe(
-    "<success>\u{25C6} <muted>pair \u{B7} watching",
+    "<success>\u{25C6} <muted>zita \u{B7} watching",
   );
   await environment.emit("session_shutdown");
 });
@@ -3033,10 +3033,10 @@ it("feeds each review's outcome and attributed findings into the toggled sidebar
   const decidedFeed = render?.(60).join("\n") ?? "";
   expect(decidedFeed).toContain("change.ts");
   expect(decidedFeed).toContain("gpt-5  1✓ ▸");
-  await environment.command("pair-clear");
+  await environment.command("clear");
   expect(render?.(60).join("\n")).toContain("Nothing to show yet.");
-  await environment.command("pair-feed");
-  await environment.command("pair-feed");
+  await environment.command("feed");
+  await environment.command("feed");
   await environment.emit("session_shutdown");
 });
 
@@ -3045,7 +3045,7 @@ it("gives OMP a widget badge and an on-demand review feed instead of floating ov
   const file = path.join(environment.cwd, "change.ts");
   await fsPromises.writeFile(file, "export const broken = true;\n");
   expect(environment.custom).not.toHaveBeenCalled();
-  expect(environment.status()).toBe("◆ pair · watching");
+  expect(environment.status()).toBe("◆ zita · watching");
   vi.mocked(reviewFile).mockResolvedValue([
     { line: 1, title: "Feed issue", quote: "broken", evidence: "Why" },
   ]);
@@ -3081,7 +3081,7 @@ it("gives OMP a widget badge and an on-demand review feed instead of floating ov
     );
     view = component.render(78).join("\n");
   });
-  await environment.command("pair-feed");
+  await environment.command("feed");
   expect(environment.custom).toHaveBeenCalledTimes(1);
   expect(view).toContain("Review feed");
   expect(view).toContain("change.ts");
@@ -3109,12 +3109,12 @@ it("omits the reviewer name from cards for findings restored from an earlier pro
   environment.entries.push(
     {
       type: "custom",
-      customType: "pair-programmer",
+      customType: "zita-review",
       data: { action: "add", finding: restored },
     },
     {
       type: "custom",
-      customType: "pair-programmer",
+      customType: "zita-review",
       data: { action: "deliver", ids: ["restored"] },
     },
   );
@@ -3125,7 +3125,7 @@ it("omits the reviewer name from cards for findings restored from an earlier pro
     reason: "Still valid",
   });
   const card = environment.sendMessage.mock.calls.find(
-    ([message]) => message.customType === "pair-programmer-accepted",
+    ([message]) => message.customType === "zita-accepted",
   );
   expect(card?.[0].details).not.toHaveProperty("reviewer");
   await environment.emit("session_shutdown");
@@ -3143,16 +3143,16 @@ it("narrates review progress above the editor without surfacing finding contents
     isError: false,
   });
   await advanceReviews(() => {
-    expect(environment.status()).toBe("◆ pair · reviewing · 2");
+    expect(environment.status()).toBe("◆ zita · reviewing · 2");
   });
   pending.resolve([
     { line: 1, title: "Secret title", quote: "broken", evidence: "Issue" },
   ]);
   await advanceReviews(() => {
-    expect(environment.status()).toBe("◆ pair · 2 queued");
+    expect(environment.status()).toBe("◆ zita · 2 queued");
   });
   await environment.emit("turn_end");
-  expect(environment.status()).toBe("◆ pair · 2 awaiting decision");
+  expect(environment.status()).toBe("◆ zita · 2 awaiting decision");
   for (const finding of findings(environment.entries))
     await environment.decide(finding.id, {
       findingId: finding.id,
@@ -3163,11 +3163,11 @@ it("narrates review progress above the editor without surfacing finding contents
   expect(environment.rejectedCards).toEqual([]);
   expect(
     environment.sendMessage.mock.calls.some(
-      ([message]) => message.customType === "pair-programmer-accepted",
+      ([message]) => message.customType === "zita-accepted",
     ),
   ).toBe(false);
-  expect(environment.renderers.has("pair-programmer-rejected")).toBe(false);
-  expect(environment.status()).toBe("◆ pair · watching");
+  expect(environment.renderers.has("zita-rejected")).toBe(false);
+  expect(environment.status()).toBe("◆ zita · watching");
   await environment.emit("session_shutdown");
   await environment.decide("late", {
     findingId: "late",
@@ -3175,7 +3175,7 @@ it("narrates review progress above the editor without surfacing finding contents
     reason: "After shutdown",
   });
   expect(environment.setWidget).toHaveBeenLastCalledWith(
-    "pair-programmer",
+    "zita-review",
     undefined,
   );
 });
@@ -3202,7 +3202,7 @@ it("restores delivered decisions after session start and removes decided finding
   if (!first || !second) throw new Error("Missing findings");
   expect(environment.sendMessage).toHaveBeenCalledWith(
     expect.objectContaining({
-      customType: "pair-programmer-findings",
+      customType: "zita-findings",
       display: false,
     }),
     expect.anything(),
@@ -3218,7 +3218,7 @@ it("restores delivered decisions after session start and removes decided finding
   ).toBe(true);
   expect(environment.sendMessage).toHaveBeenCalledWith(
     expect.objectContaining({
-      customType: "pair-programmer-accepted",
+      customType: "zita-accepted",
       display: true,
     }),
     expect.objectContaining({ triggerTurn: false }),
@@ -3238,7 +3238,7 @@ it("restores delivered decisions after session start and removes decided finding
     reason: "Confirmed by caller",
     reviewer: "gpt-5",
   });
-  expect(environment.renderers.get("pair-programmer-accepted")).toBeTypeOf(
+  expect(environment.renderers.get("zita-accepted")).toBeTypeOf(
     "function",
   );
   expect(
@@ -3257,7 +3257,7 @@ it("restores delivered decisions after session start and removes decided finding
     messages: [
       {
         role: "custom",
-        customType: "pair-programmer-findings",
+        customType: "zita-findings",
         content: `Review findings:\n- ${first.id}\n- ${second.id}`,
         display: true,
       },
@@ -3440,7 +3440,7 @@ it("restores the off state across session changes without rereading reviewer set
   const environment = await setup();
   const file = path.join(environment.cwd, "change.ts");
   await fsPromises.writeFile(file, "export const value = 1;\n");
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
   await environment.emit("session_start");
   vi.mocked(reviewFile).mockResolvedValue([]);
   await environment.emit("tool_result", {
@@ -3450,7 +3450,7 @@ it("restores the off state across session changes without rereading reviewer set
   });
   await vi.advanceTimersByTimeAsync(150);
   expect(reviewFile).not.toHaveBeenCalled();
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
   await environment.emit("tool_result", {
     toolName: "write",
     input: { path: file },
@@ -3581,7 +3581,7 @@ it.each(["accept", "reject"] as const)(
       ).details.saved,
     ).toBe(true);
     const accepted = environment.sendMessage.mock.calls.filter(
-      ([message]) => message.customType === "pair-programmer-accepted",
+      ([message]) => message.customType === "zita-accepted",
     );
     expect(accepted.map(([message]) => message.content)).toEqual(
       expect.arrayContaining([expect.stringContaining("New caller confirmed")]),
@@ -3683,7 +3683,7 @@ it("does not expose review messages without active findings and disables decisio
   expect(environment.sendMessage).toHaveBeenCalledOnce();
   const finding = findings(environment.entries)[0];
   if (finding === undefined) throw new Error("Missing finding");
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
   expect(
     (
       await environment.decide("decision", {
@@ -3698,7 +3698,7 @@ it("does not expose review messages without active findings and disables decisio
       messages: [
         {
           role: "custom",
-          customType: "pair-programmer-findings",
+          customType: "zita-findings",
           content: finding.id,
         },
       ],
@@ -3745,7 +3745,7 @@ it.each(["revision", "session", "off", "shutdown"] as const)(
         await environment.emit("session_start");
         break;
       case "off":
-        await environment.command("pair-programmer");
+        await environment.command("toggle");
         break;
       case "shutdown":
         await environment.emit("session_shutdown");
@@ -3791,7 +3791,7 @@ it.each(["off", "session", "revision"] as const)(
     await vi.waitFor(() => {
       expect(sourceReadCalls.get(canonical)).toBe(before + 3);
     });
-    if (change === "off") await environment.command("pair-programmer");
+    if (change === "off") await environment.command("toggle");
     else if (change === "session") await environment.emit("session_start");
     else {
       const beforeSchedule = realpathFinished.get(file) ?? 0;
@@ -4108,7 +4108,7 @@ it("stops a pending debounce immediately when review is turned off", async () =>
   await vi.waitFor(() => {
     expect(vi.getTimerCount()).toBeGreaterThan(0);
   });
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
   await vi.advanceTimersByTimeAsync(150);
   expect(reviewFile).not.toHaveBeenCalled();
   expect(
@@ -4159,7 +4159,7 @@ it("stops before dispatch when review is disabled during a source read", async (
     isError: false,
   });
   const reading = await pauseSourceRead(file, previousResolutions);
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
   reading.resolve(null);
   await vi.waitFor(() => {
     expect(sourceReadFinished.get(reading.canonical)).toBe(1);
@@ -4221,7 +4221,7 @@ it("does not discard a replacement directory after review is switched off", asyn
     isError: false,
   });
   const read = await pausePreparation(file, previousResolutions);
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
   await fsPromises.rm(file);
   await fsPromises.mkdir(file);
   read.resolve(null);
@@ -4288,7 +4288,7 @@ it("ignores a read failure from a session stopped during preparation", async () 
     isError: false,
   });
   const read = await pausePreparation(file, previousResolutions);
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
   await fsPromises.rm(file);
   read.resolve(null);
   await vi.waitFor(() => {
@@ -4373,7 +4373,7 @@ it("ignores failed path resolution after the extension is switched off", async (
   await vi.waitFor(() => {
     expect(realpathPauses.get(missing)).toHaveLength(0);
   });
-  await environment.command("pair-programmer");
+  await environment.command("toggle");
   lookup.resolve(null);
   await vi.waitFor(() => {
     expect(realpathCompletions.get(missing)).toBe(1);

@@ -594,7 +594,7 @@ async function copyOverlay(
   storage: string;
 }> {
   const storage = await attempt("storage-failed", () =>
-    mkdtemp(path.join(tmpdir(), "pi-pair-programmer-baseline-")),
+    mkdtemp(path.join(tmpdir(), "zita-baseline-")),
   );
   const overlay = new Map<string, OverlayEntry>();
   const buffer = Buffer.alloc(MAX_FILE_BYTES + 1);

@@ -18,7 +18,7 @@ function session(): {
 } {
   const entries: unknown[] = [];
   const append = (data: unknown): void => {
-    entries.push({ type: "custom", customType: "pair-programmer", data });
+    entries.push({ type: "custom", customType: "zita-review", data });
   };
   return { entries, append, store: new ReviewStore(append) };
 }
@@ -365,7 +365,7 @@ describe("ReviewStore", () => {
     const whileOff = finding("while-off");
     const entry = (data: unknown): unknown => ({
       type: "custom",
-      customType: "pair-programmer",
+      customType: "zita-review",
       data,
     });
     const branch = [
@@ -424,12 +424,12 @@ describe("ReviewStore", () => {
       null,
       {
         type: "custom",
-        customType: "pair-programmer",
+        customType: "zita-review",
         data: { action: "unknown", finding: first },
       },
       {
         type: "custom",
-        customType: "pair-programmer",
+        customType: "zita-review",
         data: { action: "enabled", enabled: "false" },
       },
       {
@@ -439,22 +439,22 @@ describe("ReviewStore", () => {
       },
       {
         type: "message",
-        customType: "pair-programmer",
+        customType: "zita-review",
         data: { action: "add", finding: first },
       },
       {
         type: "custom",
-        customType: "pair-programmer",
+        customType: "zita-review",
         data: { action: "add", finding: { ...first, line: "bad" } },
       },
       {
         type: "custom",
-        customType: "pair-programmer",
+        customType: "zita-review",
         data: { action: "add", finding: first },
       },
       {
         type: "custom",
-        customType: "pair-programmer",
+        customType: "zita-review",
         data: {
           action: "decide",
           id: "first",
@@ -464,17 +464,17 @@ describe("ReviewStore", () => {
       },
       {
         type: "custom",
-        customType: "pair-programmer",
+        customType: "zita-review",
         data: { action: "deliver", ids: ["first", 1] },
       },
       {
         type: "custom",
-        customType: "pair-programmer",
+        customType: "zita-review",
         data: { action: "deliver", ids: ["first"] },
       },
       {
         type: "custom",
-        customType: "pair-programmer",
+        customType: "zita-review",
         data: {
           action: "decide",
           id: "first",
@@ -484,12 +484,12 @@ describe("ReviewStore", () => {
       },
       {
         type: "custom",
-        customType: "pair-programmer",
+        customType: "zita-review",
         data: { action: "decide", id: "first", verdict: "accept" },
       },
       {
         type: "custom",
-        customType: "pair-programmer",
+        customType: "zita-review",
         data: {
           action: "decide",
           id: "first",
@@ -499,7 +499,7 @@ describe("ReviewStore", () => {
       },
       {
         type: "custom",
-        customType: "pair-programmer",
+        customType: "zita-review",
         data: { action: "add", finding: later },
       },
     ];

@@ -164,7 +164,7 @@ export function layoutSidebar(
   const inner = box.inner;
   const running = entries.filter((entry) => entry.phase === "running").length;
   const header = [
-    theme.bold(theme.fg("accent", "Pair Programmer")),
+    theme.bold(theme.fg("accent", "zita")),
     theme.fg(
       "dim",
       running > 0

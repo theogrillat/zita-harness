@@ -9,7 +9,7 @@ export interface StatusState {
   text: string;
 }
 
-const KEY = "pair-programmer";
+const KEY = "zita-review";
 
 type UI = ExtensionContext["ui"];
 
@@ -18,7 +18,7 @@ interface Painter {
 }
 
 function styled(theme: Painter, state: StatusState): string {
-  const label = "pair · " + state.text;
+  const label = "zita · " + state.text;
   return `${theme.fg(state.tone, "◆")} ${theme.fg("muted", label)}`;
 }
 
@@ -52,7 +52,7 @@ export class StatusOverlay {
   }
 
   private label(): string {
-    return `◆ pair · ${this.state.text}`;
+    return `◆ zita · ${this.state.text}`;
   }
 
   private clearWidget(): void {

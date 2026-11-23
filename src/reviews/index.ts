@@ -55,7 +55,7 @@ import {
 } from "./reviewers.js";
 
 const MAX_DELIVERY = 4;
-const DECISION_TOOL = "pair_programmer_decide";
+const DECISION_TOOL = "zita_decide";
 const WAKE_COALESCE_MS = 250;
 
 const ToolPathSchema = z.string();
@@ -140,7 +140,7 @@ function describe(findings: readonly Finding[]): string {
     (finding) =>
       `- ${finding.id} ${finding.file}:${String(finding.line)} ${finding.title}\n  ${finding.evidence}`,
   );
-  return `Review findings:\n${lines.join("\n")}\nAccept or reject every finding with pair_programmer_decide(findingId, decision, reason) before using another tool. Give a concrete reason for each decision.`;
+  return `Review findings:\n${lines.join("\n")}\nAccept or reject every finding with zita_decide(findingId, decision, reason) before using another tool. Give a concrete reason for each decision.`;
 }
 
 function optionalReviewer(name: string | undefined): { reviewer?: string } {
@@ -153,7 +153,7 @@ function acceptedReview(finding: Finding, reason: string): string {
 
 export default function pairProgrammer(pi: ExtensionAPI): void {
   const appendReviewEntry = (data: unknown): void => {
-    pi.appendEntry("pair-programmer", data);
+    pi.appendEntry("zita-review", data);
   };
   let logger: PairLogger | undefined;
   const logging = (async () => {
@@ -293,7 +293,7 @@ export default function pairProgrammer(pi: ExtensionAPI): void {
       options = { deliverAs: "nextTurn", triggerTurn: true };
     pi.sendMessage(
       {
-        customType: "pair-programmer-findings",
+        customType: "zita-findings",
         content: describe(batch),
         display: false,
       },
@@ -893,7 +893,7 @@ export default function pairProgrammer(pi: ExtensionAPI): void {
       event.messages.every(
         (message) =>
           message.role !== "custom" ||
-          message.customType !== "pair-programmer-findings",
+          message.customType !== "zita-findings",
       )
     )
       return;
@@ -902,7 +902,7 @@ export default function pairProgrammer(pi: ExtensionAPI): void {
       messages: event.messages.flatMap((message) => {
         if (
           message.role !== "custom" ||
-          message.customType !== "pair-programmer-findings"
+          message.customType !== "zita-findings"
         )
           return [message];
         const relevant = outstanding.filter(
@@ -960,7 +960,7 @@ export default function pairProgrammer(pi: ExtensionAPI): void {
       checkReset?.();
       if (!store.enabled) {
         return Promise.resolve({
-          content: [{ type: "text" as const, text: "Pair Programmer is off." }],
+          content: [{ type: "text" as const, text: "zita reviews are off." }],
           details: { saved: false },
         });
       }
@@ -1010,7 +1010,7 @@ export default function pairProgrammer(pi: ExtensionAPI): void {
     },
   });
 
-  pi.registerCommand("pair-programmer", {
+  pi.registerCommand("toggle", {
     description: "Toggle background peer review on or off",
     handler: (_args, ctx) => {
       checkReset?.();
@@ -1022,19 +1022,19 @@ export default function pairProgrammer(pi: ExtensionAPI): void {
         sessionId: accounting.stats.sessionId,
         outcome: enabled ? "on" : "off",
       });
-      ctx.ui.notify(`Pair Programmer ${enabled ? "on" : "off"}.`, "info");
+      ctx.ui.notify(`zita reviews ${enabled ? "on" : "off"}.`, "info");
       return Promise.resolve();
     },
   });
 
-  pi.registerCommand("pair-clear", {
+  pi.registerCommand("clear", {
     description: "Cancel reviews and clear all review findings",
     handler: (_args, ctx) => {
       checkReset?.();
       stop("cleared");
       store.clear();
       showState(ctx);
-      ctx.ui.notify("Pair Programmer reviews cleared.", "info");
+      ctx.ui.notify("zita reviews cleared.", "info");
       return Promise.resolve();
     },
   });
@@ -1067,22 +1067,22 @@ export default function pairProgrammer(pi: ExtensionAPI): void {
   if (typeof pi.registerMessageRenderer === "function")
     pi.registerMessageRenderer(ACCEPTED_MESSAGE, renderAccepted);
 
-  pi.registerCommand("pair-feed", {
+  pi.registerCommand("feed", {
     description: "Toggle the live review sidebar (a feed view on OMP)",
     handler: (_args, ctx) => toggleFeed(ctx),
   });
   // OMP may not expose shortcuts; the command remains the portable toggle.
   if (typeof pi.registerShortcut === "function")
     pi.registerShortcut("alt+r", {
-      description: "Toggle the Pair Programmer review sidebar",
+      description: "Toggle the zita review sidebar",
       handler: (ctx) => {
         void toggleFeed(ctx);
       },
     });
 
-  pi.registerCommand("pair-stats", {
+  pi.registerCommand("stats", {
     description:
-      "Show on-demand Pair Programmer activity, findings and extension usage",
+      "Show on-demand zita review activity, findings and extension usage",
     handler: (_args, ctx) => openStats(ctx),
   });
 }
