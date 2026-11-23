@@ -3,25 +3,18 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { minimatch } from "minimatch";
 import { z } from "zod";
+import { isCheckId } from "../checks.ts";
 
 export interface ReviewerConfig {
   /** Short display label; not part of the reviewer's identity. */
   name?: string | undefined;
+  /** The zita check IDs the reviewer guards. It runs only while one of them is applied. */
+  checks: readonly string[];
   model: string;
   prompt: string;
   include: readonly string[];
   exclude: readonly string[];
 }
-
-export const DEFAULT_REVIEWERS: readonly ReviewerConfig[] = [
-  {
-    name: "entropy",
-    model: "current",
-    prompt: "Does it add entropy ?",
-    include: ["**/*"],
-    exclude: [],
-  },
-];
 
 const matchOptions = { dot: true, nonegate: true, nocomment: true } as const;
 
@@ -84,6 +77,13 @@ const ReviewerSchema = z.strictObject({
       { message: "must be 1-24 characters without surrounding spaces" },
     )
     .optional(),
+  checks: z
+    .array(
+      z.string().refine(isCheckId, {
+        error: (issue) => `${String(issue.input)} is not a zita check ID`,
+      }),
+    )
+    .min(1),
   model: z.string().refine((value) => value.trim().length > 0),
   prompt: z.string().refine((value) => value.trim().length > 0),
   include: z.array(PatternSchema).min(1),
@@ -95,7 +95,7 @@ const MissingConfigErrorSchema = z.object({ code: z.literal("ENOENT") });
 /** The reviewer list's file name inside a repo's `.zita/` directory. */
 export const REVIEWERS_FILE = "reviewers.json";
 
-/** Reads `<zitaDir>/reviewers.json`; without it, the default reviewer applies. */
+/** Reads `<zitaDir>/reviewers.json`; without it, no reviewer runs. */
 export async function loadReviewers(
   zitaDir: string,
 ): Promise<readonly ReviewerConfig[]> {
@@ -105,7 +105,7 @@ export async function loadReviewers(
     contents = await readFile(file, "utf8");
   } catch (error) {
     if (MissingConfigErrorSchema.safeParse(error).success) {
-      return DEFAULT_REVIEWERS;
+      return [];
     }
     throw new Error(`${file}: could not read reviewer configuration`, {
       cause: error,

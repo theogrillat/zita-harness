@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { CHECKS } from "../src/checks.ts";
 
 /** A throwaway directory, resolved through symlinks (macOS /var → /private/var). */
 export function makeDir(prefix = "zita-"): string {
@@ -20,6 +21,16 @@ export function write(root: string, path: string, content: string): string {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, content);
   return file;
+}
+
+/** Writes `.zita/checks.json` giving every check ID `applied`, so the manifest raises no flag. */
+export function writeAllApplied(root: string): string {
+  return write(root, ".zita/checks.json", JSON.stringify({ checks: allApplied() }));
+}
+
+/** The `checks` entries of a manifest that gives every check ID `applied`. */
+export function allApplied(): Record<string, { status: string; reason?: string }> {
+  return Object.fromEntries(CHECKS.map((check) => [check.id, { status: "applied" }]));
 }
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
