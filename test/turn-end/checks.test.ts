@@ -21,12 +21,12 @@ import { frontDoorTestCheck } from "../../src/turn-end/checks/tst-10-front-door-
 import { weakenedSuiteCheck } from "../../src/turn-end/checks/tst-6-weakened-suite.ts";
 import { domainHasUnitTestsCheck } from "../../src/turn-end/checks/tst-9-domain-has-unit-tests.ts";
 import { layoutOf } from "../../src/turn-end/layout.ts";
-import { TURN_END_CHECKS } from "../../src/turn-end/run.ts";
+import { GIT_CHECKS, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
 import { fakeRepo, mapOf, pigen } from "./fake-repo.ts";
 
 describe("the turn-end checks", () => {
-  test("are the twelve that need only git and paths, each a check ID zita defines", () => {
-    expect(TURN_END_CHECKS.map((check) => check.id)).toEqual([
+  test("are the twelve that need only git and paths, then the eleven that run a tool, each a check ID zita defines", () => {
+    expect(GIT_CHECKS.map((check) => check.id)).toEqual([
       "CTX-1",
       "DES-20",
       "FEA-10",
@@ -39,6 +39,19 @@ describe("the turn-end checks", () => {
       "TST-10",
       "TST-6",
       "TST-9",
+    ]);
+    expect(TURN_END_CHECKS.slice(GIT_CHECKS.length).map((check) => check.id)).toEqual([
+      "BLD-2",
+      "TST-8",
+      "TST-19",
+      "SIM-1",
+      "FEA-1",
+      "FEA-6",
+      "ARC-1",
+      "FEA-7",
+      "SIM-5",
+      "PRD-13",
+      "PRD-17",
     ]);
     for (const check of TURN_END_CHECKS) expect(findCheck(check.id), check.id).toBeDefined();
   });
@@ -61,7 +74,7 @@ describe("the turn-end checks", () => {
         "vitest.config.ts": "b",
       },
     });
-    const fixes = TURN_END_CHECKS.flatMap((check) => check.run(repo, pigen()).flatMap((found) => found.fix ?? []));
+    const fixes = GIT_CHECKS.flatMap((check) => check.run(repo, pigen()).flatMap((found) => found.fix ?? []));
     expect(fixes.length).toBeGreaterThan(5);
     for (const fix of new Set(fixes)) {
       const [skill = "", section = ""] = fix.split(" › ");

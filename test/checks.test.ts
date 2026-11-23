@@ -37,7 +37,7 @@ describe("check definitions", () => {
   test("zita defines every check ID once, each with a name, what it protects and a skill", () => {
     const ids = CHECKS.map((check) => check.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toHaveLength(110);
+    expect(ids).toHaveLength(111);
     for (const prefix of ["FEA", "ARC", "DAT", "DES", "SIM", "TST", "PRD", "CTX", "BLD"]) {
       expect(ids.some((id) => id.startsWith(`${prefix}-`)), prefix).toBe(true);
     }
@@ -113,7 +113,7 @@ describe("/zita status", () => {
     expect(listed).toEqual(CHECKS.map((check) => check.id));
 
     const flags = message.slice(message.indexOf("Flagged ("));
-    expect(flags).toContain("Flagged (105):");
+    expect(flags).toContain("Flagged (106):");
     expect(flags).toContain("- SIM-1 has no status.");
     expect(flags).toContain("- XYZ-1 is not a zita check ID; its status is ignored.");
     expect(flags).toContain("- TST-7 is pending with no reason.");
@@ -121,7 +121,7 @@ describe("/zita status", () => {
     expect(flags).not.toContain("FEA-5");
     expect(flags).not.toContain("DAT-2");
 
-    expect(message.split("\n").at(-1)).toBe("110 check IDs: 4 applied, 2 not-applicable, 2 pending, 102 with no status.");
+    expect(message.split("\n").at(-1)).toBe("111 check IDs: 4 applied, 2 not-applicable, 2 pending, 103 with no status.");
   });
 
   test("shows the role map of each project and how many files play no role", async () => {
@@ -192,7 +192,24 @@ describe("/zita status", () => {
     const { message, level } = await status(root);
     expect(level).toBe("info");
     expect(message).not.toContain("Flagged");
-    expect(message.split("\n").at(-1)).toBe("110 check IDs: 110 applied, 0 not-applicable, 0 pending, 0 with no status.");
+    expect(message.split("\n").at(-1)).toBe("111 check IDs: 111 applied, 0 not-applicable, 0 pending, 0 with no status.");
+  });
+
+  test("lists each applied check whose tool is missing, and why it is off", async () => {
+    const root = repoWith(JSON.stringify({ checks: { "PRD-17": { status: "applied" }, "PRD-13": { status: "applied" }, "BLD-2": { status: "applied" } } }));
+    // A machine with no gitleaks, no opengrep and no rule pack; the repo installs no vitest.
+    vi.stubEnv("PATH", makeDir("zita-empty-path-"));
+    const { message } = await status(root);
+    expect(row(message, "PRD-13").at(-1)).toBe("commit check (off: tool missing)");
+    expect(row(message, "PRD-17").at(-1)).toBe("turn-end check (off: tool missing)");
+    expect(row(message, "BLD-2").at(-1)).toBe("turn-end check (off: tool missing)");
+    const lines = message.split("\n");
+    const off = lines.slice(lines.indexOf("Off here, though applied (3):"));
+    expect(off.slice(1, 4)).toEqual([
+      expect.stringMatching(/^- BLD-2: the repo has no vitest installed/),
+      expect.stringMatching(/^- PRD-13: gitleaks is not on this machine\. Install: brew install gitleaks/),
+      expect.stringMatching(/^- PRD-17: opengrep is not on this machine\. Install: put opengrep on PATH/),
+    ]);
   });
 
   test("without checks.json every ID has no status and is flagged", async () => {
@@ -200,8 +217,8 @@ describe("/zita status", () => {
     const { message, level } = await status(root);
     expect(level).toBe("warning");
     expect(message.split("\n")[0]).toBe(`No ${join(root, ".zita/checks.json")}: no check ID has a status.`);
-    expect(message).toContain("Flagged (110):");
-    expect(message.split("\n").at(-1)).toBe("110 check IDs: 0 applied, 0 not-applicable, 0 pending, 110 with no status.");
+    expect(message).toContain("Flagged (111):");
+    expect(message.split("\n").at(-1)).toBe("111 check IDs: 0 applied, 0 not-applicable, 0 pending, 111 with no status.");
   });
 
   test("an invalid checks.json is named, and every ID counts as having no status", async () => {
@@ -210,7 +227,7 @@ describe("/zita status", () => {
     expect(message.split("\n")[0]).toMatch(
       new RegExp(`^${join(root, ".zita/checks.json").replaceAll(".", "\\.")} is invalid: checks\\.DAT-2\\.status: `),
     );
-    expect(message.split("\n").at(-1)).toBe("110 check IDs: 0 applied, 0 not-applicable, 0 pending, 110 with no status.");
+    expect(message.split("\n").at(-1)).toBe("111 check IDs: 0 applied, 0 not-applicable, 0 pending, 111 with no status.");
   });
 
   test("shows per ID whether it blocks, tags each enforcer, and marks every override", async () => {

@@ -1,4 +1,4 @@
-import type { TurnEndCheck } from "../findings.ts";
+import type { GitCheck } from "../findings.ts";
 import type { Layout } from "../layout.ts";
 
 /** Roles whose tests reach a feature's inside, not its front door. */
@@ -22,7 +22,7 @@ function isFrontDoorTest(layout: Layout, path: string): boolean {
  * among its domain rules, actions or adapters: one that goes in through the
  * feature's entry point.
  */
-export const frontDoorTestCheck: TurnEndCheck = {
+export const frontDoorTestCheck: GitCheck = {
   id: "TST-10",
   roles: ["feature", "test"],
   run(repo, layout) {

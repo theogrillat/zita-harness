@@ -1,5 +1,7 @@
 import type { Layout } from "./layout.ts";
 import type { Repo } from "./repo.ts";
+import type { Stage } from "./run.ts";
+import type { Toolbox, Where } from "./toolbox.ts";
 import type { Role } from "../roles.ts";
 
 /** What a turn-end check reports. A blocking finding sends the agent back; a non-blocking one is recorded. */
@@ -23,9 +25,15 @@ export interface TurnEndCheck {
   id: string;
   /** The roles it cannot work without. When a project maps none of one, the check is off: "role not mapped". */
   roles: readonly Role[];
-  /** Whether it runs the repo's tests. Such a check is left out of the commit stage. */
-  runsTests?: boolean;
-  run(repo: Repo, layout: Layout): Found[];
+  /** The stages it runs at; all of them when not set. A check that runs the repo's tests is left out of the commit. */
+  stages?: readonly Stage[];
+  /**
+   * Why it cannot run here, such as a tool that is missing; null when it can.
+   * Asked before it runs: a check that cannot run is off, with this reason.
+   */
+  unavailable?(where: Where): Promise<string | null>;
+  /** What it found. `tools` runs the programs a tool-backed check needs; the others ignore it. */
+  run(repo: Repo, layout: Layout, tools: Toolbox): Found[] | Promise<Found[]>;
 }
 
 function location(finding: CheckFinding): string {
@@ -37,4 +45,9 @@ function location(finding: CheckFinding): string {
 export function formatFinding(finding: CheckFinding): string {
   const fix = finding.fix === undefined ? "" : ` → ${finding.fix}`;
   return `${finding.check} · ${finding.message}${location(finding)}${fix}`;
+}
+
+/** A check that needs only git and the role map: it runs no tool, and answers at once. */
+export interface GitCheck extends TurnEndCheck {
+  run(repo: Repo, layout: Layout): Found[];
 }

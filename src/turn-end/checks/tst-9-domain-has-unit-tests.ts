@@ -1,4 +1,4 @@
-import type { TurnEndCheck } from "../findings.ts";
+import type { GitCheck } from "../findings.ts";
 
 /** An exported function in JavaScript or TypeScript: `export function f` or `export const f = (`. */
 const EXPORTED_FUNCTION = /^export (?:async )?function\*? ?(\w+)|^export const (\w+) = (?:async )?(?:\(|\w+ =>|function\b)/gm;
@@ -15,7 +15,7 @@ function folderOf(path: string): string {
 }
 
 /** Every exported domain function is named in a test in the same folder. */
-export const domainHasUnitTestsCheck: TurnEndCheck = {
+export const domainHasUnitTestsCheck: GitCheck = {
   id: "TST-9",
   roles: ["domain", "test"],
   run(repo, layout) {

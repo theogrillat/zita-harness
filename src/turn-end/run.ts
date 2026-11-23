@@ -10,13 +10,15 @@ import { suppressionsAddedCheck } from "./checks/sim-4-suppressions-added.ts";
 import { frontDoorTestCheck } from "./checks/tst-10-front-door-test.ts";
 import { weakenedSuiteCheck } from "./checks/tst-6-weakened-suite.ts";
 import { domainHasUnitTestsCheck } from "./checks/tst-9-domain-has-unit-tests.ts";
-import type { CheckFinding, TurnEndCheck } from "./findings.ts";
+import { TOOL_CHECKS } from "./checks/tool-checks.ts";
+import type { CheckFinding, GitCheck, TurnEndCheck } from "./findings.ts";
 import { layoutOf } from "./layout.ts";
 import type { Repo } from "./repo.ts";
-import { unmappedRoles, type RoleMap } from "../roles.ts";
+import type { Toolbox, Where } from "./toolbox.ts";
+import { unmappedRoles } from "../roles.ts";
 
-/** The checks that run when a turn ends: the ones that need only git and the role map. */
-export const TURN_END_CHECKS: readonly TurnEndCheck[] = [
+/** The checks that need only git and the role map. */
+export const GIT_CHECKS: readonly GitCheck[] = [
   changeSizeCheck,
   vagueFileNamesCheck,
   featureGrowthCheck,
@@ -31,17 +33,20 @@ export const TURN_END_CHECKS: readonly TurnEndCheck[] = [
   domainHasUnitTestsCheck,
 ];
 
+/** Every single-run check: the git ones, then the ones that run a tool. */
+export const TURN_END_CHECKS: readonly TurnEndCheck[] = [...GIT_CHECKS, ...TOOL_CHECKS];
+
 /**
  * Where the single-run checks run: when the agent ends a turn, and in the git
- * hooks at commit and push. Commit runs what needs no tests; push and turn end
- * run everything.
+ * hooks at commit and push. Commit runs what needs no tests, and is the only
+ * stage that scans the staged secrets.
  */
 export const STAGES = ["turn-end", "commit", "push"] as const;
 export type Stage = (typeof STAGES)[number];
 
 /** The checks a stage runs. */
 export function checksOf(stage: Stage): readonly TurnEndCheck[] {
-  return stage === "commit" ? TURN_END_CHECKS.filter((check) => check.runsTests !== true) : TURN_END_CHECKS;
+  return TURN_END_CHECKS.filter((check) => check.stages === undefined || check.stages.includes(stage));
 }
 
 /** What one run of the checks did. */
@@ -50,6 +55,8 @@ export interface CheckRun {
   ran: string[];
   /** The applied IDs whose check needs a role no project maps. */
   roleNotMapped: string[];
+  /** The applied IDs whose check cannot run here, such as a missing tool, with the reason. */
+  unavailable: { check: string; reason: string }[];
   findings: CheckFinding[];
 }
 
@@ -57,9 +64,9 @@ export interface CheckRun {
 export const CHECK_FAILED = "the check itself failed, so it did not run";
 
 /** A check that crashes is a blocking finding that says it did not run, never a silent pass. */
-function guarded(check: TurnEndCheck, repo: Repo, layout: ReturnType<typeof layoutOf>): CheckFinding[] {
+async function guarded(check: TurnEndCheck, repo: Repo, layout: ReturnType<typeof layoutOf>, tools: Toolbox): Promise<CheckFinding[]> {
   try {
-    return check.run(repo, layout).map((found) => ({ check: check.id, ...found }));
+    return (await check.run(repo, layout, tools)).map((found) => ({ check: check.id, ...found }));
   } catch (error) {
     return [
       {
@@ -71,18 +78,51 @@ function guarded(check: TurnEndCheck, repo: Repo, layout: ReturnType<typeof layo
   }
 }
 
-/** Runs every check whose ID is `applied` and whose roles are mapped, on `repo`. */
-export function runChecks(repo: Repo, roles: RoleMap, applied: ReadonlySet<string>, checks: readonly TurnEndCheck[] = TURN_END_CHECKS): CheckRun {
+/** Why a check cannot run here, or null. A check whose own test crashes cannot run either. */
+async function unavailable(check: TurnEndCheck, where: Where): Promise<string | null> {
+  if (check.unavailable === undefined) return null;
+  try {
+    return await check.unavailable(where);
+  } catch (error) {
+    return `zita could not tell whether it can run: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/**
+ * Runs every check whose ID is `applied`, whose roles are mapped and that can
+ * run here, on `repo`. The checks run side by side; their findings come back
+ * in the checks' order.
+ */
+export async function runChecks(repo: Repo, tools: Toolbox, checks: readonly TurnEndCheck[] = TURN_END_CHECKS): Promise<CheckRun> {
+  const { roles, applied } = tools;
   const layout = layoutOf(roles);
-  const result: CheckRun = { ran: [], roleNotMapped: [], findings: [] };
+  const result: CheckRun = { ran: [], roleNotMapped: [], unavailable: [], findings: [] };
+  const running: Promise<CheckFinding[]>[] = [];
   for (const check of checks) {
     if (!applied.has(check.id)) continue;
     if (unmappedRoles(roles, check.roles).length > 0) {
       result.roleNotMapped.push(check.id);
       continue;
     }
+    const reason = await unavailable(check, tools);
+    if (reason !== null) {
+      result.unavailable.push({ check: check.id, reason });
+      continue;
+    }
     result.ran.push(check.id);
-    result.findings.push(...guarded(check, repo, layout));
+    running.push(guarded(check, repo, layout, tools));
   }
+  for (const findings of await Promise.all(running)) result.findings.push(...findings);
   return result;
+}
+
+/** For `/zita status`: each applied check that cannot run here, with the reason, such as a missing tool. */
+export async function unavailableChecks(where: Where, checks: readonly TurnEndCheck[] = TURN_END_CHECKS): Promise<Map<string, string>> {
+  const off = new Map<string, string>();
+  for (const check of checks) {
+    if (!where.applied.has(check.id)) continue;
+    const reason = await unavailable(check, where);
+    if (reason !== null) off.set(check.id, reason);
+  }
+  return off;
 }

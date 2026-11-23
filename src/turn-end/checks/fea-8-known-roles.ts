@@ -1,11 +1,11 @@
-import type { TurnEndCheck } from "../findings.ts";
+import type { GitCheck } from "../findings.ts";
 
 /**
  * Every file inside a project's root plays a role, so its path says which
  * rules apply. Files outside every project are not judged. How a role's files
  * are named is the repo's own rule, not this check's.
  */
-export const knownRolesCheck: TurnEndCheck = {
+export const knownRolesCheck: GitCheck = {
   id: "FEA-8",
   roles: [],
   run(repo, layout) {
