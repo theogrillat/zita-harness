@@ -65,6 +65,8 @@ describe("/zita status", () => {
         checks: {
           "DAT-2": { status: "applied" },
           "DAT-5": { status: "applied" },
+          "TST-9": { status: "applied" },
+          "FEA-10": { status: "applied" },
           "FEA-5": { status: "pending", reason: "  history too short to read  " },
           "PRD-17": { status: "not-applicable", reason: "nothing listens on a port" },
           "TST-7": { status: "pending" },
@@ -85,6 +87,9 @@ describe("/zita status", () => {
     expect(row(message, "ID")).toEqual(["ID", "Check", "Status", "Reason", "Enforced by"]);
     expect(row(message, "DAT-2")).toEqual(["DAT-2", "Flags that pile up", "applied", "-", "reviewer states, reviewer #2"]);
     expect(row(message, "DAT-5")).toEqual(["DAT-5", 'No fake "nothing"', "applied", "-", "nothing yet"]);
+    // The turn-end checks enforce their IDs; one that needs a role no project maps is off.
+    expect(row(message, "TST-9")).toEqual(["TST-9", "Core rules have unit tests", "applied", "-", "turn-end check"]);
+    expect(row(message, "FEA-10")).toEqual(["FEA-10", "Features that keep growing", "applied", "-", "turn-end check (off: role not mapped)"]);
     expect(row(message, "FEA-5")).toEqual(["FEA-5", "Hidden coupling", "pending", "history too short to read", "off"]);
     expect(row(message, "PRD-17")).toEqual(["PRD-17", "Security findings", "not-applicable", "nothing listens on a port", "off"]);
     expect(row(message, "TST-7")).toEqual(["TST-7", "Would a bug make it fail?", "pending", "-", "off"]);
@@ -94,7 +99,7 @@ describe("/zita status", () => {
     expect(listed).toEqual(CHECKS.map((check) => check.id));
 
     const flags = message.slice(message.indexOf("Flagged ("));
-    expect(flags).toContain("Flagged (106):");
+    expect(flags).toContain("Flagged (104):");
     expect(flags).toContain("- SIM-1 has no status.");
     expect(flags).toContain("- XYZ-1 is not a zita check ID; its status is ignored.");
     expect(flags).toContain("- TST-7 is pending with no reason.");
@@ -102,7 +107,7 @@ describe("/zita status", () => {
     expect(flags).not.toContain("FEA-5");
     expect(flags).not.toContain("DAT-2");
 
-    expect(message.split("\n").at(-1)).toBe("109 check IDs: 2 applied, 2 not-applicable, 2 pending, 103 with no status.");
+    expect(message.split("\n").at(-1)).toBe("109 check IDs: 4 applied, 2 not-applicable, 2 pending, 101 with no status.");
   });
 
   test("shows the role map of each project and how many files play no role", async () => {
