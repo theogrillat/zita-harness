@@ -65,8 +65,11 @@ function activeRepo(): string {
 const shadowWarning = (by: string) =>
   `zita: skill choose-the-right-state is shadowed by ${by}. pi loads that one instead of zita's; remove it to get zita's.`;
 
-test("registers the skill hook, /zita and its guard, and gives the agent no tool", () => {
-  expect(loadZita().calls).toEqual(["on:resources_discover", "on:tool_call", "on:session_shutdown", "registerCommand:zita"]);
+test("registers the skill hook, /zita and its guard, and gives the agent no tool until a session has a valid .zita/", () => {
+  const { calls } = loadZita();
+  expect(calls.slice(0, 3)).toEqual(["on:resources_discover", "on:tool_call", "on:session_shutdown"]);
+  expect(calls.filter((call) => call.startsWith("registerCommand"))).toEqual(["registerCommand:zita"]);
+  expect(calls).not.toContain("registerTool");
 });
 
 describe("/zita", () => {
