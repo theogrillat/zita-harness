@@ -16,6 +16,8 @@ pi install "$PWD"
 
 To try it for one run without installing: `pi -e /path/to/zita-harness`.
 
+zita replaces pi-pair-programmer: its reviewers now run from zita. Uninstall pi-pair-programmer when you install zita. If both are loaded they do not collide (different tool, entries and commands), but every edit is reviewed twice, by two sets of reviewers, and both claim the `alt+r` shortcut (pi keeps the last one loaded).
+
 ## When zita is on
 
 zita looks for a `.zita/` directory from the session's working directory up to the git root. The nearest one wins.
@@ -23,11 +25,11 @@ zita looks for a `.zita/` directory from the session's working directory up to t
 | Situation | zita |
 |---|---|
 | Not inside a git repo | off |
-| No `.zita/` up to the git root | off |
-| `.zita/zita.json` missing or invalid | off, and `/zita` names the file and the problem |
+| No `.zita/` up to the git root | off, silent |
+| `.zita/zita.json` missing or invalid | off; one warning at session start names the file and the problem |
 | `.zita/zita.json` valid | active |
 
-When zita is off it does nothing and says nothing, unless you run `/zita`. A teammate without zita installed sees no change from a committed `.zita/`.
+When zita is off it does nothing and says nothing, except that warning, or when you run `/zita`. A teammate without zita installed sees no change from a committed `.zita/`.
 
 `.zita/zita.json` is strict JSON. Unknown keys are rejected:
 
@@ -70,9 +72,37 @@ An agent that can read the rules and thresholds writes code for the detector. So
 
 The refusal tells the agent to load the skill the finding names, and to dispute a finding that looks wrong.
 
-`.zita/` opens only through a command the developer runs. zita gives the agent no tool, and the open state lives in memory for that session only. A session that had `.zita/` open should not go on to product work.
+`.zita/` opens only through a command the developer runs. zita gives the agent no tool that opens it, and the open state lives in memory for that session only. A session that had `.zita/` open should not go on to product work.
 
 Known limits: a search over the whole repo still shows matching lines, and a command can be written to get around the guard (a wildcard inside the folder name, for example). It stops an agent that goes looking; it is not a sandbox. A command with `.zita/` in it is refused even when the path only appears in a message.
+
+## Reviewers
+
+When zita is active, LLM reviewers run in the background after each successful `write` or `edit`. Their findings are injected into the agent's context, and the agent's next tool call is refused until it accepts or rejects each finding with `zita_decide(findingId, decision, reason)`. Accepted findings show in the transcript as cards; rejected ones are listed in the feed.
+
+The reviewers are read from `.zita/reviewers.json`. Without it, one default reviewer (`entropy`, on every file, using the session's model) runs. A `pair-programmer.reviewers.json` at the repo root is ignored.
+
+```json
+{
+  "reviewers": [
+    {
+      "name": "entropy",
+      "model": "current",
+      "prompt": "Does this code add entropy?",
+      "include": ["src/**/*.ts"],
+      "exclude": ["**/*.test.ts"]
+    }
+  ]
+}
+```
+
+- `name` (optional, 1–24 characters) labels the reviewer in the feed and cards.
+- `model` is `current` (the session's model) or a `provider/model` id.
+- `include` and `exclude` are globs relative to the session's working directory; exclusions win.
+
+An invalid `reviewers.json` gives one warning at session start naming the file and the problem; zita stays on with no reviewers.
+
+Findings the change did not cause are filtered by an outside model service (TypeSafe's Jev). Set `TYPESAFE_API_KEY` before starting pi. Without it, reviews still run, but only exact duplicate findings are filtered.
 
 ## Commands
 
@@ -80,6 +110,20 @@ Known limits: a search over the whole repo still shows matching lines, and a com
 - `/zita unlock`: opens `.zita/` to the agent for this session.
 - `/zita lock`: closes it again.
 - `/zita align-harness [args]`: opens `.zita/` for this session and starts the `align-harness` skill.
+- `/zita toggle`: turns the reviewers off or on for this session.
+- `/zita clear`: cancels running reviews and clears all findings.
+- `/zita feed` or `alt+r`: toggles the live review sidebar.
+- `/zita stats`: opens the session overview of review activity, findings and estimated cost.
+
+When zita is off, the reviewer subcommands (`toggle`, `clear`, `feed`, `stats`) say why instead of running.
+
+## Files on the machine
+
+zita keeps its own files in `zitaHome`: `$ZITA_HOME`, else `$PI_CODING_AGENT_DIR/zita`, else `~/.pi/agent/zita`. Machine-wide files sit directly inside it. Each repo gets `<zitaHome>/repos/<name>-<hash>/`, keyed by its git root. The reviewers keep their logs (`logs/`) and the copies of files taken at task start (`baselines/`) there.
+
+## Credits
+
+The reviewers in `src/reviews/` are copied from [pi-pair-programmer](https://github.com/T-moz/pi-pair-programmer) by Matthieu Pernelle, under the MIT licence. See [NOTICE.md](NOTICE.md) for the copied commit and the licence text.
 
 ## Develop
 
@@ -89,4 +133,4 @@ npm test          # builds dist/, then runs the vitest suite
 npm run typecheck
 ```
 
-`test/extension.test.ts` and `test/closed.test.ts` drive the extension through a fake pi API against temporary repos. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. One test also loads `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls on `.zita/`, to check the refusal and the unlock in a real session. Your own pi settings are not touched.
+`test/extension.test.ts`, `test/closed.test.ts` and `test/reviews-session.test.ts` drive the extension through a fake pi API against temporary repos; for the reviewers, the model is a fake pi CLI and the outside model service is a fake. `test/reviews/` holds pi-pair-programmer's own tests. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. One test also loads `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls on `.zita/`, to check the refusal and the unlock in a real session. Your own pi settings are not touched.
