@@ -15,8 +15,11 @@ import {
   type TaskBaseline,
 } from "./change-evidence.js";
 import {
-  ACCEPTED_MESSAGE,
-  renderAccepted,
+  DECISION_MESSAGE,
+  decisionLook,
+  LEGACY_ACCEPTED_MESSAGE,
+  renderDecision,
+  renderLegacyAccepted,
   type CardDetails,
 } from "./finding-card.js";
 import { FindingAdmission, findingId } from "./finding-admission.js";
@@ -148,8 +151,15 @@ function optionalReviewer(name: string | undefined): { reviewer?: string } {
   return name === undefined ? {} : { reviewer: name };
 }
 
-function acceptedReview(finding: Finding, reason: string): string {
-  return `**Accepted review · ${finding.title}**\n\n\`${finding.file}:${String(finding.line)}\`\n\n${finding.evidence}\n\n**Why accepted:** ${reason}`;
+/** The card's text: what pi shows without the renderer, and what the model reads. */
+function decidedReview(
+  finding: Finding,
+  decision: string,
+  reason: string,
+): string {
+  const { label } = decisionLook(decision);
+  const heading = label.charAt(0).toUpperCase() + label.slice(1);
+  return `**${heading} review · ${finding.title}**\n\n\`${finding.file}:${String(finding.line)}\`\n\n${finding.evidence}\n\n**Why ${label}:** ${reason}`;
 }
 
 /** Where a session's reviewers come from and where its files go. Read at each session start. */
@@ -1021,20 +1031,20 @@ export default function pairProgrammer(
           file: finding.file,
           line: finding.line,
           evidence: finding.evidence,
+          decision: params.decision,
           reason: params.reason,
           ...optionalReviewer(reviewerNames.get(finding.reviewer)),
         } satisfies CardDetails;
-        // Only accepted findings reach the transcript; rejections stay in the feed.
-        if (params.decision === "accept")
-          pi.sendMessage(
-            {
-              customType: ACCEPTED_MESSAGE,
-              content: acceptedReview(finding, params.reason),
-              display: true,
-              details,
-            },
-            { triggerTurn: false },
-          );
+        // Every decision reaches the transcript as the same card.
+        pi.sendMessage(
+          {
+            customType: DECISION_MESSAGE,
+            content: decidedReview(finding, params.decision, params.reason),
+            display: true,
+            details,
+          },
+          { triggerTurn: false },
+        );
       }
       return Promise.resolve({
         content: [
@@ -1104,8 +1114,10 @@ export default function pairProgrammer(
     return Promise.resolve();
   };
   // OMP may not expose message renderers; its default rendering stays readable.
-  if (typeof pi.registerMessageRenderer === "function")
-    pi.registerMessageRenderer(ACCEPTED_MESSAGE, renderAccepted);
+  if (typeof pi.registerMessageRenderer === "function") {
+    pi.registerMessageRenderer(DECISION_MESSAGE, renderDecision);
+    pi.registerMessageRenderer(LEGACY_ACCEPTED_MESSAGE, renderLegacyAccepted);
+  }
 
   pi.registerCommand("feed", {
     description: "Toggle the live review sidebar (a feed view on OMP)",

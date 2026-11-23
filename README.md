@@ -78,7 +78,7 @@ Known limits: a search over the whole repo still shows matching lines, and a com
 
 ## Reviewers
 
-When zita is active, LLM reviewers run in the background after each successful `write` or `edit`. Their findings are injected into the agent's context, and the agent's next tool call is refused until it accepts or rejects each finding with `zita_decide(findingId, decision, reason)`. Accepted findings show in the transcript as cards; rejected ones are listed in the feed.
+When zita is active, LLM reviewers run in the background after each successful `write` or `edit`. Their findings are injected into the agent's context, and the agent's next tool call is refused until it accepts or rejects each finding with `zita_decide(findingId, decision, reason)`. Every decided finding shows in the transcript as a card: the reviewer, the file and line, the finding, the decision and the agent's reason. Accepted and rejected findings use the same card, and the cards are stored in the session, so they come back after a reload or a resume. The feed lists them too.
 
 The reviewers are read from `.zita/reviewers.json`. Without it, one default reviewer (`entropy`, on every file, using the session's model) runs. A `pair-programmer.reviewers.json` at the repo root is ignored.
 
