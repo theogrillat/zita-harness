@@ -38,6 +38,7 @@
   },
   "dependencies": {
     "@ast-grep/napi": "^0.51.3",
+    "@biomejs/wasm-nodejs": "2.6.8",
     "@typesafe-ai/sdk": "^0.6.0",
     "diff": "^9.0.0",
     "minimatch": "^10.2.6",

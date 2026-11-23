@@ -55,6 +55,16 @@ import {
   refusedDecision,
   type BlockingOverrides,
 } from "../blocking.ts";
+import {
+  lintFinding,
+  LintEngine,
+  lintKey,
+  lintRoleNotMapped,
+  matchingLint,
+  type LintDiagnostic,
+  type LintRule,
+  type LintSet,
+} from "../lint.ts";
 import type { RoleMap } from "../roles.ts";
 import {
   findMatches,
@@ -98,39 +108,49 @@ const DecisionParameters = Type.Object({
   reason: Type.String({ minLength: 1 }),
 });
 
-/** What produces a job's findings: an LLM reviewer, one of the repo's rules, or the type check. */
+/** What produces a job's findings: an LLM reviewer, one of the repo's rules, one of its mapped lint rules, or the type check. */
 type Checker =
   | { kind: "reviewer"; reviewer: ReviewerConfig }
   | { kind: "rule"; rule: Rule }
+  | { kind: "lint"; lint: LintRule }
   | { kind: "types" };
 
 /** The model a rule job is shown with in the feed: it calls none. */
 const RULE_MODEL = "zita/rule";
+/** The model a lint job is shown with in the feed: it calls none. */
+const LINT_MODEL = "zita/lint";
 /** The model the type check is shown with in the feed: it calls none. */
 const TYPES_MODEL = "zita/types";
 /** How the type check is named on its findings' cards. */
 const TYPES_LABEL = "type check";
 
 function checkerKey(checker: Checker): string {
-  if (checker.kind === "reviewer") return reviewerKey(checker.reviewer);
-  if (checker.kind === "types")
-    return createHash("sha256").update(JSON.stringify(["types", TYPE_CHECK.id])).digest("hex");
-  const { rule } = checker;
-  return createHash("sha256")
-    .update(
-      JSON.stringify(["rule", rule.id, rule.check.id, rule.message, rule.matcher]),
-    )
-    .digest("hex");
+  let parts: unknown[];
+  switch (checker.kind) {
+    case "reviewer":
+      return reviewerKey(checker.reviewer);
+    case "rule":
+      parts = ["rule", checker.rule.id, checker.rule.check.id, checker.rule.message, checker.rule.matcher];
+      break;
+    case "lint":
+      parts = ["lint", lintKey(checker.lint), checker.lint.check.id, checker.lint.options ?? null];
+      break;
+    case "types":
+      parts = ["types", TYPE_CHECK.id];
+      break;
+  }
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
 /**
- * At most `MAX_RULE_FINDINGS` of a rule's or the type check's findings in one
- * file revision, those on changed lines first. They are then filtered like a reviewer's.
+ * At most `MAX_RULE_FINDINGS` of a rule's, a lint rule's or the type check's
+ * findings in one file revision, those on changed lines first. They are then
+ * filtered like a reviewer's.
  */
-function changedFirst(
-  findings: readonly ProposedFinding[],
+function changedFirst<Hit extends { line: number }>(
+  hits: readonly Hit[],
   changes: Awaited<ReturnType<typeof lineChanges>>,
-): ProposedFinding[] {
+): Hit[] {
   const hunks =
     changes.status === "available"
       ? changes.hunks
@@ -139,14 +159,14 @@ function changedFirst(
         : [];
   const changed = (line: number) =>
     hunks.some((hunk) => line >= hunk.start && line < hunk.start + hunk.added);
-  return findings
-    .map((finding, index) => ({ finding, index, changed: changed(finding.line) }))
+  return hits
+    .map((hit, index) => ({ hit, index, changed: changed(hit.line) }))
     .toSorted(
       (left, right) =>
         Number(right.changed) - Number(left.changed) || left.index - right.index,
     )
     .slice(0, MAX_RULE_FINDINGS)
-    .map(({ finding }) => finding);
+    .map(({ hit }) => hit);
 }
 
 /** A rule's findings in one file revision, at most `MAX_RULE_FINDINGS`, changed lines first. */
@@ -163,8 +183,16 @@ function proposeRuleFindings(
 }
 
 function checkerLabel(checker: Checker, model: string): string {
-  if (checker.kind === "reviewer") return reviewerLabel(checker.reviewer, model);
-  return checker.kind === "rule" ? checker.rule.id : TYPES_LABEL;
+  switch (checker.kind) {
+    case "reviewer":
+      return reviewerLabel(checker.reviewer, model);
+    case "rule":
+      return checker.rule.id;
+    case "lint":
+      return checker.lint.name;
+    case "types":
+      return TYPES_LABEL;
+  }
 }
 
 interface ReviewJob {
@@ -293,6 +321,8 @@ export interface ReviewSetup {
   rules(cwd: string): Promise<RuleSet>;
   /** The repo's blocking overrides per check ID, from its manifest. */
   blockingOverrides(cwd: string): Promise<BlockingOverrides>;
+  /** The repo's lint mapping, through zita's one lint reader. A lint rule runs on the files that play its roles while its ID is applied. */
+  lint(cwd: string): Promise<LintSet>;
 }
 
 /** What the reviewers tell the rest of zita about the current session. */
@@ -366,6 +396,67 @@ export default function pairProgrammer(
   let reviewers: readonly ReviewerConfig[] = [];
   /** The rules loaded at session start whose roles are mapped; `applied` says which IDs may run. */
   let rules: readonly Rule[] = [];
+  /** The mapped lint rules whose ID is applied and whose roles are mapped, and the linter that runs them. */
+  let lintRules: readonly LintRule[] = [];
+  let linter: LintEngine | undefined;
+  /** One lint run per file revision, shared by the jobs of every lint rule on it. */
+  const lintRuns = new Map<string, { revision: string; run: Promise<LintDiagnostic[]> }>();
+
+  /** The lint diagnostics for a job's file revision: one run of the linter, whatever the number of lint rules on the file. */
+  function lintDiagnostics(job: ReviewJob): Promise<LintDiagnostic[]> {
+    const engine = linter;
+    if (engine === undefined) return Promise.resolve([]);
+    const known = lintRuns.get(job.fullPath);
+    if (known?.revision === job.revision) return known.run;
+    const run = engine.lint(job.fullPath, job.source);
+    lintRuns.set(job.fullPath, { revision: job.revision, run });
+    // A failed run is not kept: the next edit tries again.
+    run.catch(() => {
+      if (lintRuns.get(job.fullPath)?.run === run) lintRuns.delete(job.fullPath);
+    });
+    return run;
+  }
+
+  /** Whether the findings of `checker` block, after the repo's overrides. */
+  function checkerBlocks(checker: Checker): boolean {
+    switch (checker.kind) {
+      case "rule":
+        return blocks("rule", [checker.rule.check.id], overrides);
+      case "lint":
+        return blocks("lint", [checker.lint.check.id], overrides);
+      case "types":
+        return blocks("types", [TYPE_CHECK.id], overrides);
+      case "reviewer":
+        return blocks(
+          "reviewer",
+          checker.reviewer.checks.filter((id) => applied.has(id)),
+          overrides,
+        );
+    }
+  }
+
+  /** A lint rule's findings in a job's file revision, changed lines first. */
+  async function proposeLintFindings(
+    job: ReviewJob,
+    rule: LintRule,
+    changes: Awaited<ReturnType<typeof lineChanges>>,
+  ): Promise<ProposedFinding[]> {
+    const key = lintKey(rule);
+    const hits = (await lintDiagnostics(job)).filter(
+      (diagnostic) => diagnostic.rule === key,
+    );
+    return changedFirst(hits, changes).map((hit) =>
+      lintFinding(rule, hit),
+    );
+  }
+
+  /** Replaces the session's linter, stopping the previous one. */
+  function replaceLinter(next: LintEngine | undefined): void {
+    const previous = linter;
+    linter = next;
+    lintRuns.clear();
+    void previous?.dispose();
+  }
   let applied: ReadonlySet<string> = new Set();
   let overrides: BlockingOverrides = new Map();
   /** The session's loaded TypeScript projects; released when the session ends. */
@@ -714,15 +805,16 @@ export default function pairProgrammer(
     onJudgment: JudgmentObserver,
   ): Promise<ReviewOutcome> {
     const changes = await lineChanges(baseline, job.file, job.source, signal);
+    const { checker } = job;
     const proposed =
-      job.checker.kind === "types"
+      checker.kind === "types"
         ? await proposeTypeFindings(job, changes)
-        : job.checker.kind === "reviewer"
+        : checker.kind === "reviewer"
         ? await reviewFile({
             host: job.host,
             cwd: job.cwd,
             model: job.model,
-            prompt: job.checker.reviewer.prompt,
+            prompt: checker.reviewer.prompt,
             file: job.file,
             source: job.source,
             changes,
@@ -730,7 +822,9 @@ export default function pairProgrammer(
             onModelCall,
             onJudgment,
           })
-        : proposeRuleFindings(job.checker.rule, job.file, job.source, changes);
+        : checker.kind === "rule"
+          ? proposeRuleFindings(checker.rule, job.file, job.source, changes)
+          : await proposeLintFindings(job, checker.lint, changes);
     if (!(await current(job))) {
       logger?.log("review.skipped", {
         sessionId: job.stats.sessionId,
@@ -778,16 +872,7 @@ export default function pairProgrammer(
     if (signal.aborted || !(await current(job))) return "obsolete";
     const result = await admission.admit({
       ...scope,
-      blocking:
-        job.checker.kind === "types"
-          ? blocks("types", [TYPE_CHECK.id], overrides)
-          : job.checker.kind === "rule"
-          ? blocks("rule", [job.checker.rule.check.id], overrides)
-          : blocks(
-              "reviewer",
-              job.checker.reviewer.checks.filter((id) => applied.has(id)),
-              overrides,
-            ),
+      blocking: checkerBlocks(job.checker),
       findings: judged.flatMap(({ finding, inherited }) =>
         inherited ? [] : [finding],
       ),
@@ -859,6 +944,8 @@ export default function pairProgrammer(
     }
     for (const rule of matchingRules(inMap, rules, roles, applied))
       checkers.push({ checker: { kind: "rule", rule }, model: RULE_MODEL });
+    for (const lint of matchingLint(inMap, lintRules, roles, applied))
+      checkers.push({ checker: { kind: "lint", lint }, model: LINT_MODEL });
     // Every TypeScript file under the base, whatever role it plays.
     if (
       types !== undefined &&
@@ -1086,6 +1173,7 @@ export default function pairProgrammer(
     const appliedNow = await setup.appliedChecks(ctx.cwd);
     const map = await setup.roleMap(ctx.cwd);
     const ruleSet = await setup.rules(ctx.cwd);
+    const lintSet = await setup.lint(ctx.cwd);
     const overridesNow = await setup.blockingOverrides(ctx.cwd);
     if (session !== generation) return;
     roles = map;
@@ -1095,6 +1183,14 @@ export default function pairProgrammer(
     rules = ruleSet.rules.filter((rule) => !ruleRoleNotMapped(rule, map));
     types?.dispose();
     types = new TypeCheck(map.base);
+    // Biome is configured with only the mapped rules whose ID is applied, so nothing else is
+    // turned on in the engine; matchingLint still decides per file, as matchingRules does.
+    lintRules = lintSet.rules.filter(
+      (rule) => appliedNow.has(rule.check.id) && !lintRoleNotMapped(rule, map),
+    );
+    replaceLinter(
+      lintRules.length > 0 ? new LintEngine(map.base, lintRules) : undefined,
+    );
     try {
       const loaded = await loadReviewers(setup.zitaDir(ctx.cwd));
       if (session === generation) {
@@ -1152,6 +1248,7 @@ export default function pairProgrammer(
     activeContext = undefined;
     accounting.suspend();
     replaceBaseline(undefined);
+    replaceLinter(undefined);
     baselineSession = undefined;
     const sessionId = accounting.stats.sessionId;
 
