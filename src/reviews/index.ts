@@ -47,9 +47,19 @@ import {
   isInherited,
   reviewFile,
   ReviewTimeoutError,
+  type ProposedFinding,
 } from "./review-runner.js";
 import { ReviewStore, type Finding } from "./review-store.js";
 import type { RoleMap } from "../roles.ts";
+import {
+  findMatches,
+  matchingRules,
+  MAX_RULE_FINDINGS,
+  ruleFinding,
+  ruleRoleNotMapped,
+  type Rule,
+  type RuleSet,
+} from "../rules.ts";
 import {
   loadReviewers,
   matchingReviewers,
@@ -72,6 +82,58 @@ const DecisionParameters = Type.Object({
   reason: Type.String({ minLength: 1 }),
 });
 
+/** What produces a job's findings: an LLM reviewer, or one of the repo's rules. */
+type Checker =
+  | { kind: "reviewer"; reviewer: ReviewerConfig }
+  | { kind: "rule"; rule: Rule };
+
+/** The model a rule job is shown with in the feed: it calls none. */
+const RULE_MODEL = "zita/rule";
+
+function checkerKey(checker: Checker): string {
+  if (checker.kind === "reviewer") return reviewerKey(checker.reviewer);
+  const { rule } = checker;
+  return createHash("sha256")
+    .update(
+      JSON.stringify(["rule", rule.id, rule.check.id, rule.message, rule.matcher]),
+    )
+    .digest("hex");
+}
+
+/**
+ * A rule's findings in one file revision: every match, those on changed lines
+ * first, at most `MAX_RULE_FINDINGS`. They are then filtered like a reviewer's.
+ */
+function proposeRuleFindings(
+  rule: Rule,
+  file: string,
+  source: string,
+  changes: Awaited<ReturnType<typeof lineChanges>>,
+): ProposedFinding[] {
+  const hunks =
+    changes.status === "available"
+      ? changes.hunks
+      : changes.status === "approximate"
+        ? [changes.region]
+        : [];
+  const changed = (line: number) =>
+    hunks.some((hunk) => line >= hunk.start && line < hunk.start + hunk.added);
+  return findMatches(rule, file, source)
+    .map((match, index) => ({ match, index, changed: changed(match.line) }))
+    .toSorted(
+      (left, right) =>
+        Number(right.changed) - Number(left.changed) || left.index - right.index,
+    )
+    .slice(0, MAX_RULE_FINDINGS)
+    .map(({ match }) => ruleFinding(rule, match));
+}
+
+function checkerLabel(checker: Checker, model: string): string {
+  return checker.kind === "reviewer"
+    ? reviewerLabel(checker.reviewer, model)
+    : checker.rule.id;
+}
+
 interface ReviewJob {
   id: string;
   stats: PairStats;
@@ -80,7 +142,7 @@ interface ReviewJob {
   revision: string;
   source: string;
   model: string;
-  reviewer: ReviewerConfig;
+  checker: Checker;
   session: number;
   version: number;
   key: string;
@@ -173,6 +235,8 @@ export interface ReviewSetup {
   appliedChecks(cwd: string): Promise<ReadonlySet<string>>;
   /** The repo's role map. A reviewer reads the files that play its roles; one whose roles are all unmapped is off. */
   roleMap(cwd: string): Promise<RoleMap>;
+  /** The repo's rules, through zita's one rule reader. A rule runs on the files that play its roles while its ID is applied. */
+  rules(cwd: string): Promise<RuleSet>;
 }
 
 export default function pairProgrammer(
@@ -213,6 +277,9 @@ export default function pairProgrammer(
   let store = new ReviewStore(appendReviewEntry);
   let admission = new FindingAdmission(store);
   let reviewers: readonly ReviewerConfig[] = [];
+  /** The rules loaded at session start whose roles are mapped; `applied` says which IDs may run. */
+  let rules: readonly Rule[] = [];
+  let applied: ReadonlySet<string> = new Set();
   /** The role map read at session start; reviews wait for it. */
   let roles: RoleMap | undefined;
   let root = process.cwd();
@@ -410,7 +477,7 @@ export default function pairProgrammer(
     const fields = {
       sessionId: job.stats.sessionId,
       jobId: job.id,
-      reviewerId: reviewerKey(job.reviewer),
+      reviewerId: checkerKey(job.checker),
       modelId: revisionOf(job.model),
     };
     const reviewState: { outcome: ReviewOutcome } = { outcome: "success" };
@@ -481,12 +548,12 @@ export default function pairProgrammer(
     });
     job.stats.start(job.id);
     reviewerNames.set(
-      reviewerKey(job.reviewer),
-      reviewerLabel(job.reviewer, job.model),
+      checkerKey(job.checker),
+      checkerLabel(job.checker, job.model),
     );
     feed.start(job.id, {
       file: job.file,
-      reviewer: reviewerLabel(job.reviewer, job.model),
+      reviewer: checkerLabel(job.checker, job.model),
       model: job.model,
     });
     showState(job.ctx);
@@ -544,18 +611,22 @@ export default function pairProgrammer(
     onModelCall: ModelCallObserver,
     onJudgment: JudgmentObserver,
   ): Promise<ReviewOutcome> {
-    const proposed = await reviewFile({
-      host: job.host,
-      cwd: job.cwd,
-      model: job.model,
-      prompt: job.reviewer.prompt,
-      file: job.file,
-      source: job.source,
-      changes: await lineChanges(baseline, job.file, job.source, signal),
-      signal,
-      onModelCall,
-      onJudgment,
-    });
+    const changes = await lineChanges(baseline, job.file, job.source, signal);
+    const proposed =
+      job.checker.kind === "reviewer"
+        ? await reviewFile({
+            host: job.host,
+            cwd: job.cwd,
+            model: job.model,
+            prompt: job.checker.reviewer.prompt,
+            file: job.file,
+            source: job.source,
+            changes,
+            signal,
+            onModelCall,
+            onJudgment,
+          })
+        : proposeRuleFindings(job.checker.rule, job.file, job.source, changes);
     if (!(await current(job))) {
       logger?.log("review.skipped", {
         sessionId: job.stats.sessionId,
@@ -564,7 +635,7 @@ export default function pairProgrammer(
       });
       return "obsolete";
     }
-    const reviewer = reviewerKey(job.reviewer);
+    const reviewer = checkerKey(job.checker);
     if (proposed.length === 0) {
       reviewed.set(`${job.key}:${reviewer}:${job.model}`, job.revision);
       return "success";
@@ -626,13 +697,14 @@ export default function pairProgrammer(
   }
 
   function startReviews(
-    base: Omit<ReviewJob, "model" | "reviewer" | "id" | "stats">,
+    base: Omit<ReviewJob, "model" | "checker" | "id" | "stats">,
     ctx: ExtensionContext,
   ): void {
     const jobs: ReviewJob[] = [];
     const keys = new Set<string>();
     if (roles === undefined) return;
     const inMap = path.relative(roles.base, base.fullPath);
+    const checkers: { checker: Checker; model: string }[] = [];
     for (const reviewer of matchingReviewers(inMap, reviewers, roles)) {
       let model = reviewer.model;
       if (model === "current") {
@@ -645,7 +717,12 @@ export default function pairProgrammer(
         }
         model = `${ctx.model.provider}/${ctx.model.id}`;
       }
-      const key = `${base.file}:${reviewerKey(reviewer)}:${model}`;
+      checkers.push({ checker: { kind: "reviewer", reviewer }, model });
+    }
+    for (const rule of matchingRules(inMap, rules, roles, applied))
+      checkers.push({ checker: { kind: "rule", rule }, model: RULE_MODEL });
+    for (const { checker, model } of checkers) {
+      const key = `${base.file}:${checkerKey(checker)}:${model}`;
       if (reviewed.get(key) === base.revision || keys.has(key)) {
         logger?.log("review.skipped", {
           sessionId: accounting.stats.sessionId,
@@ -659,7 +736,7 @@ export default function pairProgrammer(
         sessionId: accounting.stats.sessionId,
         jobId: id,
       });
-      jobs.push({ ...base, model, reviewer, id, stats: accounting.stats });
+      jobs.push({ ...base, model, checker, id, stats: accounting.stats });
     }
     for (const job of jobs) start(job);
   }
@@ -859,15 +936,20 @@ export default function pairProgrammer(
     logger?.log("session.start", { sessionId: accounting.stats.sessionId });
     await assessBaseline(event, ctx, session);
     if (session !== generation) return;
+    const appliedNow = await setup.appliedChecks(ctx.cwd);
+    const map = await setup.roleMap(ctx.cwd);
+    const ruleSet = await setup.rules(ctx.cwd);
+    if (session !== generation) return;
+    roles = map;
+    applied = appliedNow;
+    // matchingRules decides, per file, whether a rule's ID is applied.
+    rules = ruleSet.rules.filter((rule) => !ruleRoleNotMapped(rule, map));
     try {
       const loaded = await loadReviewers(setup.zitaDir(ctx.cwd));
-      const applied = await setup.appliedChecks(ctx.cwd);
-      const map = await setup.roleMap(ctx.cwd);
       if (session === generation) {
-        roles = map;
         reviewers = loaded.filter(
           (reviewer) =>
-            reviewer.checks.some((id) => applied.has(id)) &&
+            reviewer.checks.some((id) => appliedNow.has(id)) &&
             !roleNotMapped(reviewer, map),
         );
       }

@@ -23,6 +23,7 @@ import {
 import type { Finding } from "../../src/reviews/review-store.js";
 import * as reviewerModule from "../../src/reviews/reviewers.js";
 import { roleMap, type RoleMap } from "../../src/roles.js";
+import { loadRules } from "../../src/rules.js";
 
 const lifecycleLog = vi.hoisted(() => vi.fn());
 vi.mock("../../src/reviews/logger.js", () => ({
@@ -344,6 +345,7 @@ async function setup(
     zitaDir: (sessionCwd) => path.join(sessionCwd, ".zita"),
     stateDir: () => state,
     appliedChecks: () => Promise.resolve(new Set(["DAT-2"])),
+    rules: (sessionCwd) => loadRules(path.join(sessionCwd, ".zita")),
     // Every file is platform code; TypeScript files are also domain code.
     roleMap: async (sessionCwd) =>
       roleMap(await fsPromises.realpath(sessionCwd), [
