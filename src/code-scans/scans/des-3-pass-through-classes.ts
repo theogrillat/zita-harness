@@ -2,7 +2,6 @@ import { type MethodDeclaration, Node } from "ts-morph";
 import { type CodeScan, findingAt, productionFiles } from "../code.ts";
 import { scopeOf } from "../scope.ts";
 
-const HALF = 0.5;
 const FORWARD_TO_A_FIELD = /^(return\s+)?(await\s+)?this\.\w+\.\w+\([^()]*\);?$/;
 
 /** A method whose whole body hands its arguments to a field. */
@@ -13,12 +12,12 @@ function onlyForwards(method: MethodDeclaration): boolean {
   return statements.length === 1 && only !== undefined && FORWARD_TO_A_FIELD.test(only.getText());
 }
 
-/** DES-3 at class level: a class where half the methods or more only forward. */
+/** DES-3 at class level: a class where half the methods or more (by default) only forward. */
 export const passThroughClassesScan: CodeScan = {
   id: "DES-3",
   roles: [],
   blocking: true,
-  run(code, repo) {
+  run(code, repo, limits) {
     const scope = scopeOf("DES-3", code, repo);
     return productionFiles(code)
       .filter(scope.judges)
@@ -27,7 +26,7 @@ export const passThroughClassesScan: CodeScan = {
       .flatMap((classDeclaration) => {
         const methods = classDeclaration.getMethods().filter((method) => !method.isStatic() && method.getBody() !== undefined);
         const forwarding = methods.filter(onlyForwards);
-        return methods.length > 1 && forwarding.length / methods.length >= HALF
+        return methods.length >= limits["forwarding-class-methods-min"] && forwarding.length / methods.length >= limits["forwarding-methods-share-min"]
           ? [
               findingAt(code, classDeclaration, {
                 blocking: true,

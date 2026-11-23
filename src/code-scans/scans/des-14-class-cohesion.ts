@@ -42,7 +42,7 @@ export const classCohesionScan: CodeScan = {
   id: "DES-14",
   roles: [],
   blocking: true,
-  run(code, repo) {
+  run(code, repo, limits) {
     const scope = scopeOf("DES-14", code, repo);
     return productionFiles(code)
       .filter(scope.judges)
@@ -50,7 +50,7 @@ export const classCohesionScan: CodeScan = {
       .filter(scope.reports)
       .flatMap((classDeclaration) => {
         const groups = unrelatedGroups(classDeclaration);
-        return groups.length > 1
+        return groups.length > limits["class-method-groups-max"]
           ? [
               findingAt(code, classDeclaration, {
                 blocking: true,

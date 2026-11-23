@@ -3,9 +3,6 @@ import { type CodeScan, findingAt, productionFiles } from "../code.ts";
 import { callSites, functionsIn, nameOf } from "../functions.ts";
 import { scopeOf } from "../scope.ts";
 
-const MIN_CALL_SITES = 5;
-const NEARLY_ALWAYS = 0.9;
-
 function isLiteral(node: Node | undefined): node is Node {
   return Node.isStringLiteral(node) || Node.isNumericLiteral(node) || Node.isTrueLiteral(node) || Node.isFalseLiteral(node) || Node.isNullLiteral(node);
 }
@@ -21,14 +18,14 @@ export const commonCaseSimpleScan: CodeScan = {
   id: "DES-6",
   roles: [],
   blocking: true,
-  run(code, repo) {
+  run(code, repo, limits) {
     const scope = scopeOf("DES-6", code, repo);
     return productionFiles(code)
       .filter(scope.judges)
       .flatMap(functionsIn)
       .flatMap((fn) => {
         const calls = callSites(code, fn);
-        if (calls === null || calls.length < MIN_CALL_SITES) return [];
+        if (calls === null || calls.length < limits["common-case-callers-min"]) return [];
         return fn
           .getParameters()
           .filter((parameter) => !parameter.isOptional() && !parameter.isRestParameter())
@@ -38,7 +35,7 @@ export const commonCaseSimpleScan: CodeScan = {
               .filter(isLiteral)
               .map((literal) => literal.getText());
             const usual = usualLiteral(literals);
-            return usual !== undefined && usual[1] / calls.length >= NEARLY_ALWAYS && scope.reports(parameter)
+            return usual !== undefined && usual[1] / calls.length >= limits["common-case-literal-share-min"] && scope.reports(parameter)
               ? [
                   findingAt(code, parameter, {
                     blocking: true,

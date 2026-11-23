@@ -4,8 +4,10 @@ import { type Code, type CodeScan, findingAt, productionFiles } from "../code.ts
 import { isInMatchPattern } from "../functions.ts";
 import { scopeOf } from "../scope.ts";
 
-/** Looks like a key, a path, a code or a format: no spaces, and a separator inside. */
-const KEY_LIKE = /^(?=.*[_./:-])[A-Za-z0-9_./:@-]{6,}$/;
+/** Looks like a key, a path, a code or a format: no spaces, a separator inside, and `minLength` characters or more. */
+function keyLike(minLength: number): RegExp {
+  return new RegExp(`^(?=.*[_./:-])[A-Za-z0-9_./:@-]{${String(minLength)},}$`);
+}
 
 /** Strings that are not data: import paths, class names, and the keys of an object. */
 function isIncidental(code: Code, literal: Node): boolean {
@@ -71,13 +73,14 @@ export const oneHomePerFormatScan: CodeScan = {
   id: "DES-12",
   roles: [],
   blocking: true,
-  run(code, repo) {
+  run(code, repo, limits) {
     const scope = scopeOf("DES-12", code, repo);
+    const keyLikeText = keyLike(limits["format-literal-length-min"]);
     const literals = productionFiles(code)
       .filter(scope.judges)
       .toSorted((first, second) => code.pathOf(first).localeCompare(code.pathOf(second)))
       .flatMap((file) => [...file.getDescendantsOfKind(SyntaxKind.StringLiteral), ...file.getDescendantsOfKind(SyntaxKind.NoSubstitutionTemplateLiteral)])
-      .filter((literal) => KEY_LIKE.test(literal.getLiteralText()) && !isIncidental(code, literal) && !isCheckedByTheCompiler(code, literal));
+      .filter((literal) => keyLikeText.test(literal.getLiteralText()) && !isIncidental(code, literal) && !isCheckedByTheCompiler(code, literal));
     const bySpelling = Map.groupBy(literals, (literal) => literal.getLiteralText());
     const zoneOf = (literal: Node): string => zoneKey(code.layout, code.pathOf(literal));
     return [...bySpelling].flatMap(([text, written]) => {

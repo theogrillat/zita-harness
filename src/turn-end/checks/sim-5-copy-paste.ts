@@ -14,11 +14,6 @@ const ReportSchema = z.looseObject({
 export type CopyReport = z.infer<typeof ReportSchema>;
 type Duplicate = CopyReport["duplicates"][number];
 
-/** The smallest copy that counts, in tokens. */
-const MIN_TOKENS = "60";
-/** Across features a second copy is fine; the third is the signal to share. */
-const COPIES_ALLOWED_ACROSS_FEATURES = 2;
-
 export function readCopies(text: string): CopyReport {
   return readReport("jscpd", text, ReportSchema);
 }
@@ -26,10 +21,11 @@ export function readCopies(text: string): CopyReport {
 /**
  * SIM-5: the copy rule depends on where the copies sit. Inside one feature,
  * or from shared code into a feature, the second copy is already one too
- * many. Two features may each keep their own copy, because sharing ties them
- * together; a third feature with the same code is the signal to share it.
+ * many. Up to `maxAcrossFeatures` features (the `copies-across-features-max`
+ * threshold) may each keep their own copy, because sharing ties them
+ * together; one more feature with the same code is the signal to share it.
  */
-export function copyPaste(duplicates: readonly Duplicate[], layout: Layout): Found[] {
+export function copyPaste(duplicates: readonly Duplicate[], layout: Layout, maxAcrossFeatures: number): Found[] {
   const featureOf = (path: string) => (layout.plays(path, "feature") ? layout.placeOf(path).feature : null);
   return duplicates.flatMap((duplicate): Found[] => {
     const copies = new Set(
@@ -38,12 +34,12 @@ export function copyPaste(duplicates: readonly Duplicate[], layout: Layout): Fou
     const first = featureOf(duplicate.firstFile.name);
     const second = featureOf(duplicate.secondFile.name);
     const acrossFeatures = first !== null && second !== null && first !== second;
-    if (acrossFeatures && copies.size <= COPIES_ALLOWED_ACROSS_FEATURES) return [];
+    if (acrossFeatures && copies.size <= maxAcrossFeatures) return [];
     return [
       {
         blocking: true,
         message: acrossFeatures
-          ? `these ${String(duplicate.lines)} lines now exist in ${String(copies.size)} features. On the third use, move them to shared code and call that`
+          ? `these ${String(duplicate.lines)} lines now exist in ${String(copies.size)} features, more than the ${String(maxAcrossFeatures)} that may each keep a copy. Move them to shared code and call that`
           : `these ${String(duplicate.lines)} lines are a copy of ${duplicate.firstFile.name}:${String(duplicate.firstFile.start)}. Call the first one, or extract what both need`,
         file: duplicate.secondFile.name,
         line: duplicate.secondFile.start,
@@ -72,12 +68,12 @@ export const copyPasteCheck: TurnEndCheck = {
     const run = await tools.exec(
       process.execPath,
       // Absolute paths: jscpd names files relative to the folder the files share, not to where it runs.
-      [jscpd, ...files, "--absolute", "--min-tokens", MIN_TOKENS, "--reporters", "json", "--output", output, "--silent"],
+      [jscpd, ...files, "--absolute", "--min-tokens", String(tools.thresholds["copy-tokens-min"]), "--reporters", "json", "--output", output, "--silent"],
       tools.base,
     );
     const report = await readReportFile("jscpd", join(output, "jscpd-report.json"), ReportSchema, run.error ?? (run.stderr || run.stdout));
     const local = (copy: Duplicate["firstFile"]) => ({ ...copy, name: relative(tools.base, copy.name) });
     const duplicates = report.duplicates.map((duplicate) => ({ ...duplicate, firstFile: local(duplicate.firstFile), secondFile: local(duplicate.secondFile) }));
-    return inScanScope(copyPaste(duplicates, layout), repo);
+    return inScanScope(copyPaste(duplicates, layout, tools.thresholds["copies-across-features-max"]), repo);
   },
 };

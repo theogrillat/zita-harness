@@ -15,6 +15,7 @@ import type { Found } from "../turn-end/findings.ts";
 import type { Layout } from "../turn-end/layout.ts";
 import type { Repo } from "../turn-end/repo.ts";
 import type { Role } from "../roles.ts";
+import type { Thresholds } from "../thresholds.ts";
 import { isTypeScriptSource, TypeScriptProjects, typingKey } from "./typescript.ts";
 
 /** The parsed code a scan reads. Paths are relative to the role map's base. */
@@ -39,7 +40,8 @@ export interface CodeScan {
   roles: readonly Role[];
   /** Whether its findings block, before the repo's override. */
   blocking: boolean;
-  run(code: Code, repo: Repo): Found[];
+  /** `limits` holds the numbers it judges by: it keeps none of its own. */
+  run(code: Code, repo: Repo, limits: Thresholds): Found[];
 }
 
 /**

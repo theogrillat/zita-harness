@@ -22,6 +22,7 @@ import { dataClumpsScan } from "../../src/code-scans/scans/sim-8-data-clumps.ts"
 import { tooComplexToTestScan } from "../../src/code-scans/scans/tst-11-too-complex-to-test.ts";
 import { smallTestsScan } from "../../src/code-scans/scans/tst-13-small-tests.ts";
 import { outputsNotCallsScan } from "../../src/code-scans/scans/tst-14-outputs-not-calls.ts";
+import { DEFAULT_THRESHOLDS, type Thresholds } from "../../src/thresholds.ts";
 import type { Repo } from "../../src/turn-end/repo.ts";
 import { fakeRepo } from "../turn-end/fake-repo.ts";
 import { fakeCode, pigenSettings } from "./fake-code.ts";
@@ -29,8 +30,8 @@ import { fakeCode, pigenSettings } from "./fake-code.ts";
 type Files = Readonly<Record<string, string>>;
 
 /** Runs a scan as the runner does: each finding stamped with its check ID. */
-function run(scan: CodeScan, code: Code, repo: Repo = fakeRepo({ head: {} })) {
-  return scan.run(code, repo).map((found) => ({ check: scan.id, ...found }));
+function run(scan: CodeScan, code: Code, repo: Repo = fakeRepo({ head: {} }), limits: Thresholds = DEFAULT_THRESHOLDS) {
+  return scan.run(code, repo, limits).map((found) => ({ check: scan.id, ...found }));
 }
 
 /** Runs a scan with every file new, or against a base, so only its added lines are the change. */
@@ -543,6 +544,48 @@ describe("TST-14 check outputs, not calls", () => {
     expect(runOnChange(outputsNotCallsScan, { [FILE]: source })).toMatchObject([
       { check: "TST-14", blocking: false, file: FILE, message: "4 assertions: 2 on outputs, 1 on values read back, 1 on calls" },
     ]);
+  });
+});
+
+describe("a repo's threshold overrides", () => {
+  const limits = (overrides: Partial<Thresholds>): Thresholds => ({ ...DEFAULT_THRESHOLDS, ...overrides });
+
+  test("DES-6 flags a parameter with fewer callers once the repo lowers the callers it needs", () => {
+    const code = fakeCode({
+      "apps/web/src/common/format-bytes.ts": "export function formatBytes(size: number, binary: boolean) { return binary ? size / 1024 : size / 1000; }",
+      "apps/web/src/features/files/FileList.tsx":
+        'import { formatBytes } from "@/common/format-bytes";\nexport const sizes = [formatBytes(1, true), formatBytes(2, true), formatBytes(3, true)];',
+    });
+    expect(run(commonCaseSimpleScan, code)).toEqual([]);
+    expect(run(commonCaseSimpleScan, code, undefined, limits({ "common-case-callers-min": 3 }))).toMatchObject([
+      { check: "DES-6", message: /^3 of 3 callers of formatBytes pass true for binary/ },
+    ]);
+  });
+
+  test("TST-13 accepts a long setup once the repo raises the statements a test may run before its first assertion", () => {
+    const FILE = "apps/server/src/features/health/health.test.ts";
+    const setup = Array.from({ length: 9 }, (_, index) => `  const value${String(index)} = ${String(index)};`).join("\n");
+    const files = { [FILE]: `it("works", () => {\n${setup}\n  expect(value0).toBe(0);\n});` };
+    const repo = fakeRepo({ head: files });
+    expect(run(smallTestsScan, fakeCode(files), repo)).toHaveLength(1);
+    expect(run(smallTestsScan, fakeCode(files), repo, limits({ "test-setup-statements-max": 9 }))).toEqual([]);
+  });
+
+  test("SIM-8 counts clumps of the size the repo asks for", () => {
+    const code = fakeCode({
+      "apps/server/src/common/window.ts":
+        "export function open(x: number, y: number, width: number) {}\nexport function move(x: number, y: number, width: number) {}\nexport function place(y: number, x: number, width: number) {}",
+    });
+    expect(run(dataClumpsScan, code)).toMatchObject([{ check: "SIM-8", message: /^parameters width, x, y travel together through 3 functions/ }]);
+    expect(run(dataClumpsScan, code, undefined, limits({ "data-clump-parameters-min": 4 }))).toEqual([]);
+    expect(run(dataClumpsScan, code, undefined, limits({ "data-clump-parameters-min": 2, "data-clump-functions-min": 4 }))).toEqual([]);
+  });
+
+  test("DAT-1 allows the combinations the repo allows", () => {
+    const files = { "apps/web/src/features/panel/Panel.tsx": 'export interface PanelState {\n  open: boolean;\n  pinned: boolean;\n  mode: "list" | "grid";\n}' };
+    const repo = fakeRepo({ head: files });
+    expect(run(stateCardinalityScan, fakeCode(files), repo)).toHaveLength(1);
+    expect(run(stateCardinalityScan, fakeCode(files), repo, limits({ "state-combinations-max": 8 }))).toEqual([]);
   });
 });
 

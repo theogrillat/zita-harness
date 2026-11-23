@@ -5,10 +5,6 @@ import { scopeOf } from "../scope.ts";
 
 type Binding = ParameterDeclaration | BindingElement;
 
-/** A value handed on through this many functions that do not use it is reported. */
-const MIN_FRAMES = 3;
-const MAX_CHAIN = 12;
-
 /** The plain names a function receives: its parameters, and the properties it destructures from one. */
 function bindingsOf(fn: FunctionLike): Binding[] {
   return fn
@@ -69,11 +65,11 @@ function handedTo(binding: Binding): Binding | null {
   return uses.length === 1 && onlyUse !== undefined ? receiverOf(onlyUse) : null;
 }
 
-/** The functions a value passes through untouched, starting at a binding. */
-function chainFrom(binding: Binding): Binding[] {
+/** The functions a value passes through untouched, starting at a binding: `maxChain` at most. */
+function chainFrom(binding: Binding, maxChain: number): Binding[] {
   const chain: Binding[] = [];
   let next: Binding | null = binding;
-  while (next !== null && chain.length < MAX_CHAIN && !chain.includes(next)) {
+  while (next !== null && chain.length < maxChain && !chain.includes(next)) {
     const receiver = handedTo(next);
     if (receiver === null) break;
     chain.push(next);
@@ -96,14 +92,14 @@ export const passThroughValuesScan: CodeScan = {
   id: "DES-4",
   roles: [],
   blocking: true,
-  run(code, repo) {
+  run(code, repo, limits) {
     const scope = scopeOf("DES-4", code, repo);
     const chains = productionFiles(code)
       .filter(scope.judges)
       .flatMap(functionsIn)
       .flatMap(bindingsOf)
-      .map(chainFrom)
-      .filter((chain) => chain.length >= MIN_FRAMES);
+      .map((binding) => chainFrom(binding, limits["pass-through-chain-max"]))
+      .filter((chain) => chain.length > 0 && chain.length >= limits["pass-through-functions-min"]);
     const continued = new Set(chains.flatMap((chain) => chain.slice(1).map(placeOf)));
     return chains.flatMap((chain) => {
       const [start] = chain;

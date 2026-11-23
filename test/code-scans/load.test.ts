@@ -13,6 +13,7 @@ import { projectsNotTypeScript } from "../../src/code-scans/typescript.ts";
 import { ConfigSchema, codeSettings } from "../../src/config.ts";
 import { zitaWith } from "../../src/index.ts";
 import { readRoleMap, type RoleMap } from "../../src/roles.ts";
+import { DEFAULT_THRESHOLDS } from "../../src/thresholds.ts";
 import { failedFinding } from "../../src/turn-end/run.ts";
 import { layoutOf } from "../../src/turn-end/layout.ts";
 import { loadExtension, makeContext, makeDir, makeRepo, write } from "../helpers.ts";
@@ -84,7 +85,7 @@ describe("which code the scans read", () => {
     const repo = fakeRepo({ head: { "src/panel.ts": state } });
     const run = (strict: boolean) => {
       write(root, "tsconfig.json", tsconfig({ strict }));
-      return stateCardinalityScan.run(loadCode(root, ["src/panel.ts"], layoutOf(roles), NO_NAMES), repo);
+      return stateCardinalityScan.run(loadCode(root, ["src/panel.ts"], layoutOf(roles), NO_NAMES), repo, DEFAULT_THRESHOLDS);
     };
 
     // With strict null checks `"x" | null` is two values, so 2 × 2 × 2 = 8; without, `null` is no value of its own.

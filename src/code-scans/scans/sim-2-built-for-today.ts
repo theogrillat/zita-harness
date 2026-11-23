@@ -36,18 +36,21 @@ function implementations(code: Code, declaration: InterfaceDeclaration): number 
   return classes.length + literals.length;
 }
 
-function loneImplementations(code: Code, scope: InScope): Found[] {
+/** Interfaces with behaviour that fewer than `min` things implement. One with none is not this check's to report. */
+function loneImplementations(code: Code, scope: InScope, min: number): Found[] {
   return productionFiles(code)
     .filter(scope.judges)
     .flatMap((file) => file.getInterfaces())
-    .filter((declaration) => scope.reports(declaration) && hasBehaviour(declaration) && implementations(code, declaration) === 1)
-    .map((declaration) =>
-      findingAt(code, declaration, {
-        blocking: true,
-        message: `${declaration.getName()} has one implementation and no fake. An interface earns its place when a second thing implements it: use the implementation directly until then, or add the fake that tests need`,
-        fix: FIX,
-      }),
-    );
+    .filter((declaration) => scope.reports(declaration) && hasBehaviour(declaration))
+    .flatMap((declaration) => {
+      const count = implementations(code, declaration);
+      if (count === 0 || count >= min) return [];
+      const message =
+        count === 1
+          ? `${declaration.getName()} has one implementation and no fake. An interface earns its place when a second thing implements it: use the implementation directly until then, or add the fake that tests need`
+          : `${declaration.getName()} has ${String(count)} implementations, and this repo asks for ${String(min)} before an interface earns its place: use the implementations directly until then`;
+      return [findingAt(code, declaration, { blocking: true, message, fix: FIX })];
+    });
 }
 
 /** Optional parameters that no caller has ever passed. */
@@ -75,8 +78,8 @@ export const builtForTodayScan: CodeScan = {
   id: "SIM-2",
   roles: [],
   blocking: true,
-  run(code, repo) {
+  run(code, repo, limits) {
     const scope = scopeOf("SIM-2", code, repo);
-    return [...loneImplementations(code, scope), ...unusedOptions(code, scope)];
+    return [...loneImplementations(code, scope, limits["interface-implementations-min"]), ...unusedOptions(code, scope)];
   },
 };
