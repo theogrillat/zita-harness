@@ -73,7 +73,7 @@ The `align-harness` skill is not one of these: see below.
 
 1. creates `.zita/` at the git root with `zita.json` when there is none (outside a git repo it refuses; an invalid `zita.json` is left for the skill to fix);
 2. rewrites the counts in `.zita/onboarding.md`;
-3. checks the machine and the repo: Node 24 or later, git, pi, the tools zita brings (none yet), the tools the machine must have (gitleaks), `TYPESAFE_API_KEY`, and the test runner of each project (the git root until the role map lists projects);
+3. checks the machine and the repo: Node 24 or later, git, pi, the tools zita brings (knip, dependency-cruiser, jscpd), the tools the machine must have (gitleaks, opengrep and its rule pack), `TYPESAFE_API_KEY`, and the test runner of each project (the git root until the role map lists projects);
 4. opens `.zita/` for the session and starts the skill with the tool check and `onboarding.md` as it is now, so a second run starts where the last one stopped.
 
 The skill runs in stages (role map, check statuses, applied text and rules). The stages come in later tickets; today the skill shows what is missing, looks at the repo and writes its notes.
@@ -121,7 +121,7 @@ Only `applied` checks run, whatever their kind. These are flagged, and none of t
 
 With no `checks.json`, zita stays on, every ID has no status, and nothing tied to an ID runs. A file that is not valid JSON or has the wrong shape counts the same, and is named in the warning. When anything is flagged, zita warns once at session start with the counts.
 
-`/zita status` prints the role map (each project with its patterns per role, the roles no project maps, and how many of the repo's files play no role), then, per ID: its name, status, whether it blocks, its reason and what enforces it here (the reviewers that list it, the rules that name it, the lint rules mapped to it and, for `BLD-1`, the type check, each tagged `(blocks)` or `(does not block)`, `nothing yet`, or `off` when it is not applied; a reviewer or rule whose roles are unmapped shows `(off: role not mapped)`). Then every flag, the refused rules and lint rules, the type check's TypeScript and loaded projects while `BLD-1` is applied, the findings the agent disputed in this session with its reasons, then the counts by status.
+`/zita status` prints the role map (each project with its patterns per role, the roles no project maps, and how many of the repo's files play no role), then, per ID: its name, status, whether it blocks, its reason and what enforces it here (the reviewers that list it, the rules that name it, the lint rules mapped to it and, for `BLD-1`, the type check, each tagged `(blocks)` or `(does not block)`, `nothing yet`, or `off` when it is not applied; a reviewer or rule whose roles are unmapped shows `(off: role not mapped)`, a check whose tool is missing `(off: tool missing)`). Then every flag, the applied checks that are off here and why, the refused rules and lint rules, the type check's TypeScript and loaded projects while `BLD-1` is applied, the findings the agent disputed in this session with its reasons, then the counts by status.
 
 ## Blocking checks: fix or dispute
 
@@ -304,7 +304,7 @@ When the agent stops, before pi settles the run, zita checks the change itself. 
 
 The change is the working tree (committed, staged, unstaged and untracked files) against the commit where the branch left the repo's default branch. The default branch is the one a remote's `HEAD` names (`origin` first), else `init.defaultBranch` when that branch exists; with neither, the change is the working tree against `HEAD`. Only files under the folder holding `.zita/` count, `.zita/` itself left out. A turn with no change runs nothing.
 
-The checks need only git and the role map. Each runs only when its ID is `applied`, and is off when it needs a role no project maps (`/zita status` shows `turn-end check (off: role not mapped)`):
+These checks need only git and the role map. Each runs only when its ID is `applied`, and is off when it needs a role no project maps (`/zita status` shows `turn-end check (off: role not mapped)`):
 
 | ID | What it reports | Blocking | Needs |
 |---|---|---|---|
@@ -320,6 +320,33 @@ The checks need only git and the role map. Each runs only when its ID is `applie
 | TST-10 | a feature, per project, with no test outside its domain, actions and adapters | yes | feature, test |
 | TST-6 | a test deleted while its code stays, assertions removed, a test switched off or focused; an edit to a test runner's config (non-blocking) | yes | test |
 | TST-9 | an exported domain function no test in its folder names | yes | domain, test |
+
+### The checks that run a tool
+
+These run a tool on the code. Each runs only when its ID is `applied`, and is off, with the reason, when its tool is missing or cannot run here: `/zita status` shows `(off: tool missing)` and lists each one with the reason and how to install it, the findings log records it, and `zita check` prints it. `/zita align-harness`'s tool check lists every tool, present or missing.
+
+| ID | What it reports | Blocking | Tool | Stages |
+|---|---|---|---|---|
+| BLD-2 | a test the change affects that fails, or a test file that does not load | yes | the repo's vitest | turn end, push |
+| TST-8 | new lines no test runs, or a changed file no test loads | yes | the repo's vitest and `@vitest/coverage-v8` | turn end, push |
+| TST-19 | how many affected tests ran, how long, and the slowest | no | the repo's vitest | turn end, push |
+| SIM-1 | files, exports and dependencies nothing uses | yes | knip, with the repo's knip config | all |
+| FEA-1 | a feature that imports another feature; a file other than a registry that imports a feature | yes | dependency-cruiser | all |
+| FEA-6 | platform code that imports code playing another role | yes | dependency-cruiser | all |
+| ARC-1 | an import of a registry from below it; domain code reaching an action, adapter, entry point or registry, an adapter reaching an action, entry point or registry, an action reaching an entry point or registry, directly or through other modules | yes | dependency-cruiser | all |
+| FEA-7 | a platform module only one feature uses | no | dependency-cruiser | all |
+| SIM-5 | copied code (60 tokens or more) among the files that play a role, tests left out; two features may each keep a copy, a third is flagged | yes | jscpd | all |
+| PRD-13 | a secret in the staged changes | yes | gitleaks, on the machine | commit |
+| PRD-17 | what the security rules match in each project's root; an error-level rule blocks | error level only | opengrep and a rule pack, on the machine | all |
+
+- **Tests.** The tests the change affects run with the repo's own vitest (`vitest related --run <changed code>`), from the folder holding `.zita/`, with the repo's config. zita looks for `node_modules/.bin/vitest` from that folder up to the git root. One run serves BLD-2, TST-8 and TST-19. It is shuffled when TST-20 is applied, and measures coverage when TST-8 is. Other test runners are not supported yet. The commit runs no tests.
+- **Coverage.** Which files must be covered comes from roles: code that plays a role, except tests, registries, adapters (the seam tests replace with a fake), config files (`*.config.*`) and files with only types. Lines that cannot run by design are not asked: an `assertNever` function and each statement that only calls it.
+- **The import graph.** dependency-cruiser only reads the graph; the walls come from the role map, not from a config in the repo. Each project is read on its own, with the nearest `tsconfig.json` above its root. Type-only imports count.
+- **The analysers** (knip, dependency-cruiser, jscpd) come with zita. knip needs a `package.json` in the folder holding `.zita/`, and reads the repo's own knip config.
+- **Security.** zita ships neither opengrep nor a rule pack: the registry pack's licence keeps it out. zita looks for `opengrep` on `PATH`, then in pi-lens's folder (`$PI_LENS_HOME`, else `~/.pi-lens`, `bin/opengrep`), and for the pack in `$ZITA_OPENGREP_RULES`, then pi-lens's `rules/opengrep-registry.yaml`.
+- **Scope.** Dead code, the import graph, copy-paste and security report over the whole tree, as pigen's harness does, not only on the files the change touched. Coverage asks only the lines the change adds. Which one applies to the scans is set in one place (`SCAN_SCOPE` in `src/turn-end/toolbox.ts`).
+- Each tool's report is read through a schema. A report that is missing, is not JSON or has another shape is a blocking finding that says the check did not run.
+- Tool reports are written in a temporary folder in zita's folder for the checkout, removed after the run; nothing is written in the repo. The checks of one run go side by side, and a tool run that several checks read runs once.
 
 A check that crashes is a blocking finding that says it did not run.
 
@@ -343,14 +370,14 @@ node <zita>/dist/cli.js hooks uninstall
 - A hook that was already there is kept as `<hook>.before-zita` and runs first, with the same arguments and input. If it fails, git stops there. Uninstalling removes zita's hook and puts the kept one back as it was. Installing again updates zita's hook and keeps the same kept one.
 - In a checkout with no `.zita/`, the hook does nothing.
 
-`zita check commit|push` runs the same engine as the turn end, on the same change: the working tree, unstaged files included, against where the branch left the default branch. Commit runs the checks that need no tests and push runs them all. Today none of the twelve turn-end checks runs tests, so both stages run all twelve. Only `applied` IDs run, with the repo's `blocking` overrides.
+`zita check commit|push` runs the same engine as the turn end, on the same change: the working tree, unstaged files included, against where the branch left the default branch. Commit runs the checks that need no tests, and is the only stage that scans the staged secrets (PRD-13); push runs every other check, the tests included. Only `applied` IDs run, with the repo's `blocking` overrides. A check that is off here, such as for a missing tool, is printed with the reason and how to install it, and git goes on.
 
 A blocking finding stops the commit or the push. zita prints every finding, blocking or not, with the skill section that teaches the fix, and how to go on. A finding the agent disputed in a pi session still blocks here: a dispute is recorded, it clears nothing. Non-blocking findings are printed as notes and let git go on. Every run goes to the findings log.
 
 ## Commands
 
 - `/zita`: says whether zita is active here, which `.zita/` it found, and for each skill whether it carries the repo's applied part or is hidden by another skill.
-- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, whether it blocks (overrides marked), reason and what enforces it (reviewers, rules, lint rules, the type check and the turn-end checks), then the flags, the refused rules and lint rules, the type check's TypeScript and the projects it loaded in this session (files, load and check times), the open disputes and the counts by status.
+- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, whether it blocks (overrides marked), reason and what enforces it (reviewers, rules, lint rules, the type check and the turn-end checks), then the flags, the applied checks that are off here (a missing tool) and why, the refused rules and lint rules, the type check's TypeScript and the projects it loaded in this session (files, load and check times), the open disputes and the counts by status.
 - `/zita unlock`: opens `.zita/` to the agent for this session.
 - `/zita lock`: closes it again.
 - `/zita align-harness [args]`: creates `.zita/` if needed, opens it for this session and starts the `align-harness` skill.
@@ -378,4 +405,4 @@ npm test          # builds dist/, then runs the vitest suite
 npm run typecheck
 ```
 
-`test/turn-end/` runs each turn-end check on a fake repo read through pigen's role map, and reads a change from a real git repo. `test/extension.test.ts`, `test/closed.test.ts`, `test/reviews-session.test.ts` and `test/turn-end-session.test.ts` drive the extension through a fake pi API against temporary repos; for the reviewers, the model is a fake pi CLI and the outside model service is a fake. The type-check tests in `test/reviews-session.test.ts` drive edits to small TypeScript projects through the same seam. `test/rules.test.ts` runs the built `zita test-rules` on temporary repos and checks its exit code and output, and checks what the rule reader refuses. `test/lint.test.ts` checks the lint reader, pigen's mapping and the lint worker on a real git repo; `test/reviews-session.test.ts` drives lint through the session seam. `test/pigen-rules.test.ts` checks pigen's rules in `test/fixtures/pigen/.zita/rules/` (see "pigen's rules"). `test/hooks.test.ts` installs the built zita's hooks in temporary repos, with no user git config, and runs real `git commit` and `git push` through them, with and without a hook that was there before. `test/reviews/` holds pi-pair-programmer's own tests. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. Two tests also load `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls: one checks the refusal and the unlock of `.zita/`, the other that a turn ending with a blocking finding is sent back once and ends on the unchanged second stop. Your own pi settings are not touched.
+`test/turn-end/` runs each turn-end check on a fake repo read through pigen's role map, and reads a change from a real git repo; the checks that run a tool get a canned tool report from a fake toolbox (`test/turn-end/fake-tools.ts`). `test/tool-checks-command.test.ts` runs the built `zita check` on temporary repos with real tools: zita's own vitest stands in for the repo's, and a real `git commit` meets the machine's gitleaks (skipped when gitleaks is not installed). The tests never use the developer's opengrep: `vitest.config.ts` points `PI_LENS_HOME` at a folder that does not exist. `test/extension.test.ts`, `test/closed.test.ts`, `test/reviews-session.test.ts` and `test/turn-end-session.test.ts` drive the extension through a fake pi API against temporary repos; for the reviewers, the model is a fake pi CLI and the outside model service is a fake. The type-check tests in `test/reviews-session.test.ts` drive edits to small TypeScript projects through the same seam. `test/rules.test.ts` runs the built `zita test-rules` on temporary repos and checks its exit code and output, and checks what the rule reader refuses. `test/lint.test.ts` checks the lint reader, pigen's mapping and the lint worker on a real git repo; `test/reviews-session.test.ts` drives lint through the session seam. `test/pigen-rules.test.ts` checks pigen's rules in `test/fixtures/pigen/.zita/rules/` (see "pigen's rules"). `test/hooks.test.ts` installs the built zita's hooks in temporary repos, with no user git config, and runs real `git commit` and `git push` through them, with and without a hook that was there before. `test/reviews/` holds pi-pair-programmer's own tests. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. Two tests also load `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls: one checks the refusal and the unlock of `.zita/`, the other that a turn ending with a blocking finding is sent back once and ends on the unchanged second stop. Your own pi settings are not touched.
