@@ -125,7 +125,7 @@ Only `applied` checks run, whatever their kind. These are flagged, and none of t
 
 With no `checks.json`, zita stays on, every ID has no status, and nothing tied to an ID runs. A file that is not valid JSON or has the wrong shape counts the same, and is named in the warning. When anything is flagged, zita warns once at session start with the counts.
 
-`/zita status` prints the role map (each project with its patterns per role, the roles no project maps, and how many of the repo's files play no role), then, per ID: its name, status, whether it blocks, its reason and what enforces it here (the reviewers that list it, the rules that name it, the lint rules mapped to it and, for `BLD-1`, the type check, each tagged `(blocks)` or `(does not block)`, `nothing yet`, or `off` when it is not applied; a reviewer or rule whose roles are unmapped shows `(off: role not mapped)`, a check whose tool is missing `(off: tool missing)`). Then every flag, the applied checks that are off here and why, the refused rules and lint rules, the type check's TypeScript and loaded projects while `BLD-1` is applied, the findings the agent disputed in this session with its reasons, then the counts by status.
+`/zita status` prints the role map (each project with its patterns per role, the roles no project maps, and how many of the repo's files play no role), then, per ID: its name, status, whether it blocks, its reason and what enforces it here (the reviewers that list it, the rules that name it, the lint rules mapped to it and, for `BLD-1`, the type check, each tagged `(blocks)` or `(does not block)`, `nothing yet`, or `off` when it is not applied; a reviewer or rule whose roles are unmapped shows `(off: role not mapped)`, a check whose tool is missing `(off: tool missing)`). Then every flag, the threshold overrides beside zita's defaults and the flagged ones, the applied checks that are off here and why, the refused rules and lint rules, the type check's TypeScript and loaded projects while `BLD-1` is applied, the findings the agent disputed in this session with its reasons, then the counts by status.
 
 ## Blocking checks: fix or dispute
 
@@ -531,8 +531,8 @@ The slow checks, and the ones that read git history, run at push and nowhere els
 |---|---|---|---|
 | FEA-4 | for each feature the change touched: delete its files and its registry lines, then type-check every `tsconfig.json` of the repo and run every test the role map names; what breaks | yes | feature, registry; the repo's vitest |
 | TST-1 | a test of the changed code that passes, and fails once the changed files' private names are renamed | yes | the repo's vitest |
-| TST-21 | a test of the changed code that passes in some of three shuffled runs and fails in others | yes | the repo's vitest |
-| TST-7 | bugs planted in the lines the change added that no test notices; blocks below 80% caught, a note above | below 80% | the repo's vitest |
+| TST-21 | a test of the changed code that passes in some of three shuffled runs (by default) and fails in others | yes | the repo's vitest |
+| TST-7 | bugs planted in the lines the change added that no test notices; blocks below 80% caught (by default), a note above | below 80% (by default) | the repo's vitest |
 | DES-1 | per changed shared file, the planted bugs tests catch for each unit of interface cost | no | the repo's vitest |
 | FEA-5 | a changed file whose usual partner in past commits (4 or more, 70% of its commits) is left alone, with no import between them | no | |
 | DES-15 | changed core or platform code that past commits changed alongside three or more features | no | feature |
