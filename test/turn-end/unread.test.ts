@@ -1,11 +1,13 @@
 /**
  * Engine seam: the paths the role map says no check reads, at a gate. The
  * same change is checked with and without the list: without it every kind of
- * check reports on the generated and vendored files, with it none does.
+ * check reports on the generated and vendored files, with it none does, but
+ * the secrets scan: a secret leaks from any file.
  */
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { chmodSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import { describe, expect, test, vi } from "vitest";
 import { checkChange } from "../../src/turn-end/check-change.ts";
 import { makeDir, makeRepo, write } from "../helpers.ts";
 
@@ -80,5 +82,44 @@ describe("paths no check reads, at a gate", () => {
     expect(checked.run.ran).toEqual(expect.arrayContaining(APPLIED));
     expect(checked.size).toEqual({ files: 1, lines: 1 });
     expect(checked.run.findings).toEqual([{ check: "CTX-1", blocking: false, message: "1 lines changed in 1 files" }]);
+  });
+});
+
+/**
+ * A stand-in gitleaks on PATH that reports one secret in `file`, relative to
+ * the git root, whatever is staged: the test is about what zita keeps.
+ */
+function fakeGitleaks(file: string): void {
+  const bin = makeDir("zita-bin-");
+  const report = JSON.stringify([{ RuleID: "aws-access-token", Description: "AWS key", File: file, StartLine: 1 }]);
+  const script = write(
+    bin,
+    "gitleaks",
+    `#!${process.execPath}\nconst out = process.argv.find((arg) => arg.startsWith("--report-path=")).slice("--report-path=".length);\nrequire("node:fs").writeFileSync(out, ${JSON.stringify(report)});\n`,
+  );
+  chmodSync(script, 0o755);
+  vi.stubEnv("PATH", `${bin}${delimiter}${process.env["PATH"] ?? ""}`);
+}
+
+describe("the secrets scan, on paths no check reads", () => {
+  test("still stops a commit for a secret in an unread file, alone or beside other files, while every other finding there is dropped", async () => {
+    const root = changedRepo();
+    write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries([...APPLIED, "PRD-13"].map((id) => [id, { status: "applied" }])) }));
+    write(root, ".zita/roles.json", roles(["**/*.gen.ts", "src/vendor/**", "src/lib/vendored.js"]));
+    fakeGitleaks("src/vendor/utils.ts");
+    try {
+      const alone = (await check(root))!;
+      expect(alone.run.ran).toEqual(["PRD-13"]);
+      expect(alone.run.findings).toMatchObject([{ check: "PRD-13", blocking: true, file: "src/vendor/utils.ts", line: 1 }]);
+
+      write(root, "src/b.ts", "export const b = 2;\n");
+      const beside = (await check(root))!;
+      expect(beside.run.findings.map((finding) => [finding.check, finding.file])).toEqual([
+        ["CTX-1", undefined],
+        ["PRD-13", "src/vendor/utils.ts"],
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
