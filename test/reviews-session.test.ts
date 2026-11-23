@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import zita from "../src/index.ts";
 import { repoHome } from "../src/home.ts";
-import { makeDir, makeRepo, write } from "./helpers.ts";
+import { allApplied, makeDir, makeRepo, write, writeAllApplied } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
 const service = vi.hoisted(() => vi.fn(() => Promise.reject(new Error("outside model service is offline in tests"))));
@@ -151,6 +151,7 @@ const finding = {
 };
 const reviewer = {
   name: "nulls",
+  checks: ["DAT-5"],
   model: "fake/reviewer",
   prompt: "Does this code read a property of null?",
   include: ["src/**/*.ts"],
@@ -173,6 +174,7 @@ describe("reviewers from .zita/", () => {
   test("a write to a matching file runs the .zita/ reviewer, injects its finding and holds the next tool call until it is decided", async () => {
     const root = makeRepo();
     write(root, ".zita/zita.json", '{"version":1}');
+    writeAllApplied(root);
     write(root, ".zita/reviewers.json", JSON.stringify({ reviewers: [reviewer] }));
     // The old root file names another reviewer: it must be ignored.
     write(
@@ -232,6 +234,7 @@ describe("reviewers from .zita/", () => {
   test("every decision is stored in the transcript as the same card, which survives a reload and a resume", async () => {
     const root = makeRepo();
     write(root, ".zita/zita.json", '{"version":1}');
+    writeAllApplied(root);
     write(root, ".zita/reviewers.json", JSON.stringify({ reviewers: [reviewer] }));
     const second = { line: 1, title: "Null assigned", quote: "null", evidence: "user starts as null." };
     const model = fakeModel(makeDir("zita-model-"), [finding, second]);
@@ -276,6 +279,64 @@ describe("reviewers from .zita/", () => {
     }
   });
 
+  test("a reviewer whose IDs are all pending does not run on a matching write; one with an applied ID does", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(
+      root,
+      ".zita/checks.json",
+      JSON.stringify({
+        checks: {
+          "DAT-5": { status: "pending", reason: "not yet" },
+          "DAT-6": { status: "not-applicable", reason: "no casts here" },
+          "DAT-2": { status: "applied" },
+        },
+      }),
+    );
+    write(
+      root,
+      ".zita/reviewers.json",
+      JSON.stringify({
+        reviewers: [
+          { ...reviewer, name: "off", checks: ["DAT-5", "DAT-6"], prompt: "OFF REVIEWER" },
+          { ...reviewer, name: "on", checks: ["DAT-5", "DAT-2"], prompt: "ON REVIEWER" },
+        ],
+      }),
+    );
+    const model = fakeModel(makeDir("zita-model-"), []);
+    process.argv[1] = model.script;
+
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "const user = null;\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+
+    await vi.waitFor(() => expect(model.calls()).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    await new Promise((done) => setTimeout(done, 600));
+    const calls = model.calls();
+    expect(calls).toHaveLength(1);
+    const prompt = calls[0]![calls[0]!.indexOf("--system-prompt") + 1];
+    expect(prompt).toContain("ON REVIEWER");
+    expect(calls.flat().join(" ")).not.toContain("OFF REVIEWER");
+    await pi.emit("session_shutdown", { type: "session_shutdown" });
+  });
+
+  test("with no reviewers.json no reviewer runs", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    writeAllApplied(root);
+    const model = fakeModel(makeDir("zita-model-"), [finding]);
+    process.argv[1] = model.script;
+
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "const user = null;\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    await new Promise((done) => setTimeout(done, 600));
+    expect(model.calls()).toEqual([]);
+    expect(pi.sent).toEqual([]);
+  });
+
   test("with no .zita/ the reviewers stay silent and add no tool", async () => {
     const root = makeRepo();
     write(root, "pair-programmer.reviewers.json", JSON.stringify({ reviewers: [reviewer] }));
@@ -301,6 +362,7 @@ describe("reviewers from .zita/", () => {
   ])("warns once at session start, naming the file and problem, when %s", async (_case, config, reviewers, problem) => {
     const root = makeRepo();
     write(root, ".zita/zita.json", config);
+    writeAllApplied(root);
     if (reviewers !== null) write(root, ".zita/reviewers.json", reviewers);
 
     const pi = session(root);
@@ -330,6 +392,60 @@ describe("reviewers from .zita/", () => {
     await pi.emit("session_start", { type: "session_start", reason: "resume" });
     expect(pi.activeTools().filter((tool) => tool === "zita_decide")).toHaveLength(1);
     expect(pi.tools).toHaveLength(1);
+  });
+});
+
+describe("the check manifest at session start", () => {
+  const start = async (root: string) => {
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    return pi.notifications;
+  };
+  const manifest = (root: string) => join(root, ".zita/checks.json");
+
+  test("warns once with the count of each kind of flag", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    const checks: Record<string, unknown> = { ...allApplied(), "FEA-5": { status: "pending" }, "XYZ-1": { status: "applied" } };
+    delete checks["DAT-2"];
+    write(root, ".zita/checks.json", JSON.stringify({ checks }));
+    expect(await start(root)).toEqual([
+      {
+        message: `zita: ${manifest(root)}: 1 check ID has no status, 1 unknown ID, 1 status with no reason. /zita status lists them.`,
+        level: "warning",
+      },
+    ]);
+  });
+
+  test("warns when checks.json is missing, and zita stays on", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([
+      {
+        message: `zita: ${manifest(root)} is missing: 109 check IDs have no status. /zita status lists them.`,
+        level: "warning",
+      },
+    ]);
+    expect(pi.activeTools()).toContain("zita_decide");
+  });
+
+  test("warns when checks.json is invalid, naming the file and the problem", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/checks.json", "{ nope");
+    const notifications = await start(root);
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]!.level).toBe("warning");
+    expect(notifications[0]!.message).toContain(`zita: ${manifest(root)} is invalid: not valid JSON: `);
+  });
+
+  test("says nothing when every ID has a status", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    writeAllApplied(root);
+    expect(await start(root)).toEqual([]);
   });
 });
 
