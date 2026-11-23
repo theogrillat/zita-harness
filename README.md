@@ -82,7 +82,7 @@ The skill runs in stages (role map, check statuses, applied text and rules). Eac
 
 **Stage 1, the role map.** The skill reads the repo (its files, its layout, its own docs) and proposes the projects and which paths play which role. It writes the proposal to a file outside the repo and runs `zita roles` on it (see [Previewing a role map](#previewing-a-role-map-zita-roles)), then shows the developer, per project and role, the patterns, the file count and a few example files; the files that play no role and the folders in no project; and the roles left unmapped with the checks that turns off. A role the repo does not have yet stays unmapped; the skill never stretches a role to fit the repo, and names a folder that mixes roles as a gap. The developer corrects the proposal until they agree. Only then does the skill write `.zita/roles.json`, check it with `zita roles`, and update its notes in `onboarding.md` (the map, each unmapped role and why, the gaps, the next stage). The generated part then shows the stage as done, with the roles not mapped. Run again, the stage starts from the written map and proposes changes the same way.
 
-`.zita/onboarding.md` has two parts. Between `<!-- zita:generated:start ... -->` and `<!-- zita:generated:end -->`, zita writes, from `.zita/` only: the stages done, the check IDs by status, the skills with and without an applied file, and the overrides. Never edit that part: it is rewritten when `/zita align-harness` starts, on `/zita onboarding`, and when a turn ends in a session where `.zita/` is open. Everything outside it (decisions, open questions, next steps) belongs to the skill and is kept as it is. If the markers are gone, zita puts a new generated part on top and keeps the old text below it.
+`.zita/onboarding.md` has two parts. Between `<!-- zita:generated:start ... -->` and `<!-- zita:generated:end -->`, zita writes, from `.zita/` only: the stages done, the check IDs by status, the skills with and without an applied file, the blocking overrides, and the threshold overrides beside zita's defaults. Never edit that part: it is rewritten when `/zita align-harness` starts, on `/zita onboarding`, and when a turn ends in a session where `.zita/` is open. Everything outside it (decisions, open questions, next steps) belongs to the skill and is kept as it is. If the markers are gone, zita puts a new generated part on top and keeps the old text below it.
 
 ## `.zita/` is closed to the agent
 
@@ -125,7 +125,7 @@ Only `applied` checks run, whatever their kind. These are flagged, and none of t
 
 With no `checks.json`, zita stays on, every ID has no status, and nothing tied to an ID runs. A file that is not valid JSON or has the wrong shape counts the same, and is named in the warning. When anything is flagged, zita warns once at session start with the counts.
 
-`/zita status` prints the role map (each project with its patterns per role, the roles no project maps, and how many of the repo's files play no role), then, per ID: its name, status, whether it blocks, its reason and what enforces it here (the reviewers that list it, the rules that name it, the lint rules mapped to it and, for `BLD-1`, the type check, each tagged `(blocks)` or `(does not block)`, `nothing yet`, or `off` when it is not applied; a reviewer or rule whose roles are unmapped shows `(off: role not mapped)`, a check whose tool is missing `(off: tool missing)`). Then every flag, the applied checks that are off here and why, the refused rules and lint rules, the type check's TypeScript and loaded projects while `BLD-1` is applied, the findings the agent disputed in this session with its reasons, then the counts by status.
+`/zita status` prints the role map (each project with its patterns per role, the roles no project maps, and how many of the repo's files play no role), then, per ID: its name, status, whether it blocks, its reason and what enforces it here (the reviewers that list it, the rules that name it, the lint rules mapped to it and, for `BLD-1`, the type check, each tagged `(blocks)` or `(does not block)`, `nothing yet`, or `off` when it is not applied; a reviewer or rule whose roles are unmapped shows `(off: role not mapped)`, a check whose tool is missing `(off: tool missing)`). Then every flag, the threshold overrides beside zita's defaults and the flagged ones, the applied checks that are off here and why, the refused rules and lint rules, the type check's TypeScript and loaded projects while `BLD-1` is applied, the findings the agent disputed in this session with its reasons, then the counts by status.
 
 ## Blocking checks: fix or dispute
 
@@ -152,6 +152,69 @@ By default, findings from rules, lint and the type check block, and findings fro
 ```
 
 A rule names one ID. A reviewer lists several, and its finding names none of them, so it blocks when any applied ID it lists blocks. Blocking belongs to the manifest only: a rule or a reviewer cannot make itself non-blocking. `/zita status` shows `default`, `yes (override)` or `no (override)` per ID, and counts the overrides.
+
+## Thresholds
+
+Every number a check judges by is a threshold: it has a name that says what it measures, and a default in zita (`src/thresholds.ts`). A repo overrides any of them in `.zita/thresholds.json`:
+
+```json
+{
+  "thresholds": {
+    "test-lines-max": 50,
+    "planted-bugs-caught-share-min": 0.6
+  }
+}
+```
+
+A count is a whole number, at least the minimum below; a share is a number from 0 to 1. The overrides apply wherever the check runs: at turn end, commit and push. They do not reach the per-edit checks (reviewers, rules, lint, the type check), which hold no thresholds of zita's: a lint rule's options live in `.zita/lint.json`.
+
+These are flagged, and none of them turns zita off:
+
+- a name zita does not define: that override is ignored;
+- a value of the wrong type or out of range: that override is ignored and zita's default holds.
+
+The other overrides still apply. A file that is not valid JSON or has the wrong shape counts as no overrides, every threshold keeps its default, and the file is named. zita warns once at session start when anything is flagged.
+
+`/zita status` lists the overrides only, each with the checks that read it, its value and zita's default beside it, then the flags. `.zita/onboarding.md` lists them too.
+
+| Threshold | Read by | Default | Values | Measures |
+|---|---|---|---|---|
+| `state-combinations-max` | DAT-1 | 4 | whole, 1 or more | the most combinations of flags, options and modes a state type may allow |
+| `state-type-depth-max` | DAT-1 | 4 | whole, 0 or more | how deep into nested types the combinations are counted |
+| `forwarding-methods-share-min` | DES-3 | 0.5 | 0 to 1 | the share of a class's methods that only forward to a field, from which the class is reported |
+| `pass-through-functions-min` | DES-4 | 3 | whole, 1 or more | the functions a value is handed on through, unused, before it is reported |
+| `pass-through-chain-max` | DES-4 | 12 | whole, 1 or more | the most functions followed along one chain of hand-ons |
+| `layer-shared-parameters-min` | DES-5 | 2 | whole, 1 or more | the fewest parameters a function shares with one it calls in another folder before it is judged |
+| `layer-shared-parameters-share-min` | DES-5 | 0.8 | 0 to 1 | the share of a function's parameters that repeat those of the function it calls, from which it is reported |
+| `common-case-callers-min` | DES-6 | 5 | whole, 1 or more | the fewest callers a function has before their arguments are compared |
+| `common-case-literal-share-min` | DES-6 | 0.9 | 0 to 1 | the share of callers passing the same literal for a parameter, from which it should be the default |
+| `repeated-guard-callers-min` | DES-7 | 3 | whole, 1 or more | the callers that write the same guard around a function before it is reported |
+| `guarding-try-statements-max` | DES-7 | 2 | whole, 1 or more | the most statements in a try block that exists for the one call inside it |
+| `format-literal-length-min` | DES-12 | 6 | whole, 1 or more | the shortest string that is read as a key, a path or a format |
+| `interface-members-min` | DES-18 | 4 | whole, 1 or more | the fewest members a parameter's type has before it counts as large |
+| `interface-read-share-max` | DES-18 | 0.34 | 0 to 1 | the share of a large parameter's members a function reads, up to which it is reported |
+| `data-clump-parameters-min` | SIM-8 | 3 | whole, 2 or more | the fewest parameter names that travel together to make a clump |
+| `data-clump-functions-min` | SIM-8 | 3 | whole, 2 or more | the functions whose signatures share the same names before they are a clump |
+| `feature-envy-reads-min` | SIM-12 | 3 | whole, 1 or more | the reads of another object's members below which a method is just using it |
+| `complex-function-complexity-min` | TST-11 | 5 | whole, 1 or more | the complexity from which a function decides a lot |
+| `complex-function-imports-min` | TST-11 | 3 | whole, 1 or more | the imports a function calls on from which it coordinates a lot |
+| `test-lines-max` | TST-13 | 30 | whole, 1 or more | the most lines a test may take |
+| `test-setup-statements-max` | TST-13 | 8 | whole, 0 or more | the most statements a test may run before its first assertion |
+| `copy-tokens-min` | SIM-5 | 60 | whole, 1 or more | the smallest copy that counts, in tokens |
+| `planted-bugs-caught-share-min` | TST-7 | 0.8 | 0 to 1 | the share of bugs planted in the new lines that the tests must catch for the push to go on |
+| `flaky-test-reruns` | TST-21 | 3 | whole, 2 or more | how many times the affected tests are rerun to find one that passes and fails on the same code |
+| `history-commits-max` | FEA-5, DES-15, DES-22, DES-23 | 500 | whole, 1 or more | the most commits of history the history gates read |
+| `coupled-commits-min` | FEA-5 | 4 | whole, 1 or more | the commits two files share before their changing together is more than a coincidence |
+| `coupled-commits-share-min` | FEA-5 | 0.7 | 0 to 1 | the share of a file's commits that also changed the other file, from which they usually change together |
+| `commit-files-max` | FEA-5 | 30 | whole, 1 or more | the most files a commit may touch and still say which files change together; a wider one is a rename or a reformat |
+| `hotspots-ranked` | DES-22 | 10 | whole, 1 or more | how many of the worst hotspots a change may not make longer |
+| `hotspot-changes-min` | DES-22 | 5 | whole, 1 or more | the commits a file needs before it is hot, however complex it is |
+| `young-code-days` | DES-23 | 14 | whole, 1 or more | the age in days under which shared code that is rewritten was not settled |
+| `redone-lines-min` | DES-23 | 5 | whole, 1 or more | the young lines a change rewrites before it is a redo, not a fix |
+
+The defaults were chosen for pigen, several of them guesses. The numbers in the check tables below are these defaults.
+
+A number a skill states as its rule is not a threshold, and no repo can move it: zita's target does not bend. These stay fixed in their check: an interface earns its place with a second implementation (SIM-2), code is extracted on its second caller (SIM-3), methods that fall into more than one group are more than one class (DES-14), a class needs two methods before its forwarding is judged (DES-3), two features may each keep a copy and the third shares it (SIM-5), and a shared file changed alongside three features has more than one reason to change (DES-15).
 
 ## Roles
 
@@ -464,8 +527,8 @@ The slow checks, and the ones that read git history, run at push and nowhere els
 |---|---|---|---|
 | FEA-4 | for each feature the change touched: delete its files and its registry lines, then type-check every `tsconfig.json` of the repo and run every test the role map names; what breaks | yes | feature, registry; the repo's vitest |
 | TST-1 | a test of the changed code that passes, and fails once the changed files' private names are renamed | yes | the repo's vitest |
-| TST-21 | a test of the changed code that passes in some of three shuffled runs and fails in others | yes | the repo's vitest |
-| TST-7 | bugs planted in the lines the change added that no test notices; blocks below 80% caught, a note above | below 80% | the repo's vitest |
+| TST-21 | a test of the changed code that passes in some of three shuffled runs (by default) and fails in others | yes | the repo's vitest |
+| TST-7 | bugs planted in the lines the change added that no test notices; blocks below 80% caught (by default), a note above | below 80% (by default) | the repo's vitest |
 | DES-1 | per changed shared file, the planted bugs tests catch for each unit of interface cost | no | the repo's vitest |
 | FEA-5 | a changed file whose usual partner in past commits (4 or more, 70% of its commits) is left alone, with no import between them | no | |
 | DES-15 | changed core or platform code that past commits changed alongside three or more features | no | feature |
@@ -477,7 +540,7 @@ The slow checks, and the ones that read git history, run at push and nowhere els
 - **Mutation.** zita brings [Stryker](https://stryker-mutator.io/) and its vitest runner, which runs the repo's own vitest. Each push starts fresh (no incremental run), with zita's settings; a Stryker config in the repo is not read. Bugs planted on lines that cannot run by design (an `assertNever` function and each statement that only calls it) are not counted, nor bugs planted in styling: a `className` or `style` attribute, code typed `CSSProperties`, or a call the repo names in `code.classNameCalls` in `zita.json`. One run serves TST-7 and DES-1.
 - **The type check** of FEA-4 uses the repo's `tsc` when it has one, else zita's, with unused locals and parameters allowed: the gate asks what breaks, not what is left over.
 - **History** is read from git: up to 500 commits before where the branch left the default branch, and blame at that commit. The history gates only report: none blocks.
-- The 80% of TST-7 and the history gates' numbers are fixed in zita for now.
+- The 80% of TST-7, the three reruns of TST-21 and the history gates' numbers are [thresholds](#thresholds) a repo can override.
 
 On pigen, with every check ID applied, a push of a 390-line change in 15 files (pigen's commit `8c6537c`) took 105 s on an Apple Silicon laptop, about as long as pigen's own pre-push (103 s). Mutation is most of it (75 s alone), then FEA-4 (29 s), TST-1 and TST-21 (8 s each); the history gates take about a second. The gates gave the findings pigen's own gates gave on that change (DES-1 on `packages/protocol/src/session.ts`, DES-22 on `apps/server/src/app/main.ts`). The number of bugs caught varies by a few from run to run, in pigen's harness and in zita alike: a planted bug that makes a test hang ends as a timeout or not.
 
@@ -538,7 +601,7 @@ zita names no library. The repo names the ones its code uses, in `.zita/zita.jso
 ## Commands
 
 - `/zita`: says whether zita is active here, which `.zita/` it found, and for each skill whether it carries the repo's applied part or is hidden by another skill.
-- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, whether it blocks (overrides marked), reason and what enforces it (reviewers, rules, lint rules, the type check, the turn-end checks and the code scans), the projects the code scans skip because they are not TypeScript, then the flags, the applied checks that are off here (a missing tool) and why, the refused rules and lint rules, the type check's TypeScript and the projects it loaded in this session (files, load and check times), the open disputes and the counts by status.
+- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, whether it blocks (overrides marked), reason and what enforces it (reviewers, rules, lint rules, the type check, the turn-end checks and the code scans), the projects the code scans skip because they are not TypeScript, then the flags, the applied checks that are off here (a missing tool) and why, the refused rules and lint rules, the type check's TypeScript and the projects it loaded in this session (files, load and check times), the threshold overrides beside zita's defaults and the flagged ones, the open disputes and the counts by status.
 - `/zita unlock`: opens `.zita/` to the agent for this session.
 - `/zita lock`: closes it again.
 - `/zita align-harness [args]`: creates `.zita/` if needed, opens it for this session and starts the `align-harness` skill.

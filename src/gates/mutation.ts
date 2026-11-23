@@ -44,8 +44,6 @@ const CAUGHT = new Set(["Killed", "Timeout"]);
 /** Every test still passed, or none ran the line at all. */
 const MISSED = new Set(["Survived", "NoCoverage"]);
 
-/** Below this share of planted bugs caught, the tests of a change are too weak to push. */
-const MIN_SCORE = 0.8;
 const MAX_LISTED = 5;
 const PERCENT = 100;
 
@@ -81,10 +79,10 @@ export function withoutStyling(report: MutationReport, fileAt: (path: string) =>
 
 /**
  * TST-7: would a bug make a test fail? For each file, the bugs planted in the
- * lines the change added that no test noticed. Too few caught blocks; a few
- * missed among many caught is a note.
+ * lines the change added that no test noticed. Fewer caught than `minScore`
+ * blocks: the tests are too weak to push. A few missed among many caught is a note.
  */
-export function missedBugs(report: MutationReport, addedLines: ReadonlyMap<string, ReadonlySet<number>>): Found[] {
+export function missedBugs(report: MutationReport, addedLines: ReadonlyMap<string, ReadonlySet<number>>, minScore: number): Found[] {
   return Object.entries(report.files).flatMap(([path, file]): Found[] => {
     const planted = file.mutants.filter((mutant) => addedLines.get(path)?.has(mutant.location.start.line) === true);
     const missed = planted.filter((mutant) => MISSED.has(mutant.status));
@@ -94,8 +92,8 @@ export function missedBugs(report: MutationReport, addedLines: ReadonlyMap<strin
     const listed = missed.slice(0, MAX_LISTED).map(describeMutant).join("; ");
     return [
       {
-        blocking: score < MIN_SCORE,
-        message: `${String(missed.length)} of the ${String(caught.length + missed.length)} bugs planted in the new lines break no test (${String(Math.round(score * PERCENT))}% caught, ${String(MIN_SCORE * PERCENT)}% needed): ${listed}. Add the case whose expected value each one changes`,
+        blocking: score < minScore,
+        message: `${String(missed.length)} of the ${String(caught.length + missed.length)} bugs planted in the new lines break no test (${String(Math.round(score * PERCENT))}% caught, ${String(Math.round(minScore * PERCENT))}% needed): ${listed}. Add the case whose expected value each one changes`,
         file: path,
         fix: "testing › A test must be able to fail",
       },
@@ -232,7 +230,7 @@ export const plantedBugsCheck: TurnEndCheck = {
     if (run === null) return [];
     const byPath = new Map(run.targets.map((file) => [run.code.pathOf(file), file]));
     const scored = withoutStyling(run.report, (path) => byPath.get(path), new Set(tools.settings.classNameCalls));
-    return missedBugs(scored, addedLinesOf(run.code, run.targets, repo));
+    return missedBugs(scored, addedLinesOf(run.code, run.targets, repo), tools.thresholds["planted-bugs-caught-share-min"]);
   },
 };
 

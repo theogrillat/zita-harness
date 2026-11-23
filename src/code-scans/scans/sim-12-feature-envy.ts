@@ -2,9 +2,6 @@ import { type MethodDeclaration, Node, SyntaxKind } from "ts-morph";
 import { type CodeScan, findingAt, productionFiles } from "../code.ts";
 import { scopeOf } from "../scope.ts";
 
-/** Below this many reads of another object, a method is just using it. */
-const MIN_READS = 3;
-
 /** How often a method reads members of each thing: `this`, or one of its parameters. */
 function readsByOwner(method: MethodDeclaration): Map<string, number> {
   const parameters = new Set(method.getParameters().map((parameter) => parameter.getName()));
@@ -21,7 +18,7 @@ export const featureEnvyScan: CodeScan = {
   id: "SIM-12",
   roles: [],
   blocking: true,
-  run(code, repo) {
+  run(code, repo, limits) {
     const scope = scopeOf("SIM-12", code, repo);
     return productionFiles(code)
       .filter(scope.judges)
@@ -32,7 +29,7 @@ export const featureEnvyScan: CodeScan = {
         const reads = readsByOwner(method);
         const own = reads.get("this") ?? 0;
         const [envied] = [...reads].filter(([owner]) => owner !== "this").toSorted(([, first], [, second]) => second - first);
-        return envied !== undefined && envied[1] >= MIN_READS && envied[1] > own
+        return envied !== undefined && envied[1] >= limits["feature-envy-reads-min"] && envied[1] > own
           ? [
               findingAt(code, method, {
                 blocking: true,

@@ -11,6 +11,7 @@ import { CODE_SCANS, runCodeScans, type CodeLoader } from "../code-scans/run.ts"
 import { codeSettings, readConfig, type CodeSettings } from "../config.ts";
 import { readManifest } from "../manifest.ts";
 import { readRoleMap } from "../roles.ts";
+import { readThresholds } from "../thresholds.ts";
 import type { TypeCheck } from "../type-check.ts";
 
 /** What the checks of one stage found on the change. */
@@ -85,13 +86,18 @@ function merge(first: CheckRun, ...others: CheckRun[]): CheckRun {
  * statuses and role map, reads the change, and runs the stage's checks whose
  * ID is `applied` (the git checks and the tool checks), then the code scans,
  * then the rules, lint and type check again on what the change touched, with
- * the repo's blocking overrides. Each finding carries the agent's dispute of
+ * the repo's thresholds and blocking overrides. Each finding carries the agent's dispute of
  * it, when it made one. Null when no such check exists or the change is
  * empty: nothing ran.
  */
 export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage, context: StageContext): Promise<CheckedChange | null> {
   const { stateDir, types, loadCode } = context;
-  const [manifest, roles, settings] = await Promise.all([readManifest(zitaDir), readRoleMap(zitaDir), readCodeSettings(zitaDir)]);
+  const [manifest, roles, settings, thresholds] = await Promise.all([
+    readManifest(zitaDir),
+    readRoleMap(zitaDir),
+    readCodeSettings(zitaDir),
+    readThresholds(zitaDir),
+  ]);
   const checks = checksOf(stage);
   const code = await loadCodeChecks(zitaDir, roles, manifest.applied);
   // Every ID that would run here: the stage's checks, the code scans, and the rules, lint and type check.
@@ -103,8 +109,11 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const change = readChange(gitRoot, roles.base, ids);
   if (!("read" in change)) return { run: change, size: { files: 0, lines: 0 }, fingerprint: "unread" };
   if (change.changedFiles.length === 0) return null;
-  const tools = await withToolbox({ base: roles.base, gitRoot, roles, applied: manifest.applied, stateDir, settings }, (toolbox) => runChecks(change, toolbox, checks));
-  const scans = runCodeScans(change, roles, manifest.applied, settings, failedFinding, loadCode);
+  const limits = thresholds.values;
+  const tools = await withToolbox({ base: roles.base, gitRoot, roles, applied: manifest.applied, stateDir, settings, thresholds: limits }, (toolbox) =>
+    runChecks(change, toolbox, checks),
+  );
+  const scans = runCodeScans(change, roles, manifest.applied, settings, failedFinding, loadCode, limits);
   const run = merge(
     { ...tools, ...(scans.notTypeScript.projects.length > 0 ? { notTypeScript: scans.notTypeScript } : {}) },
     { ran: scans.ran, roleNotMapped: scans.roleNotMapped, unavailable: [], findings: scans.findings },

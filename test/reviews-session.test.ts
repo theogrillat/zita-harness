@@ -1051,6 +1051,34 @@ describe("the check manifest at session start", () => {
   });
 });
 
+describe("the threshold overrides at session start", () => {
+  test("warns once about an unknown threshold or a bad value, and zita stays on", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    writeAllApplied(root);
+    write(root, ".zita/thresholds.json", JSON.stringify({ thresholds: { "test-lines-max": 50, "no-such-threshold": 3 } }));
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([
+      {
+        message: `zita: ${join(root, ".zita/thresholds.json")}: 1 unknown threshold; that override is ignored. /zita status lists them.`,
+        level: "warning",
+      },
+    ]);
+    expect(pi.activeTools()).toContain("zita_decide");
+  });
+
+  test("says nothing about valid overrides", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    writeAllApplied(root);
+    write(root, ".zita/thresholds.json", JSON.stringify({ thresholds: { "test-lines-max": 50 } }));
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([]);
+  });
+});
+
 describe("/zita subcommands", () => {
   test("toggle, clear, feed and stats are under /zita and nothing else is registered", async () => {
     const root = makeRepo();

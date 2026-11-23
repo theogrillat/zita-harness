@@ -14,6 +14,7 @@ import { baseCommit } from "../turn-end/git-repo.ts";
 import type { Repo } from "../turn-end/repo.ts";
 import type { Toolbox } from "../turn-end/toolbox.ts";
 import type { Role } from "../roles.ts";
+import type { Thresholds } from "../thresholds.ts";
 import { PUSH, workingCode } from "./common.ts";
 
 /** One commit made before this change, and the files it touched, relative to the folder holding `.zita/`. */
@@ -33,8 +34,6 @@ export interface History {
 
 const MS_PER_DAY = 86_400_000;
 const MS_PER_SECOND = 1000;
-/** Enough to see what changes together, without reading years of history on each push. */
-const MAX_COMMITS = 500;
 const COMMIT_MARK = "\u0001";
 const MAX_OUTPUT_BYTES = 268_435_456;
 
@@ -62,12 +61,14 @@ function tryGit(cwd: string, args: readonly string[]): string | null {
  * The history the change is built on: the commits up to where the branch
  * left the default branch, and blame at that commit. Paths are read relative
  * to `base`, the folder holding `.zita/`; files outside it are left out.
+ * At most `maxCommits` are read: enough to see what changes together,
+ * without reading years of history on each push.
  */
-export function gitHistory(gitRoot: string, base: string): History {
+export function gitHistory(gitRoot: string, base: string, maxCommits: number): History {
   const commit = baseCommit(gitRoot);
   const prefix = relative(realpathSync(gitRoot), realpathSync(base)).split(sep).join("/");
   const toLocal = (path: string): string | null => (prefix === "" ? path : path.startsWith(`${prefix}/`) ? path.slice(prefix.length + 1) : null);
-  const log = tryGit(gitRoot, ["log", commit, `--max-count=${String(MAX_COMMITS)}`, "--no-merges", "--no-renames", "--name-only", `--format=${COMMIT_MARK}%cI`]) ?? "";
+  const log = tryGit(gitRoot, ["log", commit, `--max-count=${String(maxCommits)}`, "--no-merges", "--no-renames", "--name-only", `--format=${COMMIT_MARK}%cI`]) ?? "";
   const commits = log
     .split(COMMIT_MARK)
     .filter((entry) => entry.trim() !== "")
@@ -91,11 +92,12 @@ export function gitHistory(gitRoot: string, base: string): History {
 export interface HistoryGate {
   id: string;
   roles: readonly Role[];
-  run(history: History, code: Code, repo: Repo): Found[];
+  /** `limits` holds the numbers it judges by: it keeps none of its own. */
+  run(history: History, code: Code, repo: Repo, limits: Thresholds): Found[];
 }
 
 function historyOf(tools: Toolbox): Promise<History> {
-  return tools.once("gates:history", () => Promise.resolve(gitHistory(tools.gitRoot, tools.base)));
+  return tools.once("gates:history", () => Promise.resolve(gitHistory(tools.gitRoot, tools.base, tools.thresholds["history-commits-max"])));
 }
 
 /** A history gate as a push check: git's history and the parsed working tree, each read once per run. */
@@ -106,7 +108,7 @@ export function historyCheck(gate: HistoryGate): TurnEndCheck {
     stages: PUSH,
     async run(repo, _layout, tools) {
       const [history, code] = await Promise.all([historyOf(tools), workingCode(repo, tools)]);
-      return gate.run(history, code, repo).map((found) => ({ ...found, blocking: false }));
+      return gate.run(history, code, repo, tools.thresholds).map((found) => ({ ...found, blocking: false }));
     },
   };
 }
