@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, expect, test } from "vitest";
 import { SKILLS } from "../src/skills.ts";
-import { listFiles, makeDir, makeRepo, write, writeAllApplied } from "./helpers.ts";
+import { listFiles, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
 
 /**
  * Smoke test against a real pi: the built package is installed with `pi install`
@@ -15,6 +15,8 @@ import { listFiles, makeDir, makeRepo, write, writeAllApplied } from "./helpers.
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** pi's own CLI, from the dev dependency: `<pkg>/dist/index.js` → `<pkg>/dist/bundle/cli.js`. */
 const PI_CLI = join(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))), "bundle/cli.js");
+/** pi's arguments for the scripted model, which makes the tool calls in `ZITA_TEST_TOOL_CALLS`. */
+const SCRIPTED_MODEL = ["-e", join(PACKAGE_ROOT, "test/fixtures/scripted-model.ts"), "--provider", "zita-test", "--model", "scripted"];
 
 let agentDir: string;
 let home: string;
@@ -210,7 +212,7 @@ test("in a real pi session, the agent is refused .zita/ until the developer unlo
     ],
     {
       // A scripted model makes the tool calls; zita comes from the installed package.
-      args: ["-e", join(PACKAGE_ROOT, "test/fixtures/scripted-model.ts"), "--provider", "zita-test", "--model", "scripted"],
+      args: SCRIPTED_MODEL,
       env: { ZITA_TEST_TOOL_CALLS: JSON.stringify(calls) },
     },
   );
@@ -221,4 +223,29 @@ test("in a real pi session, the agent is refused .zita/ until the developer unlo
   const opened = (tool: string) => [tool, false, expect.stringContaining('{"version":1}')];
   expect(results).toEqual([refused("read"), refused("bash"), opened("read"), opened("bash"), refused("read"), refused("bash")]);
   expect(notifications(records).map(([level]) => level)).toEqual(["warning", "info"]);
+});
+
+test("in a real pi session, a turn that ends with a blocking finding is sent back once, and an unchanged second stop ends it", async () => {
+  const root = makeRepo();
+  write(root, ".zita/zita.json", '{"version":1}\n');
+  writeAllApplied(root);
+  writeRoles(root);
+  // The model writes an untested domain function, says "done"; sent back, it tries the same write again.
+  const calls = [{ name: "write", arguments: { path: "src/clock.ts", content: "export function tick() {}\n" } }];
+  const records = await rpc(root, [{ id: "go", type: "prompt", message: "go" }], {
+    args: SCRIPTED_MODEL,
+    env: { ZITA_TEST_TOOL_CALLS: JSON.stringify(calls), ZITA_HOME: makeDir("zita-state-") },
+  });
+  const results = records.filter((r) => r.type === "tool_execution_end").map((r) => [r.toolName, r.isError ?? false]);
+  // The second write is refused: the findings must be decided first.
+  expect(results).toEqual([
+    ["write", false],
+    ["write", true],
+  ]);
+  const shown = notifications(records);
+  expect(shown).toHaveLength(2);
+  expect(shown[0]).toEqual(["info", expect.stringContaining("The agent is sent back once to decide on each.")]);
+  expect(shown[1]![0]).toBe("warning");
+  expect(shown[1]![1]).toContain("left standing");
+  expect(shown[1]![1]).toContain("TST-9 · domain function tick has no unit test beside it");
 });
