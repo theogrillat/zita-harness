@@ -12,10 +12,12 @@
 import { createHash } from "node:crypto";
 import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { checkChange } from "./check-change.ts";
-import { formatFinding, type CheckFinding } from "./findings.ts";
+import { keyOf } from "./disputes.ts";
+import { describeDispute, formatFinding, showFinding, type CheckFinding } from "./findings.ts";
 import { logRun, type RunOutcome } from "./log.ts";
 import { isRepeat, type TurnEndRun } from "./repeat.ts";
 import { FINDINGS_MESSAGE, type DecisionDesk, type OutsideFinding } from "../reviews/index.ts";
+import type { TypeCheck } from "../type-check.ts";
 
 /** Where a session's repo and its `.zita/` are, and where zita keeps its files for that checkout. */
 export interface TurnEndSetup {
@@ -23,6 +25,8 @@ export interface TurnEndSetup {
   zitaDir(cwd: string): string;
   /** zita's folder for this checkout, on the machine. The findings log goes in it. */
   stateDir(cwd: string): string;
+  /** The session's loaded type check, reused by the gate so projects are not loaded twice. */
+  typeCheck(): TypeCheck | undefined;
 }
 
 /** One stable ID per finding and change: an edit makes every finding new, to be decided again. */
@@ -32,14 +36,16 @@ function idOf(change: string, finding: CheckFinding): string {
 
 function toDecision(change: string, finding: CheckFinding): OutsideFinding {
   const rule = finding.blocking ? "Blocking: fix it, or dispute it with the reason it is wrong." : "Non-blocking: accept or reject it.";
+  const evidence = finding.fix === undefined ? rule : `${rule} → ${finding.fix}`;
   return {
     blocking: finding.blocking,
     id: idOf(change, finding),
     file: finding.file ?? "",
     line: finding.line ?? 0,
     title: `${finding.check} · ${finding.message}`,
-    evidence: finding.fix === undefined ? rule : `${rule} → ${finding.fix}`,
+    evidence: finding.dispute === undefined ? evidence : `${evidence} Already ${describeDispute(finding.dispute)}`,
     revision: change,
+    origin: keyOf(finding),
   };
 }
 
@@ -58,7 +64,8 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
 
   pi.on("agent_before_settle", async (event: AgentBeforeSettleEvent, ctx) => {
     if (event.outcome !== "completed") return undefined;
-    const checked = await checkChange(setup.gitRoot(ctx.cwd), setup.zitaDir(ctx.cwd), "turn-end", setup.stateDir(ctx.cwd));
+    const stateDir = setup.stateDir(ctx.cwd);
+    const checked = await checkChange(setup.gitRoot(ctx.cwd), setup.zitaDir(ctx.cwd), "turn-end", { stateDir, types: setup.typeCheck() });
     if (checked === null) return undefined;
     const { run, size, fingerprint } = checked;
 
@@ -67,12 +74,12 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
     const repeat = isRepeat(last, now);
     last = now;
 
-    const record = (outcome: RunOutcome) => logRun(setup.stateDir(ctx.cwd), { stage: "turn-end", size, run, outcome });
+    const record = (outcome: RunOutcome) => logRun(stateDir, { stage: "turn-end", size, run, outcome });
     if (blocking.length === 0) {
       await record(run.findings.length === 0 ? "clean" : "recorded");
       return undefined;
     }
-    const list = blocking.map((finding) => `- ${formatFinding(finding)}`).join("\n");
+    const list = blocking.map((finding) => `- ${showFinding(finding)}`).join("\n");
     if (repeat) {
       await record("left-standing");
       show(
