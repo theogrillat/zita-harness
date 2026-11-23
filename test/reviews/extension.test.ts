@@ -199,6 +199,26 @@ async function pausePreparation(
 const directories: string[] = [];
 let testSession = "";
 
+/**
+ * These copied tests set their own reviewers: `.zita/reviewers.json` here holds a plain list of
+ * reviewers, read as is, where zita reads its own reviewers and the repo's overrides.
+ */
+async function listedReviewers(cwd: string): Promise<readonly reviewerModule.ReviewerConfig[]> {
+  const file = path.join(cwd, ".zita", "reviewers.json");
+  const text = await fsPromises.readFile(file, "utf8");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${file}: invalid JSON`, { cause: error });
+  }
+  return z
+    .object({ reviewers: z.array(z.custom<reviewerModule.ReviewerConfig>()) })
+    .parse(parsed).reviewers;
+}
+/** How the session loads its reviewers; a test may hold or replace one load. */
+const loadListed = vi.fn(listedReviewers);
+
 async function setup(
   host: "pi" | "omp" = "pi",
   aliasedCwd = false,
@@ -343,8 +363,8 @@ async function setup(
       transcript.push(entry);
     },
   } as unknown as ExtensionAPI, {
-    zitaDir: (sessionCwd) => path.join(sessionCwd, ".zita"),
     stateDir: () => state,
+    reviewers: (sessionCwd) => loadListed(sessionCwd),
     appliedChecks: () => Promise.resolve(new Set(["DAT-2"])),
     blockingOverrides: () => Promise.resolve(new Map()),
     rules: (sessionCwd) => loadRules(path.join(sessionCwd, ".zita")),
@@ -2079,8 +2099,7 @@ it.each(["resolve", "reject"] as const)(
     const environment = await setup("omp", false, true);
     const paused = Promise.withResolvers<reviewerModule.ReviewerConfig[]>();
     const entered = Promise.withResolvers<null>();
-    const load = vi
-      .spyOn(reviewerModule, "loadReviewers")
+    loadListed
       .mockImplementationOnce(() => {
         entered.resolve(null);
         return paused.promise;
@@ -2102,7 +2121,6 @@ it.each(["resolve", "reject"] as const)(
     if (outcome === "resolve") paused.resolve([]);
     else paused.reject(new Error("old configuration invalid"));
     await earlier;
-    load.mockRestore();
     const file = path.join(environment.cwd, "change.ts");
     await fsPromises.writeFile(file, inheritedSource);
     vi.mocked(reviewFile).mockResolvedValue([inheritedProposal]);

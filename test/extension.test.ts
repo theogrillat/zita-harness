@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { repoHome, zitaHome } from "../src/home.ts";
 import zita from "../src/index.ts";
 import { SKILLS, servedFile } from "../src/skills.ts";
-import { listFiles, loadExtension, makeContext, makeDir, makeRepo, write } from "./helpers.ts";
+import { listFiles, loadExtension, makeContext, makeDir, makeRepo, STACK_WORDS, write } from "./helpers.ts";
 
 const paradigm = (name: string) =>
   readFileSync(fileURLToPath(new URL(`../paradigms/${name}.md`, import.meta.url)), "utf8").trim();
@@ -313,28 +313,15 @@ describe("zita home", () => {
 });
 
 describe("paradigm", () => {
-  /** Languages, libraries, their constructs, pigen's package and folder names, and repo names. */
-  const named = [
-    /\breact\b/i, /\bjsx\b/i, /\btsx?\b/i, /typescript/i, /javascript/i, /\bpython\b/i, /\bnode\b/i,
-    /jotai/i, /tanstack/i, /zustand/i, /redux/i, /\bzod\b/i, /ts-pattern/i, /\bvue\b/i, /svelte/i,
-    /\bhono\b/i, /electrobun/i, /\bbun\b/i, /vitest/i, /\bbiome\b/i, /ast-grep/i, /\bsdk\b/i,
-    /\buse[A-Z]\w+/, /\bcontext\b/i, /\batom/i, /\bhook/i, /\bcomponent/i, /\brender/i, /\beffect\b/i,
-    /\binstanceof\b/, /\breadonly\b/, /\bDate\.now\b/, /Math\.random/, /\bcrypto\b/, /toSorted/, /\.exhaustive\(/,
-    /\bpackages\//, /\bapps\//, /\bcommon\//, /\bfeatures\//, /\bdomain\//, /\badapters\//, /\bapp\//,
-    /\bprotocol\b/i, /\bcatalog\b/i,
-    /pigen/i, /belidor/i, /\bhush\b/i, /\bpi\b/i, /\bzita\b/i,
-    /\bjest\b/i, /testing library/i, /a2ui/i, /tailwind/i, /shadcn/i, /\bvi\.\w+/, /abortsignal/i, /eventsource/i,
-    /\bhttp\b/i, /\b[45]xx\b/i, /\bconsole\.\w+/, /@ts-/, /\bRecord</, /agents\.md/i, /routes\.ts/,
-  ];
 
   test.each(SKILLS.map((skill) => skill.name))("%s names no language, library or repo", (name) => {
     const text = paradigm(name);
     expect(text).not.toBe("");
-    for (const pattern of named) expect(text, String(pattern)).not.toMatch(pattern);
+    for (const pattern of STACK_WORDS) expect(text, String(pattern)).not.toMatch(pattern);
   });
 
   test.each(SKILLS.map((skill) => [skill.name, skill.description]))("%s's description names no language, library or repo", (_name, description) => {
-    for (const pattern of named) expect(description, String(pattern)).not.toMatch(pattern);
+    for (const pattern of STACK_WORDS) expect(description, String(pattern)).not.toMatch(pattern);
   });
 });
 
