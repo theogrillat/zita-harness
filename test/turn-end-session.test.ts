@@ -10,7 +10,7 @@ import zita from "../src/index.ts";
 import { repoHome } from "../src/home.ts";
 import { FINDINGS_LOG } from "../src/turn-end/log.ts";
 import { CODE_SCANS } from "../src/code-scans/run.ts";
-import { GIT_CHECKS, TURN_END_CHECKS } from "../src/turn-end/run.ts";
+import { checksOf, GIT_CHECKS } from "../src/turn-end/run.ts";
 import { allApplied, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
@@ -372,9 +372,12 @@ describe("checks when a turn ends", () => {
     expect(run!.unavailable!.map((off) => off.check)).toEqual(["BLD-2", "TST-8", "TST-19", "PRD-17"]);
     // BLD-1 is the type check, run again at the gate: the tree has tsconfig files.
     expect(run!.ran!.at(-1)).toBe("BLD-1");
+    // The secrets scan runs at commit only, and the gates at push only.
     expect([...run!.ran!, ...run!.unavailable!.map((off) => off.check)].toSorted()).toEqual(
-      [...TURN_END_CHECKS.map((check) => check.id).filter((id) => id !== "PRD-13"), ...CODE_SCANS.map((scan) => scan.id), "BLD-1"].toSorted(),
+      [...checksOf("turn-end").map((check) => check.id), ...CODE_SCANS.map((scan) => scan.id), "BLD-1"].toSorted(),
     );
+    expect(run!.ran).not.toContain("PRD-13");
+    expect(run!.ran).not.toContain("FEA-4");
     expect(result?.continue).toBe(true);
     expect(result!.entries[0]!.content).toContain("apps/server/src/common/utils.ts DES-20 · a file with this name collects unrelated functions");
   });
