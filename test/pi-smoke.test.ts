@@ -29,18 +29,31 @@ interface RpcRecord {
   method?: string;
   message?: string;
   notifyType?: string;
-  data?: { commands?: { name: string; sourceInfo?: { baseDir?: string } }[] };
+  data?: { commands?: { name: string; sourceInfo?: { baseDir?: string } }[]; disposition?: string };
+  toolName?: string;
+  result?: { content?: { type: string; text?: string }[] };
+  isError?: boolean;
 }
 
-/** Sends commands to `pi --mode rpc` in `cwd` and returns every stdout record up to the last response. */
-async function rpc(cwd: string, commands: { id: string; type: string; message?: string }[]): Promise<RpcRecord[]> {
-  const child = spawn(process.execPath, [PI_CLI, "--mode", "rpc", "--no-session"], {
+/**
+ * Sends commands to `pi --mode rpc` in `cwd`, one at a time, and returns every
+ * stdout record. A prompt that starts the agent is waited out (`agent_settled`)
+ * before the next command is sent.
+ */
+async function rpc(
+  cwd: string,
+  commands: { id: string; type: string; message?: string }[],
+  options: { args?: string[]; env?: Record<string, string> } = {},
+): Promise<RpcRecord[]> {
+  const child = spawn(process.execPath, [PI_CLI, "--mode", "rpc", "--no-session", ...(options.args ?? [])], {
     cwd,
-    env: env(),
+    env: { ...env(), ...options.env },
     stdio: ["pipe", "pipe", "pipe"],
   });
   const records: RpcRecord[] = [];
-  const pending = new Set(commands.map((command) => command.id));
+  const queue = [...commands];
+  let pending = queue.length;
+  let waitingForSettle = false;
   let stderr = "";
   child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
 
@@ -52,8 +65,18 @@ async function rpc(cwd: string, commands: { id: string; type: string; message?: 
     }, 45_000);
     child.on("error", fail);
     child.on("exit", (code) => {
-      if (pending.size > 0) fail(new Error(`pi exited with ${code}.\nstderr:\n${stderr}`));
+      if (pending > 0) fail(new Error(`pi exited with ${code}.\nstderr:\n${stderr}`));
     });
+    const sendNext = () => {
+      const command = queue.shift();
+      if (command) child.stdin.write(`${JSON.stringify(command)}\n`);
+    };
+    const finishOne = () => {
+      pending--;
+      if (pending > 0) return sendNext();
+      clearTimeout(timer);
+      done();
+    };
     child.stdout.on("data", (chunk: Buffer) => {
       buffer += chunk.toString();
       let newline: number;
@@ -63,14 +86,16 @@ async function rpc(cwd: string, commands: { id: string; type: string; message?: 
         if (!line.trim()) continue;
         const record = JSON.parse(line) as RpcRecord;
         records.push(record);
-        if (record.type === "response" && record.id) pending.delete(record.id);
-        if (pending.size === 0) {
-          clearTimeout(timer);
-          done();
+        if (record.type === "response" && record.id) {
+          if (record.data?.disposition === "started") waitingForSettle = true;
+          else finishOne();
+        } else if (record.type === "agent_settled" && waitingForSettle) {
+          waitingForSettle = false;
+          finishOne();
         }
       }
     });
-    for (const command of commands) child.stdin.write(`${JSON.stringify(command)}\n`);
+    sendNext();
   });
   child.stdin.end();
   await new Promise((done) => (child.exitCode === null ? child.on("exit", done) : done(undefined)));
@@ -104,4 +129,36 @@ test("/zita in a real pi session reports off without .zita/ and names it when pr
   const onRecords = await rpc(on, [{ id: "zita", type: "prompt", message: "/zita" }]);
   expect(notifications(onRecords)).toEqual([["info", `zita is active: using ${join(on, ".zita")}`]]);
   expect(onRecords.find((r) => r.id === "zita")).toMatchObject({ success: true, data: { disposition: "handled" } });
+});
+
+test("in a real pi session, the agent is refused .zita/ until the developer unlocks it", async () => {
+  const root = makeRepo();
+  write(root, ".zita/zita.json", '{"version":1}\n');
+  const calls = [
+    { name: "read", arguments: { path: ".zita/zita.json" } },
+    { name: "bash", arguments: { command: "cat .zita/zita.json" } },
+  ];
+  const go = (id: string) => ({ id, type: "prompt", message: "go" });
+  const records = await rpc(
+    root,
+    [
+      go("locked"),
+      { id: "unlock", type: "prompt", message: "/zita unlock" },
+      go("open"),
+      { id: "lock", type: "prompt", message: "/zita lock" },
+      go("closed"),
+    ],
+    {
+      // A scripted model makes the tool calls; zita comes from the installed package.
+      args: ["-e", join(PACKAGE_ROOT, "test/fixtures/scripted-model.ts"), "--provider", "zita-test", "--model", "scripted"],
+      env: { ZITA_TEST_TOOL_CALLS: JSON.stringify(calls) },
+    },
+  );
+  const results = records
+    .filter((r) => r.type === "tool_execution_end")
+    .map((r) => [r.toolName, r.isError ?? false, r.result?.content?.[0]?.text ?? ""]);
+  const refused = (tool: string) => [tool, true, expect.stringMatching(/^Refused: ".zita\/zita.json" is inside \.zita\//)];
+  const opened = (tool: string) => [tool, false, expect.stringContaining('{"version":1}')];
+  expect(results).toEqual([refused("read"), refused("bash"), opened("read"), opened("bash"), refused("read"), refused("bash")]);
+  expect(notifications(records).map(([level]) => level)).toEqual(["warning", "info"]);
 });

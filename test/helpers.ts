@@ -22,6 +22,72 @@ export function write(root: string, path: string, content: string): string {
   return file;
 }
 
+type Handler = (event: unknown, ctx: unknown) => unknown;
+
+/**
+ * Session seam: a stand-in for pi's ExtensionAPI that records every call the
+ * extension makes, and lets a test fire the events and commands it registered.
+ * `skills` is what `getCommands()` reports as installed skills.
+ */
+export function loadExtension(factory: (pi: never) => void, options: { skills?: string[] } = {}) {
+  const calls: string[] = [];
+  const sent: { content: unknown; options: unknown }[] = [];
+  const handlers = new Map<string, Handler[]>();
+  const commands = new Map<string, (args: string, ctx: unknown) => Promise<void>>();
+  const api = new Proxy(
+    {},
+    {
+      get: (_target, method: string) =>
+        (...args: unknown[]) => {
+          switch (method) {
+            case "on": {
+              const event = args[0] as string;
+              calls.push(`on:${event}`);
+              handlers.set(event, [...(handlers.get(event) ?? []), args[1] as Handler]);
+              return;
+            }
+            case "registerCommand":
+              calls.push(`registerCommand:${String(args[0])}`);
+              commands.set(args[0] as string, (args[1] as { handler: (args: string, ctx: unknown) => Promise<void> }).handler);
+              return;
+            case "getCommands":
+              return (options.skills ?? []).map((name) => ({ name: `skill:${name}`, source: "skill" }));
+            case "sendUserMessage":
+              sent.push({ content: args[0], options: args[1] });
+              return;
+            default:
+              calls.push(method);
+          }
+        },
+    },
+  );
+  factory(api as never);
+
+  /** Fires an event the way pi does: every handler in order. Returns the last result. */
+  const emit = async (event: string, payload: unknown, ctx: unknown): Promise<unknown> => {
+    let result: unknown;
+    for (const handler of handlers.get(event) ?? []) {
+      const returned = await handler(payload, ctx);
+      if (returned !== undefined) result = returned;
+    }
+    return result;
+  };
+  return { calls, commands, emit, sent };
+}
+
+/** A command and event context for the session seam. It records what is shown. */
+export function makeContext(cwd: string, sessionId = "session-1", idle = true) {
+  const notifications: { message: string; level: string }[] = [];
+  return {
+    cwd,
+    hasUI: true,
+    ui: { notify: (message: string, level: string) => notifications.push({ message, level }) },
+    sessionManager: { getSessionId: () => sessionId },
+    isIdle: () => idle,
+    notifications,
+  };
+}
+
 /** Every file under `root` with its modification time, `.git/` excluded. */
 export function listFiles(root: string): Record<string, number> {
   const files: Record<string, number> = {};
