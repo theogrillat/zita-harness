@@ -27,8 +27,8 @@ function sourceFiles(dir: string): string[] {
     .map((entry) => relative(ROOT, join(entry.parentPath, entry.name)));
 }
 
-/** The folders that hold the checks: the code scans, the turn-end checks and the push gates. */
-const CHECK_SOURCES = [...sourceFiles("src/code-scans/scans"), ...sourceFiles("src/turn-end/checks"), ...sourceFiles("src/gates")];
+/** The folders that hold the checks: the code scans, the turn-end checks, the push gates and the judged checks. */
+const CHECK_SOURCES = [...sourceFiles("src/code-scans/scans"), ...sourceFiles("src/turn-end/checks"), ...sourceFiles("src/gates"), ...sourceFiles("src/judged")];
 
 /**
  * Named numbers in the checks that are not thresholds: units, a fact about
@@ -42,6 +42,9 @@ const NOT_THRESHOLDS = new Set([
   "MS_PER_SECOND",
   "MAX_OUTPUT_BYTES",
   "MAX_LISTED",
+  // How many words a judged finding lists, and how much code a question shows the model.
+  "MAX_WORDS_LISTED",
+  "MAX_CHARACTERS",
   // feature-slices › Shared on the third use (SIM-5); deep-modules › One job (DES-15).
   "COPIES_ALLOWED_ACROSS_FEATURES",
   "MIN_FEATURES",
