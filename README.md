@@ -76,17 +76,48 @@ The refusal tells the agent to load the skill the finding names, and to dispute 
 
 Known limits: a search over the whole repo still shows matching lines, and a command can be written to get around the guard (a wildcard inside the folder name, for example). It stops an agent that goes looking; it is not a sandbox. A command with `.zita/` in it is refused even when the path only appears in a message.
 
+## Check IDs and their status
+
+zita defines the target as a fixed list of check IDs (`FEA-1`, `DAT-2`, `TST-7`, ...), grouped as features, architecture, data and state, code design, simplicity, tests, production and context. Each ID has a name, what it protects, and the skill that teaches the fix (`src/checks.ts`). A repo cannot add IDs.
+
+The repo gives each ID a status in `.zita/checks.json`:
+
+```json
+{
+  "checks": {
+    "DAT-2": { "status": "applied" },
+    "FEA-5": { "status": "pending", "reason": "history too short to read" },
+    "PRD-17": { "status": "not-applicable", "reason": "nothing listens on a port" }
+  }
+}
+```
+
+- `applied`: the check runs here. No reason needed.
+- `pending`: it applies but is not in place yet. `pending` is the distance left to the target. Needs a reason.
+- `not-applicable`: it has no meaning in this repo. Needs a reason.
+
+Only `applied` checks run, whatever their kind. These are flagged, and none of them turns zita off:
+
+- an ID with no status (it does not run);
+- a status for an ID zita does not define (it is ignored);
+- `pending` or `not-applicable` with no reason (the status still holds).
+
+With no `checks.json`, zita stays on, every ID has no status, and nothing tied to an ID runs. A file that is not valid JSON or has the wrong shape counts the same, and is named in the warning. When anything is flagged, zita warns once at session start with the counts.
+
+`/zita status` prints, per ID: its name, status, reason and what enforces it here (the reviewers that list it, `nothing yet`, or `off` when it is not applied). Then every flag, then the counts by status.
+
 ## Reviewers
 
 When zita is active, LLM reviewers run in the background after each successful `write` or `edit`. Their findings are injected into the agent's context, and the agent's next tool call is refused until it accepts or rejects each finding with `zita_decide(findingId, decision, reason)`. Every decided finding shows in the transcript as a card: the reviewer, the file and line, the finding, the decision and the agent's reason. Accepted and rejected findings use the same card, and the cards are stored in the session, so they come back after a reload or a resume. The feed lists them too.
 
-The reviewers are read from `.zita/reviewers.json`. Without it, one default reviewer (`entropy`, on every file, using the session's model) runs. A `pair-programmer.reviewers.json` at the repo root is ignored.
+The reviewers are read from `.zita/reviewers.json`. Without it, no reviewer runs. A `pair-programmer.reviewers.json` at the repo root is ignored.
 
 ```json
 {
   "reviewers": [
     {
       "name": "entropy",
+      "checks": ["FEA-11", "SIM-4"],
       "model": "current",
       "prompt": "Does this code add entropy?",
       "include": ["src/**/*.ts"],
@@ -97,6 +128,7 @@ The reviewers are read from `.zita/reviewers.json`. Without it, one default revi
 ```
 
 - `name` (optional, 1–24 characters) labels the reviewer in the feed and cards.
+- `checks` (required, at least one) lists the check IDs the reviewer guards. Each must be an ID zita defines. The reviewer is off when none of them is `applied` in `checks.json`.
 - `model` is `current` (the session's model) or a `provider/model` id.
 - `include` and `exclude` are globs relative to the session's working directory; exclusions win.
 
@@ -107,6 +139,7 @@ Findings the change did not cause are filtered by an outside model service (Type
 ## Commands
 
 - `/zita`: says whether zita is active here, which `.zita/` it found, and for each skill whether it carries the repo's applied part or is hidden by another skill.
+- `/zita status`: every check ID with its name, status, reason and what enforces it, then the flags and the counts by status.
 - `/zita unlock`: opens `.zita/` to the agent for this session.
 - `/zita lock`: closes it again.
 - `/zita align-harness [args]`: opens `.zita/` for this session and starts the `align-harness` skill.
