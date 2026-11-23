@@ -910,8 +910,9 @@ describe("the per-edit checks run again at turn end", () => {
   test("a finding disputed per edit is sent back at turn end with its dispute, and left standing with it; no reviewer runs there", async () => {
     const model = fakeModel(makeDir("zita-model-"), [finding]);
     process.argv[1] = model.script;
-    const root = zitaRepo({ "rules/casts.yml": castRule, "reviewers.json": JSON.stringify({ reviewers: [reviewer] }) });
-    const pi = session(root);
+    // One of zita's shipped reviewers, on domain code, given the fake model by the repo's override.
+    const root = zitaRepo({ "rules/casts.yml": castRule, "reviewers.json": JSON.stringify({ reviewers: { "illegal-states": { model: "fake/reviewer" } } }) });
+    const pi = session(root, [], REVIEWER_CORES.filter((core) => core.name === "illegal-states"));
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(root, "src/user.ts", "export const user = input as User;\nconsole.log(user.name);\n");
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
