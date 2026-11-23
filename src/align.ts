@@ -1,0 +1,73 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+import { CONFIG_FILE } from "./config.ts";
+import { ZITA_DIR } from "./locate.ts";
+import { checkTools, describeTools, type Machine, thisMachine } from "./machine.ts";
+import { readManifest } from "./manifest.ts";
+import { writeOnboarding } from "./onboarding.ts";
+import { readApplied, SKILLS } from "./skills.ts";
+import type { ZitaStatus } from "./status.ts";
+
+/** The skill `/zita align-harness` starts. */
+export const ALIGN_SKILL = "align-harness";
+
+/** The skill's file, shipped in the package and never served to pi: only the command starts it. */
+export const ALIGN_SKILL_FILE = fileURLToPath(new URL(`../skills/${ALIGN_SKILL}/SKILL.md`, import.meta.url));
+
+/** Rewrites the generated part of `<zitaDir>/onboarding.md` from `.zita/`, keeping the notes. */
+export async function refreshOnboarding(zitaDir: string) {
+  const manifest = await readManifest(zitaDir);
+  const skills = [];
+  for (const skill of SKILLS) skills.push({ name: skill.name, applied: await readApplied(zitaDir, skill) });
+  return writeOnboarding(zitaDir, { manifest, skills });
+}
+
+/** What `/zita align-harness` found and did before handing over to the skill. */
+export type Alignment =
+  | { ok: false; problem: string }
+  | { ok: true; zitaDir: string; created: boolean; onboarding: { file: string; text: string }; tools: string; prompt: string };
+
+/** The `.zita/` the alignment works in: the one found, or a new one at the git root. */
+async function ensureZitaDir(status: Exclude<ZitaStatus, { state: "no-repo" }>): Promise<{ zitaDir: string; created: boolean }> {
+  if (status.state !== "no-zita") return { zitaDir: status.zitaDir, created: false };
+  const zitaDir = join(status.gitRoot, ZITA_DIR);
+  await mkdir(zitaDir, { recursive: true });
+  await writeFile(join(zitaDir, CONFIG_FILE), `${JSON.stringify({ version: 1 })}\n`);
+  return { zitaDir, created: true };
+}
+
+/** The message that starts the skill, in the shape pi gives a `/skill:` command: the skill, then the request. */
+async function composePrompt(args: string, tools: string, onboarding: { file: string; text: string }): Promise<string> {
+  const { body } = parseFrontmatter(await readFile(ALIGN_SKILL_FILE, "utf8"));
+  const request = [
+    args === "" ? "Start the alignment of this repo." : `Start the alignment of this repo. The developer adds: ${args}`,
+    "",
+    "## Tool check",
+    "",
+    tools,
+    "",
+    `## ${onboarding.file}, as it is now`,
+    "",
+    "~~~~markdown",
+    onboarding.text.trimEnd(),
+    "~~~~",
+  ].join("\n");
+  const skill = `<skill name="${ALIGN_SKILL}" location="${ALIGN_SKILL_FILE}">\nReferences are relative to ${dirname(ALIGN_SKILL_FILE)}.\n\n${body.trim()}\n</skill>`;
+  return `${skill}\n\n${request}`;
+}
+
+/**
+ * Everything `/zita align-harness` does before the skill runs: creates
+ * `.zita/` when there is none, rewrites the counts in `onboarding.md`, runs
+ * the tool check, and composes the message that starts the skill.
+ */
+export async function prepareAlignment(status: ZitaStatus, args: string, machine: Machine = thisMachine()): Promise<Alignment> {
+  if (status.state === "no-repo") return { ok: false, problem: `${status.cwd} is not inside a git repo, so there is nowhere to put .zita/.` };
+  const { zitaDir, created } = await ensureZitaDir(status);
+  const onboarding = await refreshOnboarding(zitaDir);
+  const tools = describeTools(await checkTools([status.gitRoot], machine));
+  const prompt = await composePrompt(args, tools, onboarding);
+  return { ok: true, zitaDir, created, onboarding, tools, prompt };
+}

@@ -1,0 +1,333 @@
+import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { ALIGN_SKILL_FILE } from "../src/align.ts";
+import { CHECKS } from "../src/checks.ts";
+import zita, { OPENED_MESSAGE } from "../src/index.ts";
+import { checkTestRunner, checkTools, describeTools, type Machine } from "../src/machine.ts";
+import { GENERATED_END, GENERATED_START, INITIAL_NOTES, notesOf } from "../src/onboarding.ts";
+import { allApplied, loadExtension, makeContext, makeDir, makeRepo, write } from "./helpers.ts";
+
+let home: string;
+const savedHome = process.env["ZITA_HOME"];
+beforeEach(() => {
+  home = makeDir("zita-home-");
+  process.env["ZITA_HOME"] = home;
+});
+afterEach(() => {
+  if (savedHome === undefined) delete process.env["ZITA_HOME"];
+  else process.env["ZITA_HOME"] = savedHome;
+});
+
+const onboardingOf = (root: string) => readFileSync(join(root, ".zita/onboarding.md"), "utf8");
+
+/** The generated part of a file, between the markers. */
+const generatedOf = (text: string) => text.slice(text.indexOf(GENERATED_START), text.indexOf(GENERATED_END) + GENERATED_END.length);
+
+function activeRepo(): string {
+  const root = makeRepo();
+  write(root, ".zita/zita.json", '{"version":1}\n');
+  return root;
+}
+
+async function runZita(root: string, args: string, sessionId = "session-1") {
+  const extension = loadExtension(zita);
+  const ctx = makeContext(root, sessionId);
+  await extension.commands.get("zita")!(args, ctx);
+  return { ...extension, ctx };
+}
+
+/** A manifest with known counts: 3 applied, 2 pending (one with no reason), 1 not-applicable, one unknown ID, the rest no status. */
+function writeFixtureManifest(root: string): void {
+  const [a, b, c, d, e, f] = CHECKS.map((check) => check.id);
+  write(
+    root,
+    ".zita/checks.json",
+    JSON.stringify({
+      checks: {
+        [a!]: { status: "applied" },
+        [b!]: { status: "applied" },
+        [c!]: { status: "applied" },
+        [d!]: { status: "pending", reason: "not in place yet" },
+        [e!]: { status: "pending" },
+        [f!]: { status: "not-applicable", reason: "no such thing here" },
+        "XYZ-1": { status: "applied" },
+      },
+    }),
+  );
+}
+
+describe("/zita align-harness", () => {
+  test("creates .zita/ at the git root when there is none, with zita.json and onboarding.md, then starts the skill", async () => {
+    const root = makeRepo();
+    write(root, "src/app.ts", "export {};\n");
+    const { ctx, sent } = await runZita(join(root, "src"), "align-harness");
+
+    expect(JSON.parse(readFileSync(join(root, ".zita/zita.json"), "utf8"))).toEqual({ version: 1 });
+    expect(ctx.notifications).toEqual([
+      {
+        message: `Created ${join(root, ".zita")} with zita.json and onboarding.md. Run /reload once the alignment is done to turn zita on in this session.`,
+        level: "info",
+      },
+      { message: OPENED_MESSAGE, level: "warning" },
+    ]);
+    const text = onboardingOf(root);
+    expect(text.startsWith(`# zita onboarding\n\n${GENERATED_START}\n`)).toBe(true);
+    expect(text.endsWith(`${GENERATED_END}\n\n${INITIAL_NOTES}`)).toBe(true);
+    expect(text).toContain("- Check statuses: not started: checks.json is missing");
+    expect(text).toContain(`- no status: ${String(CHECKS.length)}`);
+    expect(sent).toHaveLength(1);
+  });
+
+  test("starts the skill with its text, the tool check and the file as it is now", async () => {
+    const root = activeRepo();
+    const { sent } = await runZita(root, "align-harness");
+    const prompt = sent[0]!.content as string;
+    const skill = readFileSync(ALIGN_SKILL_FILE, "utf8");
+
+    expect(prompt).toMatch(new RegExp(`^<skill name="align-harness" location="${ALIGN_SKILL_FILE}">\\nReferences are relative to `));
+    expect(prompt).toContain(skill.slice(skill.indexOf("# Align the harness")).trim());
+    expect(prompt).not.toContain("disable-model-invocation");
+    expect(prompt).toContain("</skill>\n\nStart the alignment of this repo.\n\n## Tool check\n\n");
+    expect(prompt).toMatch(/Missing \(\d+\):|Nothing is missing\./);
+    expect(prompt).toContain(`## ${join(root, ".zita/onboarding.md")}, as it is now\n\n~~~~markdown\n${onboardingOf(root).trimEnd()}\n~~~~`);
+  });
+
+  test("a second run starts from the file: the notes the skill wrote are in the message", async () => {
+    const root = activeRepo();
+    await runZita(root, "align-harness");
+    const notes = "## Decisions\n\n- The backend and the frontend are two projects.\n\n## Next steps\n\n- Map the frontend's roles.\n";
+    write(root, ".zita/onboarding.md", onboardingOf(root).replace(INITIAL_NOTES, notes));
+
+    const { sent } = await runZita(root, "align-harness", "session-2");
+    const prompt = sent[0]!.content as string;
+    expect(prompt).toContain("- The backend and the frontend are two projects.");
+    expect(prompt).toContain("- Map the frontend's roles.");
+    expect(notesOf(onboardingOf(root))).toContain(notes);
+  });
+
+  test("starts on an invalid zita.json and leaves it for the skill to fix", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":2}\n');
+    const { sent, ctx } = await runZita(root, "align-harness");
+    expect(sent).toHaveLength(1);
+    expect(ctx.notifications).toEqual([{ message: OPENED_MESSAGE, level: "warning" }]);
+    expect(readFileSync(join(root, ".zita/zita.json"), "utf8")).toBe('{"version":2}\n');
+  });
+});
+
+describe("onboarding.md", () => {
+  test("shows the counts of the repo's manifest and applied files", async () => {
+    const root = activeRepo();
+    writeFixtureManifest(root);
+    write(root, ".zita/skills/choose-the-right-state.md", "Applied text.\n");
+    await runZita(root, "onboarding");
+
+    expect(generatedOf(onboardingOf(root))).toBe(
+      [
+        GENERATED_START,
+        "",
+        "## Where the setup is",
+        "",
+        "### Stages",
+        "",
+        "- Role map: not available, zita cannot read a role map yet",
+        `- Check statuses: not done: ${String(CHECKS.length - 6)} IDs have no status, 2 other flags`,
+        "- Applied text: done: 1 of 1 skill has an applied file",
+        "",
+        "### Check IDs by status",
+        "",
+        `${String(CHECKS.length)} check IDs:`,
+        "",
+        "- applied: 3",
+        "- pending: 2",
+        "- not-applicable: 1",
+        `- no status: ${String(CHECKS.length - 6)}`,
+        "",
+        `${String(CHECKS.length - 6 + 2)} flags in checks.json; \`/zita status\` lists them.`,
+        "",
+        "### Skills",
+        "",
+        "With an applied file (1): choose-the-right-state",
+        "",
+        "Without one (0): none",
+        "",
+        "### Overrides",
+        "",
+        "zita reads no threshold overrides yet.",
+        "",
+        GENERATED_END,
+      ].join("\n"),
+    );
+  });
+
+  test("shows the status stage done when every ID has a status and nothing is flagged", async () => {
+    const root = activeRepo();
+    write(root, ".zita/checks.json", JSON.stringify({ checks: allApplied() }));
+    write(root, ".zita/skills/choose-the-right-state.md", "---\nbad: key\n---\nText.\n");
+    await runZita(root, "onboarding");
+    const text = onboardingOf(root);
+    expect(text).toContain("- Check statuses: done: every check ID has a status, nothing flagged");
+    expect(text).toContain(`- applied: ${String(CHECKS.length)}`);
+    expect(text).toContain("- Applied text: not started: 0 of 1 skill has an applied file");
+    expect(text).toMatch(/Without one \(1\): choose-the-right-state \(file invalid: .*"bad"\)$/m);
+    expect(text).not.toContain("flags in checks.json");
+  });
+
+  test("an invalid checks.json counts every ID as having no status", async () => {
+    const root = activeRepo();
+    write(root, ".zita/checks.json", "{ nope");
+    await runZita(root, "onboarding");
+    const text = onboardingOf(root);
+    expect(text).toMatch(/- Check statuses: not done: checks\.json is invalid \(not valid JSON/);
+    expect(text).toContain(`- no status: ${String(CHECKS.length)}`);
+  });
+
+  test("regenerating updates the counts and keeps the skill's notes byte for byte", async () => {
+    const root = activeRepo();
+    await runZita(root, "onboarding");
+    const notesBefore = "Intro the skill wrote above the counts.\n\n";
+    const notesAfter = "\n\n## Decisions\n\n- Keep `apps/` as two projects.\n\n## Open questions\n\n- Is `lib/` shared code?\n";
+    const first = onboardingOf(root);
+    write(root, ".zita/onboarding.md", notesBefore + generatedOf(first) + notesAfter);
+
+    writeFixtureManifest(root);
+    const { ctx } = await runZita(root, "onboarding");
+    const second = onboardingOf(root);
+    expect(ctx.notifications).toEqual([{ message: `Updated the counts in ${join(root, ".zita/onboarding.md")}.`, level: "info" }]);
+    expect(second).toBe(notesBefore + generatedOf(second) + notesAfter);
+    expect(second).toContain("- applied: 3");
+
+    const { ctx: again } = await runZita(root, "onboarding");
+    expect(again.notifications[0]!.message).toBe(`The counts in ${join(root, ".zita/onboarding.md")} are up to date.`);
+    expect(onboardingOf(root)).toBe(second);
+  });
+
+  test("a hand edit inside the generated part is overwritten", async () => {
+    const root = activeRepo();
+    await runZita(root, "onboarding");
+    write(root, ".zita/onboarding.md", onboardingOf(root).replace(/- applied: \d+/, "- applied: 999"));
+    await runZita(root, "onboarding");
+    expect(onboardingOf(root)).toContain("- applied: 0");
+    expect(onboardingOf(root)).not.toContain("999");
+  });
+
+  test("with its markers gone, the counts go on top and the old text is kept whole", async () => {
+    const root = activeRepo();
+    const old = "# My notes\n\n- applied: 999\n";
+    write(root, ".zita/onboarding.md", old);
+    await runZita(root, "onboarding");
+    const text = onboardingOf(root);
+    expect(text.startsWith(`# zita onboarding\n\n${GENERATED_START}`)).toBe(true);
+    expect(text.endsWith(`${GENERATED_END}\n\n${old}`)).toBe(true);
+  });
+
+  test("/zita onboarding without a .zita/ says zita is off and writes nothing", async () => {
+    const root = makeRepo();
+    const { ctx } = await runZita(root, "onboarding");
+    expect(ctx.notifications[0]!.message).toMatch(/^zita is off: no \.zita\/ directory/);
+    expect(existsSync(join(root, ".zita"))).toBe(false);
+  });
+
+  test("is regenerated when a turn ends in a session where .zita/ is open, and only then", async () => {
+    const root = activeRepo();
+    const { commands, emit } = loadExtension(zita);
+    const open = makeContext(root, "open");
+    const closed = makeContext(root, "closed");
+    await commands.get("zita")!("align-harness", open);
+    expect(onboardingOf(root)).toContain("- applied: 0");
+
+    writeFixtureManifest(root);
+    await emit("turn_end", { type: "turn_end" }, closed);
+    expect(onboardingOf(root)).toContain("- applied: 0");
+    await emit("turn_end", { type: "turn_end" }, open);
+    expect(onboardingOf(root)).toContain("- applied: 3");
+
+    write(root, ".zita/checks.json", JSON.stringify({ checks: allApplied() }));
+    await commands.get("zita")!("lock", open);
+    await emit("turn_end", { type: "turn_end" }, open);
+    expect(onboardingOf(root)).toContain("- applied: 3");
+  });
+});
+
+describe("tool check", () => {
+  /** A folder of fake executables, one per name. */
+  function binDir(names: string[]): string {
+    const dir = makeDir("zita-bin-");
+    for (const name of names) chmodSync(write(dir, name, "#!/bin/sh\n"), 0o755);
+    return dir;
+  }
+
+  const machine = (overrides: Partial<Machine> & { path: string[] }): Machine => ({
+    env: { PATH: overrides.path.join(":"), ...(overrides.env ?? {}) },
+    nodeVersion: overrides.nodeVersion ?? "24.1.0",
+    bundledBin: overrides.bundledBin ?? makeDir("zita-bundled-"),
+    bundled: overrides.bundled ?? [],
+  });
+
+  function vitestProject(installed: boolean): string {
+    const root = makeRepo();
+    write(root, "package.json", JSON.stringify({ devDependencies: { vitest: "^5" }, scripts: { test: "vitest run" } }));
+    write(root, "pnpm-lock.yaml", "");
+    if (installed) chmodSync(write(root, "node_modules/.bin/vitest", "#!/bin/sh\n"), 0o755);
+    return root;
+  }
+
+  test("with every tool present, nothing is missing", async () => {
+    const root = vitestProject(true);
+    const bundled = binDir(["sg"]);
+    const checks = await checkTools(
+      [root],
+      machine({
+        path: [binDir(["git", "pi", "gitleaks"])],
+        env: { TYPESAFE_API_KEY: "k" },
+        bundledBin: bundled,
+        bundled: [{ name: "ast-grep", bin: "sg" }],
+      }),
+    );
+    expect(checks.map((check) => [check.kind, check.state])).toEqual([
+      ["runtime", "ok"],
+      ["git", "ok"],
+      ["pi", "ok"],
+      ["bundled", "ok"],
+      ["machine", "ok"],
+      ["key", "ok"],
+      ["test-runner", "ok"],
+    ]);
+    expect(describeTools(checks).split("\n")[0]).toBe("Nothing is missing.");
+  });
+
+  test("lists each missing tool with how to install it", async () => {
+    const root = vitestProject(false);
+    const checks = await checkTools(
+      [root],
+      machine({ path: [makeDir("zita-empty-")], nodeVersion: "22.3.0", bundled: [{ name: "ast-grep", bin: "sg" }] }),
+    );
+    const text = describeTools(checks);
+    expect(text.split("\n\n")[0]!.split("\n")).toEqual([
+      "Missing (7):",
+      "- Node 24 or later: Node 22.3.0. Install: nvm install 24 (or https://nodejs.org)",
+      "- git: not on PATH. Install: brew install git (or https://git-scm.com/downloads)",
+      "- pi: not on PATH. Install: npm install -g @earendil-works/pi-coding-agent",
+      expect.stringMatching(/^- ast-grep: not in zita's dependencies\. Install: reinstall zita: pi install \//),
+      "- gitleaks: not on PATH; scans staged changes for secrets (PRD-13). Install: brew install gitleaks (or https://github.com/gitleaks/gitleaks#installing)",
+      "- TYPESAFE_API_KEY: not set; reviews still run, but only exact duplicate findings are filtered. Install: export TYPESAFE_API_KEY=<key> before starting pi",
+      `- vitest (${root}): declared but not installed. Install: cd ${root} && pnpm install`,
+    ]);
+  });
+
+  test("finds pytest for a Python project, and says when it cannot tell the runner", async () => {
+    const python = makeRepo();
+    write(python, "pyproject.toml", "[tool.pytest.ini_options]\n");
+    expect(await checkTestRunner(python, { PATH: binDir(["pytest"]) })).toMatchObject({ name: `pytest (${python})`, state: "ok" });
+    expect(await checkTestRunner(python, { PATH: "" })).toMatchObject({ state: "missing", install: "pip install pytest" });
+
+    const custom = makeRepo();
+    write(custom, "package.json", JSON.stringify({ scripts: { test: "node --test" } }));
+    expect(await checkTestRunner(custom, { PATH: "" })).toMatchObject({
+      state: "unknown",
+      detail: 'scripts.test is "node --test", a runner zita does not recognise',
+    });
+    expect(await checkTestRunner(makeRepo(), { PATH: "" })).toMatchObject({ state: "unknown", detail: "no package.json or pytest setup found" });
+  });
+});

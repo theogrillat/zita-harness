@@ -5,7 +5,11 @@ import type {
   RegisteredCommand,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import { join } from "node:path";
+import { ALIGN_SKILL, prepareAlignment, refreshOnboarding } from "./align.ts";
 import { describeChecks } from "./check-table.ts";
+import { CONFIG_FILE } from "./config.ts";
+import { ONBOARDING_FILE } from "./onboarding.ts";
 import { refusalForCall, refusalMessage } from "./guard.ts";
 import { manifestWarning, readManifest } from "./manifest.ts";
 import { loadReviewers } from "./reviews/reviewers.ts";
@@ -17,11 +21,10 @@ import { buildSkills, findShadows, readApplied, servedFile, SKILLS } from "./ski
 import turnEnd from "./turn-end/index.ts";
 import { describeShadow, describeSkill, describeStatus, resolveStatus, type ZitaStatus } from "./status.ts";
 
-/** The skill `/zita align-harness` starts. */
-export const ALIGN_SKILL = "align-harness";
+export { ALIGN_SKILL } from "./align.ts";
 
 /** What `/zita` takes after its name for `.zita/` itself. The reviewers add their own commands. */
-const SUBCOMMANDS = ["status", "unlock", "lock", ALIGN_SKILL] as const;
+const SUBCOMMANDS = ["status", "unlock", "lock", ALIGN_SKILL, "onboarding"] as const;
 
 export const OPENED_MESSAGE = [
   ".zita/ is open to the agent for this session.",
@@ -84,6 +87,19 @@ export default function zita(pi: ExtensionAPI): void {
     open.delete(sessionOf(ctx));
   });
 
+  // While `.zita/` is open, the counts in onboarding.md follow what the agent writes there.
+  // Only at turn end: rewriting the file between two of the agent's edits would break the second.
+  pi.on("turn_end", async (_event, ctx) => {
+    if (!open.has(sessionOf(ctx))) return;
+    const status = await resolveStatus(ctx.cwd);
+    if (status.state === "no-repo" || status.state === "no-zita") return;
+    try {
+      await refreshOnboarding(status.zitaDir);
+    } catch (error) {
+      say(ctx, `zita could not update ${join(status.zitaDir, ONBOARDING_FILE)}: ${(error as Error).message}`, "warning");
+    }
+  });
+
   const reviewCommands = gateReviews(pi);
   const names = (): string[] => [...SUBCOMMANDS, ...reviewCommands.names()];
   const usage = () => `Usage: /zita [${names().join(" | ")}]`;
@@ -94,15 +110,33 @@ export default function zita(pi: ExtensionAPI): void {
     say(ctx, OPENED_MESSAGE, "warning");
   };
 
-  const startAlignment = (args: string, ctx: ExtensionCommandContext) => {
-    openZita(ctx);
-    const skill = `skill:${ALIGN_SKILL}`;
-    if (!pi.getCommands().some((command) => command.name === skill)) {
-      say(ctx, `The ${ALIGN_SKILL} skill is not available in this pi session, so it was not started.`, "error");
+  /**
+   * `/zita align-harness`: creates `.zita/` when there is none, rewrites the
+   * counts in onboarding.md, opens `.zita/` for the session, and starts the
+   * skill with the tool check and the file as it is now.
+   */
+  const startAlignment = async (args: string, ctx: ExtensionCommandContext) => {
+    const alignment = await prepareAlignment(await resolveStatus(ctx.cwd), args);
+    if (!alignment.ok) {
+      say(ctx, `${ALIGN_SKILL} was not started: ${alignment.problem}`, "error");
       return;
     }
-    const prompt = args === "" ? `/${skill}` : `/${skill} ${args}`;
-    pi.sendUserMessage(prompt, ctx.isIdle() ? { expandPromptTemplates: true } : { expandPromptTemplates: true, deliverAs: "followUp" });
+    if (alignment.created) {
+      say(ctx, `Created ${alignment.zitaDir} with ${CONFIG_FILE} and ${ONBOARDING_FILE}. Run /reload once the alignment is done to turn zita on in this session.`, "info");
+    }
+    openZita(ctx);
+    pi.sendUserMessage(alignment.prompt, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
+  };
+
+  /** `/zita onboarding`: rewrites the counts in onboarding.md, keeping the notes. */
+  const updateOnboarding = async (ctx: ExtensionCommandContext) => {
+    const status = await resolveStatus(ctx.cwd);
+    if (status.state === "no-repo" || status.state === "no-zita") {
+      say(ctx, describeStatus(status), "info");
+      return;
+    }
+    const { file, changed } = await refreshOnboarding(status.zitaDir);
+    say(ctx, changed ? `Updated the counts in ${file}.` : `The counts in ${file} are up to date.`, "info");
   };
 
   /** `/zita` alone: the status, then for each served skill what it holds and whether another skill hides it. */
@@ -150,7 +184,7 @@ export default function zita(pi: ExtensionAPI): void {
   };
 
   pi.registerCommand("zita", {
-    description: `Show whether zita is active here and what each skill holds. \`status\` lists every check ID with its status, reason and what enforces it. \`unlock\` or \`lock\` opens or closes .zita/ for this session; \`align-harness\` opens it and starts the skill; ${reviewCommands
+    description: `Show whether zita is active here and what each skill holds. \`status\` lists every check ID with its status, reason and what enforces it. \`unlock\` or \`lock\` opens or closes .zita/ for this session; \`align-harness\` opens it and starts the skill; \`onboarding\` updates the counts in .zita/onboarding.md; ${reviewCommands
       .names()
       .map((name) => `\`${name}\``)
       .join(", ")} drive the reviewers`,
@@ -175,7 +209,10 @@ export default function zita(pi: ExtensionAPI): void {
           say(ctx, CLOSED_MESSAGE, "info");
           return;
         case ALIGN_SKILL:
-          startAlignment(rest.join(" "), ctx);
+          await startAlignment(rest.join(" "), ctx);
+          return;
+        case "onboarding":
+          await updateOnboarding(ctx);
           return;
         default:
           if (!(await reviewCommands.run(subcommand, rest.join(" "), ctx)))
