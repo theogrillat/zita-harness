@@ -38,18 +38,21 @@ function seconds(ms: number): string {
     : `${String(Math.round(ms / 1000))}s`;
 }
 
-type Decided = FindingView & { status: "accepted" | "rejected" };
+type Decided = FindingView & { status: "accepted" | "rejected" | "disputed" };
 
 const FINDING: Record<Decided["status"], { icon: string; color: Color }> = {
   accepted: { icon: "✓", color: "success" },
   rejected: { icon: "✗", color: "muted" },
+  disputed: { icon: "⚑", color: "error" },
 };
 
-/** Only accepted and rejected findings are worth surfacing. */
+/** Only decided findings (accepted, rejected or disputed) are worth surfacing. */
 function decided(entry: FeedEntry, lookup: Lookup): Decided[] {
   return entry.findingIds.flatMap((id) => {
     const view = lookup(id);
-    return view?.status === "accepted" || view?.status === "rejected"
+    return view?.status === "accepted" ||
+      view?.status === "rejected" ||
+      view?.status === "disputed"
       ? [view as Decided]
       : [];
   });
@@ -74,25 +77,36 @@ function summary(findings: readonly Decided[]): {
   text: string;
   accepted: number;
   rejected: number;
+  disputed: number;
 } {
   const accepted = findings.filter((f) => f.status === "accepted").length;
-  const rejected = findings.length - accepted;
+  const rejected = findings.filter((f) => f.status === "rejected").length;
+  const disputed = findings.filter((f) => f.status === "disputed").length;
   const text = [
     accepted > 0 ? `${String(accepted)} accepted` : "",
     rejected > 0 ? `${String(rejected)} rejected` : "",
+    disputed > 0 ? `${String(disputed)} disputed` : "",
   ]
     .filter(Boolean)
     .join(" · ");
+  const counted = { text, accepted, rejected, disputed };
+  // A dispute leaves its finding open, so it outranks the other looks.
+  if (disputed > 0) return { icon: "⚑", color: "error", ...counted };
   return accepted > 0
-    ? { icon: "◆", color: "warning", text, accepted, rejected }
-    : { icon: "✗", color: "muted", text, accepted, rejected };
+    ? { icon: "◆", color: "warning", ...counted }
+    : { icon: "✗", color: "muted", ...counted };
 }
 
-/** Compact verdict counts for the collapsed row, e.g. `1✓ 2✗`. */
-function counts(theme: Painter, accepted: number, rejected: number): string {
+/** Compact verdict counts for the collapsed row, e.g. `1✓ 2✗ 1⚑`. */
+function counts(
+  theme: Painter,
+  state: { accepted: number; rejected: number; disputed: number },
+): string {
+  const { accepted, rejected, disputed } = state;
   return [
     accepted > 0 ? theme.fg("success", `${String(accepted)}✓`) : "",
     rejected > 0 ? theme.fg("muted", `${String(rejected)}✗`) : "",
+    disputed > 0 ? theme.fg("error", `${String(disputed)}⚑`) : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -118,7 +132,7 @@ function entryLines(
   const marker = theme.fg("dim", open ? "▾" : "▸");
   const tail = running
     ? time
-    : `${counts(theme, state.accepted, state.rejected)} ${marker}`;
+    : `${counts(theme, state)} ${marker}`;
   const name = clip(entry.reviewer, Math.max(1, Math.floor(width / 3)));
   const right = `${theme.fg("dim", name)}  ${tail}`;
   const file = truncatePath(

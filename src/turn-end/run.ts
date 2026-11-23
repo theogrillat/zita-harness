@@ -40,6 +40,9 @@ export interface CheckRun {
   findings: CheckFinding[];
 }
 
+/** How a finding that says its check did not run begins. */
+export const CHECK_FAILED = "the check itself failed, so it did not run";
+
 /** A check that crashes is a blocking finding that says it did not run, never a silent pass. */
 function guarded(check: TurnEndCheck, repo: Repo, layout: ReturnType<typeof layoutOf>): CheckFinding[] {
   try {
@@ -49,7 +52,7 @@ function guarded(check: TurnEndCheck, repo: Repo, layout: ReturnType<typeof layo
       {
         check: check.id,
         blocking: true,
-        message: `the check itself failed, so it did not run: ${error instanceof Error ? error.message : String(error)}`,
+        message: `${CHECK_FAILED}: ${error instanceof Error ? error.message : String(error)}`,
       },
     ];
   }

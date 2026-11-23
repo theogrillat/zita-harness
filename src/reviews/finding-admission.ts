@@ -22,13 +22,15 @@ interface AdmissionRequest extends FindingScope {
   onModelCall?: ModelCallObserver;
   onJudgment?: JudgmentObserver;
   isCurrent: () => Promise<boolean>;
+  /** Whether the findings come from a blocking check; stored with each admitted finding. */
+  blocking?: boolean;
 }
 
 type Observers = Pick<
   AdmissionRequest,
   "signal" | "onModelCall" | "onJudgment"
 >;
-type Candidate = Finding & { duplicateKey: string };
+type Candidate = Omit<Finding, "blocking"> & { duplicateKey: string };
 
 export interface AdmissionResult {
   outcome: "obsolete" | "unchanged" | "added";
@@ -121,7 +123,7 @@ async function judgeNovelty(
           model: "jev-latest",
           state: {
             candidate: { ...candidate },
-            history: history.map(({ finding, verdict, reason }) => ({
+            history: history.map(({ finding: { blocking: _blocking, ...finding }, verdict, reason }) => ({
               ...finding,
               duplicateKey: finding.duplicateKey ?? finding.id,
               verdict: verdict ?? null,
@@ -199,7 +201,9 @@ export class FindingAdmission {
       novel = await novelFindings(novel, added, false, request);
     }
     const ids = novel
-      .filter((finding) => this.store.add(finding))
+      .filter((finding) =>
+        this.store.add(request.blocking === true ? { ...finding, blocking: true } : finding),
+      )
       .map((finding) => finding.id);
     return { outcome: ids.length > 0 ? "added" : "unchanged", ids };
   }
