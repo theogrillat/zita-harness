@@ -494,16 +494,25 @@ fixtures:
     - const sizes = [1, 2] as const;
 `;
 
+/**
+ * A repo with zita on, the default role map, every ID applied unless `checks`
+ * says otherwise, and `files` (paths under `.zita/` to their content).
+ */
+const zitaRepo = (files: Record<string, string>, checks?: Record<string, unknown>) => {
+  const root = makeRepo();
+  write(root, ".zita/zita.json", '{"version":1}');
+  write(root, ".zita/checks.json", JSON.stringify({ checks: { ...allApplied(), ...checks } }));
+  writeRoles(root);
+  for (const [path, content] of Object.entries(files)) write(root, `.zita/${path}`, content);
+  return root;
+};
+
+/** The lines of a findings message that each present one finding. */
+const findingLines = (message: Message) => message.content.split("\n").filter((line) => line.startsWith("- "));
+
 describe("rules from .zita/rules/", () => {
-  /** A repo with zita on, the default role map, every ID applied unless `checks` says otherwise, and `rules` as one rule file. */
-  const repoWithRules = (rules: string, checks?: Record<string, unknown>) => {
-    const root = makeRepo();
-    write(root, ".zita/zita.json", '{"version":1}');
-    write(root, ".zita/checks.json", JSON.stringify({ checks: { ...allApplied(), ...checks } }));
-    writeRoles(root);
-    write(root, ".zita/rules/casts.yml", rules);
-    return root;
-  };
+  /** `rules` as one rule file. */
+  const repoWithRules = (rules: string, checks?: Record<string, unknown>) => zitaRepo({ "rules/casts.yml": rules }, checks);
 
   test("an edit that breaks a rule gives a finding with its ID and skill, held until it is decided, and shown as the same card", async () => {
     const root = repoWithRules(castRule);
@@ -521,7 +530,7 @@ describe("rules from .zita/rules/", () => {
     await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
     const [message] = pi.sent;
     expect(message!.customType).toBe("zita-findings");
-    const lines = message!.content.split("\n").filter((line) => line.startsWith("- "));
+    const lines = findingLines(message!);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^- [0-9a-f]+ src\/user\.ts:2 DAT-6 No blind casts$/);
     expect(message!.content).toContain("input as User — A cast tells the compiler to stop checking.");
@@ -569,7 +578,7 @@ describe("rules from .zita/rules/", () => {
     write(root, "src/user.ts", "export const user = input as User;\n");
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
     await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
-    expect(pi.sent[0]!.content.split("\n").filter((line) => line.startsWith("- "))).toHaveLength(1);
+    expect(findingLines(pi.sent[0]!)).toHaveLength(1);
 
     await pi.command("status");
     const status = pi.notifications.at(-1)!;
@@ -580,17 +589,134 @@ describe("rules from .zita/rules/", () => {
   });
 });
 
+describe("lint from .zita/lint.json", () => {
+  /** `lint` as the lint mapping. */
+  const repoWithLint = (lint: unknown, checks?: Record<string, unknown>) => zitaRepo({ "lint.json": JSON.stringify(lint) }, checks);
+
+  test("an edit that breaks a mapped lint rule gives a finding with its ID and skill, held until it is decided, and shown as the same card", async () => {
+    const root = repoWithLint({ rules: { noConsole: { check: "PRD-14" }, noExplicitAny: { check: "ARC-7", exceptRoles: ["test"] } } });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([]);
+
+    // A file that plays no role, and one in a rule's exceptRoles, are not linted by it.
+    write(root, "scripts/load.ts", "console.log(1);\n");
+    write(root, "src/user.test.ts", "export const user: any = 1;\n");
+    write(root, "src/user.ts", "export function show(name: string): void {\n  console.log(name);\n}\n");
+    for (const path of ["scripts/load.ts", "src/user.test.ts", "src/user.ts"])
+      await pi.emit("tool_result", { toolName: "edit", input: { path }, isError: false });
+
+    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    const [message] = pi.sent;
+    expect(message!.customType).toBe("zita-findings");
+    const lines = findingLines(message!);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^- [0-9a-f]+ src\/user\.ts:2 PRD-14 Structured logs$/);
+    expect(message!.content).toContain("console.log — Don't use console. (lint rule noConsole; the server-use-case skill teaches the fix)");
+    expect(message!.content).toContain("Blocking: fix it and accept it, or dispute it.");
+    const id = /- ([0-9a-f]+) src\/user\.ts:2/.exec(message!.content)![1]!;
+
+    // The same gate as every other finding: the next tool call waits for a decision, and a blocking one cannot be rejected.
+    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toMatchObject({ block: true });
+    expect((await pi.tools[0]!.execute("call-1", { findingId: id, decision: "reject", reason: "logs are fine" })).details.saved).toBe(false);
+    expect((await pi.tools[0]!.execute("call-2", { findingId: id, decision: "accept", reason: "use the logger" })).details.saved).toBe(true);
+    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toBeUndefined();
+    const card = (pi.entries as Message[]).find((entry) => entry.customType === "zita-decision")!;
+    expect(pi.draw(card)![1]).toBe("  src/user.ts:2 · noConsole · accepted");
+
+    await pi.command("status");
+    const status = pi.notifications.at(-1)!.message;
+    expect(status.split("\n").find((line) => line.startsWith("PRD-14 "))).toMatch(/lint noConsole \(blocks\)$/);
+    expect(status.split("\n").find((line) => line.startsWith("ARC-7 "))).toMatch(/lint noExplicitAny \(blocks\)$/);
+  });
+
+  test("a lint rule mapped to an ID that is not applied stays silent", async () => {
+    const root = repoWithLint({ rules: { noConsole: { check: "PRD-14" } } }, { "PRD-14": { status: "pending", reason: "no logger yet" } });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "console.log(1);\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    await new Promise((done) => setTimeout(done, 1500));
+    expect(pi.sent).toEqual([]);
+    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toBeUndefined();
+    await pi.command("status");
+    expect(pi.notifications.at(-1)!.message.split("\n").find((line) => line.startsWith("PRD-14 "))).toMatch(/off$/);
+  });
+
+  test("only the mapped rules run: the repo's own lint config is not read, and formatting gives no finding", async () => {
+    const root = repoWithLint({ rules: { noConsole: { check: "PRD-14" } } });
+    // The repo's own Biome config turns noConsole off and noDebugger and the formatter on. zita reads none of it.
+    write(
+      root,
+      "biome.json",
+      JSON.stringify({ formatter: { enabled: true }, linter: { rules: { suspicious: { noConsole: "off", noDebugger: "error" } } } }),
+    );
+    write(root, ".eslintrc.json", JSON.stringify({ rules: { "no-debugger": "error" } }));
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    // Badly formatted, a debugger statement, an any, and one console call.
+    write(root, "src/user.ts", "export   function show( name:any ){\ndebugger;\n    console.log(name)\n}\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    const lines = findingLines(pi.sent[0]!);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/src\/user\.ts:3 PRD-14 Structured logs$/);
+  });
+
+  test("a rule that follows imports sees the rest of the repo", async () => {
+    const root = repoWithLint({ rules: { noImportCycles: { check: "ARC-2" } } });
+    write(root, "src/b.ts", 'import { a } from "./a.ts";\nexport const b = () => a();\n');
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/a.ts", 'import { b } from "./b.ts";\nexport const a = () => b();\n');
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/a.ts" }, isError: false });
+    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    expect(findingLines(pi.sent[0]!)[0]).toMatch(/src\/a\.ts:1 ARC-2 No dependency cycles$/);
+  });
+
+  test("a mapping with an unknown rule, an unknown ID or options Biome does not take is refused and reported; the others still run", async () => {
+    const root = repoWithLint({
+      rules: {
+        noConsole: { check: "PRD-14" },
+        noSuchRule: { check: "PRD-14" },
+        noExplicitAny: { check: "XYZ-1" },
+        useMaxParams: { check: "SIM-7", options: { bogus: 1 } },
+        "format": { check: "SIM-1" },
+      },
+    });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([
+      {
+        level: "warning",
+        message: [
+          `zita: 4 lint rules in ${join(root, ".zita/lint.json")} refused; they do not run:`,
+          "- noSuchRule: Biome has no lint rule named noSuchRule",
+          "- noExplicitAny: check: XYZ-1 is not a zita check ID",
+          '- useMaxParams: Biome does not take these options for useMaxParams: {"bogus":1}',
+          "- format: Biome has no lint rule named format",
+        ].join("\n"),
+      },
+    ]);
+    write(root, "src/user.ts", "console.log(1);\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    expect(findingLines(pi.sent[0]!)).toHaveLength(1);
+
+    await pi.command("status");
+    const status = pi.notifications.at(-1)!;
+    expect(status.level).toBe("warning");
+    expect(status.message).toContain("Refused lint rules (4)");
+  });
+});
+
 describe("blocking checks: fix or dispute", () => {
   /** A repo with zita on, every ID applied but for `checks`, the cast rule, and optionally a reviewer list. */
-  const repo = (checks?: Record<string, unknown>, reviewers?: unknown[]) => {
-    const root = makeRepo();
-    write(root, ".zita/zita.json", '{"version":1}');
-    write(root, ".zita/checks.json", JSON.stringify({ checks: { ...allApplied(), ...checks } }));
-    writeRoles(root);
-    write(root, ".zita/rules/casts.yml", castRule);
-    if (reviewers !== undefined) write(root, ".zita/reviewers.json", JSON.stringify({ reviewers }));
-    return root;
-  };
+  const repo = (checks?: Record<string, unknown>, reviewers?: unknown[]) =>
+    zitaRepo(
+      { "rules/casts.yml": castRule, ...(reviewers === undefined ? {} : { "reviewers.json": JSON.stringify({ reviewers }) }) },
+      checks,
+    );
 
   /** Starts a session, writes a cast into domain code and waits for the rule's finding. Returns the session and the finding's ID. */
   const castFinding = async (root: string) => {
