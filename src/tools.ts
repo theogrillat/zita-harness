@@ -2,7 +2,8 @@
  * The tools behind the single-run checks, and where each is found.
  *
  * zita brings the analysers in its own dependencies (dead code, the import
- * graph, copy-paste). The repo brings its test runner. Two tools must be on
+ * graph, copy-paste) and the mutation tester, Stryker, whose vitest runner
+ * runs the repo's own vitest. The repo brings its test runner. Two tools must be on
  * the machine: the secrets scanner, and the security scanner with its rule
  * pack, which zita cannot ship. A check whose tool cannot be found is off,
  * with the reason; it is never a silent pass.
@@ -66,9 +67,16 @@ export const DEPENDENCY_CRUISER: BundledTool = {
   why: "reads the import graph (FEA-1, FEA-6, FEA-7, ARC-1)",
 };
 export const JSCPD: BundledTool = { name: "jscpd", package: "jscpd", bin: "jscpd", why: "finds copy-paste (SIM-5)" };
+/** Stryker, with its vitest runner beside it, which runs the repo's own vitest. */
+export const STRYKER: BundledTool = {
+  name: "stryker",
+  package: "@stryker-mutator/core",
+  bin: "stryker",
+  why: "plants bugs in the new lines to see whether a test fails (TST-7, DES-1)",
+};
 
 /** The tools zita brings. */
-export const BUNDLED_TOOLS: readonly BundledTool[] = [KNIP, DEPENDENCY_CRUISER, JSCPD];
+export const BUNDLED_TOOLS: readonly BundledTool[] = [KNIP, DEPENDENCY_CRUISER, JSCPD, STRYKER];
 
 /**
  * The script a bundled tool runs, found from `packageRoot` up through each

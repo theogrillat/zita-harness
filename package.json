@@ -39,6 +39,8 @@
   "dependencies": {
     "@ast-grep/napi": "^0.51.3",
     "@biomejs/wasm-nodejs": "2.6.8",
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/vitest-runner": "^10.1.1",
     "@typesafe-ai/sdk": "^0.6.0",
     "dependency-cruiser": "^18.8.0",
     "diff": "^9.0.0",
