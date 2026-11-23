@@ -9,6 +9,7 @@ import { unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 import { describeRefusal, ruleRoleNotMapped, type RuleSet } from "./rules.ts";
 import { CODE_SCANS } from "./code-scans/run.ts";
 import { describeThresholds, type ThresholdSet } from "./thresholds.ts";
+import { JUDGED_CHECKS } from "./judged/run.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
 import { describeOrigin, TYPE_CHECK, type ProjectInfo, type TypeScriptOrigin } from "./type-check.ts";
 
@@ -88,6 +89,13 @@ function enforcement(
     const off = offReason(roles, scan.roles, noTypeScript ? "no TypeScript project" : null);
     const skipped = notTypeScript.length > 0 ? `; off in ${notTypeScript.join(", ")}: not TypeScript` : "";
     names.unshift(tagged("code scan", off, manifest.overrides.get(id) ?? scan.blocking, skipped));
+  }
+  const judged = JUDGED_CHECKS.find((check) => check.id === id);
+  if (judged !== undefined) {
+    const noTypeScript = roles.projects.length > 0 && notTypeScript.length === roles.projects.length;
+    const off = offReason(roles, judged.roles, noTypeScript ? "no TypeScript project" : null);
+    const skipped = notTypeScript.length > 0 ? `; off in ${notTypeScript.join(", ")}: not TypeScript` : "";
+    names.unshift(tagged("judged check, turn end", off, manifest.overrides.get(id) ?? false, skipped));
   }
   return names.length > 0 ? names.join(", ") : "nothing yet";
 }
@@ -176,7 +184,7 @@ export function describeChecks(
   const overridden = manifest.rows.filter((row) => row.blocking !== null).length;
   if (overridden > 0) lines.push(`${String(overridden)} check ID${overridden === 1 ? "" : "s"} override${overridden === 1 ? "s" : ""} zita's blocking default.`);
   if (notTypeScript.length > 0) {
-    const off = CODE_SCANS.filter((scan) => manifest.applied.has(scan.id)).map((scan) => scan.id);
+    const off = [...CODE_SCANS, ...JUDGED_CHECKS].filter((scan) => manifest.applied.has(scan.id)).map((scan) => scan.id);
     lines.push(
       "",
       `Not TypeScript (no tsconfig.json from the project's root up to the folder holding .zita/): ${notTypeScript.join(", ")}. The code scans skip ${notTypeScript.length === 1 ? "it" : "them"}, so these applied checks are off there: ${off.length > 0 ? off.join(", ") : "none"}.`,

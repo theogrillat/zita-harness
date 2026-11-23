@@ -9,6 +9,7 @@
  */
 import { findCheck } from "./checks.ts";
 import { CODE_SCANS } from "./code-scans/run.ts";
+import { JUDGED_CHECKS } from "./judged/run.ts";
 import { lintRoleNotMapped, type LintSet } from "./lint.ts";
 import type { ReviewerConfig } from "./reviews/reviewers.ts";
 import { roleNotMapped } from "./reviews/reviewers.ts";
@@ -97,6 +98,7 @@ export function switchedOff(map: RoleMap, enforcers: RepoEnforcers): string[] {
   const builtIn = [
     ...TURN_END_CHECKS.map((check) => ({ id: check.id, kind: "turn-end check", roles: check.roles })),
     ...CODE_SCANS.map((scan) => ({ id: scan.id, kind: "code scan", roles: scan.roles })),
+    ...JUDGED_CHECKS.map((check) => ({ id: check.id, kind: "judged check", roles: check.roles })),
   ];
   for (const check of builtIn) {
     const missing = unmappedRoles(map, check.roles);

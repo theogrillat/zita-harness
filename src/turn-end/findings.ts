@@ -35,6 +35,12 @@ export interface CheckFinding {
   quote?: string;
   /** The agent's dispute of this problem, when it made one. It clears nothing: the finding still blocks. */
   dispute?: ShownDispute;
+  /**
+   * A judged check's verdict: `new` when the judge gave it in this run, so the
+   * agent decides on it; `known` when it was given before and already put to
+   * the agent, so it is only recorded.
+   */
+  judged?: "new" | "known";
 }
 
 /** What one check returns: a finding without its check ID, which the runner stamps from the check's `id`. */
