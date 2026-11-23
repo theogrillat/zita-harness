@@ -38,7 +38,7 @@ vi.mock("../src/turn-end/checks/tst-9-domain-has-unit-tests.ts", async (importOr
 type Handler = (event: unknown, ctx: unknown) => unknown;
 interface Tool {
   name: string;
-  execute: (id: string, params: { findingId: string; decision: "accept" | "reject"; reason: string }) => Promise<{ details: { saved: boolean } }>;
+  execute: (id: string, params: { findingId: string; decision: "accept" | "reject" | "dispute"; reason: string }) => Promise<{ details: { saved: boolean } }>;
 }
 interface Message {
   customType: string;
@@ -180,7 +180,7 @@ describe("checks when a turn ends", () => {
     const [message] = first!.entries;
     expect(message).toMatchObject({ type: "custom_message", customType: "zita-findings", display: false });
     expect(message!.content).toContain("src/clock.ts:1 TST-9 · domain function tick has no unit test beside it");
-    expect(message!.content).toContain("Blocking: fix it, or reject it with the reason it is wrong. → functional-core › Values in, values out");
+    expect(message!.content).toContain("Blocking: fix it, or dispute it with the reason it is wrong. → functional-core › Values in, values out");
     // The non-blocking findings come along, to be decided too.
     expect(message!.content).toContain("(the change) CTX-1 · 1 lines changed in 1 files");
     expect(message!.content).toContain("zita_decide(findingId, decision, reason)");
@@ -189,16 +189,23 @@ describe("checks when a turn ends", () => {
     // Every other tool call is refused until each finding is decided.
     const ids = [...message!.content.matchAll(/^- ([0-9a-f]{16}) /gm)].map((match) => match[1]!);
     expect(ids).toHaveLength(2);
+    const idOf = (text: string) => /^- ([0-9a-f]{16}) (.*)$/m.exec(message!.content.split("\n").find((line) => line.includes(text))!)![1]!;
+    const [sizeId, testId] = [idOf("CTX-1"), idOf("TST-9")];
     expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/clock.ts" } })).toMatchObject({ block: true });
     const decide = pi.tools[0]!;
-    for (const id of ids) expect((await decide.execute("c", { findingId: id, decision: "reject", reason: "tick is wired, not a rule" })).details.saved).toBe(true);
+    // The non-blocking finding is accepted or rejected; the blocking one is fixed or disputed, never rejected.
+    expect((await decide.execute("c", { findingId: sizeId, decision: "dispute", reason: "small change" })).details.saved).toBe(false);
+    expect((await decide.execute("c", { findingId: sizeId, decision: "reject", reason: "small change" })).details.saved).toBe(true);
+    expect((await decide.execute("c", { findingId: testId, decision: "reject", reason: "tick is wired, not a rule" })).details.saved).toBe(false);
+    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/clock.ts" } })).toMatchObject({ block: true });
+    expect((await decide.execute("c", { findingId: testId, decision: "dispute", reason: "tick is wired, not a rule" })).details.saved).toBe(true);
     expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/clock.ts" } })).toBeUndefined();
     // Each decision is the same card as a per-edit finding's.
     const cards = pi.sent.filter((sent) => sent.customType === "zita-decision");
     expect(cards).toHaveLength(2);
     expect(cards.map((card) => card.details)).toEqual([
       expect.objectContaining({ title: "CTX-1 · 1 lines changed in 1 files", file: "", line: 0, decision: "reject", reviewer: "turn-end check" }),
-      expect.objectContaining({ file: "src/clock.ts", line: 1, decision: "reject", reviewer: "turn-end check" }),
+      expect.objectContaining({ file: "src/clock.ts", line: 1, decision: "dispute", reviewer: "turn-end check" }),
     ]);
 
     // It stops again having changed nothing: the turn ends, and the developer sees what is left.
@@ -211,6 +218,27 @@ describe("checks when a turn ends", () => {
     expect(runs(root).map((run) => run.outcome)).toEqual(["sent-back", "left-standing"]);
     expect(logOf(root).filter((record) => record.type === "finding").map((record) => record.check)).toEqual(["CTX-1", "TST-9", "CTX-1", "TST-9"]);
     expect(existsSync(join(root, FINDINGS_LOG))).toBe(false);
+  });
+
+  test("the repo's blocking override applies to turn-end findings: a softened check is accepted or rejected", async () => {
+    const root = repoWithZita();
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { ...allApplied(), "CTX-1": { status: "applied", blocking: true }, "TST-9": { status: "applied", blocking: false } } }));
+    commitAll(root);
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/clock.ts", "export function tick() {}\n");
+
+    // CTX-1 now blocks, so the turn is sent back; TST-9 no longer does.
+    const first = await pi.stop();
+    expect(first?.continue).toBe(true);
+    const content = first!.entries[0]!.content;
+    const line = (text: string) => content.split("\n").findIndex((candidate) => candidate.includes(text));
+    const idOf = (text: string) => /^- ([0-9a-f]{16}) /.exec(content.split("\n")[line(text)]!)![1]!;
+    expect(content.split("\n")[line("TST-9") + 1]).toContain("Non-blocking: accept or reject it.");
+    expect(content.split("\n")[line("CTX-1") + 1]).toContain("Blocking: fix it, or dispute it");
+    const decide = pi.tools[0]!;
+    expect((await decide.execute("c", { findingId: idOf("TST-9"), decision: "reject", reason: "tick is wired" })).details.saved).toBe(true);
+    expect((await decide.execute("c", { findingId: idOf("CTX-1"), decision: "reject", reason: "small" })).details.saved).toBe(false);
   });
 
   test("an edit after the send-back is a new change: it is checked again, and sent back again if a blocking finding stays", async () => {
