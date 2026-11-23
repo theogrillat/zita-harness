@@ -27,6 +27,9 @@ export const CLI_FILE = fileURLToPath(new URL("../dist/cli.js", import.meta.url)
 /** The shell command the skill runs to preview a role map, ready to take the map's path. */
 export const ROLES_COMMAND = `${JSON.stringify(process.execPath)} ${JSON.stringify(CLI_FILE)} roles`;
 
+/** The shell command the skill runs to preview check statuses, ready to take the manifest's path. */
+export const STATUSES_COMMAND = `${JSON.stringify(process.execPath)} ${JSON.stringify(CLI_FILE)} statuses`;
+
 /** Rewrites the generated part of `<zitaDir>/onboarding.md` from `.zita/`, keeping the notes. */
 export async function refreshOnboarding(zitaDir: string) {
   const roles = await readRoleMap(zitaDir);
@@ -73,6 +76,14 @@ async function composePrompt(args: string, tools: string, onboarding: { file: st
     "",
     "```sh",
     `${ROLES_COMMAND} <map.json>`,
+    "```",
+    "",
+    "## The check-status preview",
+    "",
+    "Run it from the repo, with the manifest's path: it reads the manifest through the same schema as `.zita/checks.json`, shows each check ID beside the evidence, grouped by skill, and writes nothing. It exits 1 while `/zita status` would flag the manifest.",
+    "",
+    "```sh",
+    `${STATUSES_COMMAND} <checks.json>`,
     "```",
     "",
     `## ${onboarding.file}, as it is now`,
