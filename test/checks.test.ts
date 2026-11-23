@@ -1,0 +1,141 @@
+import { join } from "node:path";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { CHECKS } from "../src/checks.ts";
+import zita from "../src/index.ts";
+import { loadExtension, makeContext, makeDir, makeRepo, write, writeAllApplied } from "./helpers.ts";
+
+beforeEach(() => {
+  vi.stubEnv("ZITA_HOME", makeDir("zita-home-"));
+  return () => vi.unstubAllEnvs();
+});
+
+/** A repo whose `.zita/` holds `checks` as its manifest, and optionally a reviewer list. */
+function repoWith(checks: string | null, reviewers?: unknown[]): string {
+  const root = makeRepo();
+  write(root, ".zita/zita.json", '{"version":1}');
+  if (checks !== null) write(root, ".zita/checks.json", checks);
+  if (reviewers !== undefined) write(root, ".zita/reviewers.json", JSON.stringify({ reviewers }));
+  return root;
+}
+
+async function status(root: string) {
+  const { commands } = loadExtension(zita);
+  const ctx = makeContext(root);
+  await commands.get("zita")!("status", ctx);
+  expect(ctx.notifications).toHaveLength(1);
+  return ctx.notifications[0]!;
+}
+
+/** The table line for one ID, split on runs of two or more spaces. */
+function row(text: string, id: string): string[] {
+  const line = text.split("\n").find((candidate) => candidate.startsWith(`${id} `));
+  expect(line, id).toBeDefined();
+  return line!.split(/ {2,}/);
+}
+
+describe("check definitions", () => {
+  test("zita defines every check ID once, each with a name, what it protects and a skill", () => {
+    const ids = CHECKS.map((check) => check.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toHaveLength(109);
+    for (const prefix of ["FEA", "ARC", "DAT", "DES", "SIM", "TST", "PRD", "CTX"]) {
+      expect(ids.some((id) => id.startsWith(`${prefix}-`)), prefix).toBe(true);
+    }
+    for (const check of CHECKS) {
+      expect(check.id).toMatch(/^[A-Z]{3}-\d+$/);
+      expect(check.name.trim(), check.id).not.toBe("");
+      expect(check.protects, check.id).toMatch(/^[A-Z].*\.$/);
+      expect(check.skill, check.id).toMatch(/^[a-z]+(-[a-z]+)*$/);
+    }
+  });
+
+  test("no definition names a repo, a language or a library", () => {
+    const banned =
+      /\b(pigen|belidor|typescript|javascript|python|django|react|jsx|tsx|jotai|zod|ts-pattern|tanstack|biome|eslint|tsc|ast-grep|vitest|jest|stryker|knip|jscpd|gitleaks|opengrep|ts-morph|bun|node|npm|css|hono|a2ui|useState|useEffect|useMemo)\b/i;
+    for (const check of CHECKS) {
+      expect(`${check.name} ${check.protects}`, check.id).not.toMatch(banned);
+    }
+  });
+});
+
+describe("/zita status", () => {
+  test("lists every ID with its name, status, reason and what enforces it, then the flags and the counts", async () => {
+    const root = repoWith(
+      JSON.stringify({
+        checks: {
+          "DAT-2": { status: "applied" },
+          "DAT-5": { status: "applied" },
+          "FEA-5": { status: "pending", reason: "  history too short to read  " },
+          "PRD-17": { status: "not-applicable", reason: "nothing listens on a port" },
+          "TST-7": { status: "pending" },
+          "ARC-10": { status: "not-applicable", reason: "   " },
+          "XYZ-1": { status: "applied" },
+        },
+      }),
+      [
+        { name: "states", checks: ["DAT-2", "FEA-5"], model: "current", prompt: "p", include: ["**/*"], exclude: [] },
+        { checks: ["DAT-2"], model: "current", prompt: "q", include: ["**/*"], exclude: [] },
+      ],
+    );
+    const { message, level } = await status(root);
+    expect(level).toBe("warning");
+    expect(message.split("\n")[0]).toBe(`Check statuses from ${join(root, ".zita/checks.json")}`);
+
+    expect(row(message, "ID")).toEqual(["ID", "Check", "Status", "Reason", "Enforced by"]);
+    expect(row(message, "DAT-2")).toEqual(["DAT-2", "Flags that pile up", "applied", "-", "reviewer states, reviewer #2"]);
+    expect(row(message, "DAT-5")).toEqual(["DAT-5", 'No fake "nothing"', "applied", "-", "nothing yet"]);
+    expect(row(message, "FEA-5")).toEqual(["FEA-5", "Hidden coupling", "pending", "history too short to read", "off"]);
+    expect(row(message, "PRD-17")).toEqual(["PRD-17", "Security findings", "not-applicable", "nothing listens on a port", "off"]);
+    expect(row(message, "TST-7")).toEqual(["TST-7", "Would a bug make it fail?", "pending", "-", "off"]);
+    expect(row(message, "SIM-1")).toEqual(["SIM-1", "No dead code", "NO STATUS", "-", "off"]);
+    // Every ID zita defines has a row, in zita's order.
+    const listed = message.split("\n").flatMap((line) => /^([A-Z]{3}-\d+) /.exec(line)?.[1] ?? []);
+    expect(listed).toEqual(CHECKS.map((check) => check.id));
+
+    const flags = message.slice(message.indexOf("Flagged ("));
+    expect(flags).toContain("Flagged (106):");
+    expect(flags).toContain("- SIM-1 has no status.");
+    expect(flags).toContain("- XYZ-1 is not a zita check ID; its status is ignored.");
+    expect(flags).toContain("- TST-7 is pending with no reason.");
+    expect(flags).toContain("- ARC-10 is not-applicable with no reason.");
+    expect(flags).not.toContain("FEA-5");
+    expect(flags).not.toContain("DAT-2");
+
+    expect(message.split("\n").at(-1)).toBe("109 check IDs: 2 applied, 2 not-applicable, 2 pending, 103 with no status.");
+  });
+
+  test("a manifest that gives every ID a status raises no flag", async () => {
+    const root = repoWith(null);
+    writeAllApplied(root);
+    const { message, level } = await status(root);
+    expect(level).toBe("info");
+    expect(message).not.toContain("Flagged");
+    expect(message.split("\n").at(-1)).toBe("109 check IDs: 109 applied, 0 not-applicable, 0 pending, 0 with no status.");
+  });
+
+  test("without checks.json every ID has no status and is flagged", async () => {
+    const root = repoWith(null);
+    const { message, level } = await status(root);
+    expect(level).toBe("warning");
+    expect(message.split("\n")[0]).toBe(`No ${join(root, ".zita/checks.json")}: no check ID has a status.`);
+    expect(message).toContain("Flagged (109):");
+    expect(message.split("\n").at(-1)).toBe("109 check IDs: 0 applied, 0 not-applicable, 0 pending, 109 with no status.");
+  });
+
+  test("an invalid checks.json is named, and every ID counts as having no status", async () => {
+    const root = repoWith(JSON.stringify({ checks: { "DAT-2": { status: "done" } } }));
+    const { message } = await status(root);
+    expect(message.split("\n")[0]).toMatch(
+      new RegExp(`^${join(root, ".zita/checks.json").replaceAll(".", "\\.")} is invalid: checks\\.DAT-2\\.status: `),
+    );
+    expect(message.split("\n").at(-1)).toBe("109 check IDs: 0 applied, 0 not-applicable, 0 pending, 109 with no status.");
+  });
+
+  test("says why when zita is off", async () => {
+    const root = makeRepo();
+    expect(await status(root)).toEqual({
+      message: `zita is off: no .zita/ directory between ${root} and the git root ${root}.`,
+      level: "info",
+    });
+  });
+});

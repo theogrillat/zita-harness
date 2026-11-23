@@ -5,7 +5,10 @@ import type {
   RegisteredCommand,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import { describeChecks } from "./check-table.ts";
 import { refusalForCall, refusalMessage } from "./guard.ts";
+import { manifestWarning, readManifest } from "./manifest.ts";
+import { loadReviewers } from "./reviews/reviewers.ts";
 import { repoHome } from "./home.ts";
 import reviews from "./reviews/index.ts";
 import { buildSkills, findShadows, readApplied, servedFile, SKILLS } from "./skills.ts";
@@ -15,7 +18,7 @@ import { describeShadow, describeSkill, describeStatus, resolveStatus, type Zita
 export const ALIGN_SKILL = "align-harness";
 
 /** What `/zita` takes after its name for `.zita/` itself. The reviewers add their own commands. */
-const SUBCOMMANDS = ["unlock", "lock", ALIGN_SKILL] as const;
+const SUBCOMMANDS = ["status", "unlock", "lock", ALIGN_SKILL] as const;
 
 export const OPENED_MESSAGE = [
   ".zita/ is open to the agent for this session.",
@@ -117,8 +120,26 @@ export default function zita(pi: ExtensionAPI): void {
     say(ctx, lines.join("\n"), level);
   };
 
+  /** `/zita status`: every check ID with its status, reason and what enforces it, then the flags and counts. */
+  const showChecks = async (ctx: ExtensionCommandContext) => {
+    const status = await resolveStatus(ctx.cwd);
+    if (status.state !== "active") {
+      say(ctx, describeStatus(status), status.state === "invalid" ? "error" : "info");
+      return;
+    }
+    const manifest = await readManifest(status.zitaDir);
+    let reviewers: Awaited<ReturnType<typeof loadReviewers>> | Error;
+    try {
+      reviewers = await loadReviewers(status.zitaDir);
+    } catch (error) {
+      reviewers = error instanceof Error ? error : new Error(String(error));
+    }
+    const report = describeChecks(manifest, reviewers);
+    say(ctx, report.text, report.flagged ? "warning" : "info");
+  };
+
   pi.registerCommand("zita", {
-    description: `Show whether zita is active here and what each skill holds. \`unlock\` or \`lock\` opens or closes .zita/ for this session; \`align-harness\` opens it and starts the skill; ${reviewCommands
+    description: `Show whether zita is active here and what each skill holds. \`status\` lists every check ID with its status, reason and what enforces it. \`unlock\` or \`lock\` opens or closes .zita/ for this session; \`align-harness\` opens it and starts the skill; ${reviewCommands
       .names()
       .map((name) => `\`${name}\``)
       .join(", ")} drive the reviewers`,
@@ -131,6 +152,9 @@ export default function zita(pi: ExtensionAPI): void {
       switch (subcommand) {
         case "":
           await showStatus(ctx);
+          return;
+        case "status":
+          await showChecks(ctx);
           return;
         case "unlock":
           openZita(ctx);
@@ -206,6 +230,7 @@ function gateReviews(pi: ExtensionAPI): {
   reviews(gated, {
     zitaDir: () => active().zitaDir,
     stateDir: () => repoHome(active().gitRoot),
+    appliedChecks: async () => (await readManifest(active().zitaDir)).applied,
   });
 
   async function dispatch(name: string, event: unknown, ctx: ExtensionContext): Promise<unknown> {
@@ -236,6 +261,11 @@ function gateReviews(pi: ExtensionAPI): {
   async function refresh(ctx: ExtensionContext, warn: boolean): Promise<void> {
     status = await resolveStatus(ctx.cwd);
     if (warn && status.state === "invalid") say(ctx, describeStatus(status), "warning");
+    // One warning when the manifest is invalid or leaves an ID without a status, a reason or a known ID.
+    if (warn && status.state === "active") {
+      const warning = manifestWarning(await readManifest(status.zitaDir));
+      if (warning !== null) say(ctx, warning, "warning");
+    }
     const on = status.state === "active";
     if (on) enableTool();
     else {
