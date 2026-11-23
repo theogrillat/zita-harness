@@ -66,6 +66,13 @@ import {
   type RuleSet,
 } from "../rules.ts";
 import {
+  isTypeScriptFile,
+  TYPE_CHECK,
+  TypeCheck,
+  typeFinding,
+  type ProjectInfo,
+} from "../type-check.ts";
+import {
   loadReviewers,
   matchingReviewers,
   reviewerKey,
@@ -91,16 +98,23 @@ const DecisionParameters = Type.Object({
   reason: Type.String({ minLength: 1 }),
 });
 
-/** What produces a job's findings: an LLM reviewer, or one of the repo's rules. */
+/** What produces a job's findings: an LLM reviewer, one of the repo's rules, or the type check. */
 type Checker =
   | { kind: "reviewer"; reviewer: ReviewerConfig }
-  | { kind: "rule"; rule: Rule };
+  | { kind: "rule"; rule: Rule }
+  | { kind: "types" };
 
 /** The model a rule job is shown with in the feed: it calls none. */
 const RULE_MODEL = "zita/rule";
+/** The model the type check is shown with in the feed: it calls none. */
+const TYPES_MODEL = "zita/types";
+/** How the type check is named on its findings' cards. */
+const TYPES_LABEL = "type check";
 
 function checkerKey(checker: Checker): string {
   if (checker.kind === "reviewer") return reviewerKey(checker.reviewer);
+  if (checker.kind === "types")
+    return createHash("sha256").update(JSON.stringify(["types", TYPE_CHECK.id])).digest("hex");
   const { rule } = checker;
   return createHash("sha256")
     .update(
@@ -110,13 +124,11 @@ function checkerKey(checker: Checker): string {
 }
 
 /**
- * A rule's findings in one file revision: every match, those on changed lines
- * first, at most `MAX_RULE_FINDINGS`. They are then filtered like a reviewer's.
+ * At most `MAX_RULE_FINDINGS` of a rule's or the type check's findings in one
+ * file revision, those on changed lines first. They are then filtered like a reviewer's.
  */
-function proposeRuleFindings(
-  rule: Rule,
-  file: string,
-  source: string,
+function changedFirst(
+  findings: readonly ProposedFinding[],
   changes: Awaited<ReturnType<typeof lineChanges>>,
 ): ProposedFinding[] {
   const hunks =
@@ -127,20 +139,32 @@ function proposeRuleFindings(
         : [];
   const changed = (line: number) =>
     hunks.some((hunk) => line >= hunk.start && line < hunk.start + hunk.added);
-  return findMatches(rule, file, source)
-    .map((match, index) => ({ match, index, changed: changed(match.line) }))
+  return findings
+    .map((finding, index) => ({ finding, index, changed: changed(finding.line) }))
     .toSorted(
       (left, right) =>
         Number(right.changed) - Number(left.changed) || left.index - right.index,
     )
     .slice(0, MAX_RULE_FINDINGS)
-    .map(({ match }) => ruleFinding(rule, match));
+    .map(({ finding }) => finding);
+}
+
+/** A rule's findings in one file revision, at most `MAX_RULE_FINDINGS`, changed lines first. */
+function proposeRuleFindings(
+  rule: Rule,
+  file: string,
+  source: string,
+  changes: Awaited<ReturnType<typeof lineChanges>>,
+): ProposedFinding[] {
+  return changedFirst(
+    findMatches(rule, file, source).map((match) => ruleFinding(rule, match)),
+    changes,
+  );
 }
 
 function checkerLabel(checker: Checker, model: string): string {
-  return checker.kind === "reviewer"
-    ? reviewerLabel(checker.reviewer, model)
-    : checker.rule.id;
+  if (checker.kind === "reviewer") return reviewerLabel(checker.reviewer, model);
+  return checker.kind === "rule" ? checker.rule.id : TYPES_LABEL;
 }
 
 interface ReviewJob {
@@ -275,6 +299,8 @@ export interface ReviewSetup {
 export interface ReviewHandle {
   /** Findings the agent disputed in this session's branch, with its reason: still open. */
   disputes(): readonly { finding: Finding; reason: string }[];
+  /** The TypeScript projects the type check loaded in this session. */
+  typeProjects(): readonly ProjectInfo[];
 }
 
 /** A finding raised outside the per-edit reviews, to go through the same decision step. */
@@ -342,6 +368,8 @@ export default function pairProgrammer(
   let rules: readonly Rule[] = [];
   let applied: ReadonlySet<string> = new Set();
   let overrides: BlockingOverrides = new Map();
+  /** The session's loaded TypeScript projects; released when the session ends. */
+  let types: TypeCheck | undefined;
   /** The role map read at session start; reviews wait for it. */
   let roles: RoleMap | undefined;
   let root = process.cwd();
@@ -440,6 +468,10 @@ export default function pairProgrammer(
     wakeTimer = undefined;
     wakePending = false;
     presented.clear();
+    if (reasonCode === "session_change" || reasonCode === "shutdown") {
+      types?.dispose();
+      types = undefined;
+    }
     if (reasonCode === "session_change" || reasonCode === "cleared")
       feed.clear();
   }
@@ -683,7 +715,9 @@ export default function pairProgrammer(
   ): Promise<ReviewOutcome> {
     const changes = await lineChanges(baseline, job.file, job.source, signal);
     const proposed =
-      job.checker.kind === "reviewer"
+      job.checker.kind === "types"
+        ? await proposeTypeFindings(job, changes)
+        : job.checker.kind === "reviewer"
         ? await reviewFile({
             host: job.host,
             cwd: job.cwd,
@@ -745,7 +779,9 @@ export default function pairProgrammer(
     const result = await admission.admit({
       ...scope,
       blocking:
-        job.checker.kind === "rule"
+        job.checker.kind === "types"
+          ? blocks("types", [TYPE_CHECK.id], overrides)
+          : job.checker.kind === "rule"
           ? blocks("rule", [job.checker.rule.check.id], overrides)
           : blocks(
               "reviewer",
@@ -774,6 +810,30 @@ export default function pairProgrammer(
     return "success";
   }
 
+  /** The type errors in the job's file revision, through the session's loaded program of its project. */
+  async function proposeTypeFindings(
+    job: ReviewJob,
+    changes: Awaited<ReturnType<typeof lineChanges>>,
+  ): Promise<ProposedFinding[]> {
+    // The check runs on this thread: let pending events through before it starts.
+    await new Promise((done) => setImmediate(done));
+    const check = types;
+    const base = roles?.base;
+    if (check === undefined || base === undefined || !active(job)) return [];
+    const result = check.check(job.fullPath, job.source);
+    if (result === null) return [];
+    logger?.log("types.checked", {
+      sessionId: job.stats.sessionId,
+      jobId: job.id,
+      durationMs: result.project.lastCheckMs,
+      count: result.errors.length,
+    });
+    return changedFirst(
+      result.errors.map((error) => typeFinding(error, result.project, base)),
+      changes,
+    );
+  }
+
   function startReviews(
     base: Omit<ReviewJob, "model" | "checker" | "id" | "stats">,
     ctx: ExtensionContext,
@@ -799,6 +859,15 @@ export default function pairProgrammer(
     }
     for (const rule of matchingRules(inMap, rules, roles, applied))
       checkers.push({ checker: { kind: "rule", rule }, model: RULE_MODEL });
+    // Every TypeScript file under the base, whatever role it plays.
+    if (
+      types !== undefined &&
+      applied.has(TYPE_CHECK.id) &&
+      isTypeScriptFile(inMap) &&
+      !inMap.startsWith("..") &&
+      !path.isAbsolute(inMap)
+    )
+      checkers.push({ checker: { kind: "types" }, model: TYPES_MODEL });
     for (const { checker, model } of checkers) {
       const key = `${base.file}:${checkerKey(checker)}:${model}`;
       if (reviewed.get(key) === base.revision || keys.has(key)) {
@@ -1024,6 +1093,8 @@ export default function pairProgrammer(
     overrides = overridesNow;
     // matchingRules decides, per file, whether a rule's ID is applied.
     rules = ruleSet.rules.filter((rule) => !ruleRoleNotMapped(rule, map));
+    types?.dispose();
+    types = new TypeCheck(map.base);
     try {
       const loaded = await loadReviewers(setup.zitaDir(ctx.cwd));
       if (session === generation) {
@@ -1338,6 +1409,7 @@ export default function pairProgrammer(
   });
 
   reviewerNames.set(TURN_END_REVIEWER, "turn-end check");
+  reviewerNames.set(checkerKey({ kind: "types" }), TYPES_LABEL);
   return {
     admitTurnEnd(findings) {
       checkReset?.();
@@ -1361,5 +1433,6 @@ export default function pairProgrammer(
       checkReset?.();
       return store.disputed();
     },
+    typeProjects: () => types?.describe() ?? [],
   };
 }
