@@ -155,7 +155,7 @@ A rule names one ID. A reviewer lists several, and its finding names none of the
 
 ## Thresholds
 
-Every number a check judges by is a threshold: it has a name that says what it measures, and a default in zita (`src/thresholds.ts`). No check keeps a number of its own. A repo overrides any of them in `.zita/thresholds.json`:
+Every number a check judges by is a threshold: it has a name that says what it measures, and a default in zita (`src/thresholds.ts`). A repo overrides any of them in `.zita/thresholds.json`:
 
 ```json
 {
@@ -181,7 +181,6 @@ The other overrides still apply. A file that is not valid JSON or has the wrong 
 |---|---|---|---|---|
 | `state-combinations-max` | DAT-1 | 4 | whole, 1 or more | the most combinations of flags, options and modes a state type may allow |
 | `state-type-depth-max` | DAT-1 | 4 | whole, 0 or more | how deep into nested types the combinations are counted |
-| `forwarding-class-methods-min` | DES-3 | 2 | whole, 1 or more | the fewest methods a class has before its forwarding methods are counted |
 | `forwarding-methods-share-min` | DES-3 | 0.5 | 0 to 1 | the share of a class's methods that only forward to a field, from which the class is reported |
 | `pass-through-functions-min` | DES-4 | 3 | whole, 1 or more | the functions a value is handed on through, unused, before it is reported |
 | `pass-through-chain-max` | DES-4 | 12 | whole, 1 or more | the most functions followed along one chain of hand-ons |
@@ -192,11 +191,8 @@ The other overrides still apply. A file that is not valid JSON or has the wrong 
 | `repeated-guard-callers-min` | DES-7 | 3 | whole, 1 or more | the callers that write the same guard around a function before it is reported |
 | `guarding-try-statements-max` | DES-7 | 2 | whole, 1 or more | the most statements in a try block that exists for the one call inside it |
 | `format-literal-length-min` | DES-12 | 6 | whole, 1 or more | the shortest string that is read as a key, a path or a format |
-| `class-method-groups-max` | DES-14 | 1 | whole, 1 or more | the most groups of methods, sharing no field and no call, a class may hold |
 | `interface-members-min` | DES-18 | 4 | whole, 1 or more | the fewest members a parameter's type has before it counts as large |
 | `interface-read-share-max` | DES-18 | 0.34 | 0 to 1 | the share of a large parameter's members a function reads, up to which it is reported |
-| `interface-implementations-min` | SIM-2 | 2 | whole, 1 or more | the implementations an interface with behaviour needs to earn its place |
-| `shared-function-callers-min` | SIM-3 | 2 | whole, 1 or more | the files that call a new shared function before it belongs in shared code |
 | `data-clump-parameters-min` | SIM-8 | 3 | whole, 2 or more | the fewest parameter names that travel together to make a clump |
 | `data-clump-functions-min` | SIM-8 | 3 | whole, 2 or more | the functions whose signatures share the same names before they are a clump |
 | `feature-envy-reads-min` | SIM-12 | 3 | whole, 1 or more | the reads of another object's members below which a method is just using it |
@@ -205,20 +201,20 @@ The other overrides still apply. A file that is not valid JSON or has the wrong 
 | `test-lines-max` | TST-13 | 30 | whole, 1 or more | the most lines a test may take |
 | `test-setup-statements-max` | TST-13 | 8 | whole, 0 or more | the most statements a test may run before its first assertion |
 | `copy-tokens-min` | SIM-5 | 60 | whole, 1 or more | the smallest copy that counts, in tokens |
-| `copies-across-features-max` | SIM-5 | 2 | whole, 1 or more | the most features that may each keep their own copy of the same code |
 | `planted-bugs-caught-share-min` | TST-7 | 0.8 | 0 to 1 | the share of bugs planted in the new lines that the tests must catch for the push to go on |
 | `flaky-test-reruns` | TST-21 | 3 | whole, 2 or more | how many times the affected tests are rerun to find one that passes and fails on the same code |
 | `history-commits-max` | FEA-5, DES-15, DES-22, DES-23 | 500 | whole, 1 or more | the most commits of history the history gates read |
 | `coupled-commits-min` | FEA-5 | 4 | whole, 1 or more | the commits two files share before their changing together is more than a coincidence |
 | `coupled-commits-share-min` | FEA-5 | 0.7 | 0 to 1 | the share of a file's commits that also changed the other file, from which they usually change together |
 | `commit-files-max` | FEA-5 | 30 | whole, 1 or more | the most files a commit may touch and still say which files change together; a wider one is a rename or a reformat |
-| `shared-file-features-min` | DES-15 | 3 | whole, 1 or more | the different features a shared file changed alongside before it has more than one reason to change |
 | `hotspots-ranked` | DES-22 | 10 | whole, 1 or more | how many of the worst hotspots a change may not make longer |
 | `hotspot-changes-min` | DES-22 | 5 | whole, 1 or more | the commits a file needs before it is hot, however complex it is |
 | `young-code-days` | DES-23 | 14 | whole, 1 or more | the age in days under which shared code that is rewritten was not settled |
 | `redone-lines-min` | DES-23 | 5 | whole, 1 or more | the young lines a change rewrites before it is a redo, not a fix |
 
 The defaults were chosen for pigen, several of them guesses. The numbers in the check tables below are these defaults.
+
+A number a skill states as its rule is not a threshold, and no repo can move it: zita's target does not bend. These stay fixed in their check: an interface earns its place with a second implementation (SIM-2), code is extracted on its second caller (SIM-3), methods that fall into more than one group are more than one class (DES-14), a class needs two methods before its forwarding is judged (DES-3), two features may each keep a copy and the third shares it (SIM-5), and a shared file changed alongside three features has more than one reason to change (DES-15).
 
 ## Roles
 

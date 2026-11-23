@@ -26,7 +26,7 @@ export const passThroughClassesScan: CodeScan = {
       .flatMap((classDeclaration) => {
         const methods = classDeclaration.getMethods().filter((method) => !method.isStatic() && method.getBody() !== undefined);
         const forwarding = methods.filter(onlyForwards);
-        return methods.length >= limits["forwarding-class-methods-min"] && forwarding.length / methods.length >= limits["forwarding-methods-share-min"]
+        return methods.length > 1 && forwarding.length / methods.length >= limits["forwarding-methods-share-min"]
           ? [
               findingAt(code, classDeclaration, {
                 blocking: true,

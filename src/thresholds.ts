@@ -4,8 +4,10 @@
  * `.zita/thresholds.json`; `/zita status` shows each override next to the
  * default, so a lowered bar is visible.
  *
- * A check reads its numbers from here and holds none of its own: every
- * number that decides whether a check reports is listed below.
+ * A check reads its numbers from here and holds none of its own, except
+ * the few a skill states as its rule ("extract on the second caller",
+ * "shared on the third use"): zita's target does not bend, so a repo cannot
+ * move those, and they stay constants in their check.
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -48,14 +50,6 @@ const DEFINITIONS = [
     kind: "count",
     min: 0,
     measures: "how deep into nested types the combinations are counted",
-  },
-  {
-    name: "forwarding-class-methods-min",
-    checks: ["DES-3"],
-    default: 2,
-    kind: "count",
-    min: 1,
-    measures: "the fewest methods a class has before its forwarding methods are counted",
   },
   {
     name: "forwarding-methods-share-min",
@@ -135,14 +129,6 @@ const DEFINITIONS = [
     measures: "the shortest string that is read as a key, a path or a format",
   },
   {
-    name: "class-method-groups-max",
-    checks: ["DES-14"],
-    default: 1,
-    kind: "count",
-    min: 1,
-    measures: "the most groups of methods, sharing no field and no call, a class may hold",
-  },
-  {
     name: "interface-members-min",
     checks: ["DES-18"],
     default: 4,
@@ -156,22 +142,6 @@ const DEFINITIONS = [
     default: 0.34,
     kind: "share",
     measures: "the share of a large parameter's members a function reads, up to which it is reported",
-  },
-  {
-    name: "interface-implementations-min",
-    checks: ["SIM-2"],
-    default: 2,
-    kind: "count",
-    min: 1,
-    measures: "the implementations an interface with behaviour needs to earn its place",
-  },
-  {
-    name: "shared-function-callers-min",
-    checks: ["SIM-3"],
-    default: 2,
-    kind: "count",
-    min: 1,
-    measures: "the files that call a new shared function before it belongs in shared code",
   },
   {
     name: "data-clump-parameters-min",
@@ -238,14 +208,6 @@ const DEFINITIONS = [
     measures: "the smallest copy that counts, in tokens",
   },
   {
-    name: "copies-across-features-max",
-    checks: ["SIM-5"],
-    default: 2,
-    kind: "count",
-    min: 1,
-    measures: "the most features that may each keep their own copy of the same code",
-  },
-  {
     name: "planted-bugs-caught-share-min",
     checks: ["TST-7"],
     default: 0.8,
@@ -290,14 +252,6 @@ const DEFINITIONS = [
     kind: "count",
     min: 1,
     measures: "the most files a commit may touch and still say which files change together; a wider one is a rename or a reformat",
-  },
-  {
-    name: "shared-file-features-min",
-    checks: ["DES-15"],
-    default: 3,
-    kind: "count",
-    min: 1,
-    measures: "the different features a shared file changed alongside before it has more than one reason to change",
   },
   {
     name: "hotspots-ranked",
