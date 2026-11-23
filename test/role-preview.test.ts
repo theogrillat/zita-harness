@@ -50,7 +50,13 @@ describe("the role-map preview", () => {
     // pigen keeps core mapped for code to come: the preview says it matches nothing yet.
     expect(server).toContain("  core: **  except features/**, app/**, common/**");
     expect(server[server.indexOf("  core: **  except features/**, app/**, common/**") + 1]).toBe("    matches no file");
-    expect(section(lines, "Project web")[0]).toBe("Project web (apps/web/src): 38 files, 0 play no role.");
+    // Without route-tree.gen.ts, which no check reads.
+    expect(section(lines, "Project web")[0]).toBe("Project web (apps/web/src): 37 files, 0 play no role.");
+    expect(section(lines, "Read by no check")).toEqual([
+      "Read by no check: **/*.gen.ts, packages/ui/src/components/ui/** (9 files). They play no role, and no check reads or reports on them.",
+      "  apps/web/src/app/route-tree.gen.ts",
+      ...pigenFiles.filter((file) => file.startsWith("packages/ui/src/components/ui/")).map((file) => `  ${file}`),
+    ]);
     expect(section(lines, "Project packages")).toContain("    5 files, 5 features: health, http, index, session, windows");
     expect(lines.some((line) => line.startsWith("  No role"))).toBe(false);
     expect(lines.at(-1)).toBe("Every role is mapped: no check is off for a missing role.");
