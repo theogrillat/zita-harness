@@ -18,7 +18,7 @@ import { locateInRepo, locatePackageInRepo } from "../../tools.ts";
 
 const COVERAGE_PROVIDER = "@vitest/coverage-v8";
 
-const TestResultsSchema = z.looseObject({
+export const TestResultsSchema = z.looseObject({
   testResults: z.array(
     z.looseObject({
       name: z.string(),
@@ -66,9 +66,9 @@ interface TestRun {
   coverage: Coverage | null;
 }
 
-const NO_RUNNER = "the repo has no vitest installed, so its tests cannot run here. zita runs the tests with vitest only for now; install the repo's dependencies";
+export const NO_RUNNER = "the repo has no vitest installed, so its tests cannot run here. zita runs the tests with vitest only for now; install the repo's dependencies";
 
-async function runnerOf(where: Where): Promise<string | null> {
+export async function runnerOf(where: Where): Promise<string | null> {
   return locateInRepo("vitest", where.base, where.gitRoot);
 }
 

@@ -4,6 +4,7 @@ import type { Found } from "./findings.ts";
 import type { Repo } from "./repo.ts";
 import { execTool, PACKAGE_ROOT, type ToolRun } from "../tools.ts";
 import type { RoleMap } from "../roles.ts";
+import { codeSettings, type CodeSettings } from "../config.ts";
 
 /** Where the checks run: what a check reads to know whether it can run here. */
 export interface Where {
@@ -22,6 +23,8 @@ export interface Where {
 export interface Toolbox extends Where {
   /** A folder of zita's, outside the repo, for the reports tools write. Emptied after the run. */
   scratch: string;
+  /** The repo's library names, from `zita.json`: what the checks that parse the code need to know. */
+  settings: CodeSettings;
   /** Runs a program and waits for it. */
   exec(file: string, args: readonly string[], cwd: string): Promise<ToolRun>;
   /** Runs `make` once per run and key: checks that read one tool's report share it. */
@@ -44,8 +47,11 @@ export function inScanScope(found: readonly Found[], repo: Repo, scope: "tree" |
 }
 
 /** Runs `use` with a real toolbox whose scratch folder lives in `stateDir`, and removes that folder after. */
-export async function withToolbox<T>(where: Omit<Where, "env" | "packageRoot"> & { stateDir: string; env?: NodeJS.ProcessEnv }, use: (tools: Toolbox) => Promise<T>): Promise<T> {
-  const { stateDir, env = process.env, ...rest } = where;
+export async function withToolbox<T>(
+  where: Omit<Where, "env" | "packageRoot"> & { stateDir: string; env?: NodeJS.ProcessEnv; settings?: CodeSettings },
+  use: (tools: Toolbox) => Promise<T>,
+): Promise<T> {
+  const { stateDir, env = process.env, settings = codeSettings(null), ...rest } = where;
   await mkdir(stateDir, { recursive: true });
   const scratch = await mkdtemp(join(stateDir, "run-"));
   const shared = new Map<string, Promise<unknown>>();
@@ -54,6 +60,7 @@ export async function withToolbox<T>(where: Omit<Where, "env" | "packageRoot"> &
     env,
     packageRoot: PACKAGE_ROOT,
     scratch,
+    settings,
     exec: (file, args, cwd) => execTool(file, args, cwd, env),
     once: <V>(key: string, make: () => Promise<V>) => {
       if (!shared.has(key)) shared.set(key, make());
