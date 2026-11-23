@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { countStatuses, type Manifest } from "./manifest.ts";
+import { ROLE_IDS, type RoleMap } from "./roles.ts";
 import type { Applied } from "./skills.ts";
 
 /** The progress file inside `.zita/`. */
@@ -34,12 +35,28 @@ export const INITIAL_NOTES = [
 
 /** What the generated part is built from. */
 export interface OnboardingFacts {
+  roles: RoleMap;
   manifest: Manifest;
   /** Each skill zita serves and what the repo's applied file holds. */
   skills: readonly { name: string; applied: Applied }[];
 }
 
 const plural = (count: number, one: string, many: string) => `${String(count)} ${count === 1 ? one : many}`;
+
+function roleStage(map: RoleMap): string {
+  if (map.problem === "missing") return "not started: roles.json is missing";
+  if (map.problem !== null) return `not done: roles.json is invalid (${map.problem})`;
+  return `done: ${plural(map.projects.length, "project", "projects")}, ${String(map.mapped.size)} of ${String(ROLE_IDS.length)} roles mapped`;
+}
+
+function overrideLines(manifest: Manifest): string[] {
+  if (manifest.overrides.size === 0) return ["No check ID overrides whether it blocks."];
+  return [
+    `Blocking overridden for ${plural(manifest.overrides.size, "check ID", "check IDs")}:`,
+    "",
+    ...[...manifest.overrides].map(([id, blocking]) => `- ${id}: ${blocking ? "blocks" : "does not block"}`),
+  ];
+}
 
 function statusStage(manifest: Manifest): string {
   if (manifest.problem === "missing") return "not started: checks.json is missing";
@@ -66,7 +83,7 @@ function skillName(skill: OnboardingFacts["skills"][number]): string {
 
 /** The part zita writes, markers included. Built only from `.zita/`, so the same repo always gives the same text. */
 export function generatedPart(facts: OnboardingFacts): string {
-  const { manifest, skills } = facts;
+  const { roles, manifest, skills } = facts;
   const counts = countStatuses(manifest);
   const withFile = skills.filter((skill) => skill.applied.kind === "applied");
   const without = skills.filter((skill) => skill.applied.kind !== "applied");
@@ -77,7 +94,7 @@ export function generatedPart(facts: OnboardingFacts): string {
     "",
     "### Stages",
     "",
-    "- Role map: not available, zita cannot read a role map yet",
+    `- Role map: ${roleStage(roles)}`,
     `- Check statuses: ${statusStage(manifest)}`,
     `- Applied text: ${appliedStage(skills)}`,
     "",
@@ -102,6 +119,8 @@ export function generatedPart(facts: OnboardingFacts): string {
     `Without one (${String(without.length)}): ${without.length === 0 ? "none" : without.map(skillName).join(", ")}`,
     "",
     "### Overrides",
+    "",
+    ...overrideLines(manifest),
     "",
     "zita reads no threshold overrides yet.",
     "",

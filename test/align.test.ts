@@ -6,7 +6,10 @@ import { CHECKS } from "../src/checks.ts";
 import zita, { OPENED_MESSAGE } from "../src/index.ts";
 import { checkTestRunner, checkTools, describeTools, type Machine } from "../src/machine.ts";
 import { GENERATED_END, GENERATED_START, INITIAL_NOTES, notesOf } from "../src/onboarding.ts";
-import { allApplied, loadExtension, makeContext, makeDir, makeRepo, write } from "./helpers.ts";
+import { SKILLS } from "../src/skills.ts";
+import { allApplied, loadExtension, makeContext, makeDir, makeRepo, write, writeRoles } from "./helpers.ts";
+
+const OTHER_SKILLS = SKILLS.map((skill) => skill.name).filter((name) => name !== "choose-the-right-state");
 
 let home: string;
 const savedHome = process.env["ZITA_HOME"];
@@ -37,7 +40,11 @@ async function runZita(root: string, args: string, sessionId = "session-1") {
   return { ...extension, ctx };
 }
 
-/** A manifest with known counts: 3 applied, 2 pending (one with no reason), 1 not-applicable, one unknown ID, the rest no status. */
+/**
+ * A manifest with known counts: 3 applied, 2 pending (one with no reason), 1
+ * not-applicable, one unknown ID, the rest no status; the first ID is made
+ * blocking and the second not.
+ */
 function writeFixtureManifest(root: string): void {
   const [a, b, c, d, e, f] = CHECKS.map((check) => check.id);
   write(
@@ -45,8 +52,8 @@ function writeFixtureManifest(root: string): void {
     ".zita/checks.json",
     JSON.stringify({
       checks: {
-        [a!]: { status: "applied" },
-        [b!]: { status: "applied" },
+        [a!]: { status: "applied", blocking: true },
+        [b!]: { status: "applied", blocking: false },
         [c!]: { status: "applied" },
         [d!]: { status: "pending", reason: "not in place yet" },
         [e!]: { status: "pending" },
@@ -93,6 +100,20 @@ describe("/zita align-harness", () => {
     expect(prompt).toContain(`## ${join(root, ".zita/onboarding.md")}, as it is now\n\n~~~~markdown\n${onboardingOf(root).trimEnd()}\n~~~~`);
   });
 
+  test("checks the test runner of each project the role map lists", async () => {
+    const root = activeRepo();
+    writeRoles(root, [
+      { name: "api", root: "apps/api", roles: { test: { include: ["**/*.test.ts"] } } },
+      { name: "web", root: "apps/web", roles: { test: { include: ["**/*.test.ts"] } } },
+    ]);
+    write(root, "apps/api/package.json", JSON.stringify({ devDependencies: { vitest: "^5" } }));
+    write(root, "apps/web/package.json", JSON.stringify({ devDependencies: { jest: "^30" } }));
+    const { sent } = await runZita(root, "align-harness");
+    const prompt = sent[0]!.content as string;
+    expect(prompt).toContain(`- vitest (${join(root, "apps/api")}): declared but not installed.`);
+    expect(prompt).toContain(`- jest (${join(root, "apps/web")}): declared but not installed.`);
+  });
+
   test("a second run starts from the file: the notes the skill wrote are in the message", async () => {
     const root = activeRepo();
     await runZita(root, "align-harness");
@@ -120,8 +141,10 @@ describe("onboarding.md", () => {
   test("shows the counts of the repo's manifest and applied files", async () => {
     const root = activeRepo();
     writeFixtureManifest(root);
+    writeRoles(root);
     write(root, ".zita/skills/choose-the-right-state.md", "Applied text.\n");
     await runZita(root, "onboarding");
+    const [a, b] = CHECKS.map((check) => check.id);
 
     expect(generatedOf(onboardingOf(root))).toBe(
       [
@@ -131,9 +154,9 @@ describe("onboarding.md", () => {
         "",
         "### Stages",
         "",
-        "- Role map: not available, zita cannot read a role map yet",
+        "- Role map: done: 1 project, 2 of 11 roles mapped",
         `- Check statuses: not done: ${String(CHECKS.length - 6)} IDs have no status, 2 other flags`,
-        "- Applied text: done: 1 of 1 skill has an applied file",
+        `- Applied text: in progress: 1 of ${String(SKILLS.length)} skills have an applied file`,
         "",
         "### Check IDs by status",
         "",
@@ -150,9 +173,14 @@ describe("onboarding.md", () => {
         "",
         "With an applied file (1): choose-the-right-state",
         "",
-        "Without one (0): none",
+        `Without one (${String(OTHER_SKILLS.length)}): ${OTHER_SKILLS.join(", ")}`,
         "",
         "### Overrides",
+        "",
+        "Blocking overridden for 2 check IDs:",
+        "",
+        `- ${a!}: blocks`,
+        `- ${b!}: does not block`,
         "",
         "zita reads no threshold overrides yet.",
         "",
@@ -169,9 +197,11 @@ describe("onboarding.md", () => {
     const text = onboardingOf(root);
     expect(text).toContain("- Check statuses: done: every check ID has a status, nothing flagged");
     expect(text).toContain(`- applied: ${String(CHECKS.length)}`);
-    expect(text).toContain("- Applied text: not started: 0 of 1 skill has an applied file");
-    expect(text).toMatch(/Without one \(1\): choose-the-right-state \(file invalid: .*"bad"\)$/m);
+    expect(text).toContain(`- Applied text: not started: 0 of ${String(SKILLS.length)} skills have an applied file`);
+    expect(text).toMatch(/Without one \(\d+\): choose-the-right-state \(file invalid: .*"bad"\), /m);
     expect(text).not.toContain("flags in checks.json");
+    expect(text).toContain("- Role map: not started: roles.json is missing");
+    expect(text).toContain("No check ID overrides whether it blocks.");
   });
 
   test("an invalid checks.json counts every ID as having no status", async () => {
