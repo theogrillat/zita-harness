@@ -37,6 +37,7 @@ export async function logRun(dir: string, entry: LoggedRun, time = new Date()): 
       ran: entry.run.ran,
       roleNotMapped: entry.run.roleNotMapped,
       unavailable: entry.run.unavailable,
+      ...(entry.run.notTypeScript === undefined ? {} : { notTypeScript: entry.run.notTypeScript }),
       findings: findings.length,
     },
     ...findings.map((finding: CheckFinding) => ({ type: "finding", time: stamp, stage: entry.stage, ...finding })),
