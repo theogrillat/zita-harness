@@ -66,7 +66,9 @@ import {
   type LintSet,
 } from "../lint.ts";
 import type { RoleMap } from "../roles.ts";
+import { isCheckId } from "../checks.ts";
 import { recordDispute, type DisputeKey } from "../turn-end/disputes.ts";
+import { logDecision, type LoggedDecision } from "../turn-end/log.ts";
 import {
   findMatches,
   matchingRules,
@@ -195,6 +197,38 @@ function originOf(checker: Checker): Pick<DisputeKey, "source" | "check"> | null
       return { source: "lint", check: checker.lint.check.id };
     case "types":
       return { source: "types", check: TYPE_CHECK.id };
+  }
+}
+
+/** The check ID a title starts with, when `covers` holds it; null otherwise. */
+export function leadingCheck(title: string, covers: (id: string) => boolean): string | null {
+  const id = /^\s*([A-Z]+-\d+)\b/.exec(title)?.[1];
+  return id !== undefined && covers(id) ? id : null;
+}
+
+/** Where a decided finding came from, as the findings log keeps it. */
+type DecisionOrigin = Pick<LoggedDecision, "stage" | "check" | "source" | "by">;
+
+/**
+ * A per-edit finding's origin from the checker that raised it. A reviewer's
+ * finding names its check in its title; only an ID the reviewer covers counts,
+ * so a model that names the wrong ID does not count against another check.
+ */
+function editOrigin(checker: Checker, title: string): DecisionOrigin {
+  switch (checker.kind) {
+    case "reviewer":
+      return {
+        stage: "edit",
+        source: "reviewer",
+        check: leadingCheck(title, (id) => checker.reviewer.checks.includes(id)),
+        by: reviewerLabel(checker.reviewer, checker.reviewer.model),
+      };
+    case "rule":
+      return { stage: "edit", source: "rule", check: checker.rule.check.id, by: checker.rule.id };
+    case "lint":
+      return { stage: "edit", source: "lint", check: checker.lint.check.id, by: checker.lint.name };
+    case "types":
+      return { stage: "edit", source: "types", check: TYPE_CHECK.id, by: TYPES_LABEL };
   }
 }
 
@@ -364,6 +398,8 @@ export interface OutsideFinding {
   blocking: boolean;
   /** What makes it the same problem at a later gate, should the agent dispute it. */
   origin: DisputeKey;
+  /** The rule's id, the lint rule's name or `type check`, when it came from one. */
+  by?: string | undefined;
 }
 
 /** How the turn-end checks hand their findings to the reviewers' decision step. */
@@ -499,6 +535,8 @@ export default function pairProgrammer(
    * the checkout's disputes file, so every gate shows it.
    */
   const disputeKeys = new Map<string, DisputeKey>();
+  /** Where each turn-end finding came from, for the findings log. */
+  const turnEndOrigins = new Map<string, DecisionOrigin>();
   let wakeTimer: NodeJS.Timeout | undefined;
   let wakePending = false;
   const controllers = new Map<AbortController, string>();
@@ -593,7 +631,31 @@ export default function pairProgrammer(
       feed.clear();
       // The findings they belong to are gone with the session or the clear.
       disputeKeys.clear();
+      turnEndOrigins.clear();
     }
+  }
+
+  /**
+   * Where a finding came from, for the findings log. A turn-end finding knows
+   * it from the run; a per-edit one from the checker its reviewer key names.
+   * After a reload or a change to `.zita/`, a finding whose checker is gone
+   * keeps the zita ID its title starts with, and no source.
+   */
+  function decisionOrigin(finding: Finding): DecisionOrigin {
+    const turnEnd = turnEndOrigins.get(finding.id);
+    if (turnEnd !== undefined) return turnEnd;
+    if (finding.reviewer === TURN_END_REVIEWER)
+      return { stage: "turn-end", check: leadingCheck(finding.title, isCheckId) };
+    const checkers: Checker[] = [
+      ...reviewers.map((reviewer) => ({ kind: "reviewer" as const, reviewer })),
+      ...rules.map((rule) => ({ kind: "rule" as const, rule })),
+      ...lintRules.map((lint) => ({ kind: "lint" as const, lint })),
+      { kind: "types" },
+    ];
+    const checker = checkers.find((candidate) => checkerKey(candidate) === finding.reviewer);
+    return checker === undefined
+      ? { stage: "edit", check: leadingCheck(finding.title, isCheckId) }
+      : editOrigin(checker, finding.title);
   }
 
   function deliverable(): readonly Finding[] {
@@ -1434,6 +1496,18 @@ export default function pairProgrammer(
         saved && params.decision === "dispute" && finding !== undefined && key !== undefined && stateDir !== undefined
           ? recordDispute(stateDir, { ...key, title: finding.title, reason: params.reason.trim() }).catch(() => undefined)
           : Promise.resolve();
+      // Every decision goes to the findings log, for the summary of what the agent rejects and disputes.
+      const logged =
+        saved && finding !== undefined && stateDir !== undefined
+          ? logDecision(stateDir, {
+              ...decisionOrigin(finding),
+              blocking: finding.blocking === true,
+              decision: params.decision,
+              reason: params.reason.trim(),
+              title: finding.title,
+              ...(finding.file === "" ? {} : { file: finding.file, line: finding.line }),
+            }).catch(() => undefined)
+          : Promise.resolve();
       showState();
       logger?.log("finding.verdict", {
         sessionId: accounting.stats.sessionId,
@@ -1460,7 +1534,7 @@ export default function pairProgrammer(
           { triggerTurn: false },
         );
       }
-      return disputed.then(() => ({
+      return Promise.all([disputed, logged]).then(() => ({
         content: [
           {
             type: "text" as const,
@@ -1558,8 +1632,14 @@ export default function pairProgrammer(
     admitTurnEnd(findings) {
       checkReset?.();
       if (!store.enabled) return null;
-      for (const { blocking, origin, ...finding } of findings) {
+      for (const { blocking, origin, by, ...finding } of findings) {
         disputeKeys.set(finding.id, origin);
+        turnEndOrigins.set(finding.id, {
+          stage: "turn-end",
+          source: origin.source,
+          check: origin.check,
+          ...(by === undefined ? {} : { by }),
+        });
         store.add({
           ...finding,
           reviewer: TURN_END_REVIEWER,
