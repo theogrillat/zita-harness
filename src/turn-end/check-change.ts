@@ -1,4 +1,6 @@
 import { changeSize } from "./checks/ctx-1-change-size.ts";
+import { codeCheckIds, loadCodeChecks, runCodeChecks } from "./code-checks.ts";
+import { withDisputes } from "./disputes.ts";
 import { gitRepo } from "./git-repo.ts";
 import { fingerprintOf } from "./repeat.ts";
 import type { Repo } from "./repo.ts";
@@ -9,6 +11,7 @@ import { CODE_SCANS, runCodeScans, type CodeLoader } from "../code-scans/run.ts"
 import { codeSettings, readConfig, type CodeSettings } from "../config.ts";
 import { readManifest } from "../manifest.ts";
 import { readRoleMap } from "../roles.ts";
+import type { TypeCheck } from "../type-check.ts";
 
 /** What the checks of one stage found on the change. */
 export interface CheckedChange {
@@ -53,32 +56,63 @@ async function readCodeSettings(zitaDir: string): Promise<CodeSettings> {
   return codeSettings(config.ok ? config.config : null);
 }
 
+/** Where a stage runs, and what it can reuse there. */
+export interface StageContext {
+  /** zita's folder for the checkout: the tools write their reports under it, and the disputes are read from it. */
+  stateDir: string;
+  /** The session's loaded type check, at turn end in pi; a gate outside pi loads its own. */
+  types?: TypeCheck | undefined;
+  /** Where the code scans get the parsed code. */
+  loadCode?: CodeLoader | undefined;
+}
+
+/** One run from the runs of the git and tool checks, the code scans, and the rules, lint and type check. */
+function merge(first: CheckRun, ...others: CheckRun[]): CheckRun {
+  return others.reduce(
+    (merged, other) => ({
+      ...merged,
+      ran: [...new Set([...merged.ran, ...other.ran])],
+      roleNotMapped: [...merged.roleNotMapped, ...other.roleNotMapped],
+      unavailable: [...merged.unavailable, ...other.unavailable],
+      findings: [...merged.findings, ...other.findings],
+    }),
+    first,
+  );
+}
+
 /**
  * The one engine behind the turn end and the git hooks: reads the repo's
  * statuses and role map, reads the change, and runs the stage's checks whose
  * ID is `applied` (the git checks and the tool checks), then the code scans,
- * with the repo's blocking overrides. Null when no such check exists or the
- * change is empty: nothing ran. The tools write their reports in a folder
- * under `stateDir`, zita's folder for the checkout. `loadCode` is where the
- * code scans get the parsed code.
+ * then the rules, lint and type check again on what the change touched, with
+ * the repo's blocking overrides. Each finding carries the agent's dispute of
+ * it, when it made one. Null when no such check exists or the change is
+ * empty: nothing ran.
  */
-export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage, stateDir: string, loadCode?: CodeLoader): Promise<CheckedChange | null> {
+export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage, context: StageContext): Promise<CheckedChange | null> {
+  const { stateDir, types, loadCode } = context;
   const [manifest, roles, settings] = await Promise.all([readManifest(zitaDir), readRoleMap(zitaDir), readCodeSettings(zitaDir)]);
   const checks = checksOf(stage);
-  const applied = [...checks, ...CODE_SCANS].map((check) => check.id).filter((id) => manifest.applied.has(id));
-  if (applied.length === 0) return null;
+  const code = await loadCodeChecks(zitaDir, roles, manifest.applied);
+  // Every ID that would run here: the stage's checks, the code scans, and the rules, lint and type check.
+  const ids = [
+    ...new Set([...[...checks, ...CODE_SCANS].map((check) => check.id).filter((id) => manifest.applied.has(id)), ...codeCheckIds(code)]),
+  ];
+  if (ids.length === 0) return null;
 
-  const change = readChange(gitRoot, roles.base, applied);
+  const change = readChange(gitRoot, roles.base, ids);
   if (!("read" in change)) return { run: change, size: { files: 0, lines: 0 }, fingerprint: "unread" };
   if (change.changedFiles.length === 0) return null;
-  const run = await withToolbox({ base: roles.base, gitRoot, roles, applied: manifest.applied, stateDir }, (tools) => runChecks(change, tools, checks));
-  const code = runCodeScans(change, roles, manifest.applied, settings, failedFinding, loadCode);
-  const merged: CheckRun = {
-    ...run,
-    ran: [...run.ran, ...code.ran],
-    roleNotMapped: [...run.roleNotMapped, ...code.roleNotMapped],
-    ...(code.notTypeScript.projects.length > 0 ? { notTypeScript: code.notTypeScript } : {}),
-    findings: [...run.findings, ...code.findings],
+  const tools = await withToolbox({ base: roles.base, gitRoot, roles, applied: manifest.applied, stateDir }, (toolbox) => runChecks(change, toolbox, checks));
+  const scans = runCodeScans(change, roles, manifest.applied, settings, failedFinding, loadCode);
+  const run = merge(
+    { ...tools, ...(scans.notTypeScript.projects.length > 0 ? { notTypeScript: scans.notTypeScript } : {}) },
+    { ran: scans.ran, roleNotMapped: scans.roleNotMapped, unavailable: [], findings: scans.findings },
+    await runCodeChecks(change, roles, code, types),
+  );
+  return {
+    run: await withDisputes(stateDir, withOverrides(run, manifest.overrides)),
+    size: changeSize(change),
+    fingerprint: fingerprintOf(change),
   };
-  return { run: withOverrides(merged, manifest.overrides), size: changeSize(change), fingerprint: fingerprintOf(change) };
 }

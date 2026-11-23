@@ -312,6 +312,7 @@ function gateReviews(pi: ExtensionAPI): {
       gitRoot: () => active().gitRoot,
       zitaDir: () => active().zitaDir,
       stateDir: () => repoHome(active().gitRoot),
+      typeCheck: () => desk.typeCheck(),
     },
     desk,
   );
