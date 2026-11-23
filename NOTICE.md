@@ -8,7 +8,7 @@ The per-edit reviewers in `src/reviews/` and their tests in `test/reviews/` are 
 - Copied from: https://github.com/theogrillat/pi-pair-programmer, branch `feat/live-review-feed-stats`, commit `5e5511d` (a fork of the upstream above, with the review feed, sidebar and stats views).
 - Licence: MIT, reproduced below and in `src/reviews/LICENSE`.
 
-```
+```text
 MIT License
 
 Copyright (c) 2026 Matthieu Pernelle
