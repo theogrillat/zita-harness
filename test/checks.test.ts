@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { CHECKS } from "../src/checks.ts";
 import zita from "../src/index.ts";
-import { loadExtension, makeContext, makeDir, makeRepo, write, writeAllApplied } from "./helpers.ts";
+import { loadExtension, makeContext, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
 
 beforeEach(() => {
   vi.stubEnv("ZITA_HOME", makeDir("zita-home-"));
@@ -73,10 +73,11 @@ describe("/zita status", () => {
         },
       }),
       [
-        { name: "states", checks: ["DAT-2", "FEA-5"], model: "current", prompt: "p", include: ["**/*"], exclude: [] },
-        { checks: ["DAT-2"], model: "current", prompt: "q", include: ["**/*"], exclude: [] },
+        { name: "states", checks: ["DAT-2", "FEA-5"], model: "current", prompt: "p", roles: ["domain"] },
+        { checks: ["DAT-2"], model: "current", prompt: "q", roles: ["domain"] },
       ],
     );
+    writeRoles(root);
     const { message, level } = await status(root);
     expect(level).toBe("warning");
     expect(message.split("\n")[0]).toBe(`Check statuses from ${join(root, ".zita/checks.json")}`);
@@ -102,6 +103,61 @@ describe("/zita status", () => {
     expect(flags).not.toContain("DAT-2");
 
     expect(message.split("\n").at(-1)).toBe("109 check IDs: 2 applied, 2 not-applicable, 2 pending, 103 with no status.");
+  });
+
+  test("shows the role map of each project and how many files play no role", async () => {
+    const root = repoWith(null, [
+      { name: "actions", checks: ["ARC-3"], model: "current", prompt: "p", roles: ["action"] },
+      { name: "edges", checks: ["ARC-3"], model: "current", prompt: "q", roles: ["edge"] },
+    ]);
+    writeAllApplied(root);
+    writeRoles(root, [
+      {
+        name: "backend",
+        root: "backend",
+        roles: {
+          feature: { include: ["<feature>/**"], exclude: ["config/**"] },
+          action: { include: ["*/services/**"] },
+        },
+      },
+      { name: "frontend", root: "frontend", roles: { feature: { include: ["src/features/<feature>/**"] } } },
+    ]);
+    for (const file of [
+      "backend/billing/models.py",
+      "backend/billing/services/pay.py",
+      "backend/config/settings.py",
+      "frontend/src/features/cart/cart.tsx",
+      "frontend/src/main.tsx",
+      "README.md",
+    ])
+      write(root, file, "");
+    const { message, level } = await status(root);
+    expect(level).toBe("info");
+    const lines = message.split("\n");
+    const map = lines.slice(lines.indexOf(`Roles from ${join(root, ".zita/roles.json")}`));
+    expect(map.slice(0, 8)).toEqual([
+      `Roles from ${join(root, ".zita/roles.json")}`,
+      "project backend (backend): 3 files, 1 play no role",
+      "  feature     <feature>/**  except config/**",
+      "  action      */services/**",
+      "project frontend (frontend): 2 files, 1 play no role",
+      "  feature     src/features/<feature>/**",
+      "Not mapped: registry, core, platform, adapter, domain, edge, wire-types, ui-kit, test. A check that needs only these is off: role not mapped.",
+      "6 files: 3 play no role (1 in no project).",
+    ]);
+    expect(row(message, "ARC-3")).toEqual(["ARC-3", "One use case per action", "applied", "-", "reviewer actions, reviewer edges (off: role not mapped)"]);
+  });
+
+  test("says when roles.json is missing or invalid", async () => {
+    const root = repoWith(null);
+    writeAllApplied(root);
+    write(root, "src/a.ts", "");
+    expect((await status(root)).message).toContain(`No ${join(root, ".zita/roles.json")}: no role is mapped.\n`);
+    expect((await status(root)).message).toContain("1 file: 1 play no role (1 in no project).");
+    write(root, ".zita/roles.json", JSON.stringify({ projects: [{ name: "a", root: "../x", roles: {} }] }));
+    const { message, level } = await status(root);
+    expect(level).toBe("warning");
+    expect(message).toContain(`${join(root, ".zita/roles.json")} is invalid: projects.0.root: `);
   });
 
   test("a manifest that gives every ID a status raises no flag", async () => {

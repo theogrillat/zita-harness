@@ -49,10 +49,12 @@ import {
   ReviewTimeoutError,
 } from "./review-runner.js";
 import { ReviewStore, type Finding } from "./review-store.js";
+import type { RoleMap } from "../roles.ts";
 import {
   loadReviewers,
   matchingReviewers,
   reviewerKey,
+  roleNotMapped,
   reviewerLabel,
   type ReviewerConfig,
 } from "./reviewers.js";
@@ -169,6 +171,8 @@ export interface ReviewSetup {
   stateDir(cwd: string): string;
   /** The check IDs the repo marks `applied`. A reviewer none of whose IDs is applied is off. */
   appliedChecks(cwd: string): Promise<ReadonlySet<string>>;
+  /** The repo's role map. A reviewer reads the files that play its roles; one whose roles are all unmapped is off. */
+  roleMap(cwd: string): Promise<RoleMap>;
 }
 
 export default function pairProgrammer(
@@ -209,6 +213,8 @@ export default function pairProgrammer(
   let store = new ReviewStore(appendReviewEntry);
   let admission = new FindingAdmission(store);
   let reviewers: readonly ReviewerConfig[] = [];
+  /** The role map read at session start; reviews wait for it. */
+  let roles: RoleMap | undefined;
   let root = process.cwd();
   let baseline: TaskBaseline | undefined;
   let baselineSession: string | undefined;
@@ -625,7 +631,9 @@ export default function pairProgrammer(
   ): void {
     const jobs: ReviewJob[] = [];
     const keys = new Set<string>();
-    for (const reviewer of matchingReviewers(base.file, reviewers)) {
+    if (roles === undefined) return;
+    const inMap = path.relative(roles.base, base.fullPath);
+    for (const reviewer of matchingReviewers(inMap, reviewers, roles)) {
       let model = reviewer.model;
       if (model === "current") {
         if (ctx.model === undefined) {
@@ -854,10 +862,15 @@ export default function pairProgrammer(
     try {
       const loaded = await loadReviewers(setup.zitaDir(ctx.cwd));
       const applied = await setup.appliedChecks(ctx.cwd);
-      if (session === generation)
-        reviewers = loaded.filter((reviewer) =>
-          reviewer.checks.some((id) => applied.has(id)),
+      const map = await setup.roleMap(ctx.cwd);
+      if (session === generation) {
+        roles = map;
+        reviewers = loaded.filter(
+          (reviewer) =>
+            reviewer.checks.some((id) => applied.has(id)) &&
+            !roleNotMapped(reviewer, map),
         );
+      }
     } catch (error) {
       if (session !== generation) return;
       reviewers = [];

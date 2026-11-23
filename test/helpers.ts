@@ -33,6 +33,20 @@ export function allApplied(): Record<string, { status: string; reason?: string }
   return Object.fromEntries(CHECKS.map((check) => [check.id, { status: "applied" }]));
 }
 
+/**
+ * Writes `.zita/roles.json`. By default one project at the repo root, where
+ * TypeScript under `src/` is domain code and `*.test.ts` files are tests.
+ */
+export function writeRoles(root: string, projects: unknown[] = [DEFAULT_PROJECT]): string {
+  return write(root, ".zita/roles.json", JSON.stringify({ projects }));
+}
+
+const DEFAULT_PROJECT = {
+  name: "app",
+  root: ".",
+  roles: { domain: { include: ["src/**/*.ts"], exclude: ["**/*.test.ts"] }, test: { include: ["**/*.test.ts"] } },
+};
+
 type Handler = (event: unknown, ctx: unknown) => unknown;
 
 /**

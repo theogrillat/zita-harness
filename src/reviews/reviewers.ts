@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { minimatch } from "minimatch";
 import { z } from "zod";
 import { isCheckId } from "../checks.ts";
+import { normalizeRelative } from "../globs.ts";
+import { isRole, placeOf, unmappedRoles, type Role, type RoleMap } from "../roles.ts";
 
 export interface ReviewerConfig {
   /** Short display label; not part of the reviewer's identity. */
@@ -12,58 +13,14 @@ export interface ReviewerConfig {
   checks: readonly string[];
   model: string;
   prompt: string;
-  include: readonly string[];
-  exclude: readonly string[];
+  /** The roles whose files the reviewer reads. It runs on a file that plays any of them. */
+  roles: readonly Role[];
+  /** Roles it skips: a file that plays any of them is not reviewed, whatever else it plays. */
+  exceptRoles?: readonly Role[] | undefined;
 }
 
-const matchOptions = { dot: true, nonegate: true, nocomment: true } as const;
-
-function validGlobSyntax(pattern: string): boolean {
-  const closing: string[] = [];
-  for (let index = 0; index < pattern.length; index += 1) {
-    const character = pattern.charAt(index);
-    if (character === "[" || character === "{") {
-      closing.push(character === "[" ? "]" : "}");
-      continue;
-    }
-    if (
-      character === "(" &&
-      ["@", "?", "+", "*", "!"].includes(pattern.charAt(index - 1))
-    ) {
-      closing.push(")");
-      continue;
-    }
-    if (
-      (character === "]" ||
-        character === "}" ||
-        (character === ")" && closing.at(-1) === ")")) &&
-      closing.pop() !== character
-    ) {
-      return false;
-    }
-  }
-  return closing.length === 0;
-}
-
-function validPattern(value: string): boolean {
-  return (
-    value.trim().length > 0 &&
-    value.trim() === value &&
-    !value.includes("\\") &&
-    !/\p{Cc}/u.test(value) &&
-    !path.posix.isAbsolute(value) &&
-    !path.win32.isAbsolute(value) &&
-    !/^[a-z]:/iu.test(value) &&
-    value
-      .split("/")
-      .every((part) => part !== "" && part !== "." && part !== "..") &&
-    validGlobSyntax(value)
-  );
-}
-
-const PatternSchema = z.string().refine(validPattern, {
-  message:
-    "must be a nonempty project-relative POSIX glob with balanced syntax",
+const RoleSchema = z.custom<Role>((value) => typeof value === "string" && isRole(value), {
+  error: (issue) => `${String(issue.input)} is not a zita role`,
 });
 const ReviewerSchema = z.strictObject({
   name: z
@@ -86,8 +43,8 @@ const ReviewerSchema = z.strictObject({
     .min(1),
   model: z.string().refine((value) => value.trim().length > 0),
   prompt: z.string().refine((value) => value.trim().length > 0),
-  include: z.array(PatternSchema).min(1),
-  exclude: z.array(PatternSchema),
+  roles: z.array(RoleSchema).min(1),
+  exceptRoles: z.array(RoleSchema).optional(),
 });
 const ConfigSchema = z.strictObject({ reviewers: z.array(ReviewerSchema) });
 const MissingConfigErrorSchema = z.object({ code: z.literal("ENOENT") });
@@ -140,33 +97,29 @@ export async function loadReviewers(
   return result.data.reviewers;
 }
 
+/**
+ * The reviewers that read `file`, a path relative to the role map's base: a
+ * reviewer runs on a file that plays one of its roles and none of its
+ * `exceptRoles`. A path outside the base plays no role.
+ */
 export function matchingReviewers(
   file: string,
   reviewers: readonly ReviewerConfig[],
+  roles: RoleMap,
 ): ReviewerConfig[] {
-  if (
-    file.length === 0 ||
-    path.posix.isAbsolute(file) ||
-    path.win32.isAbsolute(file) ||
-    /^[a-z]:/iu.test(file) ||
-    /\p{Cc}/u.test(file)
-  ) {
-    return [];
-  }
-  const normalized = path.posix.normalize(file.replaceAll("\\", "/"));
-  return normalized === "." ||
-    normalized === ".." ||
-    normalized.startsWith("../")
-    ? []
-    : reviewers.filter(
-        (reviewer) =>
-          reviewer.include.some((pattern) =>
-            minimatch(normalized, pattern, matchOptions),
-          ) &&
-          reviewer.exclude.every(
-            (pattern) => !minimatch(normalized, pattern, matchOptions),
-          ),
-      );
+  const normalized = normalizeRelative(file);
+  if (normalized === null) return [];
+  const plays = placeOf(roles, normalized).roles;
+  return reviewers.filter(
+    (reviewer) =>
+      reviewer.roles.some((role) => plays.has(role)) &&
+      (reviewer.exceptRoles ?? []).every((role) => !plays.has(role)),
+  );
+}
+
+/** Whether no project maps any of the reviewer's roles: it is off, "role not mapped". */
+export function roleNotMapped(reviewer: ReviewerConfig, roles: RoleMap): boolean {
+  return unmappedRoles(roles, reviewer.roles).length === reviewer.roles.length;
 }
 
 /** The reviewer's name, or the short model name when unnamed. */
@@ -180,8 +133,10 @@ export function reviewerKey(reviewer: ReviewerConfig): string {
       JSON.stringify([
         reviewer.model,
         reviewer.prompt,
-        reviewer.include.toSorted((left, right) => left.localeCompare(right)),
-        reviewer.exclude.toSorted((left, right) => left.localeCompare(right)),
+        reviewer.roles.toSorted((left, right) => left.localeCompare(right)),
+        (reviewer.exceptRoles ?? []).toSorted((left, right) =>
+          left.localeCompare(right),
+        ),
       ]),
     )
     .digest("hex");
