@@ -7,7 +7,11 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { type CheckedCandidate, type Judge, judgeCandidates, keyOf } from "../../src/judged/judge.ts";
+import { type CheckedCandidate, type Court, type Judge, judgeCandidates, keyOf } from "../../src/judged/judge.ts";
+import { DEFAULT_THRESHOLDS } from "../../src/thresholds.ts";
+
+/** Judges with zita's default question limit. */
+const judge6 = (candidates: readonly CheckedCandidate[], court: Court) => judgeCandidates(candidates, court, DEFAULT_THRESHOLDS["judged-questions-max"]);
 import { fileJudgements, memoryJudgements } from "../../src/judged/judgements.ts";
 import { inputOf, readVerdict } from "../../src/judged/pi-judge.ts";
 
@@ -39,7 +43,7 @@ const brokenJudge: Judge = { ask: () => Promise.reject(new Error("pi exited with
 
 describe("judging candidates", () => {
   test("a violation is a non-blocking finding the agent decides on, with what the script found and what the judge said", async () => {
-    const judged = await judgeCandidates([candidate("a copy"), candidate("something else")], { judge: judgeThatFlags("copy"), judgements: memoryJudgements() });
+    const judged = await judge6([candidate("a copy"), candidate("something else")], { judge: judgeThatFlags("copy"), judgements: memoryJudgements() });
 
     expect(judged.findings).toEqual([
       {
@@ -59,16 +63,16 @@ describe("judging candidates", () => {
   test("a question already answered is not asked again: its verdict is only recorded", async () => {
     const judgements = memoryJudgements();
     const judge = judgeThatFlags("copy");
-    await judgeCandidates([candidate("a copy")], { judge, judgements });
+    await judge6([candidate("a copy")], { judge, judgements });
 
-    const later = await judgeCandidates([candidate("a copy")], { judge: brokenJudge, judgements });
+    const later = await judge6([candidate("a copy")], { judge: brokenJudge, judgements });
     expect(later).toMatchObject({ asked: 0, unjudged: [], findings: [{ check: "SIM-6", blocking: false, judged: "known" }] });
     expect(judge.asked).toEqual(["a copy"]);
   });
 
   test("the same question twice in one run is asked once", async () => {
     const judge = judgeThatFlags("copy");
-    const judged = await judgeCandidates([candidate("a copy"), candidate("a copy")], { judge, judgements: memoryJudgements() });
+    const judged = await judge6([candidate("a copy"), candidate("a copy")], { judge, judgements: memoryJudgements() });
 
     expect(judge.asked).toEqual(["a copy"]);
     expect(judged.findings).toHaveLength(2);
@@ -77,8 +81,8 @@ describe("judging candidates", () => {
   test("the question is asked again when the code changes", async () => {
     const judgements = memoryJudgements();
     const judge = judgeThatFlags("copy");
-    await judgeCandidates([candidate("a copy")], { judge, judgements });
-    await judgeCandidates([candidate("a copy, edited")], { judge, judgements });
+    await judge6([candidate("a copy")], { judge, judgements });
+    await judge6([candidate("a copy, edited")], { judge, judgements });
 
     expect(judge.asked).toEqual(["a copy", "a copy, edited"]);
     expect(judgements.keys()).toEqual([keyOf(candidate("a copy")), keyOf(candidate("a copy, edited"))]);
@@ -86,7 +90,7 @@ describe("judging candidates", () => {
 
   test("a judge that cannot answer is reported, never blocks, and its questions wait for a later run", async () => {
     const judgements = memoryJudgements();
-    const judged = await judgeCandidates([candidate("one"), candidate("two")], { judge: brokenJudge, judgements });
+    const judged = await judge6([candidate("one"), candidate("two")], { judge: brokenJudge, judgements });
 
     expect(judged.findings).toEqual([]);
     expect(judged.unjudged).toEqual([{ check: "SIM-6", candidates: 2, reason: "the judge could not answer: pi exited with 1" }]);
@@ -97,10 +101,10 @@ describe("judging candidates", () => {
     const offered = { ...candidate("a copy"), sections: ["design-doctrine › Reuse before you write", "server-use-case › One action per use case"] };
     const picking = (fix: string): Judge => ({ ask: () => Promise.resolve({ violation: true, reason: "It imports its adapter.", fix }) });
 
-    expect((await judgeCandidates([offered], { judge: picking("server-use-case › One action per use case"), judgements: memoryJudgements() })).findings).toMatchObject([
+    expect((await judge6([offered], { judge: picking("server-use-case › One action per use case"), judgements: memoryJudgements() })).findings).toMatchObject([
       { fix: "server-use-case › One action per use case" },
     ]);
-    expect((await judgeCandidates([offered], { judge: picking("testing › Made up"), judgements: memoryJudgements() })).findings).toMatchObject([
+    expect((await judge6([offered], { judge: picking("testing › Made up"), judgements: memoryJudgements() })).findings).toMatchObject([
       { fix: "design-doctrine › Reuse before you write" },
     ]);
   });
@@ -110,11 +114,11 @@ describe("judging candidates", () => {
     const judgements = memoryJudgements();
     const eight = ["1", "2", "3", "4", "5", "6", "7", "8"].map(candidate);
 
-    const first = await judgeCandidates(eight, { judge, judgements });
+    const first = await judge6(eight, { judge, judgements });
     expect(first.asked).toBe(6);
     expect(first.unjudged).toEqual([{ check: "SIM-6", candidates: 2, reason: "a run asks at most 6 questions" }]);
 
-    const second = await judgeCandidates(eight, { judge, judgements });
+    const second = await judge6(eight, { judge, judgements });
     expect(second.asked).toBe(2);
     expect(second.unjudged).toEqual([]);
     expect(judge.asked).toHaveLength(8);
