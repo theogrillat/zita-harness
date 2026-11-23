@@ -1,3 +1,4 @@
+import { relative } from "node:path";
 import { blocks, sourcesThatBlock } from "./blocking.ts";
 import { countStatuses, describeFlag, type Manifest } from "./manifest.ts";
 import type { Finding } from "./reviews/review-store.ts";
@@ -6,6 +7,7 @@ import { describeRoleMap } from "./role-table.ts";
 import { unmappedRoles, type RoleMap } from "./roles.ts";
 import { describeRefusal, ruleRoleNotMapped, type RuleSet } from "./rules.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
+import { describeOrigin, TYPE_CHECK, type ProjectInfo, type TypeScriptOrigin } from "./type-check.ts";
 
 /** What `/zita status` shows, and whether anything in it is flagged. */
 export interface CheckReport {
@@ -48,6 +50,7 @@ function enforcement(id: string, manifest: Manifest, reviewers: readonly Reviewe
   for (const rule of rules.rules) {
     if (rule.check.id === id) names.push(tagged(`rule ${rule.id}`, ruleRoleNotMapped(rule, roles), blocks("rule", [id], manifest.overrides)));
   }
+  if (id === TYPE_CHECK.id) names.push(tagged("type check", false, blocks("types", [id], manifest.overrides)));
   const turnEnd = TURN_END_CHECKS.find((check) => check.id === id);
   if (turnEnd !== undefined)
     names.unshift(tagged("turn-end check", unmappedRoles(roles, turnEnd.roles).length > 0, manifest.overrides.get(id)));
@@ -70,6 +73,27 @@ function table(rows: string[][]): string[] {
   );
 }
 
+/** What the type check runs with: the TypeScript the base resolves, and the projects loaded in this session. */
+export interface TypeCheckState {
+  /** The TypeScript a project at the base would be checked with. */
+  base: TypeScriptOrigin;
+  projects: readonly ProjectInfo[];
+}
+
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+
+function describeTypes(types: TypeCheckState, root: string): string[] {
+  const lines = [`Type check (${TYPE_CHECK.id}): ${describeOrigin(types.base)} at ${root}; each project uses the TypeScript its own folder resolves.`];
+  if (types.projects.length === 0) lines.push("No TypeScript project loaded in this session yet: the first edit in a project loads it.");
+  for (const project of types.projects) {
+    const loads = project.loads === 1 ? "loaded once" : `loaded ${String(project.loads)} times`;
+    lines.push(
+      `- ${relative(root, project.config) || project.config}: ${describeOrigin(project.typescript)}, ${String(project.files)} files, ${loads} in ${seconds(project.loadMs)}, ${String(project.checks)} check${project.checks === 1 ? "" : "s"}, last ${seconds(project.lastCheckMs)}`,
+    );
+  }
+  return lines;
+}
+
 /**
  * `/zita status`: per check ID, its name, status, reason and what enforces it
  * here; then every flag; then the counts by status. Before the table, the
@@ -85,6 +109,7 @@ export function describeChecks(
   files: readonly string[],
   rules: RuleSet,
   disputes: readonly { finding: Finding; reason: string }[] = [],
+  types: TypeCheckState | null = null,
 ): CheckReport {
   const lines: string[] = [];
   if (manifest.problem === "missing") lines.push(`No ${manifest.file}: no check ID has a status.`);
@@ -118,6 +143,8 @@ export function describeChecks(
     lines.push("", `Refused rules (${String(rules.refused.length)}), from ${rules.dir}; they do not run:`);
     for (const refusal of rules.refused) lines.push(`- ${describeRefusal(rules, refusal)}`);
   }
+
+  if (types !== null) lines.push("", ...describeTypes(types, roles.base));
 
   lines.push("", `Open disputes in this session: ${String(disputes.length)}`);
   for (const { finding, reason } of disputes)

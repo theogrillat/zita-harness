@@ -19,6 +19,7 @@ import reviews, { type ReviewHandle } from "./reviews/index.ts";
 import { loadRules, rulesWarning } from "./rules.ts";
 import { buildSkills, findShadows, readApplied, servedFile, SKILLS } from "./skills.ts";
 import turnEnd from "./turn-end/index.ts";
+import { TYPE_CHECK, typeScriptFor } from "./type-check.ts";
 import { describeShadow, describeSkill, describeStatus, resolveStatus, type ZitaStatus } from "./status.ts";
 
 export { ALIGN_SKILL } from "./align.ts";
@@ -179,6 +180,7 @@ export default function zita(pi: ExtensionAPI): void {
       await listRepoFiles(roles.base),
       await loadRules(status.zitaDir),
       reviewCommands.disputes(),
+      manifest.applied.has(TYPE_CHECK.id) ? { base: typeScriptFor(roles.base).origin, projects: reviewCommands.typeProjects() } : null,
     );
     say(ctx, report.text, report.flagged ? "warning" : "info");
   };
@@ -232,6 +234,8 @@ function gateReviews(pi: ExtensionAPI): {
   run: (name: string, args: string, ctx: ExtensionCommandContext) => Promise<boolean>;
   /** The disputes open in this session; none while the reviewers are off. */
   disputes: ReviewHandle["disputes"];
+  /** The TypeScript projects loaded in this session; none while the reviewers are off. */
+  typeProjects: ReviewHandle["typeProjects"];
 } {
   const handlers = new Map<string, Handler[]>();
   const commands = new Map<string, CommandOptions>();
@@ -356,6 +360,7 @@ function gateReviews(pi: ExtensionAPI): {
 
   return {
     disputes: () => (reviewsOn ? desk.disputes() : []),
+    typeProjects: () => (reviewsOn ? desk.typeProjects() : []),
     names: () => [...commands.keys()],
     run: async (name, args, ctx) => {
       const command = commands.get(name);
