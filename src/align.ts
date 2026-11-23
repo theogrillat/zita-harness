@@ -17,6 +17,15 @@ export const ALIGN_SKILL = "align-harness";
 /** The skill's file, shipped in the package and never served to pi: only the command starts it. */
 export const ALIGN_SKILL_FILE = fileURLToPath(new URL(`../skills/${ALIGN_SKILL}/SKILL.md`, import.meta.url));
 
+/**
+ * zita's command line, in the built package, whatever runs this module: from
+ * `src/` under the tests, from `dist/` once installed.
+ */
+export const CLI_FILE = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
+
+/** The shell command the skill runs to preview a role map, ready to take the map's path. */
+export const ROLES_COMMAND = `${JSON.stringify(process.execPath)} ${JSON.stringify(CLI_FILE)} roles`;
+
 /** Rewrites the generated part of `<zitaDir>/onboarding.md` from `.zita/`, keeping the notes. */
 export async function refreshOnboarding(zitaDir: string) {
   const roles = await readRoleMap(zitaDir);
@@ -56,6 +65,14 @@ async function composePrompt(args: string, tools: string, onboarding: { file: st
     "## Tool check",
     "",
     tools,
+    "",
+    "## The role-map preview",
+    "",
+    "Run it from the repo, with the map's path: it reads the map through the same schema as `.zita/roles.json` and writes nothing.",
+    "",
+    "```sh",
+    `${ROLES_COMMAND} <map.json>`,
+    "```",
     "",
     `## ${onboarding.file}, as it is now`,
     "",
