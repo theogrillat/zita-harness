@@ -25,7 +25,7 @@ import { GIT_CHECKS, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
 import { fakeRepo, mapOf, pigen } from "./fake-repo.ts";
 
 describe("the turn-end checks", () => {
-  test("are the twelve that need only git and paths, then the eleven that run a tool, each a check ID zita defines", () => {
+  test("are the twelve that need only git and paths, the eleven that run a tool, then the nine push gates, each a check ID zita defines", () => {
     expect(GIT_CHECKS.map((check) => check.id)).toEqual([
       "CTX-1",
       "DES-20",
@@ -52,6 +52,15 @@ describe("the turn-end checks", () => {
       "SIM-5",
       "PRD-13",
       "PRD-17",
+      "FEA-4",
+      "TST-1",
+      "TST-21",
+      "TST-7",
+      "DES-1",
+      "FEA-5",
+      "DES-15",
+      "DES-22",
+      "DES-23",
     ]);
     for (const check of TURN_END_CHECKS) expect(findCheck(check.id), check.id).toBeDefined();
   });
