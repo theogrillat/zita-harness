@@ -1,7 +1,7 @@
 /**
  * Check seam: each turn-end check run on a fake repo, read through a role map.
  * These are pigen's scan tests, with pigen's folder rules replaced by its role
- * map (`test/fixtures/pigen-roles.json`).
+ * map (`test/fixtures/pigen/.zita/roles.json`).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
