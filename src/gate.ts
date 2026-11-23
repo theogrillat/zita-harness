@@ -1,0 +1,68 @@
+/**
+ * `zita check <stage>`: the checks a git hook runs at commit or push.
+ *
+ * It runs the same engine as the turn end, on the same change (the working
+ * tree against where the branch left the default branch). A blocking finding
+ * stops the commit or the push: the command prints every finding and how to
+ * fix them, and exits 1. With no `.zita/`, it does nothing.
+ */
+import { existsSync } from "node:fs";
+import { repoHome } from "./home.ts";
+import { describeStatus, resolveStatus } from "./status.ts";
+import { checkChange } from "./turn-end/check-change.ts";
+import { formatFinding, type CheckFinding } from "./turn-end/findings.ts";
+import { logRun } from "./turn-end/log.ts";
+import type { Stage } from "./turn-end/run.ts";
+
+/** The stages a git hook runs, by the hook that runs them. */
+export const HOOK_STAGES = { "pre-commit": "commit", "pre-push": "push" } as const satisfies Record<string, Stage>;
+export type HookStage = (typeof HOOK_STAGES)[keyof typeof HOOK_STAGES];
+
+export interface Output {
+  out: (text: string) => void;
+  err: (text: string) => void;
+}
+
+const list = (findings: readonly CheckFinding[]) => findings.map((finding) => `- ${formatFinding(finding)}`);
+const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? "" : "s"}`;
+
+function howToFix(stage: HookStage): string[] {
+  return [
+    "How to fix them:",
+    "- Each one ends with `→ skill › Section`. That section of the zita skill says how to change the code; in a pi session with zita, the agent has the skill.",
+    "- Don't look at how a finding was produced. The skill section is the answer.",
+    `- Fix them, then ${stage === "commit" ? "stage the fix and commit" : "commit the fix and push"} again.`,
+    "- If one looks wrong, leave the code as it is and raise it with whoever keeps the repo's .zita/. A finding disputed in a pi session still blocks here: a dispute is recorded, it clears nothing.",
+  ];
+}
+
+/** Runs the checks of `stage` for the `.zita/` found from `dir`. Returns the exit code. */
+export async function checkStage(stage: HookStage, dir: string, { out, err }: Output): Promise<number> {
+  // The hook names the folder that held `.zita/` when it was installed; a checkout without it has nothing to check.
+  if (!existsSync(dir)) return 0;
+  const status = await resolveStatus(dir);
+  if (status.state === "invalid") err(`${describeStatus(status)} The ${stage} is not checked.`);
+  if (status.state !== "active") return 0;
+
+  const checked = await checkChange(status.gitRoot, status.zitaDir, stage);
+  if (checked === null) return 0;
+  const { run, size } = checked;
+  const blocking = run.findings.filter((finding) => finding.blocking);
+  const others = run.findings.filter((finding) => !finding.blocking);
+  if (blocking.length === 0) {
+    await logRun(repoHome(status.gitRoot), { stage, size, run, outcome: others.length > 0 ? "recorded" : "clean" });
+    if (others.length > 0) out([`zita: the ${stage} checks passed, with ${plural(others.length, "note")}:`, ...list(others)].join("\n"));
+    return 0;
+  }
+  await logRun(repoHome(status.gitRoot), { stage, size, run, outcome: "blocked" });
+  err(
+    [
+      `zita stopped the ${stage}: the checks found ${plural(blocking.length, "blocking problem")}.`,
+      ...list(blocking),
+      ...(others.length > 0 ? ["", "Also found, not blocking:", ...list(others)] : []),
+      "",
+      ...howToFix(stage),
+    ].join("\n"),
+  );
+  return 1;
+}

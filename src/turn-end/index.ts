@@ -11,17 +11,11 @@
  */
 import { createHash } from "node:crypto";
 import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { changeSize } from "./checks/ctx-1-change-size.ts";
+import { checkChange } from "./check-change.ts";
 import { formatFinding, type CheckFinding } from "./findings.ts";
-import { gitRepo } from "./git-repo.ts";
 import { logRun, type RunOutcome } from "./log.ts";
-import { fingerprintOf, isRepeat, type TurnEndRun } from "./repeat.ts";
-import type { Repo } from "./repo.ts";
-import { CHECK_FAILED, runChecks, TURN_END_CHECKS, type CheckRun } from "./run.ts";
-import type { BlockingOverrides } from "../blocking.ts";
-import { readManifest } from "../manifest.ts";
+import { isRepeat, type TurnEndRun } from "./repeat.ts";
 import { FINDINGS_MESSAGE, type DecisionDesk, type OutsideFinding } from "../reviews/index.ts";
-import { readRoleMap } from "../roles.ts";
 
 /** Where a session's repo and its `.zita/` are, and where zita keeps its files for that checkout. */
 export interface TurnEndSetup {
@@ -49,38 +43,9 @@ function toDecision(change: string, finding: CheckFinding): OutsideFinding {
   };
 }
 
-/**
- * The repo's blocking override per check ID, applied to every finding of that
- * ID. A finding that says its check did not run stays blocking: a crash is
- * never waved through.
- */
-function withOverrides(run: CheckRun, overrides: BlockingOverrides): CheckRun {
-  return {
-    ...run,
-    findings: run.findings.map((finding) =>
-      finding.message.startsWith(CHECK_FAILED) ? finding : { ...finding, blocking: overrides.get(finding.check) ?? finding.blocking },
-    ),
-  };
-}
-
 function show(ctx: ExtensionContext, message: string, level: "info" | "warning"): void {
   if (ctx.hasUI) ctx.ui.notify(message, level);
   else process.stdout.write(`${message}\n`);
-}
-
-/** Reads the change. When git cannot, every applied check is a blocking finding that says it did not run. */
-function readChange(gitRoot: string, base: string, applied: ReadonlySet<string>): Repo | CheckRun {
-  try {
-    return gitRepo(gitRoot, base);
-  } catch (error) {
-    const ids = TURN_END_CHECKS.map((check) => check.id).filter((id) => applied.has(id));
-    const reason = error instanceof Error ? error.message : String(error);
-    return {
-      ran: ids,
-      roleNotMapped: [],
-      findings: ids.map((check) => ({ check, blocking: true, message: `${CHECK_FAILED}: the change could not be read (${reason})` })),
-    };
-  }
 }
 
 export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: DecisionDesk): void {
@@ -93,23 +58,16 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
 
   pi.on("agent_before_settle", async (event: AgentBeforeSettleEvent, ctx) => {
     if (event.outcome !== "completed") return undefined;
-    const zitaDir = setup.zitaDir(ctx.cwd);
-    const [manifest, roles] = await Promise.all([readManifest(zitaDir), readRoleMap(zitaDir)]);
-    if (!TURN_END_CHECKS.some((check) => manifest.applied.has(check.id))) return undefined;
-
-    const change = readChange(setup.gitRoot(ctx.cwd), roles.base, manifest.applied);
-    const repo = "read" in change ? change : null;
-    if (repo !== null && repo.changedFiles.length === 0) return undefined;
-    const run = withOverrides(repo === null ? (change as CheckRun) : runChecks(repo, roles, manifest.applied), manifest.overrides);
-    const size = repo === null ? { files: 0, lines: 0 } : changeSize(repo);
-    const fingerprint = repo === null ? "unread" : fingerprintOf(repo);
+    const checked = await checkChange(setup.gitRoot(ctx.cwd), setup.zitaDir(ctx.cwd), "turn-end");
+    if (checked === null) return undefined;
+    const { run, size, fingerprint } = checked;
 
     const blocking = run.findings.filter((finding) => finding.blocking);
     const now: TurnEndRun = { change: fingerprint, blocking: blocking.map(formatFinding) };
     const repeat = isRepeat(last, now);
     last = now;
 
-    const record = (outcome: RunOutcome) => logRun(setup.stateDir(ctx.cwd), { size, run, outcome });
+    const record = (outcome: RunOutcome) => logRun(setup.stateDir(ctx.cwd), { stage: "turn-end", size, run, outcome });
     if (blocking.length === 0) {
       await record(run.findings.length === 0 ? "clean" : "recorded");
       return undefined;

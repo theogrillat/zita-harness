@@ -23,6 +23,8 @@ export interface TurnEndCheck {
   id: string;
   /** The roles it cannot work without. When a project maps none of one, the check is off: "role not mapped". */
   roles: readonly Role[];
+  /** Whether it runs the repo's tests. Such a check is left out of the commit stage. */
+  runsTests?: boolean;
   run(repo: Repo, layout: Layout): Found[];
 }
 

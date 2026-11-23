@@ -278,7 +278,25 @@ When a run has a blocking finding, the agent is sent back once with every findin
 
 When the agent stops again having changed nothing, and no blocking finding is new, the turn ends and zita shows the developer what is left standing. An edit makes it a new change: it is checked again and can be sent back again. A run with only non-blocking findings sends nothing back and is only recorded. With the reviews toggled off (`/zita toggle`), the agent is not sent back and the developer is shown the blocking findings.
 
-Every run goes to the findings log, `findings.jsonl` in zita's folder for the checkout: a `run` line (size, outcome, which checks ran and which were off) and a `finding` line per finding. The outcome is `clean`, `recorded`, `sent-back` or `left-standing`.
+Every run goes to the findings log, `findings.jsonl` in zita's folder for the checkout: a `run` line (size, outcome, which checks ran and which were off) and a `finding` line per finding. Each line names its stage (`turn-end`, `commit` or `push`). The outcome is `clean`, `recorded`, `sent-back` or `left-standing`, and `blocked` for a commit or push that was stopped.
+
+## Checks at commit and push
+
+A commit or a push made outside pi is checked too, by git hooks a developer installs for their own checkout. Run it anywhere inside the repo:
+
+```bash
+node <zita>/dist/cli.js hooks install     # <zita> is zita's folder; pi install puts nothing on the shell's path
+node <zita>/dist/cli.js hooks uninstall
+```
+
+- The hooks go in the checkout's git folder (`.git/hooks/pre-commit` and `pre-push`). No tracked file changes, and a teammate gets no hook. When `core.hooksPath` points outside the git folder, zita installs nothing and says why.
+- Each hook calls node and zita's command by their full paths: pre-commit runs `zita check commit`, pre-push runs `zita check push`. When zita's command is gone, the hook says so and lets git go on.
+- A hook that was already there is kept as `<hook>.before-zita` and runs first, with the same arguments and input. If it fails, git stops there. Uninstalling removes zita's hook and puts the kept one back as it was. Installing again updates zita's hook and keeps the same kept one.
+- In a checkout with no `.zita/`, the hook does nothing.
+
+`zita check commit|push` runs the same engine as the turn end, on the same change: the working tree, unstaged files included, against where the branch left the default branch. Commit runs the checks that need no tests and push runs them all. Today none of the twelve turn-end checks runs tests, so both stages run all twelve. Only `applied` IDs run, with the repo's `blocking` overrides.
+
+A blocking finding stops the commit or the push. zita prints every finding, blocking or not, with the skill section that teaches the fix, and how to go on. A finding the agent disputed in a pi session still blocks here: a dispute is recorded, it clears nothing. Non-blocking findings are printed as notes and let git go on. Every run goes to the findings log.
 
 ## Commands
 
@@ -297,7 +315,7 @@ When zita is off, the reviewer subcommands (`toggle`, `clear`, `feed`, `stats`) 
 
 ## Files on the machine
 
-zita keeps its own files in `zitaHome`: `$ZITA_HOME`, else `$PI_CODING_AGENT_DIR/zita`, else `~/.pi/agent/zita`. Machine-wide files sit directly inside it. Each repo gets `<zitaHome>/repos/<name>-<hash>/`, keyed by its git root. The reviewers keep their logs (`logs/`) and the copies of files taken at task start (`baselines/`) there, and the turn-end checks their findings log (`findings.jsonl`). The key is the checkout's path, so each worktree has its own.
+zita keeps its own files in `zitaHome`: `$ZITA_HOME`, else `$PI_CODING_AGENT_DIR/zita`, else `~/.pi/agent/zita`. Machine-wide files sit directly inside it. Each repo gets `<zitaHome>/repos/<name>-<hash>/`, keyed by its git root. The reviewers keep their logs (`logs/`) and the copies of files taken at task start (`baselines/`) there, and the turn-end, commit and push checks their findings log (`findings.jsonl`). The key is the checkout's path, so each worktree has its own.
 
 ## Credits
 
@@ -311,4 +329,4 @@ npm test          # builds dist/, then runs the vitest suite
 npm run typecheck
 ```
 
-`test/turn-end/` runs each turn-end check on a fake repo read through pigen's role map, and reads a change from a real git repo. `test/extension.test.ts`, `test/closed.test.ts`, `test/reviews-session.test.ts` and `test/turn-end-session.test.ts` drive the extension through a fake pi API against temporary repos; for the reviewers, the model is a fake pi CLI and the outside model service is a fake. `test/rules.test.ts` runs the built `zita test-rules` on temporary repos and checks its exit code and output, and checks what the rule reader refuses. `test/reviews/` holds pi-pair-programmer's own tests. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. Two tests also load `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls: one checks the refusal and the unlock of `.zita/`, the other that a turn ending with a blocking finding is sent back once and ends on the unchanged second stop. Your own pi settings are not touched.
+`test/turn-end/` runs each turn-end check on a fake repo read through pigen's role map, and reads a change from a real git repo. `test/extension.test.ts`, `test/closed.test.ts`, `test/reviews-session.test.ts` and `test/turn-end-session.test.ts` drive the extension through a fake pi API against temporary repos; for the reviewers, the model is a fake pi CLI and the outside model service is a fake. `test/rules.test.ts` runs the built `zita test-rules` on temporary repos and checks its exit code and output, and checks what the rule reader refuses. `test/hooks.test.ts` installs the built zita's hooks in temporary repos, with no user git config, and runs real `git commit` and `git push` through them, with and without a hook that was there before. `test/reviews/` holds pi-pair-programmer's own tests. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. Two tests also load `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls: one checks the refusal and the unlock of `.zita/`, the other that a turn ending with a blocking finding is sent back once and ends on the unchanged second stop. Your own pi settings are not touched.

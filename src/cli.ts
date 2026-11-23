@@ -1,20 +1,33 @@
 #!/usr/bin/env node
 /**
- * zita's command line. Today it has one command:
+ * zita's command line:
  *
- *   zita test-rules   runs each rule in `.zita/rules/` on its own examples
+ *   zita test-rules              runs each rule in `.zita/rules/` on its own examples
+ *   zita hooks install           installs zita's pre-commit and pre-push hooks in this checkout
+ *   zita hooks uninstall         removes them and puts back the hooks that were there
+ *   zita check <commit|push> [dir]  runs a stage's checks; the hooks call it
  *
- * It finds `.zita/` from the working directory the same way the extension
- * does, and loads the rules through the same reader. It exits 1 when a rule
- * is refused or does not flag an example it should, or flags one it should
- * accept; 0 when every rule passes.
+ * Each finds `.zita/` from the working directory (or `dir`) the same way the
+ * extension does. Exit codes:
+ *
+ * - test-rules: 1 when a rule is refused, does not flag an example it should,
+ *   or flags one it should accept; 0 when every rule passes.
+ * - hooks: 1 when zita is off here or a hook could not be installed or
+ *   removed; 0 otherwise.
+ * - check: 1 when a blocking finding stops the commit or the push; 0
+ *   otherwise, also when zita is off.
+ * - anything else prints the usage and exits 2.
  */
 import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkStage, type HookStage } from "./gate.ts";
+import { installHooks, uninstallHooks } from "./hooks.ts";
 import { describeRefusal, loadRules, testRule, type FixtureFailure } from "./rules.ts";
 import { describeStatus, resolveStatus } from "./status.ts";
 
-const USAGE = "Usage: zita test-rules";
+const USAGE = ["Usage: zita test-rules", "       zita hooks install | uninstall", "       zita check commit | push [dir]"].join("\n");
+const isHookStage = (value: string | undefined): value is HookStage => value === "commit" || value === "push";
 
 interface Output {
   out: (text: string) => void;
@@ -69,6 +82,12 @@ export async function testRules(cwd: string, { out, err }: Output): Promise<numb
 export async function main(args: readonly string[], cwd: string, output: Output): Promise<number> {
   const [command, ...rest] = args;
   if (command === "test-rules" && rest.length === 0) return testRules(cwd, output);
+  if (command === "hooks" && rest.length === 1 && rest[0] === "install")
+    return installHooks(cwd, { node: process.execPath, cli: realpathSync(fileURLToPath(import.meta.url)) }, output);
+  if (command === "hooks" && rest.length === 1 && rest[0] === "uninstall") return uninstallHooks(cwd, output);
+  const [stage, dir, ...extra] = rest;
+  if (command === "check" && isHookStage(stage) && extra.length === 0)
+    return checkStage(stage, resolve(cwd, dir ?? "."), output);
   output.err(USAGE);
   return 2;
 }
