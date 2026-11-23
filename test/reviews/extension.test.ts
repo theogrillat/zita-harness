@@ -23,6 +23,7 @@ import {
 import type { Finding } from "../../src/reviews/review-store.js";
 import * as reviewerModule from "../../src/reviews/reviewers.js";
 import { roleMap, type RoleMap } from "../../src/roles.js";
+import { loadLint } from "../../src/lint.js";
 import { loadRules } from "../../src/rules.js";
 
 const lifecycleLog = vi.hoisted(() => vi.fn());
@@ -347,6 +348,7 @@ async function setup(
     appliedChecks: () => Promise.resolve(new Set(["DAT-2"])),
     blockingOverrides: () => Promise.resolve(new Map()),
     rules: (sessionCwd) => loadRules(path.join(sessionCwd, ".zita")),
+    lint: (sessionCwd) => loadLint(path.join(sessionCwd, ".zita")),
     // Every file is platform code; TypeScript files are also domain code.
     roleMap: async (sessionCwd) =>
       roleMap(await fsPromises.realpath(sessionCwd), [

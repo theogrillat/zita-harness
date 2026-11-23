@@ -8,7 +8,7 @@
  * source.
  */
 
-/** What produces a per-edit finding. Lint and types come in later tickets; their default is set here. */
+/** What produces a per-edit finding. Types come in a later ticket; its default is set here. */
 export type FindingSource = "rule" | "lint" | "types" | "reviewer";
 
 /** zita's defaults: rules, lint and types block; reviewers do not. */
