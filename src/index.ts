@@ -26,6 +26,7 @@ import turnEnd from "./turn-end/index.ts";
 import { TYPE_CHECK, typeScriptFor } from "./type-check.ts";
 import { unavailableChecks } from "./turn-end/run.ts";
 import { PACKAGE_ROOT } from "./tools.ts";
+import { readThresholds, thresholdsWarning } from "./thresholds.ts";
 import { describeShadow, describeSkill, describeStatus, resolveStatus, type ZitaStatus } from "./status.ts";
 
 export { ALIGN_SKILL } from "./align.ts";
@@ -215,6 +216,7 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       manifest.applied.has(TYPE_CHECK.id) ? { base: typeScriptFor(roles.base).origin, projects: reviewCommands.typeProjects() } : null,
       unavailable,
       projectsNotTypeScript(roles),
+      await readThresholds(status.zitaDir),
     );
     say(ctx, report.text, report.flagged ? "warning" : "info");
   };
@@ -381,6 +383,8 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[]): {
       if (rules !== null) say(ctx, rules, "warning");
       const lint = lintWarning(await loadLint(status.zitaDir));
       if (lint !== null) say(ctx, lint, "warning");
+      const thresholds = thresholdsWarning(await readThresholds(status.zitaDir));
+      if (thresholds !== null) say(ctx, thresholds, "warning");
     }
     const on = status.state === "active";
     if (on) enableTool();
