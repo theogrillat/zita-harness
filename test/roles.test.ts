@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { placeOf, readRoleMap, ROLE_IDS, ROLES, RoleMapSchema, roleMap, unmappedRoles, type RoleMap } from "../src/roles.ts";
+import { isUnread, placeOf, readRoleMap, ROLE_IDS, ROLES, RoleMapSchema, roleMap, unmappedRoles, type RoleMap } from "../src/roles.ts";
 import { makeDir, write } from "./helpers.ts";
 
 const fixture = (name: string) => join(import.meta.dirname, "fixtures", name);
@@ -50,11 +50,18 @@ describe("pigen's layout", () => {
   const pigen = () =>
     readMap(readFileSync(fixture("pigen/.zita/roles.json"), "utf8"));
 
-  test("gives every file the same zone as pigen's own zones", async () => {
+  test("gives every file the same zone as pigen's own zones, but the generated and vendored files no check reads", async () => {
     const map = await pigen();
     // A file's zone is the one structural role it plays; with none, it is outside.
     const zones = ["feature", "registry", "platform", "core"] as const;
-    for (const file of files) {
+    const unread = files.filter((file) => isUnread(map, file));
+    expect(unread).toEqual([
+      "apps/web/src/app/route-tree.gen.ts",
+      ...files.filter((file) => file.startsWith("packages/ui/src/components/ui/")),
+    ]);
+    expect(unread).toHaveLength(9);
+    for (const file of unread) expect(placeOf(map, file), file).toEqual({ project: null, roles: new Set(), feature: null });
+    for (const file of files.filter((candidate) => !isUnread(map, candidate))) {
       const placement = placeOf(map, file);
       const played = zones.filter((role) => placement.roles.has(role));
       expect(played.length, file).toBeLessThanOrEqual(1);
@@ -217,6 +224,28 @@ describe("resolution", () => {
     expect(rolesOf(map, "wire/cart.ts")).toEqual([]);
   });
 
+  test("a path no check reads plays no role and sits in no project, whatever the patterns say", async () => {
+    const map = await readMap(
+      JSON.stringify({
+        unread: ["**/*.gen.ts", "src/vendor/**"],
+        projects: [{ name: "app", root: ".", roles: { core: { include: ["**"] } } }],
+      }),
+    );
+    expect(map.unread).toEqual(["**/*.gen.ts", "src/vendor/**"]);
+    for (const file of ["src/routes.gen.ts", "src/vendor/button.tsx", "src/vendor/deep/a.ts", String.raw`src\vendor\a.ts`]) {
+      expect(isUnread(map, file), file).toBe(true);
+      expect(placeOf(map, file), file).toEqual({ project: null, roles: new Set(), feature: null });
+    }
+    expect(isUnread(map, "src/vendored.ts")).toBe(false);
+    expect(placeOf(map, "src/vendored.ts")).toEqual({ project: "app", roles: new Set(["core"]), feature: null });
+  });
+
+  test("a map with no unread list reads every path", async () => {
+    const map = await mapOf([{ name: "app", root: ".", roles: { core: { include: ["**"] } } }]);
+    expect(map.unread).toEqual([]);
+    expect(isUnread(map, "src/a.gen.ts")).toBe(false);
+  });
+
   test("a role no project maps is unmapped", () => {
     const map = roleMap("/repo", [{ name: "app", root: ".", roles: { domain: { include: ["**"], exclude: [] } } }]);
     expect([...map.mapped]).toEqual(["domain"]);
@@ -253,6 +282,9 @@ describe("roles.json", () => {
     ["an unknown capture", project({ roles: { feature: { include: ["<app>/**"] } } }), "projects.0.roles.feature.include.0"],
     ["a root with a wildcard", project({ root: "apps/*" }), "projects.0.root"],
     ["a root leaving the repo", project({ root: "../other" }), "projects.0.root"],
+    ["an unread path leaving the repo", { projects: [], unread: ["../vendor/**"] }, "unread.0"],
+    ["an absolute unread path", { projects: [], unread: ["/vendor/**"] }, "unread.0"],
+    ["an unread list that is not a list", { projects: [], unread: "vendor/**" }, "unread"],
     [
       "two projects with one name",
       { projects: [{ name: "a", root: "x", roles: {} }, { name: "a", root: "y", roles: {} }] },

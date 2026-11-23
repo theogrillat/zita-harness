@@ -3,9 +3,10 @@
  * (kept here until pigen carries it, TECH-172).
  *
  * pigen scoped each rule by folder (`files` and `ignores`); zita scopes it by
- * role. Where roles cannot say what the folders said, the rule reads more or
- * fewer files than before: each such change is listed below with its reason,
- * and the tests hold every rule to pigen's own scope expectations except there.
+ * role. Where roles alone cannot say what the folders said, the rule lists the
+ * paths it skips (`exceptPaths`), and the role map lists the generated and
+ * vendored files pigen's harness skips as read by no check. The tests hold
+ * every rule to pigen's own scope expectations.
  *
  * Set PIGEN_DIR to a pigen checkout with its dependencies installed to also
  * compare zita with pigen's own harness (the ast-grep CLI, as pigen's
@@ -18,8 +19,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { z } from "zod";
 import { CHECKS } from "../src/checks.ts";
-import { matchesGlob } from "../src/globs.ts";
-import { placeOf, readRoleMap, type RoleMap } from "../src/roles.ts";
+import { isUnread, placeOf, readRoleMap, type RoleMap } from "../src/roles.ts";
 import { findMatches, loadRules, matchingRules, type Rule, type RuleSet } from "../src/rules.ts";
 import { SKILLS } from "../src/skills.ts";
 import { makeDir } from "./helpers.ts";
@@ -30,74 +30,7 @@ const PIGEN = join(HERE, "fixtures/pigen");
 const PIGEN_ZITA = join(PIGEN, ".zita");
 const ALL_APPLIED: ReadonlySet<string> = new Set(CHECKS.map((check) => check.id));
 
-/**
- * The rules whose old folder scope roles cannot say. `wider`: zita reads these
- * files too, which pigen's rule skipped. `narrower`: zita skips these files,
- * which pigen's rule read. Paths are pigen's.
- */
-const SCOPE_CHANGES: Readonly<Record<string, { wider?: readonly string[]; narrower?: readonly string[]; why: string }>> = {
-  "arc-1-only-registries-know-the-app": {
-    wider: ["packages/**"],
-    why: "the rule read everything under the apps' src but app/; the apps' common/ is platform, and so are the packages",
-  },
-  "fea-1-nothing-reaches-into-a-feature": {
-    wider: ["packages/**"],
-    why: "the rule read the apps' src outside features/ and app/, which is core and platform; the packages are platform too",
-  },
-  "fea-6-platform-never-imports-up": {
-    wider: ["packages/catalog/**"],
-    why: "the rule read the apps' common/ only; the packages are platform too, and only ui (ui-kit) and protocol (wire types) can be left out by role",
-  },
-  "arc-4-receive-dependencies": {
-    wider: ["apps/server/src/features/**"],
-    why: "the rule read every action and the web app's features; no role is the web app's features alone, so the server's feature files outside actions/ are read too",
-  },
-  "arc-6-thin-route-files": {
-    wider: ["apps/*/src/app/**"],
-    why: "the rule read the web app's app/routes/ only; no role is the route files, so it reads the whole registry of both apps",
-  },
-  "dat-9-navigation-lives-in-the-url": {
-    wider: ["apps/server/src/**"],
-    why: "the rule read the web app's app/ and features/; no role is one app, so the server's registry and features are read too",
-  },
-  ...Object.fromEntries(
-    [
-      "dat-10-shared-state-lives-in-atoms",
-      "dat-11-writes-in-a-row",
-      "dat-12-effect-that-only-sets-state",
-      "dat-13-flag-watched-by-an-effect",
-      "dat-15-effect-without-cleanup",
-      "dat-2-second-boolean-state",
-      "dat-3-async-status-in-state",
-      "dat-3-fetch-in-effect",
-      "dat-7-state-seeded-from-another-owner",
-      "fea-11-server-data-through-atoms",
-      "fea-11-tokens-not-literals",
-      "prd-8-no-clobbered-updates",
-    ].map((id) => [
-      id,
-      {
-        wider: ["apps/server/src/**"],
-        why: "the rule read the web app and packages/catalog; no role is one app, so the server's src is read too",
-      },
-    ]),
-  ),
-  "arc-8-agent-sdks-only-in-adapters": {
-    narrower: ["apps/web/src/**/adapters/**"],
-    why: "the rule skipped the server's adapters only; no role is one app's adapters, so it skips every adapter",
-  },
-  "arc-8-a2ui-renderer-only-in-catalog": {
-    narrower: ["apps/*/src/common/**", "apps/server/src/**/adapters/**"],
-    why: "the rule skipped packages/catalog and the web app's adapters; packages/catalog is platform like the apps' common/, so the rule leaves out platform and every adapter",
-  },
-  "fea-11-toasts-through-notifications": {
-    narrower: ["apps/*/src/**/adapters/**"],
-    wider: ["apps/web/src/common/notifications.{ts,tsx}"],
-    why: "the rule skipped one file, apps/web/src/common/notifications.ts(x); a rule names no file, so it skips every adapter instead, and the notifications service belongs in an adapters/ folder",
-  },
-};
-
-/** pigen's harness skips these for every rule (`scan-rules.ts`); zita has no repo-wide skip, and the role map gives them roles. */
+/** pigen's harness skips these for every rule (`scan-rules.ts`); zita lists them in the role map as paths no check reads. */
 const SKIPPED_BY_PIGEN = ["**/*.gen.ts", "packages/ui/src/components/ui/**"];
 
 const roleMap = () => readRoleMap(PIGEN_ZITA);
@@ -105,13 +38,14 @@ const roleMap = () => readRoleMap(PIGEN_ZITA);
 /** Whether `rule` runs on `file` when every check is applied. */
 const runsOn = (rule: Rule, file: string, roles: RoleMap) => matchingRules(file, [rule], roles, ALL_APPLIED).length > 0;
 
-/** Why zita and pigen's harness disagree on `file` for `rule`, or `null` when nothing explains it. */
-function explain(rule: string, file: string, zitaFires: boolean, roles: RoleMap): string | null {
-  if (!zitaFires && placeOf(roles, file).project === null) return "the file plays no role in pigen's role map";
-  if (zitaFires && SKIPPED_BY_PIGEN.some((glob) => matchesGlob(file, glob))) return "pigen's harness skips generated and vendored files";
-  const scope = SCOPE_CHANGES[rule];
-  const changed = (zitaFires ? scope?.wider : scope?.narrower) ?? [];
-  if (scope !== undefined && changed.some((glob) => matchesGlob(file, glob))) return scope.why;
+/**
+ * Why zita and pigen's harness disagree on `file`, or `null` when nothing
+ * explains it. Only one thing does: zita is silent on a file that plays no
+ * role in pigen's role map (its `scripts/`, the apps' config files), which
+ * pigen's folder scopes read. Every rule otherwise covers what it covers in pigen.
+ */
+function explain(file: string, zitaFires: boolean, roles: RoleMap): string | null {
+  if (!zitaFires && !isUnread(roles, file) && placeOf(roles, file).project === null) return "the file plays no role in pigen's role map";
   return null;
 }
 
@@ -142,9 +76,15 @@ describe("pigen's rules in .zita/", () => {
     expect(result.status).toBe(0);
   });
 
-  test("every scope change names a rule that exists", async () => {
-    const ids = new Set((await loadRules(PIGEN_ZITA)).rules.map((rule) => rule.id));
-    expect(Object.keys(SCOPE_CHANGES).filter((id) => !ids.has(id))).toEqual([]);
+  test("the role map lists the generated and vendored files pigen's harness skips as read by no check", async () => {
+    expect((await roleMap()).unread).toEqual(SKIPPED_BY_PIGEN);
+  });
+
+  test("no rule runs on a generated or vendored file", async () => {
+    const [set, roles] = await Promise.all([loadRules(PIGEN_ZITA), roleMap()]);
+    for (const file of ["apps/web/src/app/route-tree.gen.ts", "packages/ui/src/components/ui/button.tsx"]) {
+      expect(matchingRules(file, set.rules, roles, ALL_APPLIED).map((rule) => rule.id), file).toEqual([]);
+    }
   });
 });
 
@@ -153,7 +93,7 @@ const ScopesSchema = z.record(z.string(), z.object({ fires: z.array(z.string()),
 const SCOPES = ScopesSchema.parse(JSON.parse(readFileSync(join(HERE, "fixtures/pigen-rule-scopes.json"), "utf8")));
 
 describe("pigen's scope expectations", () => {
-  test.each(Object.entries(SCOPES))("%s fires and stays silent where it did, but for a listed scope change", async (id, scope) => {
+  test.each(Object.entries(SCOPES))("%s fires and stays silent where it did", async (id, scope) => {
     const [set, roles] = await Promise.all([loadRules(PIGEN_ZITA), roleMap()]);
     const rule = set.rules.find((candidate) => candidate.id === id);
     expect(rule, id).toBeDefined();
@@ -162,9 +102,9 @@ describe("pigen's scope expectations", () => {
       ...scope.silent.map((file) => ({ file, fires: false })),
     ];
     for (const { file, fires } of expectations) {
-      // Where a listed change explains it, zita does the opposite of what pigen expected.
-      const changed = explain(id, file, !fires, roles) !== null;
-      expect(runsOn(rule!, file, roles), `${id} on ${file}`).toBe(changed ? !fires : fires);
+      // A file that plays no role is the one place zita is silent where pigen fired.
+      const explained = explain(file, !fires, roles) !== null;
+      expect(runsOn(rule!, file, roles), `${id} on ${file}`).toBe(explained ? !fires : fires);
     }
   });
 });
@@ -251,7 +191,7 @@ describe.skipIf(PIGEN_DIR === undefined)("on pigen's tree, against pigen's own h
       .split("\n")
       .filter((file) => /^(apps|packages|scripts)\//.test(file));
 
-  test("each rule reports the same lines, but where explained", async () => {
+  test("each rule reports the same lines, but in files that play no role, and none in a generated or vendored file", async () => {
     const [set, roles] = await Promise.all([loadRules(PIGEN_ZITA), roleMap()]);
     const files = tracked();
     const tree = makeDir("zita-pigen-tree-");
@@ -263,17 +203,18 @@ describe.skipIf(PIGEN_DIR === undefined)("on pigen's tree, against pigen's own h
     const unexplained = [
       ...before.filter((report) => !afterKeys.has(reportKey(report))).map((report) => ({ report, zitaFires: false })),
       ...after.filter((report) => !beforeKeys.has(reportKey(report))).map((report) => ({ report, zitaFires: true })),
-    ].filter(({ report, zitaFires }) => explain(report.rule, report.file, zitaFires, roles) === null);
+    ].filter(({ report, zitaFires }) => explain(report.file, zitaFires, roles) === null);
     expect(unexplained).toEqual([]);
+    expect(after.filter((report) => isUnread(roles, report.file))).toEqual([]);
     expect(after.length).toBeGreaterThan(0);
   });
 
-  test("with each rule's first invalid example in every code file, each rule fires in the same files, but where explained", async () => {
+  test("with each rule's first invalid example in every code file, each rule fires in the same files, but in files that play no role", async () => {
     const [set, roles] = await Promise.all([loadRules(PIGEN_ZITA), roleMap()]);
     const code = tracked().filter((file) => /\.(ts|tsx|mts|cts)$/.test(file));
     const harness = pigenHarness(pigenDir);
     const unexplained: string[] = [];
-    const seen = new Set<string>();
+    const unread: string[] = [];
     for (const rule of set.rules) {
       const example = rule.fixtures.invalid[0]!;
       const tree = makeDir("zita-pigen-planted-");
@@ -281,14 +222,12 @@ describe.skipIf(PIGEN_DIR === undefined)("on pigen's tree, against pigen's own h
       const before = new Set(harness(tree, rule.id).map((report) => report.file));
       for (const file of code) {
         const zitaFires = runsOn(rule, file, roles) && findMatches(rule, file, example).length > 0;
+        if (zitaFires && isUnread(roles, file)) unread.push(`${rule.id} fires in ${file}`);
         if (before.has(file) === zitaFires) continue;
-        const why = explain(rule.id, file, zitaFires, roles);
-        if (why === null) unexplained.push(`${rule.id} ${zitaFires ? "fires" : "is silent"} in ${file}`);
-        else if (SCOPE_CHANGES[rule.id]?.why === why) seen.add(rule.id);
+        if (explain(file, zitaFires, roles) === null) unexplained.push(`${rule.id} ${zitaFires ? "fires" : "is silent"} in ${file}`);
       }
     }
     expect(unexplained).toEqual([]);
-    // Every listed scope change shows on pigen's tree: the list holds nothing stale.
-    expect([...seen].sort()).toEqual(Object.keys(SCOPE_CHANGES).sort());
+    expect(unread).toEqual([]);
   });
 });

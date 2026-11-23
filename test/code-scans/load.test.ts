@@ -76,6 +76,29 @@ describe("which code the scans read", () => {
     expect(uses.map((use) => `${code.pathOf(use)}:${String(use.getStartLineNumber())}`)).toEqual(["web/src/view.tsx:2"]);
   });
 
+  test("leaves out a file the role map says no check reads, whatever its name, while the code importing it still types", async () => {
+    const root = makeRepo();
+    write(
+      root,
+      ".zita/roles.json",
+      JSON.stringify({ unread: ["src/routes.gen.ts", "src/vendor/**"], projects: [{ name: "app", root: ".", roles: { core: { include: ["src/**"] } } }] }),
+    );
+    write(root, "tsconfig.json", tsconfig({ strict: true }));
+    write(root, "src/routes.gen.ts", "export const routes = [1, 2];\n");
+    write(root, "src/vendor/button.ts", "export const button = 1;\n");
+    write(root, "src/other.gen.ts", "export const other = 1;\n");
+    write(root, "src/main.ts", 'import { routes } from "./routes.gen";\nexport const count = routes.length;\n');
+    const roles = await readRoleMap(join(root, ".zita"));
+    const paths = ["src/routes.gen.ts", "src/vendor/button.ts", "src/other.gen.ts", "src/main.ts"];
+
+    const code = loadCode(root, paths, layoutOf(roles), NO_NAMES);
+
+    // Only the list leaves a file out: other.gen.ts is not on it, so it is read.
+    expect(code.files.map((file) => code.pathOf(file)).toSorted()).toEqual(["src/main.ts", "src/other.gen.ts"]);
+    const main = code.files.find((file) => code.pathOf(file) === "src/main.ts")!;
+    expect(main.getVariableDeclarationOrThrow("count").getType().getText()).toBe("number");
+  });
+
   test("types each file with its own project's settings", async () => {
     const root = makeRepo();
     write(root, ".zita/roles.json", JSON.stringify({ projects: [{ name: "app", root: ".", roles: { core: { include: ["src/**"] } } }] }));

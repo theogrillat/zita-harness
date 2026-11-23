@@ -437,18 +437,24 @@ async function setup(
     blockingOverrides: () => Promise.resolve(new Map()),
     rules: (sessionCwd) => loadRules(path.join(sessionCwd, ".zita")),
     lint: (sessionCwd) => loadLint(path.join(sessionCwd, ".zita")),
-    // Every file is platform code; TypeScript files are also domain code.
+    // Every file is platform code; TypeScript files are also domain code. No check reads `*.gen.ts`.
     roleMap: async (sessionCwd) =>
-      roleMap(await fsPromises.realpath(sessionCwd), [
-        {
-          name: "all",
-          root: ".",
-          roles: {
-            platform: { include: ["**/*"], exclude: [] },
-            domain: { include: ["**/*.ts"], exclude: [] },
+      roleMap(
+        await fsPromises.realpath(sessionCwd),
+        [
+          {
+            name: "all",
+            root: ".",
+            roles: {
+              platform: { include: ["**/*"], exclude: [] },
+              domain: { include: ["**/*.ts"], exclude: [] },
+            },
           },
-        },
-      ]),
+        ],
+        undefined,
+        null,
+        ["**/*.gen.ts"],
+      ),
   });
   if (decide === undefined) throw new Error("Decision tool not registered");
   const ctx = {
@@ -2299,6 +2305,21 @@ it("runs one built-in reviewer for a write without project configuration", async
     expect(reviewFile).toHaveBeenCalledOnce();
   });
   expect(vi.mocked(reviewFile).mock.calls[0]?.[0].model).toBe("openai/gpt-5");
+  await environment.emit("session_shutdown");
+});
+
+it("runs no reviewer on a write to a file the role map says no check reads", async () => {
+  const environment = await setup("pi", false, true);
+  vi.mocked(reviewFile).mockResolvedValue([]);
+  for (const name of ["routes.gen.ts", "change.ts"]) {
+    const file = path.join(environment.cwd, name);
+    await fsPromises.writeFile(file, "export const value = 1;\n");
+    await environment.emit("tool_result", { toolName: "write", input: { path: file }, isError: false });
+  }
+  await advanceReviews(() => {
+    expect(reviewFile).toHaveBeenCalledOnce();
+  });
+  expect(vi.mocked(reviewFile).mock.calls[0]?.[0].file).toMatch(/change\.ts$/);
   await environment.emit("session_shutdown");
 });
 
