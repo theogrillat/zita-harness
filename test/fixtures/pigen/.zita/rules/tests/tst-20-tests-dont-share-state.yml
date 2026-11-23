@@ -1,0 +1,21 @@
+id: tst-20-tests-dont-share-state
+check: TST-20
+roles: [test]
+language: TypeScript
+message: "TST-20: a module-level let is state shared by every test in the file, so tests pass or fail by order. Build what each test needs inside it, or in a function it calls. → testing › Isolation and speed"
+rule:
+  kind: lexical_declaration
+  regex: '^let\s'
+  inside:
+    kind: program
+fixtures:
+  invalid:
+    - |
+      let app;
+    - |
+      let store = createStore();
+  valid:
+    - |
+      const startedAt = new Date("2026-01-01T00:00:00.000Z");
+    - |
+      it("x", () => { let count = 0; count += 1; expect(count).toBe(1); });

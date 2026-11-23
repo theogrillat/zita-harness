@@ -1,0 +1,39 @@
+id: des-16-no-type-switch
+check: DES-16
+roles: [feature, registry, core, platform]
+exceptRoles: [test]
+language: TypeScript
+message: "DES-16: three instanceof branches on one value is a type switch that every new class has to find. Use a discriminated union matched with match(…).exhaustive(), or put the behaviour on the types. → deep-modules › One job"
+rule:
+  kind: if_statement
+  all:
+    - has:
+        field: condition
+        has:
+          pattern: $VALUE instanceof $FIRST
+    - has:
+        field: alternative
+        has:
+          kind: if_statement
+          all:
+            - has:
+                field: condition
+                has:
+                  pattern: $VALUE instanceof $SECOND
+            - has:
+                field: alternative
+                has:
+                  kind: if_statement
+                  has:
+                    field: condition
+                    has:
+                      pattern: $VALUE instanceof $THIRD
+fixtures:
+  invalid:
+    - |
+      if (error instanceof NotFoundError) { a(); } else if (error instanceof TimeoutError) { b(); } else if (error instanceof AbortError) { c(); }
+    - |
+      if (e instanceof A) { a(); } else if (e instanceof B) { b(); } else if (e instanceof C) { c(); } else { d(); }
+  valid:
+    - |
+      if (error instanceof NotFoundError) { a(); } else if (error instanceof TimeoutError) { b(); }

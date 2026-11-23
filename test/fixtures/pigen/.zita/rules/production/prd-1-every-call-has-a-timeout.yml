@@ -1,0 +1,32 @@
+id: prd-1-every-call-has-a-timeout
+check: PRD-1
+roles: [feature, registry, core, platform]
+exceptRoles: [test]
+language: TypeScript
+message: "PRD-1: an outside call without a signal can hang for ever. Pass the caller's AbortSignal, or AbortSignal.timeout(ms), in the options. → outside-services › Bound every call"
+rule:
+  any:
+    - pattern: fetch($URL)
+    - all:
+        - pattern: fetch($URL, $OPTIONS)
+        - not:
+            has:
+              stopBy: end
+              any:
+                - kind: pair
+                  has:
+                    field: key
+                    regex: "^signal$"
+                - kind: shorthand_property_identifier
+                  regex: "^signal$"
+fixtures:
+  invalid:
+    - |
+      const response = await fetch("/api/health");
+    - |
+      const response = await fetch(url, { method: "POST" });
+  valid:
+    - |
+      const response = await fetch("/api/health", { signal });
+    - |
+      const response = await fetch(url, { method: "POST", signal: AbortSignal.timeout(5000) });

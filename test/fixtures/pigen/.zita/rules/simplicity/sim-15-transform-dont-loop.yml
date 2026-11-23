@@ -1,0 +1,23 @@
+id: sim-15-transform-dont-loop
+check: SIM-15
+roles: [feature, registry, core, platform]
+exceptRoles: [test]
+language: TypeScript
+message: "SIM-15: a loop that only pushes into a list is a map or a filter written by hand. Use map, filter or flatMap and name the result. → functional-core"
+rule:
+  any:
+    - pattern: for (const $ITEM of $LIST) { $TARGET.push($$$ARGS) }
+    - pattern: for (const $ITEM of $LIST) $TARGET.push($$$ARGS)
+    - pattern: $LIST.forEach(($ITEM) => { $TARGET.push($$$ARGS) })
+    - pattern: $LIST.forEach(($ITEM) => $TARGET.push($$$ARGS))
+fixtures:
+  invalid:
+    - |
+      for (const user of users) { names.push(user.name); }
+    - |
+      users.forEach((user) => { names.push(user.name); });
+  valid:
+    - |
+      const names = users.map((user) => user.name);
+    - |
+      for (const user of users) { notify(user); }

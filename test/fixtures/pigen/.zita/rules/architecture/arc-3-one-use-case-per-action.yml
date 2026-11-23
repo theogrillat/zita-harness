@@ -1,0 +1,52 @@
+id: arc-3-action-imports-action
+check: ARC-3
+roles: [action]
+exceptRoles: [test]
+language: TypeScript
+message: "ARC-3: an action never calls another action. Put the shared step in domain/ or behind an adapter and call it from both. → server-use-case › One action per use case"
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    has:
+      kind: string_fragment
+      regex: '(^|/)actions/|^\./'
+fixtures:
+  invalid:
+    - |
+      import { startSession } from "./start-session";
+    - |
+      import { startSession } from "@/features/sessions/actions/start-session";
+  valid:
+    - |
+      import { uptimeSeconds } from "../domain/uptime";
+    - |
+      import type { PiRuntime } from "@/common/adapters/pi-runtime";
+---
+id: arc-3-one-exported-function-per-action
+check: ARC-3
+roles: [action]
+exceptRoles: [test]
+language: TypeScript
+message: "ARC-3: an action file exports one function, its use case. Give the second use case its own file. → server-use-case › One action per use case"
+rule:
+  kind: export_statement
+  has:
+    kind: function_declaration
+  follows:
+    stopBy: end
+    kind: export_statement
+    has:
+      kind: function_declaration
+fixtures:
+  invalid:
+    - |
+      export function checkHealth(): void {}
+      export function checkDisk(): void {}
+  valid:
+    - |
+      export interface CheckHealthResult { piVersion: string }
+      export function checkHealth(): CheckHealthResult { return build(); }
+      function build(): CheckHealthResult { return { piVersion: "1" }; }

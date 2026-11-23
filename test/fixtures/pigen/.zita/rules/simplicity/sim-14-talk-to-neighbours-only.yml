@@ -1,0 +1,25 @@
+id: sim-14-talk-to-neighbours-only
+check: SIM-14
+roles: [platform]
+exceptRoles: [test]
+language: TypeScript
+message: "SIM-14: this reaches through three objects, so it breaks when any of them changes shape. Ask the first object for what you need, or pass the inner value in. → deep-modules › Tell, don't ask"
+rule:
+  pattern: $ROOT.$FIRST.$SECOND.$THIRD
+  not:
+    inside:
+      kind: member_expression
+constraints:
+  ROOT:
+    kind: identifier
+    not:
+      regex: "^(process|window|document|globalThis|console|Math|JSON|Object|z)$"
+fixtures:
+  invalid:
+    - |
+      const name = session.owner.profile.name;
+  valid:
+    - |
+      const version = health.data.piVersion;
+    - |
+      const port = process.env.PORT.value.length;

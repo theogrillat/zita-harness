@@ -1,0 +1,21 @@
+id: tst-17-no-snapshots-or-css-checks
+check: TST-17
+roles: [test]
+language: TypeScript
+message: "TST-17: snapshots and class or selector checks pin the markup, not the behaviour, and get updated without being read. Find elements by role or text and assert what the user sees. → testing › Readable tests"
+rule:
+  kind: property_identifier
+  regex: "^(toMatchSnapshot|toMatchInlineSnapshot|toMatchFileSnapshot|toThrowErrorMatchingSnapshot|toThrowErrorMatchingInlineSnapshot|querySelector|querySelectorAll|getElementsByClassName|className|classList|toHaveClass)$"
+fixtures:
+  invalid:
+    - |
+      expect(container).toMatchSnapshot();
+    - |
+      const badge = container.querySelector(".badge");
+    - |
+      expect(badge).toHaveClass("bg-primary");
+  valid:
+    - |
+      expect(await screen.findByText("Server unreachable")).toBeDefined();
+    - |
+      screen.getByRole("button", { name: "Save" });

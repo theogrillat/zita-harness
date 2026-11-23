@@ -1,0 +1,48 @@
+id: arc-6-thin-handlers
+check: ARC-6
+roles: [edge]
+language: TypeScript
+message: "ARC-6: a route handler parses the request, calls one action and maps the result. It reaches adapters and domain code only through the action. → server-use-case › The request path"
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    has:
+      kind: string_fragment
+      regex: "(^|/)(adapters|domain)(/|$)"
+fixtures:
+  invalid:
+    - |
+      import { uptimeSeconds } from "./domain/uptime";
+    - |
+      import { piRuntime } from "@/common/adapters/pi-runtime";
+  valid:
+    - |
+      import { type CheckHealthDeps, checkHealth } from "./actions/check-health";
+    - |
+      import { Hono } from "hono";
+---
+id: arc-6-thin-route-files
+check: ARC-6
+roles: [registry]
+language: TypeScript
+message: "ARC-6: a route file only maps a URL to a feature component. Move the hook into that component or a hook in the feature folder. → frontend-dialect › Component shape"
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: identifier
+    regex: "^use[A-Z]"
+fixtures:
+  invalid:
+    - |
+      const health = useAtomValue(healthAtom);
+    - |
+      const [open, setOpen] = useState(false);
+  valid:
+    - |
+      export const Route = createFileRoute("/")({ component: HomePage });
+    - |
+      const search = Route.useSearch();

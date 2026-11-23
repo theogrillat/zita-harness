@@ -1,0 +1,72 @@
+id: arc-4-receive-dependencies
+check: ARC-4
+roles: [action, feature]
+exceptRoles: [adapter, test]
+language: TypeScript
+message: "ARC-4: an action or a feature receives its clients and adapters, it does not build them. Take it as a dependency; the registry in app/ builds it once. → server-use-case › One action per use case"
+rule:
+  pattern: new $CLASS($$$ARGS)
+constraints:
+  CLASS:
+    regex: "(Client|Adapter|Repository|Service|Gateway)$"
+fixtures:
+  invalid:
+    - |
+      const client = new PiClient(options);
+    - |
+      const gateway = new SessionGateway();
+  valid:
+    - |
+      const started = new Date(input);
+    - |
+      export function send(deps: { client: PiClient }): void { deps.client.send(); }
+---
+id: arc-4-actions-import-only-adapter-types
+check: ARC-4
+roles: [action]
+exceptRoles: [test]
+language: TypeScript
+message: "ARC-4: an action imports an adapter instead of receiving it. Take it in deps, built once by the registry; import only its type here. → server-use-case › One action per use case"
+rule:
+  kind: import_statement
+  has:
+    field: source
+    regex: "(^|/)adapters/"
+  # import type { X } is how deps names the adapter it receives.
+  not:
+    regex: "^import\\s+type\\s"
+  any:
+    # import "./adapters/x": runs the adapter's module for its effect.
+    - not:
+        has:
+          kind: import_clause
+    - has:
+        kind: import_clause
+        has:
+          any:
+            - kind: identifier
+            - kind: namespace_import
+            - kind: named_imports
+              has:
+                kind: import_specifier
+                not:
+                  regex: "^type\\s"
+fixtures:
+  invalid:
+    - |
+      import { folders } from "../adapters/folders";
+    - |
+      import { type Folders, folders } from "../adapters/folders";
+    - |
+      import * as runtime from "@/common/adapters/pi-runtime";
+    - |
+      import folders from "../adapters/folders";
+  valid:
+    - |
+      import type { Folders } from "../adapters/folders";
+    - |
+      import { type Folders } from "../adapters/folders";
+    - |
+      import type { PiRuntime } from "@/common/adapters/pi-runtime";
+    - |
+      import { pickName } from "../domain/pick-name";

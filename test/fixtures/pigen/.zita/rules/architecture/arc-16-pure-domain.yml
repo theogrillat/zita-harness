@@ -1,0 +1,68 @@
+id: arc-16-pure-domain-imports
+check: ARC-16
+roles: [domain]
+exceptRoles: [test]
+language: TypeScript
+message: "ARC-16: domain/ is pure. It imports no framework, SDK, runtime or schema library, only other domain code and plain types. Do the I/O in the action and pass the values in. → functional-core › Values in, values out"
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    has:
+      kind: string_fragment
+      regex: "^(hono|react|react-dom|jotai|zod|bun|vite|@tanstack/|@earendil-works/|@a2ui/|jotai-|node:|bun:|fs$|path$|os$|crypto$|child_process$)"
+fixtures:
+  invalid:
+    - |
+      import { Hono } from "hono";
+    - |
+      import { z } from "zod";
+    - |
+      import { readFile } from "node:fs/promises";
+    - |
+      import { atom } from "jotai";
+  valid:
+    - |
+      import { clamp } from "./clamp";
+    - |
+      import type { HealthResponse } from "@pigen/protocol";
+---
+id: arc-16-pure-domain-calls
+check: ARC-16
+roles: [domain]
+exceptRoles: [test]
+language: TypeScript
+message: "ARC-16: domain/ never reads the clock, randomness, the network or the environment. Take the value as an argument, as uptimeSeconds(startedAt, now) does. → functional-core › Values in, values out"
+rule:
+  any:
+    - pattern: Date.now()
+    - pattern: new Date()
+    - pattern: performance.now()
+    - pattern: Math.random()
+    - pattern: crypto.randomUUID()
+    - pattern: crypto.getRandomValues($$$ARGS)
+    - pattern: fetch($$$ARGS)
+    - pattern: setTimeout($$$ARGS)
+    - pattern: setInterval($$$ARGS)
+    - pattern: console.$METHOD($$$ARGS)
+    - pattern: process.env
+    - pattern: Bun.$MEMBER
+fixtures:
+  invalid:
+    - |
+      const now = Date.now();
+    - |
+      const now = new Date();
+    - |
+      const id = crypto.randomUUID();
+    - |
+      const port = process.env["PORT"];
+    - |
+      console.log(elapsed);
+  valid:
+    - |
+      const elapsed = now.getTime() - startedAt.getTime();
+    - |
+      const copy = new Date(startedAt);

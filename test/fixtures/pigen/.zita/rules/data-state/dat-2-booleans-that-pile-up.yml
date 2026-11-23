@@ -1,0 +1,69 @@
+id: dat-2-second-boolean-field
+check: DAT-2
+roles: [feature, registry, core, platform]
+exceptRoles: [test]
+language: TypeScript
+message: "DAT-2: a second boolean in one type multiplies its states, and some of those cannot happen. Replace the flags with one union that names each legal state. → choose-the-right-state › Only legal states"
+rule:
+  kind: property_signature
+  has:
+    field: type
+    has:
+      kind: predefined_type
+      regex: "^boolean$"
+  follows:
+    stopBy: end
+    kind: property_signature
+    has:
+      field: type
+      has:
+        kind: predefined_type
+        regex: "^boolean$"
+fixtures:
+  invalid:
+    - |
+      interface Panel { open: boolean; title: string; pinned: boolean }
+    - |
+      type Flags = { loading: boolean; failed: boolean };
+  valid:
+    - |
+      interface Panel { open: boolean; title: string }
+    - |
+      type Mode = { kind: "idle" } | { kind: "busy" };
+---
+id: dat-2-second-boolean-state
+check: DAT-2
+roles: [feature, registry, core, platform]
+exceptRoles: [ui-kit, wire-types]
+language: TypeScript
+message: "DAT-2: a second boolean useState in one component multiplies its states. Hold one value that names the mode the component is in. → choose-the-right-state › Only legal states"
+rule:
+  kind: lexical_declaration
+  has:
+    stopBy: end
+    any:
+      - pattern: useState(true)
+      - pattern: useState(false)
+  follows:
+    stopBy: end
+    kind: lexical_declaration
+    has:
+      stopBy: end
+      any:
+        - pattern: useState(true)
+        - pattern: useState(false)
+fixtures:
+  invalid:
+    - |
+      function Panel() {
+        const [open, setOpen] = useState(false);
+        const [pinned, setPinned] = useState(true);
+        return open;
+      }
+  valid:
+    - |
+      function Panel() {
+        const [open, setOpen] = useState(false);
+        const [title, setTitle] = useState("a");
+        return open;
+      }

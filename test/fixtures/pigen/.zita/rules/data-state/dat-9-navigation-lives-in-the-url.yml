@@ -1,0 +1,27 @@
+id: dat-9-navigation-lives-in-the-url
+check: DAT-9
+roles: [registry, feature]
+language: TypeScript
+message: "DAT-9: a tab, selection, filter, sort or open panel is navigation. Keep it in the route's validated search params so a reload and a shared link show the same screen. → choose-the-right-state › Where state lives"
+rule:
+  any:
+    - pattern: const [$NAME, $SETTER] = useState($$$ARGS)
+    - pattern: const [$NAME, $SETTER] = useState<$TYPE>($$$ARGS)
+constraints:
+  NAME:
+    regex: '^(tab|activeTab|currentTab|page|currentPage|selected[A-Z]\w*|filter\w*|sort\w*|open[A-Z]\w*|is[A-Z]\w*Open)$'
+fixtures:
+  invalid:
+    - |
+      const [tab, setTab] = useState("files");
+    - |
+      const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+    - |
+      const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+    - |
+      const [filterText, setFilterText] = useState("");
+  valid:
+    - |
+      const [draft, setDraft] = useState("");
+    - |
+      const { tab } = Route.useSearch();

@@ -1,0 +1,103 @@
+id: arc-1-domain-imports-nothing-above
+check: ARC-1
+roles: [domain]
+exceptRoles: [test]
+language: TypeScript
+message: "ARC-1: domain/ is the bottom layer and imports only other domain code. Take the value as an argument and let the action fetch it. → server-use-case › The request path"
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    has:
+      kind: string_fragment
+      regex: "(^|/)(actions|adapters|app|routes)(/|$)"
+fixtures:
+  invalid:
+    - |
+      import { checkHealth } from "../actions/check-health";
+    - |
+      import { piRuntime } from "@/common/adapters/pi-runtime";
+  valid:
+    - |
+      import { uptimeSeconds } from "./uptime";
+    - |
+      import type { Health } from "../domain/health";
+---
+id: arc-1-adapters-import-nothing-above
+check: ARC-1
+roles: [adapter]
+exceptRoles: [test]
+language: TypeScript
+message: "ARC-1: adapters/ sits below actions and imports no action, route or registry. Return a value and let the action decide what to do with it. → server-use-case › The request path"
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    has:
+      kind: string_fragment
+      regex: "(^|/)(actions|app|routes)(/|$)"
+fixtures:
+  invalid:
+    - |
+      import { checkHealth } from "@/features/health/actions/check-health";
+    - |
+      import { createApp } from "@/app/create-app";
+  valid:
+    - |
+      import { VERSION } from "@earendil-works/pi-coding-agent";
+---
+id: arc-1-actions-import-nothing-above
+check: ARC-1
+roles: [action]
+exceptRoles: [test]
+language: TypeScript
+message: "ARC-1: an action sits below the route handler and imports no route or registry. The handler calls the action, never the other way round. → server-use-case › The request path"
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    has:
+      kind: string_fragment
+      regex: "(^|/)(app|routes)(/|$)"
+fixtures:
+  invalid:
+    - |
+      import { healthRoutes } from "../routes";
+    - |
+      import { createApp } from "@/app/create-app";
+  valid:
+    - |
+      import { uptimeSeconds } from "../domain/uptime";
+---
+id: arc-1-only-registries-know-the-app
+check: ARC-1
+roles: [feature, core, platform]
+exceptRoles: [registry, test]
+language: TypeScript
+message: "ARC-1: app/ is the registry and sits on top. Nothing below imports it; a feature receives what it needs as arguments. → feature-slices › Wired in one place"
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    has:
+      kind: string_fragment
+      regex: '^@/app(/|$)|^(\.\./)+app(/|$)'
+fixtures:
+  invalid:
+    - |
+      import { router } from "@/app/router";
+    - |
+      import { createApp } from "../../app/create-app";
+  valid:
+    - |
+      import { logger } from "@/common/logger";
+    - |
+      import { application } from "./application";

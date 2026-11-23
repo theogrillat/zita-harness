@@ -1,0 +1,37 @@
+id: fea-6-platform-never-imports-up
+check: FEA-6
+roles: [platform]
+exceptRoles: [ui-kit, wire-types]
+language: TypeScript
+message: "FEA-6: common/ is platform and imports only common/ and packages. Pass what it needs in as an argument, or move this code up to where the knowledge lives. → feature-slices › Shared on the third use"
+rule:
+  any:
+    - kind: import_statement
+    - kind: export_statement
+  has:
+    field: source
+    has:
+      kind: string_fragment
+      any:
+        - all:
+            - regex: "^@/"
+            - not:
+                regex: "^@/common/"
+        - regex: '^(\.\./)+(features|app)(/|$)'
+fixtures:
+  invalid:
+    - |
+      import { healthRoutes } from "@/features/health/routes";
+    - |
+      import { createApp } from "@/app/create-app";
+    - |
+      import { x } from "../features/health/x";
+    - |
+      import { core } from "@/session/core";
+  valid:
+    - |
+      import { logger } from "@/common/logger";
+    - |
+      import { z } from "zod";
+    - |
+      import { parse } from "./parse";
