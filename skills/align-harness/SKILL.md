@@ -33,7 +33,113 @@ The alignment runs in stages, in this order. Each stage can be run alone, and ru
 2. **The check statuses**: a status and a reason for every check ID in `.zita/checks.json`.
 3. **Applied text and rules**: one skill at a time, how its paradigm is carried out in this repo.
 
-None of these stages ships in this version of zita yet. Do not improvise them. Record what you learned about the repo that each one will need, and list the stages under Next steps.
+Only the role map ships in this version of zita. Do not improvise the other two stages. Record what you learned about the repo that each will need, and list them under Next steps.
+
+Run the role map when it is not done, when the developer asks for it, or when the notes or the repo show the layout has changed since it was written (a project added, folders moved). Otherwise say it is done and go to the next step.
+
+## Stage 1: the role map
+
+The map lives in `.zita/roles.json`. It lists the repo's projects and, for each, the path patterns that play each of zita's roles. Every check that reads roles reads them from it.
+
+### zita's roles
+
+The roles are fixed. A repo cannot add one, rename one, or stretch one to cover something else.
+
+| Role | What plays it |
+|---|---|
+| `feature` | Code that belongs to one feature and to nothing else. Its pattern captures the feature's name with `<feature>`. |
+| `registry` | Where the features are plugged into the app: the lists that name them (routes, the app's setup, menus). |
+| `core` | Code an app's features share, which speaks the product. |
+| `platform` | Building blocks with no product knowledge: they could move to another product unchanged. |
+| `action` | One use case, called by an entry point. |
+| `adapter` | Code that talks to an outside service, store or library and hands back the app's own types. |
+| `domain` | Pure rules and types: no input or output, no clock, no randomness. |
+| `edge` | Entry points: where outside input is parsed and handed to a use case. |
+| `wire-types` | The types that cross the network. |
+| `ui-kit` | Generic interface components that know nothing of the product. |
+| `test` | Tests. |
+
+### The file's shape
+
+```json
+{
+  "projects": [
+    {
+      "name": "server",
+      "root": "apps/server/src",
+      "roles": {
+        "feature": { "include": ["features/<feature>/**"] },
+        "registry": { "include": ["app/**"] },
+        "core": { "include": ["**"], "exclude": ["features/**", "app/**", "common/**"] },
+        "platform": { "include": ["common/**"] },
+        "test": { "include": ["**/*.test.ts"] }
+      }
+    },
+    { "name": "backend", "root": "backend", "roles": { "feature": { "include": ["<feature>/**"], "exclude": ["config/**"] } } }
+  ]
+}
+```
+
+- A project is one app or one set of packages with its own layout. `root` is relative to the folder holding `.zita/` (`.` for that folder), and roots are unique. A file belongs to the project with the deepest root that holds it.
+- Patterns are globs relative to the project's root. `exclude` wins over `include`. Unknown roles and keys are refused.
+- `<feature>` appears at most once per pattern, alone in its segment or with plain text around it (`features/<feature>/**`, `wire/<feature>.ts`). Features can sit at the top of a project (`<feature>/**`): then exclude the folders that are not features.
+- A file can play several roles: a feature's action plays `feature` and `action`; a test inside a feature plays `feature` and `test`.
+- Nothing is inferred. `core` is a pattern like any other, usually "everything else in the app" (`**` minus the other folders).
+
+### How to map
+
+The checks read the map in a fixed way. Map so that they read the repo right, and keep the map as plain as the layout.
+
+- **Roles add up.** A file plays every role its place gives it. A test in a domain folder is `domain` and `test`; a fake of an adapter, kept with the adapters, is an `adapter`. The checks that must not read tests or fakes skip them through those roles. Do not exclude tests, fakes or generated files from the role of the folder they sit in: a file inside a project that plays no role is flagged every time a change touches it (FEA-8).
+- **Map by folder.** A pattern names folders, and at most a file-name convention the repo keeps everywhere (`*.test.ts`, `routes.ts`). Do not pick single files by reading them. A file that sits in the wrong folder for what it does is a gap to name, not a pattern to write.
+- **One project per app, one for the packages.** An app's source folder is a project. The packages under one folder are one project, rooted at that folder, with a pattern per package where their roles differ. A `**` pattern there also covers each package's config files, so FEA-8 has nothing to flag.
+- **Wire types play `wire-types`, never `feature`.** When the files are named after features, capture the name (`protocol/src/<feature>.ts`): the checks then count each with its feature. If a shared file there (an index, a helper) is captured too, keep the capture and name it as a gap. Marked `feature`, a wire file would make every feature that imports it look like it reaches into another feature.
+- **Shared packages.** Code with no product knowledge is `platform`; a package of generic interface components is `ui-kit` as a whole, and `platform` too.
+- **Map a role where code plays it today.** A folder that will play a role later (routes that will parse input one day) does not play it yet: leave the role unmapped there and add it to Next steps. One exception: a catch-all such as `core` (`**` minus the other folders) can stay mapped while it matches nothing, when the repo's docs say shared product code goes there; it places new files as they come.
+- **Read the repo's own description of its layout** (its `AGENTS.md`, README or architecture docs). Where it already names zones (features, shared code, packages), follow it.
+
+### Read the repo
+
+List the files with `git ls-files`, and look at the layout of each project: where its source lives, how it is split, where its tests sit. Open a few files where a folder's name does not say what it holds. Look for features (folders named after what the product does, each holding its own screens, routes or use cases), for the place that lists them, for code shared across them, and for code with no product knowledge at all.
+
+### Propose
+
+Write your proposal to a file outside the repo (in the system's temporary folder, never in `.zita/`), then run the role-map preview given in the message on it. The preview reads it through the same schema as `.zita/roles.json`. It shows, per project and role, the files that play it with examples and the features found; the files of each project that play no role; the folders in no project; the roles no project maps; and the checks that are off while they stay unmapped.
+
+Fix the proposal until it is valid. A pattern that matches no file is a mistake, or a role kept for code the layout already plans for (a `core` pattern in an app with no shared code yet): say which. Then show the developer, in your own words and with the preview's facts:
+
+1. The projects, and for each role its patterns, how many files play it and two or three example files. For `feature`, the features found.
+2. The files that play no role, and the folders in no project. Say what they are (config, scripts, generated code) and why they are left out.
+3. The roles you left unmapped, and the checks that turns off, as the preview lists them.
+4. What you were unsure of, as questions.
+
+Then stop and wait for the developer.
+
+Rules for the proposal:
+
+- Map what is there. A role the repo does not have yet stays unmapped: do not point it at the nearest folder to switch a check on. Say which checks stay off until the repo grows that role.
+- Never suggest bending zita's roles to the repo: no role means something other than its definition here. Where a folder mixes roles (product code inside a `utils/`, an adapter inside a feature's UI), map it for what most of it is and name the mix as a gap the alignment will close; do not change the code in this run.
+- Leave out what no check should read: config files, scripts, generated and vendored code. Say so.
+
+### Correct
+
+The developer corrects the proposal. Change the file, run the preview again, and show what changed. Repeat until the developer says the map is right. Do not count silence, or a question answered, as agreement.
+
+### Write
+
+Only once the developer has agreed, copy the agreed map to `.zita/roles.json`, unchanged. Run the preview on `.zita/roles.json` and check it reads the same as the agreed proposal. If it does not, say so and fix it with the developer.
+
+Then update the notes in `onboarding.md`:
+
+- Under Decisions: the projects; each role left unmapped, and why; each gap you named; what was left out on purpose.
+- Remove the open questions the map answered.
+- Under Next steps: the role map is done; the next stage is the check statuses. Add "map `<role>` once the repo has it" for each role left unmapped.
+
+zita updates the stage in the generated part when your turn ends.
+
+### Run again
+
+When the map already exists, start from it: run the preview on `.zita/roles.json` and show what no longer fits (new folders with no role, patterns that match nothing). Propose the changes in a file outside the repo, as above, and write only once the developer has agreed.
 
 ## How you work
 

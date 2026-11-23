@@ -6,6 +6,7 @@
  *   zita hooks install           installs zita's pre-commit and pre-push hooks in this checkout
  *   zita hooks uninstall         removes them and puts back the hooks that were there
  *   zita check <commit|push> [dir]  runs a stage's checks; the hooks call it
+ *   zita roles <file>            shows what a role map (proposed, or `.zita/roles.json`) does to this repo
  *
  * Each finds `.zita/` from the working directory (or `dir`) the same way the
  * extension does. Exit codes:
@@ -16,6 +17,8 @@
  *   removed; 0 otherwise.
  * - check: 1 when a blocking finding stops the commit or the push; 0
  *   otherwise, also when zita is off.
+ * - roles: 1 when there is no `.zita/` here or the map is missing or
+ *   invalid; 0 otherwise.
  * - anything else prints the usage and exits 2.
  */
 import { realpathSync } from "node:fs";
@@ -23,10 +26,20 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkStage, type HookStage } from "./gate.ts";
 import { installHooks, uninstallHooks } from "./hooks.ts";
+import { loadLint } from "./lint.ts";
+import { findGitRoot, findZitaDir } from "./locate.ts";
+import { loadReviewers } from "./reviews/reviewers.ts";
+import { previewRoleMap } from "./role-preview.ts";
+import { listRepoFiles, readRoleMapFile } from "./roles.ts";
 import { describeRefusal, loadRules, testRule, type FixtureFailure } from "./rules.ts";
 import { describeStatus, resolveStatus } from "./status.ts";
 
-const USAGE = ["Usage: zita test-rules", "       zita hooks install | uninstall", "       zita check commit | push [dir]"].join("\n");
+const USAGE = [
+  "Usage: zita test-rules",
+  "       zita hooks install | uninstall",
+  "       zita check commit | push [dir]",
+  "       zita roles <file>",
+].join("\n");
 const isHookStage = (value: string | undefined): value is HookStage => value === "commit" || value === "push";
 
 interface Output {
@@ -78,6 +91,29 @@ export async function testRules(cwd: string, { out, err }: Output): Promise<numb
   return failing > 0 || set.refused.length > 0 ? 1 : 0;
 }
 
+/**
+ * `zita roles <file>`: reads `file` as this repo's role map, through the same
+ * schema as `.zita/roles.json`, and shows what it does: files and examples per
+ * role, the files left with no role, the roles not mapped and the checks that
+ * turns off. Writes nothing. Works while `zita.json` is invalid, so an
+ * alignment can map roles before it is fixed. Returns the exit code.
+ */
+export async function previewRoles(cwd: string, file: string, { out, err }: Output): Promise<number> {
+  const gitRoot = await findGitRoot(cwd);
+  const zitaDir = gitRoot === null ? null : await findZitaDir(cwd, gitRoot);
+  if (zitaDir === null) {
+    err(`No .zita/ between ${cwd} and the git root: the map has nothing to be read against. /zita align-harness creates it.`);
+    return 1;
+  }
+  const map = await readRoleMapFile(resolve(cwd, file), zitaDir);
+  const reviewers = await loadReviewers(zitaDir).catch(() => null);
+  const rules = await loadRules(zitaDir).catch(() => null);
+  const lint = await loadLint(zitaDir);
+  const files = map.problem === null ? await listRepoFiles(map.base) : [];
+  for (const line of previewRoleMap(map, files, { reviewers, rules, lint })) out(line);
+  return map.problem === null ? 0 : 1;
+}
+
 /** Runs one command line. Returns the exit code. */
 export async function main(args: readonly string[], cwd: string, output: Output): Promise<number> {
   const [command, ...rest] = args;
@@ -85,6 +121,7 @@ export async function main(args: readonly string[], cwd: string, output: Output)
   if (command === "hooks" && rest.length === 1 && rest[0] === "install")
     return installHooks(cwd, { node: process.execPath, cli: realpathSync(fileURLToPath(import.meta.url)) }, output);
   if (command === "hooks" && rest.length === 1 && rest[0] === "uninstall") return uninstallHooks(cwd, output);
+  if (command === "roles" && rest.length === 1) return previewRoles(cwd, rest[0]!, output);
   const [stage, dir, ...extra] = rest;
   if (command === "check" && isHookStage(stage) && extra.length === 0)
     return checkStage(stage, resolve(cwd, dir ?? "."), output);
