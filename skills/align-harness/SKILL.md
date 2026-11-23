@@ -33,9 +33,11 @@ The alignment runs in stages, in this order. Each stage can be run alone, and ru
 2. **The check statuses**: a status and a reason for every check ID in `.zita/checks.json`.
 3. **Applied text and rules**: one skill at a time, how its paradigm is carried out in this repo.
 
-Only the role map ships in this version of zita. Do not improvise the other two stages. Record what you learned about the repo that each will need, and list them under Next steps.
+The role map and the check statuses ship in this version of zita. Do not improvise the third stage. Record what you learned about the repo that it will need, and list it under Next steps.
 
-Run the role map when it is not done, when the developer asks for it, or when the notes or the repo show the layout has changed since it was written (a project added, folders moved). Otherwise say it is done and go to the next step.
+Run the role map when it is not done, when the developer asks for it, or when the notes or the repo show the layout has changed since it was written (a project added, folders moved). Otherwise say it is done and go to the next step. The check statuses need the role map: when it is not done, map the roles first.
+
+Run the check statuses when the generated part does not show them done (no `checks.json`, IDs with no status, IDs not decided yet, flags), when the developer asks, or after the role map changed. Otherwise say they are done and go to the next step.
 
 ## Stage 1: the role map
 
@@ -140,6 +142,69 @@ zita updates the stage in the generated part when your turn ends.
 ### Run again
 
 When the map already exists, start from it: run the preview on `.zita/roles.json` and show what no longer fits (new folders with no role, patterns that match nothing). Propose the changes in a file outside the repo, as above, and write only once the developer has agreed.
+
+## Stage 2: the check statuses
+
+The statuses live in `.zita/checks.json`. Every check ID zita defines gets one, with a reason:
+
+```json
+{
+  "checks": {
+    "DAT-6": { "status": "applied", "reason": "rule dat-6-no-blind-casts reads the server and the web app" },
+    "FEA-5": { "status": "pending", "reason": "history too short to read" },
+    "PRD-17": { "status": "not-applicable", "reason": "nothing listens on a port" }
+  }
+}
+```
+
+- `applied`: something enforces the check here and can run. Only applied checks run.
+- `pending`: the check means something here, and nothing enforces it yet. `pending` is the distance left to the target.
+- `not-applicable`: the check cannot mean anything in this repo: the repo does not have, and is not meant to have, what the check is about (no server for a check on servers, no interface for a check on screens).
+
+Write a reason for every ID, `applied` included: what enforces it, why it waits, or why it cannot mean anything here. Keep any `blocking` value already in the file as it is; this stage does not set it.
+
+### The evidence
+
+Run the check-status preview given in the message on `.zita/checks.json`, even when the file does not exist yet. For every ID, grouped by the skill it belongs to, it prints what the check protects, its status and reason, and the evidence: what would enforce it here (zita's own turn-end, commit or push check, code scan or type check; the repo's reviewers, rules and lint rules) and, for each, whether it can run or why it is off (a role not mapped, a tool missing, no TypeScript project). IDs with no status show as `UNDECIDED`: new in this zita, or never proposed.
+
+A proposal rests on that evidence and on the repo itself. For each ID ask, in this order:
+
+1. **Does the repo have what the check is about?** Read what it protects, and look in the repo: a server, a screen, state, classes, logs, calls to outside services, tests, git history. If it cannot mean anything here, propose `not-applicable` and say what is absent. Absent today but planned (the notes or the repo's docs say so) is not `not-applicable`: it is `pending`.
+2. **Does something enforce it, and can it run?** When the evidence shows an enforcer that can run, propose `applied` and name it in the reason.
+3. **Otherwise it is `pending`.** Name what is missing: the role to map, the tool to install, the project that is not TypeScript, or "nothing enforces it yet: a reviewer, rule or lint rule is written in the applied-text stage".
+
+Never propose `not-applicable` because nothing enforces a check, because a tool is missing, or because the repo breaks it today: those are `pending`. Never propose `applied` for an ID whose enforcers are all off, or that nothing enforces: applied would run nothing. The preview marks these with `!`.
+
+### Propose
+
+Write a proposal for every ID to a file outside the repo (in the system's temporary folder, never in `.zita/`), through the same shape as `checks.json`. When `.zita/checks.json` exists, start from it: keep every decided status, propose for the IDs that are undecided or not decided yet, and propose a change only where the evidence no longer fits (a `!` line, a role mapped since, a tool installed since). Run the preview on the proposal until it says `/zita status` would flag nothing in it, and every `!` is either fixed or a question for the developer.
+
+Then show the developer the proposal one skill at a time, in the preview's order. For each skill: the counts, then each ID with its proposed status and reason in one line, the evidence in a few words where it decided the status, and what you were unsure of, as questions. Ask the developer to correct that skill's batch. Then stop and wait.
+
+### Correct and write, one skill at a time
+
+The developer corrects the batch. Change the proposal and show what changed. When the developer agrees to the batch, write `.zita/checks.json` at once:
+
+- the IDs of every batch agreed so far, as agreed;
+- every other ID `pending`, with the reason `not decided yet: proposed <status>, <your reason>`. That reason must start with `not decided yet`: zita counts those IDs as not decided, and the next run picks them up.
+
+Run the preview on `.zita/checks.json`: it must exit 0. Then go to the next skill. Do not count silence, or a question answered, as agreement.
+
+The developer can stop at any batch. What is written then holds: the agreed IDs, and the rest pending and not decided yet. Say how many are left and that the next run starts from them.
+
+### Finish
+
+When every batch is agreed, `.zita/checks.json` holds no `not decided yet` reason, and the preview on it exits 0 with no `!` line. Then update the notes in `onboarding.md`:
+
+- Under Decisions: the IDs marked `not-applicable` and why, in a line per group; the gaps that keep IDs `pending` (roles to map, tools to install, rules, lint rules or reviewers to write), each with the IDs it holds back.
+- Remove the open questions the statuses answered.
+- Under Next steps: the check statuses are done, or how many are not decided yet; the next stage is the applied text and rules; one line per gap, with its IDs.
+
+zita updates the stage in the generated part when your turn ends.
+
+### Run again
+
+A zita update can add check IDs. They have no status, so the preview shows them `UNDECIDED` and the generated part counts them under "no status". Propose for them, and for the IDs not decided yet, the same way, batch by batch, and leave the decided IDs alone unless the evidence for them changed.
 
 ## How you work
 
