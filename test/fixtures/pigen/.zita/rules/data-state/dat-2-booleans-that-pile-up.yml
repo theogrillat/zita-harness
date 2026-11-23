@@ -35,6 +35,7 @@ id: dat-2-second-boolean-state
 check: DAT-2
 roles: [feature, registry, core, platform]
 exceptRoles: [ui-kit, wire-types]
+exceptPaths: ["apps/server/**"]
 language: TypeScript
 message: "DAT-2: a second boolean useState in one component multiplies its states. Hold one value that names the mode the component is in. → choose-the-right-state › Only legal states"
 rule:

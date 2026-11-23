@@ -33,7 +33,9 @@ fixtures:
 id: fea-11-toasts-through-notifications
 check: FEA-11
 roles: [feature, registry, core, platform]
-exceptRoles: [adapter]
+exceptPaths:
+  - apps/web/src/common/notifications.ts
+  - apps/web/src/common/notifications.tsx
 language: TypeScript
 message: "FEA-11: toasts go through the notifications service, the only module that imports sonner. → frontend-dialect › The house services"
 rule:
@@ -57,6 +59,7 @@ id: fea-11-server-data-through-atoms
 check: FEA-11
 roles: [feature, registry, core, platform]
 exceptRoles: [ui-kit, wire-types, test]
+exceptPaths: ["apps/server/**"]
 language: TypeScript
 message: "FEA-11: server data is read through Jotai query atoms (atomWithQuery, atomWithMutation), not through TanStack Query hooks. → choose-the-right-state › One async union"
 rule:
@@ -87,6 +90,7 @@ id: fea-11-tokens-not-literals
 check: FEA-11
 roles: [feature, registry, core, platform]
 exceptRoles: [ui-kit, wire-types]
+exceptPaths: ["apps/server/**"]
 language: TypeScript
 message: "FEA-11: colours come from the design tokens (bg-primary, text-muted-foreground, var(--border)), never from a literal. Add a token in packages/ui if one is missing. → frontend-dialect › Tokens, not literals"
 rule:

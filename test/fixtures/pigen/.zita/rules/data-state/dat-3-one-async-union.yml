@@ -2,6 +2,7 @@ id: dat-3-async-status-in-state
 check: DAT-3
 roles: [feature, registry, core, platform]
 exceptRoles: [ui-kit, wire-types]
+exceptPaths: ["apps/server/**"]
 language: TypeScript
 message: "DAT-3: loading, error and data are one state, owned by the query atom. Read isPending and isError from atomWithQuery or atomWithMutation instead of tracking them by hand. → choose-the-right-state › One async union"
 rule:
@@ -31,6 +32,7 @@ id: dat-3-fetch-in-effect
 check: DAT-3
 roles: [feature, registry, core, platform]
 exceptRoles: [ui-kit, wire-types]
+exceptPaths: ["apps/server/**"]
 language: TypeScript
 message: "DAT-3: an effect that fetches rebuilds caching, cancellation and error handling by hand. Add a method to the API client and read it through a query atom. → choose-the-right-state › One async union"
 rule:
