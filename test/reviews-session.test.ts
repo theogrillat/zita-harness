@@ -1,0 +1,300 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import zita from "../src/index.ts";
+import { repoHome } from "../src/home.ts";
+import { makeDir, makeRepo, write } from "./helpers.ts";
+
+/** The outside model service is a fake that is never reachable. */
+const service = vi.hoisted(() => vi.fn(() => Promise.reject(new Error("outside model service is offline in tests"))));
+vi.mock("@typesafe-ai/sdk", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  TypeSafeClient: class {
+    readonly systemOne = service;
+  },
+}));
+
+type Handler = (event: unknown, ctx: unknown) => unknown;
+interface Tool {
+  name: string;
+  execute: (id: string, params: { findingId: string; decision: "accept" | "reject"; reason: string }) => Promise<{
+    content: { text: string }[];
+    details: { saved: boolean };
+  }>;
+}
+interface Message {
+  customType: string;
+  content: string;
+}
+
+/**
+ * A fake model: pi's CLI as the reviewers launch it (`node <argv[1]> ... --mode json --print`).
+ * It records its arguments and answers with `findings` as pi's JSON event stream.
+ */
+function fakeModel(dir: string, findings: unknown[]): { script: string; calls: () => string[][] } {
+  const log = join(dir, "calls.jsonl");
+  const answer = JSON.stringify({ findings });
+  const script = write(
+    dir,
+    "fake-pi.mjs",
+    `import { appendFileSync } from "node:fs";
+process.stdin.resume();
+process.stdin.on("end", () => {
+  appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+  const message = { role: "assistant", provider: "fake", model: "reviewer", stopReason: "stop", content: [{ type: "text", text: ${JSON.stringify(answer)} }] };
+  process.stdout.write(JSON.stringify({ type: "message_end", message }) + "\\n");
+  process.stdout.write(JSON.stringify({ type: "agent_end", messages: [message] }) + "\\n");
+});
+`,
+  );
+  const calls = () =>
+    existsSync(log)
+      ? readFileSync(log, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line) as string[])
+      : [];
+  return { script, calls };
+}
+
+/** Session seam: zita loaded into a fake pi, driven by pi's events for a session in `cwd`. */
+function session(cwd: string) {
+  const handlers = new Map<string, Handler[]>();
+  const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
+  const tools: Tool[] = [];
+  let activeTools = ["read", "write", "edit", "bash"];
+  const sent: Message[] = [];
+  const notifications: { message: string; level: string }[] = [];
+  const entries: unknown[] = [];
+  const api = {
+    on: (name: string, handler: Handler) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
+    registerCommand: (name: string, options: { handler: (args: string, ctx: unknown) => Promise<void> }) =>
+      commands.set(name, options),
+    registerTool: (tool: Tool) => {
+      tools.push(tool);
+      activeTools = [...activeTools, tool.name];
+    },
+    registerShortcut: () => undefined,
+    registerMessageRenderer: () => undefined,
+    getActiveTools: () => activeTools,
+    setActiveTools: (names: string[]) => {
+      activeTools = names;
+    },
+    sendMessage: (message: Message) => sent.push(message),
+    appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data }),
+  };
+  zita(api as never);
+  const ctx = {
+    cwd,
+    hasUI: true,
+    mode: "rpc",
+    model: { provider: "fake", id: "reviewer" },
+    modelRegistry: { streamSimple: () => undefined },
+    isIdle: () => true,
+    sessionManager: {
+      getHeader: () => ({ id: "session-1" }),
+      getSessionId: () => "session-1",
+      getEntries: () => entries,
+      getBranch: () => entries,
+      getLeafId: () => null,
+    },
+    ui: {
+      notify: (message: string, level: string) => notifications.push({ message, level }),
+      setWidget: () => undefined,
+      custom: () => Promise.resolve(),
+    },
+  };
+  const emit = async (name: string, event: unknown = {}) => {
+    let result: unknown;
+    for (const handler of handlers.get(name) ?? []) result = (await handler(event, ctx)) ?? result;
+    return result;
+  };
+  return {
+    ctx,
+    emit,
+    command: (args: string) => commands.get("zita")!.handler(args, ctx),
+    commands: () => [...commands.keys()],
+    tools,
+    activeTools: () => activeTools,
+    sent,
+    notifications,
+  };
+}
+
+const finding = {
+  line: 2,
+  title: "Null dereference",
+  quote: "user.name",
+  evidence: "user is null when name is read.",
+};
+const reviewer = {
+  name: "nulls",
+  model: "fake/reviewer",
+  prompt: "Does this code read a property of null?",
+  include: ["src/**/*.ts"],
+  exclude: [],
+};
+
+let argv1: string | undefined;
+beforeEach(() => {
+  argv1 = process.argv[1];
+  vi.stubEnv("ZITA_HOME", makeDir("zita-home-"));
+  vi.stubEnv("TYPESAFE_API_KEY", "");
+  service.mockClear();
+});
+afterEach(async () => {
+  process.argv[1] = argv1!;
+  vi.unstubAllEnvs();
+});
+
+describe("reviewers from .zita/", () => {
+  test("a write to a matching file runs the .zita/ reviewer, injects its finding and holds the next tool call until it is decided", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/reviewers.json", JSON.stringify({ reviewers: [reviewer] }));
+    // The old root file names another reviewer: it must be ignored.
+    write(
+      root,
+      "pair-programmer.reviewers.json",
+      JSON.stringify({ reviewers: [{ ...reviewer, prompt: "ROOT FILE REVIEWER" }] }),
+    );
+    const model = fakeModel(makeDir("zita-model-"), [finding]);
+    process.argv[1] = model.script;
+
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([]);
+    expect(pi.tools.map((tool) => tool.name)).toEqual(["zita_decide"]);
+
+    write(root, "src/user.ts", "const user = null;\nconsole.log(user.name);\n");
+    write(root, "README.md", "# not matched by the reviewer\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "README.md" }, isError: false });
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+
+    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+
+    // One review, of the matching file, by the .zita/ reviewer only.
+    const calls = model.calls();
+    expect(calls).toHaveLength(1);
+    const args = calls[0]!;
+    expect(args[args.indexOf("--model") + 1]).toBe("fake/reviewer");
+    expect(args[args.indexOf("--system-prompt") + 1]).toContain(reviewer.prompt);
+    expect(args.join(" ")).not.toContain("ROOT FILE REVIEWER");
+
+    // The finding is injected into the agent's context.
+    const [message] = pi.sent;
+    expect(message!.customType).toBe("zita-findings");
+    expect(message!.content).toContain("src/user.ts:2 Null dereference");
+    expect(message!.content).toContain("zita_decide(findingId, decision, reason)");
+    const id = /- ([0-9a-f]+) src\/user\.ts:2/.exec(message!.content)![1]!;
+
+    // Every other tool call is refused until the finding is decided.
+    const blocked = await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } });
+    expect(blocked).toMatchObject({ block: true });
+    expect((blocked as { reason: string }).reason).toContain(id);
+    expect(await pi.emit("tool_call", { toolName: "bash", input: { command: "ls" } })).toMatchObject({ block: true });
+
+    const decide = pi.tools[0]!;
+    expect(await pi.emit("tool_call", { toolName: decide.name, input: {} })).toBeUndefined();
+    const verdict = await decide.execute("call-1", { findingId: id, decision: "reject", reason: "user is never null here" });
+    expect(verdict.details.saved).toBe(true);
+
+    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toBeUndefined();
+
+    // Session data lives in zita's folder for this repo, not in the repo.
+    expect(readdirSync(join(repoHome(root), "logs")).length).toBeGreaterThan(0);
+    expect(existsSync(join(root, "logs"))).toBe(false);
+    await pi.emit("session_shutdown", { type: "session_shutdown" });
+  });
+
+  test("with no .zita/ the reviewers stay silent and add no tool", async () => {
+    const root = makeRepo();
+    write(root, "pair-programmer.reviewers.json", JSON.stringify({ reviewers: [reviewer] }));
+    const model = fakeModel(makeDir("zita-model-"), [finding]);
+    process.argv[1] = model.script;
+
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "const user = null;\nconsole.log(user.name);\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    await new Promise((done) => setTimeout(done, 600));
+
+    expect(pi.notifications).toEqual([]);
+    expect(pi.tools).toEqual([]);
+    expect(model.calls()).toEqual([]);
+    expect(pi.sent).toEqual([]);
+    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toBeUndefined();
+  });
+
+  test.each([
+    ["zita.json is invalid", '{"version":2}', null, ".zita/zita.json is invalid: version:"],
+    ["reviewers.json is invalid", '{"version":1}', "{ not json", ".zita/reviewers.json: invalid JSON"],
+  ])("warns once at session start, naming the file and problem, when %s", async (_case, config, reviewers, problem) => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", config);
+    if (reviewers !== null) write(root, ".zita/reviewers.json", reviewers);
+
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    await vi.waitFor(() => expect(pi.notifications).toHaveLength(1));
+    expect(pi.notifications[0]!.level).toBe("warning");
+    expect(pi.notifications[0]!.message).toContain(join(root, problem.split(":")[0]!.split(" ")[0]!));
+    expect(pi.notifications[0]!.message).toContain(problem);
+
+    await pi.emit("tool_result", { toolName: "write", input: { path: "x.ts" }, isError: false });
+    await pi.emit("tool_call", { toolName: "read", input: { path: "x.ts" } });
+    expect(pi.notifications).toHaveLength(1);
+  });
+
+  test("switching to a session without .zita/ stops the reviewers and removes the decision tool", async () => {
+    const on = makeRepo();
+    write(on, ".zita/zita.json", '{"version":1}');
+    const pi = session(on);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.activeTools()).toContain("zita_decide");
+
+    pi.ctx.cwd = makeRepo();
+    await pi.emit("session_start", { type: "session_start", reason: "resume" });
+    expect(pi.activeTools()).not.toContain("zita_decide");
+
+    pi.ctx.cwd = on;
+    await pi.emit("session_start", { type: "session_start", reason: "resume" });
+    expect(pi.activeTools().filter((tool) => tool === "zita_decide")).toHaveLength(1);
+    expect(pi.tools).toHaveLength(1);
+  });
+});
+
+describe("/zita subcommands", () => {
+  test("toggle, clear, feed and stats are under /zita and nothing else is registered", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    const pi = session(root);
+    expect(pi.commands()).toEqual(["zita"]);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+
+    await pi.command("toggle");
+    expect(pi.notifications.at(-1)).toEqual({ message: "zita reviews off.", level: "info" });
+    await pi.command("toggle");
+    expect(pi.notifications.at(-1)).toEqual({ message: "zita reviews on.", level: "info" });
+    await pi.command("clear");
+    expect(pi.notifications.at(-1)).toEqual({ message: "zita reviews cleared.", level: "info" });
+    // Outside pi's terminal UI the feed falls back to the stats view, which needs a TUI.
+    await pi.command("feed");
+    expect(pi.notifications.at(-1)?.message).toBe("/zita stats requires an interactive terminal (TUI).");
+    await pi.command("stats");
+    expect(pi.notifications.at(-1)?.message).toBe("/zita stats requires an interactive terminal (TUI).");
+
+    await pi.command("nope");
+    expect(pi.notifications.at(-1)).toMatchObject({ level: "error", message: expect.stringContaining('Unknown /zita argument "nope"') });
+  });
+
+  test("when zita is off, a subcommand says why instead of running", async () => {
+    const root = makeRepo();
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    await pi.command("stats");
+    expect(pi.notifications).toEqual([
+      { message: `zita is off: no .zita/ directory between ${root} and the git root ${root}.`, level: "info" },
+    ]);
+  });
+});
