@@ -146,6 +146,9 @@ export const CHECKS: readonly CheckDefinition[] = [
 
   // Context
   check("CTX-1", "Size of the change", "quality-check", "A change stays small enough to review."),
+
+  // Build
+  check("BLD-1", "No type errors", "quality-check", "The code compiles with each project's own compiler settings."),
 ];
 
 const BY_ID = new Map(CHECKS.map((definition) => [definition.id, definition]));
