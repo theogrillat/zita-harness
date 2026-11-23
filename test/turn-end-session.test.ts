@@ -303,7 +303,7 @@ describe("checks when a turn ends", () => {
     for (const file of files.filter((file) => file !== ".agents/hooks/turn-end.sh")) write(root, file, "\n");
     write(root, ".zita/zita.json", '{"version":1}');
     writeAllApplied(root);
-    write(root, ".zita/roles.json", readFileSync(join(import.meta.dirname, "fixtures", "pigen-roles.json"), "utf8"));
+    write(root, ".zita/roles.json", readFileSync(join(import.meta.dirname, "fixtures", "pigen", ".zita", "roles.json"), "utf8"));
     commitAll(root);
     const pi = session(root);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });

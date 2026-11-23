@@ -65,7 +65,7 @@ export function mapOf(projects: unknown): RoleMap {
 
 /** pigen's role map, from the fixture that maps its layout onto zita's roles. */
 export function pigenMap(): RoleMap {
-  const text = readFileSync(join(import.meta.dirname, "..", "fixtures", "pigen-roles.json"), "utf8");
+  const text = readFileSync(join(import.meta.dirname, "..", "fixtures", "pigen", ".zita", "roles.json"), "utf8");
   return mapOf((JSON.parse(text) as { projects: unknown }).projects);
 }
 
