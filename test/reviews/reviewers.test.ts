@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import {
-  DEFAULT_REVIEWERS,
   loadReviewers,
   matchingReviewers,
   reviewerKey,
@@ -29,11 +28,21 @@ afterEach(async () => {
   );
 });
 
-it("uses one current-model reviewer when the optional config does not exist", async () => {
+it("runs no reviewer when the optional config does not exist", async () => {
   const directory = await temporaryDirectory();
-  const reviewers = await loadReviewers(directory);
-  expect(reviewers).toHaveLength(1);
-  expect(reviewers[0]?.model).toBe("current");
+  expect(await loadReviewers(directory)).toEqual([]);
+});
+
+it("rejects a reviewer with no check ID or an unknown one", async () => {
+  const directory = await temporaryDirectory();
+  const file = path.join(directory, "reviewers.json");
+  const reviewer = { model: "current", prompt: "review", include: ["*.ts"], exclude: [] };
+  await writeFile(file, JSON.stringify({ reviewers: [reviewer] }));
+  await expect(loadReviewers(directory)).rejects.toThrow("reviewers[0].checks");
+  await writeFile(file, JSON.stringify({ reviewers: [{ ...reviewer, checks: [] }] }));
+  await expect(loadReviewers(directory)).rejects.toThrow("reviewers[0].checks");
+  await writeFile(file, JSON.stringify({ reviewers: [{ ...reviewer, checks: ["DAT-2", "XYZ-9"] }] }));
+  await expect(loadReviewers(directory)).rejects.toThrow("reviewers[0].checks[1] XYZ-9 is not a zita check ID");
 });
 
 it("reports a non-missing unreadable config instead of falling back", async () => {
@@ -50,6 +59,7 @@ it("loads exactly the configured reviewers and honors an explicitly empty list",
   expect(await loadReviewers(directory)).toEqual([]);
 
   const configured: ReviewerConfig = {
+    checks: ["DAT-2"],
     model: "provider/model",
     prompt: "Find material errors with file and line evidence",
     include: ["src/**/*.ts"],
@@ -186,12 +196,14 @@ it.each([
 
 it("matches normalized root and nested files, applying exclusions after inclusions", () => {
   const source: ReviewerConfig = {
+    checks: ["DAT-2"],
     model: "current",
     prompt: "source",
     include: ["**/*.ts"],
     exclude: ["**/*.test.ts", "generated/**"],
   };
   const docs: ReviewerConfig = {
+    checks: ["DAT-2"],
     model: "current",
     prompt: "docs",
     include: ["docs/**/*.md"],
@@ -215,6 +227,7 @@ it("matches normalized root and nested files, applying exclusions after inclusio
 it("matches valid brace globs and hidden files without letting exclusions escape", async () => {
   const directory = await temporaryDirectory();
   const configured: ReviewerConfig = {
+    checks: ["DAT-2"],
     model: "current",
     prompt: "Check changes",
     include: ["src/**/*.{ts,tsx}", "src/@(README|CONTRIBUTING).md"],
@@ -252,12 +265,15 @@ it.each([
 ])(
   "never matches a path outside the project or an invalid file: %s",
   (file) => {
-    expect(matchingReviewers(file, DEFAULT_REVIEWERS)).toEqual([]);
+    expect(matchingReviewers(file, [
+      { checks: ["DAT-2"], model: "current", prompt: "all", include: ["**/*"], exclude: [] },
+    ])).toEqual([]);
   },
 );
 
 it("uses semantic reviewer identity regardless of pattern order", () => {
   const first: ReviewerConfig = {
+    checks: ["DAT-2"],
     model: "current",
     prompt: "Check correctness",
     include: ["src/**/*.ts", "test/**/*.ts"],
@@ -281,6 +297,7 @@ it("accepts short reviewer names that label without changing identity", async ()
   const directory = await temporaryDirectory();
   const file = path.join(directory, "reviewers.json");
   const named: ReviewerConfig = {
+    checks: ["DAT-2"],
     name: "security",
     model: "provider/model",
     prompt: "Is it exploitable?",
@@ -296,6 +313,7 @@ it("accepts short reviewer names that label without changing identity", async ()
     );
   }
   const unnamed: ReviewerConfig = {
+    checks: named.checks,
     model: named.model,
     prompt: named.prompt,
     include: named.include,
@@ -306,5 +324,4 @@ it("accepts short reviewer names that label without changing identity", async ()
   expect(reviewerLabel(named, "provider/model")).toBe("security");
   expect(reviewerLabel(unnamed, "openai/gpt-5")).toBe("gpt-5");
   expect(reviewerLabel(unnamed, "local")).toBe("local");
-  expect(DEFAULT_REVIEWERS[0]?.name).toBe("entropy");
 });

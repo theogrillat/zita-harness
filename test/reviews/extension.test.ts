@@ -235,27 +235,39 @@ async function setup(
   );
   directories.push(state);
   await fsPromises.mkdir(path.join(cwd, ".zita"));
-  if (!useDefaults) {
-    await fsPromises.writeFile(
-      path.join(cwd, ".zita", "reviewers.json"),
-      JSON.stringify({
-        reviewers: [
-          {
-            model: "current",
-            prompt: "Review behavior",
-            include: ["**/*"],
-            exclude: [],
-          },
-          {
-            model: "current",
-            prompt: "Review risks",
-            include: ["**/*"],
-            exclude: [],
-          },
-        ],
-      }),
-    );
-  }
+  // zita ships no default reviewer: `useDefaults` stands for one reviewer shaped like the old default.
+  await fsPromises.writeFile(
+    path.join(cwd, ".zita", "reviewers.json"),
+    JSON.stringify({
+      reviewers: useDefaults
+        ? [
+            {
+              name: "entropy",
+              checks: ["DAT-2"],
+              model: "current",
+              prompt: "Does it add entropy ?",
+              include: ["**/*"],
+              exclude: [],
+            },
+          ]
+        : [
+            {
+              checks: ["DAT-2"],
+              model: "current",
+              prompt: "Review behavior",
+              include: ["**/*"],
+              exclude: [],
+            },
+            {
+              checks: ["DAT-2"],
+              model: "current",
+              prompt: "Review risks",
+              include: ["**/*"],
+              exclude: [],
+            },
+          ],
+    }),
+  );
   const hooks = new Map<string, Handler>();
   const shortcuts = new Map<string, (ctx: ExtensionContext) => void>();
   const renderers = new Map<string, unknown>();
@@ -332,6 +344,7 @@ async function setup(
   } as unknown as ExtensionAPI, {
     zitaDir: (sessionCwd) => path.join(sessionCwd, ".zita"),
     stateDir: () => state,
+    appliedChecks: () => Promise.resolve(new Set(["DAT-2"])),
   });
   if (decide === undefined) throw new Error("Decision tool not registered");
   const ctx = {
@@ -1214,6 +1227,7 @@ it("starts every reviewer at once and separates attribution and deduplication wi
       path.join(cwd, ".zita", "reviewers.json"),
       JSON.stringify({
         reviewers: [0, 1, 2].map((index) => ({
+          checks: ["DAT-2"],
           model: "current",
           prompt: `private-prompt-${String(index)}`,
           include: ["**/*"],
@@ -1552,6 +1566,7 @@ it("cancels every in-flight reviewer on disable, whether it rejects or resolves 
       path.join(cwd, ".zita", "reviewers.json"),
       JSON.stringify({
         reviewers: [0, 1, 2].map((index) => ({
+          checks: ["DAT-2"],
           model: "current",
           prompt: `Review criterion ${String(index)}`,
           include: ["**/*"],
@@ -2011,6 +2026,11 @@ it("does not let an older root resolution replace the active workspace", async (
     path.join(tmpdir(), "pair-programmer-newer-"),
   );
   directories.push(newerRoot);
+  await fsPromises.mkdir(path.join(newerRoot, ".zita"));
+  await fsPromises.copyFile(
+    path.join(environment.cwd, ".zita", "reviewers.json"),
+    path.join(newerRoot, ".zita", "reviewers.json"),
+  );
   const paused = Promise.withResolvers<null>();
   realpathPauses.set(environment.cwd, [paused.promise]);
   const earlier = environment.emit("session_start");
@@ -2053,6 +2073,7 @@ it.each(["resolve", "reject"] as const)(
       })
       .mockResolvedValueOnce([
         {
+          checks: ["DAT-2"],
           model: "current",
           prompt: "Current reviewer",
           include: ["**/*.ts"],
@@ -3320,6 +3341,7 @@ it("reviews every written file at once and sends the next finding batch only aft
     JSON.stringify({
       reviewers: [
         {
+          checks: ["DAT-2"],
           model: "current",
           prompt: "Find correctness defects",
           include: ["**/*.ts"],
@@ -3651,6 +3673,7 @@ it("does not dispatch current-model reviewers without a model", async () => {
 it("runs a configured explicit reviewer without an active host model", async () => {
   const environment = await setup();
   const reviewer = {
+    checks: ["DAT-2"],
     model: "anthropic/claude-sonnet",
     prompt: "Review correctness",
     include: ["**/*.ts"],
@@ -3838,6 +3861,7 @@ it.each(["off", "session", "revision"] as const)(
 it("stores one file's findings while dropping another file changed during deduplication", async () => {
   const environment = await setup();
   const reviewer = {
+    checks: ["DAT-2"],
     model: "current",
     prompt: "Correctness review",
     include: ["**/*.ts"],
@@ -4516,6 +4540,7 @@ it("supersedes only the rewritten file's in-flight reviewers", async () => {
 it("reviews identical reviewer configurations once per revision", async () => {
   const environment = await setup();
   const reviewer = {
+    checks: ["DAT-2"],
     model: "current",
     prompt: "Correctness review",
     include: ["**/*.ts"],

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, expect, test } from "vitest";
-import { listFiles, makeDir, makeRepo, write } from "./helpers.ts";
+import { listFiles, makeDir, makeRepo, write, writeAllApplied } from "./helpers.ts";
 
 /**
  * Smoke test against a real pi: the built package is installed with `pi install`
@@ -137,6 +137,7 @@ test("a real pi session warns once at start about an invalid .zita/, and says no
 
   const valid = makeRepo();
   write(valid, ".zita/zita.json", '{"version":1}\n');
+  writeAllApplied(valid);
   const validRecords = await rpc(valid, [{ id: "commands", type: "get_commands" }]);
   expect(notifications(validRecords)).toEqual([]);
 });
@@ -150,6 +151,7 @@ test("/zita in a real pi session reports off without .zita/ and names it when pr
 
   const on = makeRepo();
   write(on, ".zita/zita.json", '{"version":1}\n');
+  writeAllApplied(on);
   const onRecords = await rpc(on, [{ id: "zita", type: "prompt", message: "/zita" }]);
   expect(notifications(onRecords)).toEqual([
     [
@@ -164,6 +166,7 @@ test("/zita in a real pi session reports off without .zita/ and names it when pr
 test("in a real pi session, the served skill is available and holds the paradigm, then the applied part", async () => {
   const root = makeRepo();
   write(root, ".zita/zita.json", '{"version":1}\n');
+  writeAllApplied(root);
   write(root, ".zita/skills/choose-the-right-state.md", "---\ntriggers: atoms\n---\nApplied text for the smoke test.\n");
   const before = listFiles(root);
   const records = await rpc(root, [{ id: "commands", type: "get_commands" }]);
@@ -185,6 +188,7 @@ test("in a real pi session, the served skill is available and holds the paradigm
 test("in a real pi session, the agent is refused .zita/ until the developer unlocks it", async () => {
   const root = makeRepo();
   write(root, ".zita/zita.json", '{"version":1}\n');
+  writeAllApplied(root);
   const calls = [
     { name: "read", arguments: { path: ".zita/zita.json" } },
     { name: "bash", arguments: { command: "cat .zita/zita.json" } },

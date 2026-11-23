@@ -1,0 +1,137 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { z } from "zod";
+import { CHECKS, isCheckId, type CheckDefinition } from "./checks.ts";
+
+/** The manifest's file name inside a repo's `.zita/`: one status per check ID. */
+export const CHECKS_FILE = "checks.json";
+
+/** The statuses a repo gives a check ID. Only `applied` checks run. */
+export const STATUSES = ["applied", "not-applicable", "pending"] as const;
+export type CheckStatus = (typeof STATUSES)[number];
+
+const EntrySchema = z.strictObject({
+  status: z.enum(STATUSES),
+  reason: z.string().optional(),
+});
+
+/** Strict schema for `.zita/checks.json`. Unknown keys are rejected; check IDs are judged after parsing. */
+export const ManifestSchema = z.strictObject({
+  checks: z.record(z.string(), EntrySchema),
+});
+
+/** One check ID and what the repo says about it. */
+export interface CheckRow {
+  check: CheckDefinition;
+  /** `null` when the repo gives the ID no status. */
+  status: CheckStatus | null;
+  /** The reason the repo gives, trimmed; `null` when there is none. */
+  reason: string | null;
+}
+
+/** Something wrong with the manifest. None of them turns zita off. */
+export type ManifestFlag =
+  | { kind: "no-status"; id: string }
+  | { kind: "unknown-id"; id: string }
+  | { kind: "no-reason"; id: string; status: Exclude<CheckStatus, "applied"> };
+
+/** The repo's manifest, read and judged against zita's check IDs. */
+export interface Manifest {
+  file: string;
+  /**
+   * Why the file gave no statuses: `missing`, or why it is invalid. With a
+   * problem, every ID counts as having no status. `null` when it was read.
+   */
+  problem: string | null;
+  /** One row per check zita defines, in zita's order. */
+  rows: CheckRow[];
+  flags: ManifestFlag[];
+  /** The IDs whose status is `applied`: the only ones whose checks run. */
+  applied: ReadonlySet<string>;
+}
+
+function judge(file: string, problem: string | null, entries: Record<string, z.infer<typeof EntrySchema>>): Manifest {
+  const flags: ManifestFlag[] = [];
+  const rows = CHECKS.map((check): CheckRow => {
+    const entry = Object.hasOwn(entries, check.id) ? entries[check.id] : undefined;
+    if (entry === undefined) {
+      flags.push({ kind: "no-status", id: check.id });
+      return { check, status: null, reason: null };
+    }
+    const reason = entry.reason?.trim() || null;
+    if (entry.status !== "applied" && reason === null) flags.push({ kind: "no-reason", id: check.id, status: entry.status });
+    return { check, status: entry.status, reason };
+  });
+  for (const id of Object.keys(entries)) {
+    if (!isCheckId(id)) flags.push({ kind: "unknown-id", id });
+  }
+  const applied = new Set(rows.filter((row) => row.status === "applied").map((row) => row.check.id));
+  return { file, problem, rows, flags, applied };
+}
+
+/** Reads `<zitaDir>/checks.json` and judges it. Never throws: a bad file counts as no statuses. */
+export async function readManifest(zitaDir: string): Promise<Manifest> {
+  const file = join(zitaDir, CHECKS_FILE);
+  let text: string;
+  try {
+    text = await readFile(file, "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return judge(file, code === "ENOENT" ? "missing" : `cannot be read (${code ?? String(error)})`, {});
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    return judge(file, `not valid JSON: ${(error as Error).message}`, {});
+  }
+  const parsed = ManifestSchema.safeParse(data);
+  if (!parsed.success) {
+    const problem = parsed.error.issues
+      .map((issue) => `${issue.path.length > 0 ? issue.path.join(".") : "(root)"}: ${issue.message}`)
+      .join("; ");
+    return judge(file, problem, {});
+  }
+  return judge(file, null, parsed.data.checks);
+}
+
+/** The text of one flag. */
+export function describeFlag(flag: ManifestFlag): string {
+  switch (flag.kind) {
+    case "no-status":
+      return `${flag.id} has no status.`;
+    case "unknown-id":
+      return `${flag.id} is not a zita check ID; its status is ignored.`;
+    case "no-reason":
+      return `${flag.id} is ${flag.status} with no reason.`;
+  }
+}
+
+/** Counts of check IDs by status, `none` for IDs with no status. */
+export function countStatuses(manifest: Manifest): Record<CheckStatus | "none", number> {
+  const counts = { applied: 0, "not-applicable": 0, pending: 0, none: 0 };
+  for (const row of manifest.rows) counts[row.status ?? "none"] += 1;
+  return counts;
+}
+
+/**
+ * The one warning shown at session start when the manifest has a problem or
+ * flags, or `null` when it has none.
+ */
+export function manifestWarning(manifest: Manifest): string | null {
+  if (manifest.problem !== null && manifest.problem !== "missing") {
+    return `zita: ${manifest.file} is invalid: ${manifest.problem}. Every check counts as having no status, so none runs. /zita status lists them.`;
+  }
+  if (manifest.flags.length === 0) return null;
+  const counts = new Map<ManifestFlag["kind"], number>();
+  for (const flag of manifest.flags) counts.set(flag.kind, (counts.get(flag.kind) ?? 0) + 1);
+  const parts: string[] = [];
+  const noStatus = counts.get("no-status");
+  if (noStatus !== undefined) parts.push(`${noStatus} check ID${noStatus === 1 ? " has" : "s have"} no status`);
+  const unknown = counts.get("unknown-id");
+  if (unknown !== undefined) parts.push(`${unknown} unknown ID${unknown === 1 ? "" : "s"}`);
+  const noReason = counts.get("no-reason");
+  if (noReason !== undefined) parts.push(`${noReason} status${noReason === 1 ? "" : "es"} with no reason`);
+  const where = manifest.problem === "missing" ? `${manifest.file} is missing: ` : `${manifest.file}: `;
+  return `zita: ${where}${parts.join(", ")}. /zita status lists them.`;
+}
