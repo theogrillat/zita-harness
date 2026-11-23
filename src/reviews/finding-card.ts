@@ -8,25 +8,46 @@ import {
 import { z } from "zod";
 import { truncatePath } from "./format.js";
 
-export const ACCEPTED_MESSAGE = "zita-accepted";
+/** Transcript message for a decided finding, whatever the decision. */
+export const DECISION_MESSAGE = "zita-decision";
+/** Older sessions stored accepted findings under this type, without a decision. */
+export const LEGACY_ACCEPTED_MESSAGE = "zita-accepted";
 
 const CardDetails = z.object({
   title: z.string(),
   file: z.string(),
   line: z.number(),
   evidence: z.string(),
+  /** Any decision value; known ones get their own wording and color. */
+  decision: z.string().min(1),
   reason: z.string(),
   reviewer: z.string().optional(),
 });
 export type CardDetails = z.infer<typeof CardDetails>;
+const LegacyDetails = CardDetails.omit({ decision: true });
 
 type Painter = Pick<Theme, "fg" | "bold">;
+type Color = Parameters<Theme["fg"]>[0];
 /** The transcript message a card renders; stable across Pi's rebuilds. */
 type CardKey = Parameters<MessageRenderer>[0];
 
+const KNOWN: Record<string, { label: string; icon: string; color: Color }> = {
+  accept: { label: "accepted", icon: "◆", color: "warning" },
+  reject: { label: "rejected", icon: "✗", color: "muted" },
+};
+
+/** How a decision reads on a card; an unknown decision shows as given. */
+export function decisionLook(decision: string): {
+  label: string;
+  icon: string;
+  color: Color;
+} {
+  return KNOWN[decision] ?? { label: decision, icon: "◆", color: "accent" };
+}
+
 /**
- * An accepted finding: bold title plus location. Expanding reveals the
- * evidence and the agent's reason.
+ * A decided finding: bold title, then location, reviewer and decision.
+ * Expanding reveals the evidence and the agent's reason.
  */
 export function cardLines(
   details: CardDetails,
@@ -35,21 +56,25 @@ export function cardLines(
   expanded: boolean,
   pad = 0,
 ): string[] {
+  const look = decisionLook(details.decision);
   const indent = " ".repeat(Math.max(0, Math.min(pad, width - 4)));
   const inner = Math.max(1, width - visibleWidth(indent) - 2);
   const marker = theme.fg("dim", expanded ? " ▾" : " ▸");
   const title = wrapTextWithAnsi(details.title, Math.max(1, inner - 2));
   const lines = title.map((part, index) => {
-    const first = index === 0 ? theme.fg("warning", "◆") : " ";
+    const first = index === 0 ? theme.fg(look.color, look.icon) : " ";
     return `${first} ${theme.bold(part)}${index === title.length - 1 ? marker : ""}`;
   });
   const location = `:${String(details.line)}`;
   const by = details.reviewer === undefined ? "" : ` · ${details.reviewer}`;
+  const meta = `${location}${by} · `;
   const path = truncatePath(
     details.file,
-    Math.max(1, inner - visibleWidth(location + by)),
+    Math.max(1, inner - visibleWidth(meta + look.label)),
   );
-  lines.push(`  ${theme.fg("dim", path + location + by)}`);
+  lines.push(
+    `  ${theme.fg("dim", path + meta)}${theme.fg(look.color, look.label)}`,
+  );
   if (expanded)
     lines.push(
       ...wrapTextWithAnsi(details.evidence, inner).map(
@@ -78,24 +103,16 @@ function isOpen(key: CardKey, expanded: boolean): boolean {
   return expanded;
 }
 
-/** Accepted findings; unknown payloads fall back to Pi's default rendering. */
-export const renderAccepted: MessageRenderer = (
-  message,
-  options,
-  theme,
-): Component | undefined => {
-  const parsed = CardDetails.safeParse(message.details);
-  if (!parsed.success) return;
+function cardFor(
+  message: CardKey,
+  details: CardDetails,
+  options: Parameters<MessageRenderer>[1],
+  theme: Painter,
+): Component {
   const { expanded, outputPad } = options;
   return {
     render: (width: number): string[] =>
-      cardLines(
-        parsed.data,
-        theme,
-        width,
-        isOpen(message, expanded),
-        outputPad,
-      ),
+      cardLines(details, theme, width, isOpen(message, expanded), outputPad),
     handleMouse(event) {
       if (event.type !== "click" || event.button !== "left") return;
       toggled.set(message, {
@@ -108,4 +125,27 @@ export const renderAccepted: MessageRenderer = (
       return;
     },
   };
+}
+
+/** Every decided finding; unknown payloads fall back to Pi's default rendering. */
+export const renderDecision: MessageRenderer = (message, options, theme) => {
+  const parsed = CardDetails.safeParse(message.details);
+  if (!parsed.success) return;
+  return cardFor(message, parsed.data, options, theme);
+};
+
+/** Accepted findings stored by older sessions, drawn by the same card. */
+export const renderLegacyAccepted: MessageRenderer = (
+  message,
+  options,
+  theme,
+) => {
+  const parsed = LegacyDetails.safeParse(message.details);
+  if (!parsed.success) return;
+  return cardFor(
+    message,
+    { ...parsed.data, decision: "accept" },
+    options,
+    theme,
+  );
 };

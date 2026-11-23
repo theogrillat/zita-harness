@@ -5,7 +5,11 @@ import {
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
-import { cardLines, renderAccepted } from "../../src/reviews/finding-card.js";
+import {
+  cardLines,
+  renderDecision,
+  renderLegacyAccepted,
+} from "../../src/reviews/finding-card.js";
 
 const theme = {
   fg: (color: string, text: string) => `<${color}>${text}`,
@@ -20,6 +24,7 @@ const details = {
   file: "apps/hush/lib/pages/chat_detail/widgets/message_bubble/linkified_message_text.dart",
   line: 91,
   evidence: "The changed code builds TextSpan children with a collection-for.",
+  decision: "accept",
   reason: "Reworking it for the unsafe-index warning.",
 };
 type Args = Parameters<MessageRenderer>;
@@ -30,7 +35,7 @@ const render = (
   expanded: boolean,
   width = 120,
 ): readonly string[] | undefined =>
-  renderAccepted(
+  renderDecision(
     message as Args[0],
     { expanded, outputPad: 1, ...hints },
     theme as unknown as Args[2],
@@ -40,21 +45,21 @@ const render = (
 const cardFor =
   (message: Args[0]) =>
   (expanded: boolean): Component | undefined =>
-    renderAccepted(
+    renderDecision(
       message,
       { expanded, outputPad: 0, ...hints },
       plain as unknown as Args[2],
     );
 
-describe("accepted finding card", () => {
+describe("finding card", () => {
   it("collapses to the title and a file-name-first location", () => {
     expect(render({ details }, false)).toEqual([
       " <warning>◆ *Imperative loop used to construct collection<dim> ▸",
-      `   <dim>${details.file}:91`,
+      `   <dim>${details.file}:91 · <warning>accepted`,
     ]);
     expect(cardLines(details, plain, 70, false, 1)).toEqual([
       " ◆ Imperative loop used to construct collection ▸",
-      "   …/chat_detail/widgets/message_bubble/linkified_message_text.dart:91",
+      "   …/widgets/message_bubble/linkified_message_text.dart:91 · accepted",
     ]);
   });
 
@@ -69,7 +74,7 @@ describe("accepted finding card", () => {
     );
     expect(
       cardLines({ ...details, reviewer: "entropy" }, plain, 60, false)[1],
-    ).toBe("  …/message_bubble/linkified_message_text.dart:91 · entropy");
+    ).toBe("  …/linkified_message_text.dart:91 · entropy · accepted");
   });
 
   it("wraps within narrow widths and keeps the file name", () => {
@@ -113,7 +118,7 @@ describe("accepted finding card", () => {
     expect(card(true)?.render(120)).toHaveLength(2);
     expect(card(false)?.render(120)).toHaveLength(2);
     expect(
-      renderAccepted(
+      renderDecision(
         { details } as Args[0],
         { expanded: true, outputPad: 0, ...hints },
         plain as unknown as Args[2],
@@ -132,12 +137,45 @@ describe("accepted finding card", () => {
     expect(card(false)?.render(120)).toHaveLength(2);
   });
 
+  it.each([
+    ["accept", "<warning>◆", "<warning>accepted"],
+    ["reject", "<muted>✗", "<muted>rejected"],
+    ["dispute", "<accent>◆", "<accent>dispute"],
+  ])(
+    "draws a %s decision with the same card, its decision and reason",
+    (decision, icon, label) => {
+      const lines =
+        render(
+          { details: { ...details, decision, reviewer: "entropy" } },
+          true,
+          200,
+        ) ?? [];
+      expect(lines).toEqual([
+        ` ${icon} *Imperative loop used to construct collection<dim> ▾`,
+        `   <dim>${details.file}:91 · entropy · ${label}`,
+        `   <muted>${details.evidence}`,
+        `   <dim>“${details.reason}”`,
+      ]);
+    },
+  );
+
+  it("draws accepted cards stored by older sessions as accepted", () => {
+    const { decision: _decision, ...legacy } = details;
+    const card = renderLegacyAccepted(
+      { details: legacy } as Args[0],
+      { expanded: false, outputPad: 0, ...hints },
+      plain as unknown as Args[2],
+    );
+    expect(card?.render(200)[1]).toBe(`  ${details.file}:91 · accepted`);
+    expect(render({ details: legacy }, false)).toBeUndefined();
+  });
+
   it("falls back to Pi's default rendering for older or malformed messages", () => {
     expect(render({}, false)).toBeUndefined();
     expect(
       render({ details: { ...details, line: "91" } }, true),
     ).toBeUndefined();
-    const component = renderAccepted(
+    const component = renderDecision(
       { details } as Args[0],
       { expanded: false, outputPad: 0, ...hints },
       theme as unknown as Args[2],
