@@ -9,6 +9,7 @@ import { replaceDontLayerCheck } from "../../src/judged/checks/des-13-replace-do
 import { oneWayCheck } from "../../src/judged/checks/fea-11-one-way.ts";
 import { reuseWhatExistsCheck } from "../../src/judged/checks/sim-6-reuse-what-exists.ts";
 import { codeSections } from "../../src/judged/evidence.ts";
+import { DEFAULT_THRESHOLDS } from "../../src/thresholds.ts";
 import { fakeCode } from "../code-scans/fake-code.ts";
 import { fakeRepo } from "../turn-end/fake-repo.ts";
 
@@ -24,7 +25,7 @@ describe("SIM-6 reuse what exists", () => {
       [EXISTING]: OLD,
       [CHANGED]: "export const title = 1;\nexport function formatElapsed(seconds: number) { return seconds * 1e3; }",
     };
-    const found = reuseWhatExistsCheck.candidates(fakeCode(files), fakeRepo({ base: { [EXISTING]: OLD, [CHANGED]: "export const title = 1;" }, head: files }));
+    const found = reuseWhatExistsCheck.candidates(fakeCode(files), fakeRepo({ base: { [EXISTING]: OLD, [CHANGED]: "export const title = 1;" }, head: files }), DEFAULT_THRESHOLDS);
 
     expect(found).toMatchObject([
       {
@@ -39,11 +40,19 @@ describe("SIM-6 reuse what exists", () => {
     );
   });
 
+  test("asks only above the repo's name similarity", () => {
+    const files = { [EXISTING]: OLD, [CHANGED]: "export function formatElapsed(seconds: number) { return seconds * 1e3; }" };
+    const repo = fakeRepo({ base: { [EXISTING]: OLD }, head: files });
+
+    expect(reuseWhatExistsCheck.candidates(fakeCode(files), repo, DEFAULT_THRESHOLDS)).toHaveLength(1);
+    expect(reuseWhatExistsCheck.candidates(fakeCode(files), repo, { ...DEFAULT_THRESHOLDS, "reuse-name-similarity-min": 0.9 })).toEqual([]);
+  });
+
   test("finds nothing for a new function unlike any other, or a function that was already there", () => {
     const alreadyThere = `${OLD}\nexport function elapsedText(seconds: number) { return String(seconds); }`;
     const files = { [EXISTING]: alreadyThere, [CHANGED]: "export function sendPrompt(text: string) { return text; }" };
 
-    expect(reuseWhatExistsCheck.candidates(fakeCode(files), fakeRepo({ base: { [EXISTING]: alreadyThere }, head: files }))).toEqual([]);
+    expect(reuseWhatExistsCheck.candidates(fakeCode(files), fakeRepo({ base: { [EXISTING]: alreadyThere }, head: files }), DEFAULT_THRESHOLDS)).toEqual([]);
   });
 });
 
@@ -61,7 +70,7 @@ describe("DES-13 replace, don't layer", () => {
       ...OLD,
       [WRAPPER]: 'import { getJson } from "@/common/adapters/api-client";\nexport function safeGetJson(path: string) { return getJson(path.trim()); }',
     };
-    const found = replaceDontLayerCheck.candidates(fakeCode(files), fakeRepo({ base: OLD, head: files }));
+    const found = replaceDontLayerCheck.candidates(fakeCode(files), fakeRepo({ base: OLD, head: files }), DEFAULT_THRESHOLDS);
 
     expect(found).toMatchObject([
       {
@@ -86,8 +95,8 @@ describe("DES-13 replace, don't layer", () => {
         'import { getJson } from "@/common/adapters/api-client";\nexport type Getter = typeof getJson;\nexport function trimmed(path: string) { return path.trim(); }',
     };
 
-    expect(replaceDontLayerCheck.candidates(fakeCode(alone), fakeRepo({ base: { [CLIENT]: OLD[CLIENT] }, head: alone }))).toEqual([]);
-    expect(replaceDontLayerCheck.candidates(fakeCode(unrelated), fakeRepo({ base: OLD, head: unrelated }))).toEqual([]);
+    expect(replaceDontLayerCheck.candidates(fakeCode(alone), fakeRepo({ base: { [CLIENT]: OLD[CLIENT] }, head: alone }), DEFAULT_THRESHOLDS)).toEqual([]);
+    expect(replaceDontLayerCheck.candidates(fakeCode(unrelated), fakeRepo({ base: OLD, head: unrelated }), DEFAULT_THRESHOLDS)).toEqual([]);
   });
 });
 
@@ -102,7 +111,7 @@ describe("FEA-11 one way to do each job", () => {
       "apps/web/src/features/health/HealthStatus.tsx": "export const HealthStatus = () => null;",
       "apps/server/src/features/health/routes.ts": "export const routes = 1;",
     };
-    const found = oneWayCheck.candidates(fakeCode(files), fakeRepo({ base: { ...files, [CHAT]: "export const chat = 1;" }, head: files }));
+    const found = oneWayCheck.candidates(fakeCode(files), fakeRepo({ base: { ...files, [CHAT]: "export const chat = 1;" }, head: files }), DEFAULT_THRESHOLDS);
 
     expect(found).toMatchObject([
       {
@@ -125,7 +134,7 @@ describe("FEA-11 one way to do each job", () => {
       "apps/web/src/features/health/health-view.ts": "export const view = 1;",
       "apps/web/src/features/health/health-atoms.ts": "export const health = 1;",
     };
-    const found = oneWayCheck.candidates(fakeCode(files), fakeRepo({ base: { ...files, [CHAT]: "a" }, head: files }));
+    const found = oneWayCheck.candidates(fakeCode(files), fakeRepo({ base: { ...files, [CHAT]: "a" }, head: files }), DEFAULT_THRESHOLDS);
 
     expect(found[0]?.summary).toMatch(/plays the same part as apps\/web\/src\/features\/health\/health-atoms\.ts and /);
   });
@@ -140,7 +149,7 @@ describe("FEA-11 one way to do each job", () => {
       [shared]: "export const clock = 2;",
     };
 
-    expect(oneWayCheck.candidates(fakeCode(files), fakeRepo({ base: { ...files, [CHAT]: "a", [rule]: "b", [shared]: "c" }, head: files }))).toEqual([]);
+    expect(oneWayCheck.candidates(fakeCode(files), fakeRepo({ base: { ...files, [CHAT]: "a", [rule]: "b", [shared]: "c" }, head: files }), DEFAULT_THRESHOLDS)).toEqual([]);
   });
 });
 
@@ -148,7 +157,7 @@ describe("DES-19 general stays general", () => {
   const FEATURE = { "apps/web/src/features/session-list/SessionList.tsx": "" };
   const candidatesIn = (files: Files) => {
     const all = { ...FEATURE, ...files };
-    return featureInSharedCodeCheck.candidates(fakeCode(all), fakeRepo({ head: all }));
+    return featureInSharedCodeCheck.candidates(fakeCode(all), fakeRepo({ head: all }), DEFAULT_THRESHOLDS);
   };
 
   test("puts to the judge a shared file whose own names or texts contain a feature's name", () => {
