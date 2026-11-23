@@ -3,6 +3,7 @@ import { blocks, sourcesThatBlock } from "./blocking.ts";
 import { countStatuses, describeFlag, type Manifest } from "./manifest.ts";
 import type { Finding } from "./reviews/review-store.ts";
 import { REVIEWERS_FILE, roleNotMapped, type ReviewerConfig } from "./reviews/reviewers.ts";
+import { lintRoleNotMapped, type LintSet } from "./lint.ts";
 import { describeRoleMap } from "./role-table.ts";
 import { unmappedRoles, type RoleMap } from "./roles.ts";
 import { describeRefusal, ruleRoleNotMapped, type RuleSet } from "./rules.ts";
@@ -25,7 +26,7 @@ function reviewerName(reviewer: ReviewerConfig, index: number): string {
  * What runs for one ID in this repo, each enforcer tagged with whether its
  * findings block. A check that is not applied runs nothing.
  */
-function enforcement(id: string, manifest: Manifest, reviewers: readonly ReviewerConfig[] | Error, roles: RoleMap, rules: RuleSet): string {
+function enforcement(id: string, manifest: Manifest, reviewers: readonly ReviewerConfig[] | Error, roles: RoleMap, rules: RuleSet, lint: LintSet): string {
   if (!manifest.applied.has(id)) return "off";
   /** `blocking` is undefined when each finding says for itself, as the turn-end checks' do with no override. */
   const tagged = (name: string, unmapped: boolean, blocking: boolean | undefined) => {
@@ -49,6 +50,9 @@ function enforcement(id: string, manifest: Manifest, reviewers: readonly Reviewe
         );
   for (const rule of rules.rules) {
     if (rule.check.id === id) names.push(tagged(`rule ${rule.id}`, ruleRoleNotMapped(rule, roles), blocks("rule", [id], manifest.overrides)));
+  }
+  for (const rule of lint.rules) {
+    if (rule.check.id === id) names.push(tagged(`lint ${rule.name}`, lintRoleNotMapped(rule, roles), blocks("lint", [id], manifest.overrides)));
   }
   if (id === TYPE_CHECK.id) names.push(tagged("type check", false, blocks("types", [id], manifest.overrides)));
   const turnEnd = TURN_END_CHECKS.find((check) => check.id === id);
@@ -99,7 +103,8 @@ function describeTypes(types: TypeCheckState, root: string): string[] {
  * here; then every flag; then the counts by status. Before the table, the
  * role map and how many of `files` play no role. `reviewers` is the repo's
  * reviewer list, or the error that kept it from loading; `rules` the repo's
- * rules, with the ones refused listed after the flags; `disputes` the findings
+ * rules, with the ones refused listed after the flags; `lint` the repo's lint
+ * mapping, its refusals listed likewise; `disputes` the findings
  * the agent disputed in this session, still open.
  */
 export function describeChecks(
@@ -108,6 +113,7 @@ export function describeChecks(
   roles: RoleMap,
   files: readonly string[],
   rules: RuleSet,
+  lint: LintSet,
   disputes: readonly { finding: Finding; reason: string }[] = [],
   types: TypeCheckState | null = null,
 ): CheckReport {
@@ -124,7 +130,7 @@ export function describeChecks(
     row.status ?? "NO STATUS",
     blockingCell(row.blocking),
     row.reason ?? NONE,
-    enforcement(row.check.id, manifest, reviewers, roles, rules),
+    enforcement(row.check.id, manifest, reviewers, roles, rules, lint),
   ]);
   lines.push(...table([["ID", "Check", "Status", "Blocks", "Reason", "Enforced by"], ...rows]));
   lines.push(
@@ -146,6 +152,13 @@ export function describeChecks(
 
   if (types !== null) lines.push("", ...describeTypes(types, roles.base));
 
+  const lintInvalid = lint.problem !== null && lint.problem !== "missing";
+  if (lintInvalid) lines.push("", `${lint.file} is invalid: ${lint.problem ?? ""}. No lint rule runs.`);
+  if (lint.refused.length > 0) {
+    lines.push("", `Refused lint rules (${String(lint.refused.length)}), from ${lint.file}; they do not run:`);
+    for (const refusal of lint.refused) lines.push(`- ${refusal.rule}: ${refusal.problem}`);
+  }
+
   lines.push("", `Open disputes in this session: ${String(disputes.length)}`);
   for (const { finding, reason } of disputes)
     lines.push(`- ${finding.file}:${String(finding.line)} ${finding.title}: "${reason}"`);
@@ -157,6 +170,6 @@ export function describeChecks(
   );
   return {
     text: lines.join("\n"),
-    flagged: manifest.flags.length > 0 || (manifest.problem !== null && manifest.problem !== "missing") || reviewers instanceof Error || rules.refused.length > 0 || (roles.problem !== null && roles.problem !== "missing"),
+    flagged: manifest.flags.length > 0 || (manifest.problem !== null && manifest.problem !== "missing") || reviewers instanceof Error || rules.refused.length > 0 || lintInvalid || lint.refused.length > 0 || (roles.problem !== null && roles.problem !== "missing"),
   };
 }

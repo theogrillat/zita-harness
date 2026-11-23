@@ -121,7 +121,7 @@ Only `applied` checks run, whatever their kind. These are flagged, and none of t
 
 With no `checks.json`, zita stays on, every ID has no status, and nothing tied to an ID runs. A file that is not valid JSON or has the wrong shape counts the same, and is named in the warning. When anything is flagged, zita warns once at session start with the counts.
 
-`/zita status` prints the role map (each project with its patterns per role, the roles no project maps, and how many of the repo's files play no role), then, per ID: its name, status, whether it blocks, its reason and what enforces it here (the reviewers that list it, the rules that name it and, for `BLD-1`, the type check, each tagged `(blocks)` or `(does not block)`, `nothing yet`, or `off` when it is not applied; a reviewer or rule whose roles are unmapped shows `(off: role not mapped)`). Then every flag, the refused rules, the type check's TypeScript and loaded projects while `BLD-1` is applied, the findings the agent disputed in this session with its reasons, then the counts by status.
+`/zita status` prints the role map (each project with its patterns per role, the roles no project maps, and how many of the repo's files play no role), then, per ID: its name, status, whether it blocks, its reason and what enforces it here (the reviewers that list it, the rules that name it, the lint rules mapped to it and, for `BLD-1`, the type check, each tagged `(blocks)` or `(does not block)`, `nothing yet`, or `off` when it is not applied; a reviewer or rule whose roles are unmapped shows `(off: role not mapped)`). Then every flag, the refused rules and lint rules, the type check's TypeScript and loaded projects while `BLD-1` is applied, the findings the agent disputed in this session with its reasons, then the counts by status.
 
 ## Blocking checks: fix or dispute
 
@@ -266,6 +266,38 @@ Some folder scopes cannot be said in roles: no role is one app, one package or o
 
 The check runs in pi's process. Measured on pigen (TypeScript 6.0.3, its own): the web app (38 files, 1,360 with libraries) loads in 1.5 to 1.8 s, the first check takes 0.3 to 0.4 s and each later edit 0.2 to 0.4 s; the server (52 files) loads in 3.3 s, then 0.8 s for the first check and 0.35 to 0.55 s per edit. Measure a large repo before applying `BLD-1` there: `npm run build && node scripts/time-type-check.mjs <repo> <file>` times the load, the first check and a few in-memory edits, and writes nothing.
 
+## Lint
+
+zita brings the linter ([Biome](https://biomejs.dev/), through its WebAssembly build, pinned to one version). The repo says which lint rules enforce which check ID in `.zita/lint.json`:
+
+```json
+{
+  "rules": {
+    "noConsole": { "check": "PRD-14" },
+    "noMagicNumbers": { "check": "ARC-10", "exceptRoles": ["test"] },
+    "noExcessiveCognitiveComplexity": { "check": "DES-11", "options": { "maxAllowedComplexity": 12 } },
+    "noExcessiveLinesPerFunction": { "check": "ARC-6", "roles": ["registry"], "options": { "maxLines": 30 } }
+  }
+}
+```
+
+- Each key is a Biome lint rule's own name, without its group.
+- `check` (required) is the zita check ID the rule enforces. Several lint rules can enforce one ID. Lint has no check ID of its own: a lint rule that maps to no ID does not run.
+- `roles` (optional, at least one when given) and `exceptRoles` (optional) scope the rule like a zita rule. With no `roles`, it reads every file that plays a role. A file that plays no role is not linted.
+- `options` (optional) are the rule's own Biome options.
+
+zita runs Biome with exactly the mapped rules whose ID is `applied`, each at `error`, and nothing else. It reads nothing from the repo's own lint setup: Biome reads files only from a copy in memory that zita fills with the repo's source files (`.ts`, `.tsx`, `.js` and the like, `package.json` and `tsconfig*.json`), so a `biome.json`, an ESLint config or an ignore file in the repo changes nothing, and zita's run touches nothing in the repo. Formatting is not a zita check: the formatter and the assists (such as import sorting) never run, so no finding is about formatting. A `// biome-ignore` comment in the code is still honoured; the turn-end SIM-4 check reports suppressions added.
+
+After each successful `write` or `edit` of a TypeScript file (`.ts`, `.tsx`, `.mts`, `.cts`), the mapped rules that apply to it run on it. Each diagnostic is a finding that goes through the same mechanism as a rule's and the type check's: filtered when the change did not cause it, injected, held until `zita_decide`, and shown as the same card, with the lint rule's name where a reviewer's name goes. Lint findings block by default. A finding's title is its check ID and name; its text is Biome's message and the skill that teaches the fix. At most ten findings per lint rule and file revision are kept, those on changed lines first.
+
+Rules that follow imports and types (`noImportCycles`, `noFloatingPromises`, ...) see the whole repo: Biome runs in a worker thread, which reads the repo's source files at the first edit of a session and, before each lint, takes in the files changed on disk since.
+
+A mapping that is not a Biome lint rule name, names no check ID or one zita does not define, names a role zita does not define, has an unknown key, or gives options Biome does not take is refused; the others still load. zita warns once at session start, naming each refused lint rule and why, and `/zita status` lists them. An invalid `lint.json` runs no lint and gives one warning. Without `lint.json`, no lint runs.
+
+Only TypeScript is linted. Lint at the commit and push gates comes in a later ticket.
+
+pigen's mapping, the one its lint scan uses today, is in `test/fixtures/pigen/.zita/lint.json`, with its Biome options. Two folder scopes become roles: `noMagicNumbers` skips tests (`exceptRoles: ["test"]`; pigen also skipped `*.config.ts`, which play no role), and `noExcessiveLinesPerFunction`, which pigen ran on the web app's routes only, reads every registry file. pigen also ran Biome on files that play no role (its `scripts/`); zita does not lint them.
+
 ## Checks when a turn ends
 
 When the agent stops, before pi settles the run, zita checks the change itself. No hook file and no other extension is needed.
@@ -318,7 +350,7 @@ A blocking finding stops the commit or the push. zita prints every finding, bloc
 ## Commands
 
 - `/zita`: says whether zita is active here, which `.zita/` it found, and for each skill whether it carries the repo's applied part or is hidden by another skill.
-- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, whether it blocks (overrides marked), reason and what enforces it (reviewers, rules and the turn-end checks), then the flags, the refused rules, the type check's TypeScript and the projects it loaded in this session (files, load and check times), the open disputes and the counts by status.
+- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, whether it blocks (overrides marked), reason and what enforces it (reviewers, rules, lint rules, the type check and the turn-end checks), then the flags, the refused rules and lint rules, the type check's TypeScript and the projects it loaded in this session (files, load and check times), the open disputes and the counts by status.
 - `/zita unlock`: opens `.zita/` to the agent for this session.
 - `/zita lock`: closes it again.
 - `/zita align-harness [args]`: creates `.zita/` if needed, opens it for this session and starts the `align-harness` skill.
@@ -346,4 +378,4 @@ npm test          # builds dist/, then runs the vitest suite
 npm run typecheck
 ```
 
-`test/turn-end/` runs each turn-end check on a fake repo read through pigen's role map, and reads a change from a real git repo. `test/extension.test.ts`, `test/closed.test.ts`, `test/reviews-session.test.ts` and `test/turn-end-session.test.ts` drive the extension through a fake pi API against temporary repos; for the reviewers, the model is a fake pi CLI and the outside model service is a fake. The type-check tests in `test/reviews-session.test.ts` drive edits to small TypeScript projects through the same seam. `test/rules.test.ts` runs the built `zita test-rules` on temporary repos and checks its exit code and output, and checks what the rule reader refuses. `test/pigen-rules.test.ts` checks pigen's rules in `test/fixtures/pigen/.zita/rules/` (see "pigen's rules"). `test/hooks.test.ts` installs the built zita's hooks in temporary repos, with no user git config, and runs real `git commit` and `git push` through them, with and without a hook that was there before. `test/reviews/` holds pi-pair-programmer's own tests. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. Two tests also load `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls: one checks the refusal and the unlock of `.zita/`, the other that a turn ending with a blocking finding is sent back once and ends on the unchanged second stop. Your own pi settings are not touched.
+`test/turn-end/` runs each turn-end check on a fake repo read through pigen's role map, and reads a change from a real git repo. `test/extension.test.ts`, `test/closed.test.ts`, `test/reviews-session.test.ts` and `test/turn-end-session.test.ts` drive the extension through a fake pi API against temporary repos; for the reviewers, the model is a fake pi CLI and the outside model service is a fake. The type-check tests in `test/reviews-session.test.ts` drive edits to small TypeScript projects through the same seam. `test/rules.test.ts` runs the built `zita test-rules` on temporary repos and checks its exit code and output, and checks what the rule reader refuses. `test/lint.test.ts` checks the lint reader, pigen's mapping and the lint worker on a real git repo; `test/reviews-session.test.ts` drives lint through the session seam. `test/pigen-rules.test.ts` checks pigen's rules in `test/fixtures/pigen/.zita/rules/` (see "pigen's rules"). `test/hooks.test.ts` installs the built zita's hooks in temporary repos, with no user git config, and runs real `git commit` and `git push` through them, with and without a hook that was there before. `test/reviews/` holds pi-pair-programmer's own tests. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. Two tests also load `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls: one checks the refusal and the unlock of `.zita/`, the other that a turn ending with a blocking finding is sent back once and ends on the unchanged second stop. Your own pi settings are not touched.
