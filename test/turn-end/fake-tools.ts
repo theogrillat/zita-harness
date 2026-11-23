@@ -1,3 +1,4 @@
+import { codeSettings, type CodeSettings } from "../../src/config.ts";
 import type { RoleMap } from "../../src/roles.ts";
 import type { Toolbox } from "../../src/turn-end/toolbox.ts";
 import type { ToolRun } from "../../src/tools.ts";
@@ -24,6 +25,7 @@ export function fakeTools(
     gitRoot?: string;
     env?: NodeJS.ProcessEnv;
     packageRoot?: string;
+    settings?: CodeSettings;
     exec?: (call: ToolCall, scratch: string) => Partial<ToolRun> | void;
   },
 ): Toolbox & { calls: ToolCall[] } {
@@ -38,6 +40,7 @@ export function fakeTools(
     env: options.env ?? { PATH: "", HOME: makeDir("zita-no-home-") },
     packageRoot: options.packageRoot ?? makeDir("zita-no-package-"),
     scratch,
+    settings: options.settings ?? codeSettings(null),
     calls,
     exec: (file, args, cwd) => {
       const call = { file, args, cwd };

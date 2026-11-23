@@ -3,7 +3,7 @@ import type { Repo } from "../../turn-end/repo.ts";
 import { type CodeScan, findingAt, isShared, productionFiles, scratchProgram } from "../code.ts";
 import { scopeOf } from "../scope.ts";
 
-interface Cost {
+export interface Cost {
   exports: number;
   parameters: number;
   flags: number;
@@ -13,7 +13,7 @@ interface Cost {
  * What a caller has to learn to use a module: each export, each parameter of
  * an exported function, and each boolean among them, which is a hidden mode.
  */
-function interfaceCost(file: SourceFile): Cost {
+export function interfaceCost(file: SourceFile): Cost {
   const exported = [...file.getExportedDeclarations().values()].flat();
   const parameters = exported.filter((declaration) => Node.isFunctionDeclaration(declaration)).flatMap((declaration) => declaration.getParameters());
   return {
@@ -23,7 +23,7 @@ function interfaceCost(file: SourceFile): Cost {
   };
 }
 
-function totalCost(cost: Cost): number {
+export function totalCost(cost: Cost): number {
   return cost.exports + cost.parameters + cost.flags;
 }
 
