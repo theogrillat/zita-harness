@@ -34,6 +34,7 @@ type CardKey = Parameters<MessageRenderer>[0];
 const KNOWN: Record<string, { label: string; icon: string; color: Color }> = {
   accept: { label: "accepted", icon: "◆", color: "warning" },
   reject: { label: "rejected", icon: "✗", color: "muted" },
+  dispute: { label: "disputed", icon: "⚑", color: "error" },
 };
 
 /** How a decision reads on a card; an unknown decision shows as given. */

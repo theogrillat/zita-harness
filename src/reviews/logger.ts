@@ -100,6 +100,8 @@ const outcomes = {
   unchanged: true,
   accept: true,
   reject: true,
+  dispute: true,
+  refused: true,
   invalid: true,
   keep: true,
   drop: true,

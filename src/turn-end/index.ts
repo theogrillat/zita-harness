@@ -17,7 +17,8 @@ import { gitRepo } from "./git-repo.ts";
 import { logRun, type RunOutcome } from "./log.ts";
 import { fingerprintOf, isRepeat, type TurnEndRun } from "./repeat.ts";
 import type { Repo } from "./repo.ts";
-import { runChecks, TURN_END_CHECKS, type CheckRun } from "./run.ts";
+import { CHECK_FAILED, runChecks, TURN_END_CHECKS, type CheckRun } from "./run.ts";
+import type { BlockingOverrides } from "../blocking.ts";
 import { readManifest } from "../manifest.ts";
 import { FINDINGS_MESSAGE, type DecisionDesk, type OutsideFinding } from "../reviews/index.ts";
 import { readRoleMap } from "../roles.ts";
@@ -36,14 +37,29 @@ function idOf(change: string, finding: CheckFinding): string {
 }
 
 function toDecision(change: string, finding: CheckFinding): OutsideFinding {
-  const rule = finding.blocking ? "Blocking: fix it, or reject it with the reason it is wrong." : "Non-blocking: accept or reject it.";
+  const rule = finding.blocking ? "Blocking: fix it, or dispute it with the reason it is wrong." : "Non-blocking: accept or reject it.";
   return {
+    blocking: finding.blocking,
     id: idOf(change, finding),
     file: finding.file ?? "",
     line: finding.line ?? 0,
     title: `${finding.check} · ${finding.message}`,
     evidence: finding.fix === undefined ? rule : `${rule} → ${finding.fix}`,
     revision: change,
+  };
+}
+
+/**
+ * The repo's blocking override per check ID, applied to every finding of that
+ * ID. A finding that says its check did not run stays blocking: a crash is
+ * never waved through.
+ */
+function withOverrides(run: CheckRun, overrides: BlockingOverrides): CheckRun {
+  return {
+    ...run,
+    findings: run.findings.map((finding) =>
+      finding.message.startsWith(CHECK_FAILED) ? finding : { ...finding, blocking: overrides.get(finding.check) ?? finding.blocking },
+    ),
   };
 }
 
@@ -62,7 +78,7 @@ function readChange(gitRoot: string, base: string, applied: ReadonlySet<string>)
     return {
       ran: ids,
       roleNotMapped: [],
-      findings: ids.map((check) => ({ check, blocking: true, message: `the check itself failed, so it did not run: the change could not be read (${reason})` })),
+      findings: ids.map((check) => ({ check, blocking: true, message: `${CHECK_FAILED}: the change could not be read (${reason})` })),
     };
   }
 }
@@ -84,7 +100,7 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
     const change = readChange(setup.gitRoot(ctx.cwd), roles.base, manifest.applied);
     const repo = "read" in change ? change : null;
     if (repo !== null && repo.changedFiles.length === 0) return undefined;
-    const run = repo === null ? (change as CheckRun) : runChecks(repo, roles, manifest.applied);
+    const run = withOverrides(repo === null ? (change as CheckRun) : runChecks(repo, roles, manifest.applied), manifest.overrides);
     const size = repo === null ? { files: 0, lines: 0 } : changeSize(repo);
     const fingerprint = repo === null ? "unread" : fingerprintOf(repo);
 
