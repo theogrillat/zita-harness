@@ -296,7 +296,7 @@ Rules that follow imports and types (`noImportCycles`, `noFloatingPromises`, ...
 
 A mapping that is not a Biome lint rule name, names no check ID or one zita does not define, names a role zita does not define, has an unknown key, or gives options Biome does not take is refused; the others still load. zita warns once at session start, naming each refused lint rule and why, and `/zita status` lists them. An invalid `lint.json` runs no lint and gives one warning. Without `lint.json`, no lint runs.
 
-Only TypeScript is linted. Lint at the commit and push gates comes in a later ticket.
+Only TypeScript is linted. Lint runs again at turn end, commit and push: see [Rules, lint and types at the gates](#rules-lint-and-types-at-the-gates).
 
 pigen's mapping, the one its lint scan uses today, is in `test/fixtures/pigen/.zita/lint.json`, with its Biome options. Two folder scopes become roles: `noMagicNumbers` skips tests (`exceptRoles: ["test"]`; pigen also skipped `*.config.ts`, which play no role), and `noExcessiveLinesPerFunction`, which pigen ran on the web app's routes only, reads every registry file. pigen also ran Biome on files that play no role (its `scripts/`); zita does not lint them.
 
