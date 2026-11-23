@@ -37,8 +37,8 @@ describe("check definitions", () => {
   test("zita defines every check ID once, each with a name, what it protects and a skill", () => {
     const ids = CHECKS.map((check) => check.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toHaveLength(109);
-    for (const prefix of ["FEA", "ARC", "DAT", "DES", "SIM", "TST", "PRD", "CTX"]) {
+    expect(ids).toHaveLength(110);
+    for (const prefix of ["FEA", "ARC", "DAT", "DES", "SIM", "TST", "PRD", "CTX", "BLD"]) {
       expect(ids.some((id) => id.startsWith(`${prefix}-`)), prefix).toBe(true);
     }
     for (const check of CHECKS) {
@@ -113,7 +113,7 @@ describe("/zita status", () => {
     expect(listed).toEqual(CHECKS.map((check) => check.id));
 
     const flags = message.slice(message.indexOf("Flagged ("));
-    expect(flags).toContain("Flagged (104):");
+    expect(flags).toContain("Flagged (105):");
     expect(flags).toContain("- SIM-1 has no status.");
     expect(flags).toContain("- XYZ-1 is not a zita check ID; its status is ignored.");
     expect(flags).toContain("- TST-7 is pending with no reason.");
@@ -121,7 +121,7 @@ describe("/zita status", () => {
     expect(flags).not.toContain("FEA-5");
     expect(flags).not.toContain("DAT-2");
 
-    expect(message.split("\n").at(-1)).toBe("109 check IDs: 4 applied, 2 not-applicable, 2 pending, 101 with no status.");
+    expect(message.split("\n").at(-1)).toBe("110 check IDs: 4 applied, 2 not-applicable, 2 pending, 102 with no status.");
   });
 
   test("shows the role map of each project and how many files play no role", async () => {
@@ -192,7 +192,7 @@ describe("/zita status", () => {
     const { message, level } = await status(root);
     expect(level).toBe("info");
     expect(message).not.toContain("Flagged");
-    expect(message.split("\n").at(-1)).toBe("109 check IDs: 109 applied, 0 not-applicable, 0 pending, 0 with no status.");
+    expect(message.split("\n").at(-1)).toBe("110 check IDs: 110 applied, 0 not-applicable, 0 pending, 0 with no status.");
   });
 
   test("without checks.json every ID has no status and is flagged", async () => {
@@ -200,8 +200,8 @@ describe("/zita status", () => {
     const { message, level } = await status(root);
     expect(level).toBe("warning");
     expect(message.split("\n")[0]).toBe(`No ${join(root, ".zita/checks.json")}: no check ID has a status.`);
-    expect(message).toContain("Flagged (109):");
-    expect(message.split("\n").at(-1)).toBe("109 check IDs: 0 applied, 0 not-applicable, 0 pending, 109 with no status.");
+    expect(message).toContain("Flagged (110):");
+    expect(message.split("\n").at(-1)).toBe("110 check IDs: 0 applied, 0 not-applicable, 0 pending, 110 with no status.");
   });
 
   test("an invalid checks.json is named, and every ID counts as having no status", async () => {
@@ -210,7 +210,7 @@ describe("/zita status", () => {
     expect(message.split("\n")[0]).toMatch(
       new RegExp(`^${join(root, ".zita/checks.json").replaceAll(".", "\\.")} is invalid: checks\\.DAT-2\\.status: `),
     );
-    expect(message.split("\n").at(-1)).toBe("109 check IDs: 0 applied, 0 not-applicable, 0 pending, 109 with no status.");
+    expect(message.split("\n").at(-1)).toBe("110 check IDs: 0 applied, 0 not-applicable, 0 pending, 110 with no status.");
   });
 
   test("shows per ID whether it blocks, tags each enforcer, and marks every override", async () => {
