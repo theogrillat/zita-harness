@@ -20,7 +20,8 @@ export type PairLogEvent =
   | "finding.admission"
   | "finding.verdict"
   | "delivery.sent"
-  | "delivery.wake";
+  | "delivery.wake"
+  | "types.checked";
 
 export interface PairLogFields {
   sessionId?: string;
@@ -65,6 +66,7 @@ const events: Record<PairLogEvent, true> = {
   "finding.verdict": true,
   "delivery.sent": true,
   "delivery.wake": true,
+  "types.checked": true,
 };
 const numericFields: Record<string, true> = {
   count: true,
