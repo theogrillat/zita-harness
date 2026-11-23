@@ -7,8 +7,10 @@ import {
   matchingReviewers,
   reviewerKey,
   reviewerLabel,
+  roleNotMapped,
   type ReviewerConfig,
 } from "../../src/reviews/reviewers.js";
+import { roleMap } from "../../src/roles.js";
 
 const directories: string[] = [];
 
@@ -36,7 +38,7 @@ it("runs no reviewer when the optional config does not exist", async () => {
 it("rejects a reviewer with no check ID or an unknown one", async () => {
   const directory = await temporaryDirectory();
   const file = path.join(directory, "reviewers.json");
-  const reviewer = { model: "current", prompt: "review", include: ["*.ts"], exclude: [] };
+  const reviewer = { model: "current", prompt: "review", roles: ["domain"] };
   await writeFile(file, JSON.stringify({ reviewers: [reviewer] }));
   await expect(loadReviewers(directory)).rejects.toThrow("reviewers[0].checks");
   await writeFile(file, JSON.stringify({ reviewers: [{ ...reviewer, checks: [] }] }));
@@ -62,8 +64,8 @@ it("loads exactly the configured reviewers and honors an explicitly empty list",
     checks: ["DAT-2"],
     model: "provider/model",
     prompt: "Find material errors with file and line evidence",
-    include: ["src/**/*.ts"],
-    exclude: ["**/*.test.ts"],
+    roles: ["domain", "action"],
+    exceptRoles: ["test"],
   };
   await writeFile(file, JSON.stringify({ reviewers: [configured] }));
   expect(await loadReviewers(directory)).toEqual([configured]);
@@ -87,100 +89,44 @@ it.each([
   ['{"reviewers":[],"retry":1}', "retry"],
   ['{"reviewers":[null]}', "reviewers[0]"],
   [
-    '{"reviewers":[{"model":"current","prompt":"review","include":["*.ts"],"exclude":[],"timeout":1}]}',
+    '{"reviewers":[{"model":"current","prompt":"review","roles":["domain"],"timeout":1}]}',
     "reviewers[0].timeout",
   ],
   [
-    '{"reviewers":[{"model":"","prompt":"review","include":["*.ts"],"exclude":[]}]}',
+    '{"reviewers":[{"model":"","prompt":"review","roles":["domain"]}]}',
     "reviewers[0].model",
   ],
   [
-    '{"reviewers":[{"model":"  ","prompt":"review","include":["*.ts"],"exclude":[]}]}',
+    '{"reviewers":[{"model":"  ","prompt":"review","roles":["domain"]}]}',
     "reviewers[0].model",
   ],
   [
-    '{"reviewers":[{"model":"current","prompt":"  ","include":["*.ts"],"exclude":[]}]}',
+    '{"reviewers":[{"model":"current","prompt":"  ","roles":["domain"]}]}',
     "reviewers[0].prompt",
   ],
   [
-    '{"reviewers":[{"model":"current","prompt":3,"include":["*.ts"],"exclude":[]}]}',
+    '{"reviewers":[{"model":"current","prompt":3,"roles":["domain"]}]}',
     "reviewers[0].prompt",
   ],
   [
-    '{"reviewers":[{"model":"current","prompt":"review","include":null,"exclude":[]}]}',
+    '{"reviewers":[{"model":"current","prompt":"review","roles":null}]}',
+    "reviewers[0].roles",
+  ],
+  [
+    '{"reviewers":[{"model":"current","prompt":"review","roles":[]}]}',
+    "reviewers[0].roles",
+  ],
+  [
+    '{"reviewers":[{"model":"current","prompt":"review","roles":["features"]}]}',
+    "reviewers[0].roles[0] features is not a zita role",
+  ],
+  [
+    '{"reviewers":[{"model":"current","prompt":"review","roles":["domain"],"exceptRoles":["src/**"]}]}',
+    "reviewers[0].exceptRoles[0]",
+  ],
+  [
+    '{"reviewers":[{"model":"current","prompt":"review","roles":["domain"],"include":["src/**"]}]}',
     "reviewers[0].include",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":[],"exclude":[]}]}',
-    "reviewers[0].include",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":["*.ts"],"exclude":null}]}',
-    "reviewers[0].exclude",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":[null],"exclude":[]}]}',
-    "reviewers[0].include[0]",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":[""],"exclude":[]}]}',
-    "reviewers[0].include[0]",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":["   "],"exclude":[]}]}',
-    "reviewers[0].include[0]",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":[" *.ts"],"exclude":[]}]}',
-    "reviewers[0].include[0]",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":["/src/*.ts"],"exclude":[]}]}',
-    "reviewers[0].include[0]",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":["../*.ts"],"exclude":[]}]}',
-    "reviewers[0].include[0]",
-  ],
-  [
-    String.raw`{"reviewers":[{"model":"current","prompt":"review","include":["*.ts"],"exclude":["src\\*.ts"]}]}`,
-    "reviewers[0].exclude[0]",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":["C:secret.ts"],"exclude":[]}]}',
-    "reviewers[0].include[0]",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":["src/[bad"],"exclude":[]}]}',
-    "reviewers[0].include[0]",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":["src/bad]"],"exclude":[]}]}',
-    "reviewers[0].include[0]",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":["src//*.ts"],"exclude":[]}]}',
-    "reviewers[0].include[0]",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":["src/./*.ts"],"exclude":[]}]}',
-    "reviewers[0].include[0]",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":["*.ts"],"exclude":["../private/**"]}]}',
-    "reviewers[0].exclude[0]",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":["*.ts"],"exclude":["src/{bad"]}]}',
-    "reviewers[0].exclude[0]",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":["src/@(foo|bar}.ts"],"exclude":[]}]}',
-    "reviewers[0].include[0]",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","include":["src/@(foo|bar.ts"],"exclude":[]}]}',
-    "reviewers[0].include[0]",
   ],
 ])(
   "rejects malformed config at the relevant field: %s",
@@ -194,60 +140,49 @@ it.each([
   },
 );
 
-it("matches normalized root and nested files, applying exclusions after inclusions", () => {
+/** One project at the base: TypeScript is domain code, `*.test.ts` is also a test, docs are platform code. */
+const roles = roleMap("/repo", [
+  {
+    name: "app",
+    root: ".",
+    roles: {
+      domain: { include: ["**/*.ts"], exclude: ["generated/**"] },
+      test: { include: ["**/*.test.ts"], exclude: [] },
+      platform: { include: ["docs/**/*.md"], exclude: [] },
+    },
+  },
+]);
+
+it("runs a reviewer on files that play one of its roles and none of its exceptions", () => {
   const source: ReviewerConfig = {
     checks: ["DAT-2"],
     model: "current",
     prompt: "source",
-    include: ["**/*.ts"],
-    exclude: ["**/*.test.ts", "generated/**"],
+    roles: ["domain"],
+    exceptRoles: ["test"],
   };
   const docs: ReviewerConfig = {
     checks: ["DAT-2"],
     model: "current",
     prompt: "docs",
-    include: ["docs/**/*.md"],
-    exclude: [],
+    roles: ["platform", "edge"],
   };
   const reviewers = [source, docs];
-  expect(matchingReviewers("index.ts", reviewers)).toEqual([source]);
-  expect(matchingReviewers("src/nested/file.ts", reviewers)).toEqual([source]);
-  expect(matchingReviewers(String.raw`src\nested\file.ts`, reviewers)).toEqual([
-    source,
-  ]);
-  expect(matchingReviewers("src/./nested/../file.ts", reviewers)).toEqual([
-    source,
-  ]);
-  expect(matchingReviewers("docs/guide.md", reviewers)).toEqual([docs]);
-  expect(matchingReviewers("src/file.test.ts", reviewers)).toEqual([]);
-  expect(matchingReviewers("generated/file.ts", reviewers)).toEqual([]);
-  expect(matchingReviewers("images/logo.png", reviewers)).toEqual([]);
+  expect(matchingReviewers("index.ts", reviewers, roles)).toEqual([source]);
+  expect(matchingReviewers("src/nested/file.ts", reviewers, roles)).toEqual([source]);
+  expect(matchingReviewers(String.raw`src\nested\file.ts`, reviewers, roles)).toEqual([source]);
+  expect(matchingReviewers("src/./nested/../file.ts", reviewers, roles)).toEqual([source]);
+  expect(matchingReviewers("docs/guide.md", reviewers, roles)).toEqual([docs]);
+  expect(matchingReviewers("src/file.test.ts", reviewers, roles)).toEqual([]);
+  expect(matchingReviewers("generated/file.ts", reviewers, roles)).toEqual([]);
+  expect(matchingReviewers("images/logo.png", reviewers, roles)).toEqual([]);
 });
 
-it("matches valid brace globs and hidden files without letting exclusions escape", async () => {
-  const directory = await temporaryDirectory();
-  const configured: ReviewerConfig = {
-    checks: ["DAT-2"],
-    model: "current",
-    prompt: "Check changes",
-    include: ["src/**/*.{ts,tsx}", "src/@(README|CONTRIBUTING).md"],
-    exclude: ["src/**/generated/**"],
-  };
-  await writeFile(
-    path.join(directory, "reviewers.json"),
-    JSON.stringify({ reviewers: [configured] }),
-  );
-  const reviewers = await loadReviewers(directory);
-  expect(matchingReviewers("src/.hidden/file.tsx", reviewers)).toEqual([
-    configured,
-  ]);
-  expect(matchingReviewers("src/README.md", reviewers)).toEqual([configured]);
-  expect(matchingReviewers("src/OTHER.md", reviewers)).toEqual([]);
-  expect(matchingReviewers("src/generated/file.ts", reviewers)).toEqual([]);
-  expect(matchingReviewers("src/.hidden/generated/file.ts", reviewers)).toEqual(
-    [],
-  );
-  expect(matchingReviewers("../../src/reviews/file.ts", reviewers)).toEqual([]);
+it("says a reviewer is off only when none of its roles is mapped", () => {
+  const reviewer: ReviewerConfig = { checks: ["DAT-2"], model: "current", prompt: "p", roles: ["edge", "ui-kit"] };
+  expect(roleNotMapped(reviewer, roles)).toBe(true);
+  expect(roleNotMapped({ ...reviewer, roles: ["edge", "domain"] }, roles)).toBe(false);
+  expect(matchingReviewers("src/file.ts", [reviewer], roles)).toEqual([]);
 });
 
 it.each([
@@ -265,9 +200,13 @@ it.each([
 ])(
   "never matches a path outside the project or an invalid file: %s",
   (file) => {
-    expect(matchingReviewers(file, [
-      { checks: ["DAT-2"], model: "current", prompt: "all", include: ["**/*"], exclude: [] },
-    ])).toEqual([]);
+    expect(
+      matchingReviewers(
+        file,
+        [{ checks: ["DAT-2"], model: "current", prompt: "all", roles: ["domain"] }],
+        roleMap("/repo", [{ name: "all", root: ".", roles: { domain: { include: ["**/*"], exclude: [] } } }]),
+      ),
+    ).toEqual([]);
   },
 );
 
@@ -276,21 +215,21 @@ it("uses semantic reviewer identity regardless of pattern order", () => {
     checks: ["DAT-2"],
     model: "current",
     prompt: "Check correctness",
-    include: ["src/**/*.ts", "test/**/*.ts"],
-    exclude: ["src/generated/**", "**/*.snap.ts"],
+    roles: ["domain", "action"],
+    exceptRoles: ["test", "edge"],
   };
   const same: ReviewerConfig = {
     ...first,
-    include: first.include.toReversed(),
-    exclude: first.exclude.toReversed(),
+    roles: first.roles.toReversed(),
+    exceptRoles: first.exceptRoles?.toReversed(),
   };
   const changed: ReviewerConfig = { ...first, prompt: "Check security" };
   const key = reviewerKey(first);
   expect(key).toBe(reviewerKey(same));
   expect(key).not.toBe(reviewerKey(changed));
   expect(key).not.toBe(reviewerKey({ ...first, model: "other/model" }));
-  expect(key).not.toBe(reviewerKey({ ...first, include: ["src/**/*.ts"] }));
-  expect(key).not.toBe(reviewerKey({ ...first, exclude: [] }));
+  expect(key).not.toBe(reviewerKey({ ...first, roles: ["domain"] }));
+  expect(key).not.toBe(reviewerKey({ ...first, exceptRoles: [] }));
 });
 
 it("accepts short reviewer names that label without changing identity", async () => {
@@ -301,8 +240,7 @@ it("accepts short reviewer names that label without changing identity", async ()
     name: "security",
     model: "provider/model",
     prompt: "Is it exploitable?",
-    include: ["**/*"],
-    exclude: [],
+    roles: ["edge"],
   };
   await writeFile(file, JSON.stringify({ reviewers: [named] }));
   expect(await loadReviewers(directory)).toEqual([named]);
@@ -316,8 +254,7 @@ it("accepts short reviewer names that label without changing identity", async ()
     checks: named.checks,
     model: named.model,
     prompt: named.prompt,
-    include: named.include,
-    exclude: named.exclude,
+    roles: named.roles,
   };
   expect(reviewerKey(named)).toBe(reviewerKey(unnamed));
   expect(reviewerKey({ ...named, name: "renamed" })).toBe(reviewerKey(named));
