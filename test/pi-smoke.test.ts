@@ -1,8 +1,9 @@
 import { execFileSync, spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, expect, test } from "vitest";
-import { makeDir, makeRepo, write } from "./helpers.ts";
+import { listFiles, makeDir, makeRepo, write } from "./helpers.ts";
 
 /**
  * Smoke test against a real pi: the built package is installed with `pi install`
@@ -15,10 +16,16 @@ const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PI_CLI = join(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))), "bundle/cli.js");
 
 let agentDir: string;
-const env = () => ({ ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1" });
+let home: string;
+/** A throwaway HOME too, so the user's own skills (`~/.agents/skills`) are not loaded. */
+const env = () => {
+  const { ZITA_HOME: _ignored, ...rest } = process.env;
+  return { ...rest, HOME: home, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1" };
+};
 
 beforeAll(() => {
   agentDir = makeDir("zita-agent-");
+  home = makeDir("zita-home-");
   execFileSync(process.execPath, [PI_CLI, "install", PACKAGE_ROOT], { env: env(), stdio: "pipe" });
 });
 
@@ -29,7 +36,10 @@ interface RpcRecord {
   method?: string;
   message?: string;
   notifyType?: string;
-  data?: { commands?: { name: string; sourceInfo?: { baseDir?: string } }[]; disposition?: string };
+  data?: {
+    commands?: { name: string; source?: string; description?: string; sourceInfo?: { path?: string; baseDir?: string } }[];
+    disposition?: string;
+  };
   toolName?: string;
   result?: { content?: { type: string; text?: string }[] };
   isError?: boolean;
@@ -127,8 +137,35 @@ test("/zita in a real pi session reports off without .zita/ and names it when pr
   const on = makeRepo();
   write(on, ".zita/zita.json", '{"version":1}\n');
   const onRecords = await rpc(on, [{ id: "zita", type: "prompt", message: "/zita" }]);
-  expect(notifications(onRecords)).toEqual([["info", `zita is active: using ${join(on, ".zita")}`]]);
+  expect(notifications(onRecords)).toEqual([
+    [
+      "info",
+      `zita is active: using ${join(on, ".zita")}\n` +
+        `skill choose-the-right-state: paradigm only, no applied part at ${join(on, ".zita/skills/choose-the-right-state.md")}`,
+    ],
+  ]);
   expect(onRecords.find((r) => r.id === "zita")).toMatchObject({ success: true, data: { disposition: "handled" } });
+});
+
+test("in a real pi session, the served skill is available and holds the paradigm, then the applied part", async () => {
+  const root = makeRepo();
+  write(root, ".zita/zita.json", '{"version":1}\n');
+  write(root, ".zita/skills/choose-the-right-state.md", "---\ntriggers: atoms\n---\nApplied text for the smoke test.\n");
+  const before = listFiles(root);
+  const records = await rpc(root, [{ id: "commands", type: "get_commands" }]);
+  const skill = records
+    .find((r) => r.id === "commands")
+    ?.data?.commands?.find((c) => c.name === "skill:choose-the-right-state");
+
+  expect(skill?.source).toBe("skill");
+  expect(skill?.description).toMatch(/In this codebase, also: atoms$/);
+  const file = skill?.sourceInfo?.path ?? "";
+  expect(file.startsWith(join(agentDir, "zita", "repos"))).toBe(true);
+  const text = readFileSync(file, "utf8");
+  expect(text.indexOf("# Choose the Right State")).toBeLessThan(text.indexOf("## In this codebase"));
+  expect(text.indexOf("## In this codebase")).toBeLessThan(text.indexOf("Applied text for the smoke test."));
+  expect(notifications(records)).toEqual([]);
+  expect(listFiles(root)).toEqual(before);
 });
 
 test("in a real pi session, the agent is refused .zita/ until the developer unlocks it", async () => {

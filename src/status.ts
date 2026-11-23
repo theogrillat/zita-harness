@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { readConfig, type ZitaConfig } from "./config.ts";
 import { findGitRoot, findZitaDir } from "./locate.ts";
+import type { Applied, Shadow } from "./skills.ts";
 
 /** Whether zita is active for a working directory, and why. */
 export type ZitaStatus =
@@ -35,4 +36,21 @@ export function describeStatus(status: ZitaStatus): string {
     case "active":
       return `zita is active: using ${status.zitaDir}`;
   }
+}
+
+/** The line `/zita` shows for one served skill: whether it carries the repo's applied part. */
+export function describeSkill(name: string, applied: Applied): string {
+  switch (applied.kind) {
+    case "applied":
+      return `skill ${name}: paradigm, then the applied part from ${applied.file}`;
+    case "missing":
+      return `skill ${name}: paradigm only, no applied part at ${applied.file}`;
+    case "invalid":
+      return `skill ${name}: paradigm only, ${applied.file} is invalid: ${applied.problem}`;
+  }
+}
+
+/** The warning for a served skill that another skill of the same name hides. */
+export function describeShadow(shadow: Shadow): string {
+  return `zita: skill ${shadow.name} is shadowed by ${shadow.by}. pi loads that one instead of zita's; remove it to get zita's.`;
 }
