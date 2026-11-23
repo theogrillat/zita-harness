@@ -9,7 +9,16 @@ import type {
   ExtensionCommandContext,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  it,
+  onTestFailed,
+  onTestFinished,
+  vi,
+  type Mock,
+} from "vitest";
 import { z } from "zod";
 import * as changeEvidence from "../../src/reviews/change-evidence.js";
 import pairProgrammer from "../../src/reviews/index.js";
@@ -156,6 +165,67 @@ async function advanceReviews(assertion: () => void): Promise<void> {
   });
 }
 
+/** The real timer, kept before each test fakes the clock. */
+const realSetTimeout = globalThis.setTimeout;
+
+/** Lets the real event loop turn once: pending file system work and every queued promise go first. */
+function nextTurn(): Promise<void> {
+  return new Promise((done) => {
+    realSetTimeout(done, 5);
+  });
+}
+
+/**
+ * Waits until `assertion` passes, turning the real event loop and never the fake clock. It waits
+ * for an event, not for a length of time: `vi.waitFor` gives up after one real second and moves
+ * the fake clock on each poll, so on a loaded machine it fails, or lets a debounce fire, at random.
+ * The test's own timeout bounds it; if the test fails while it waits, the last assertion error is
+ * printed, and the wait ends with the test.
+ */
+async function until(assertion: () => void): Promise<void> {
+  let waiting = true;
+  let ended = false;
+  let lastError: unknown;
+  onTestFailed(() => {
+    if (waiting) console.error("Still waiting on:", lastError);
+  });
+  onTestFinished(() => {
+    ended = true;
+  });
+  try {
+    for (;;) {
+      try {
+        assertion();
+        return;
+      } catch (error) {
+        if (ended) throw error;
+        lastError = error;
+        await nextTurn();
+      }
+    }
+  } finally {
+    waiting = false;
+  }
+}
+
+/** Waits until a write to `file` is scheduled: its path resolution number `resolutions` is done. */
+async function scheduled(file: string, resolutions: number): Promise<void> {
+  await until(() => {
+    expect(realpathFinished.get(file)).toBe(resolutions);
+  });
+  // The resolution is counted just before it returns: one turn lets the schedule run on.
+  await nextTurn();
+}
+
+/** Fires the review debounce of a write to `file`, once scheduled by its resolution `resolutions`. */
+async function fireDebounce(file: string, resolutions: number): Promise<void> {
+  await scheduled(file, resolutions);
+  await vi.advanceTimersByTimeAsync(REVIEW_DEBOUNCE_MS);
+}
+
+/** How long the extension waits after a write before it reviews the file. */
+const REVIEW_DEBOUNCE_MS = 120;
+
 async function pauseSourceRead(
   file: string,
   previousResolutions: number,
@@ -165,12 +235,11 @@ async function pauseSourceRead(
     path.basename(file),
   );
   const previousReads = sourceReadCalls.get(canonical) ?? 0;
-  await vi.waitFor(() => {
-    expect(realpathFinished.get(file)).toBe(previousResolutions + 1);
-  });
+  await scheduled(file, previousResolutions + 1);
   const paused = Promise.withResolvers<null>();
   sourceReadPauses.set(canonical, [paused.promise]);
-  await advanceReviews(() => {
+  await vi.advanceTimersByTimeAsync(REVIEW_DEBOUNCE_MS);
+  await until(() => {
     expect(sourceReadCalls.get(canonical)).toBe(previousReads + 1);
   });
   return { resolve: paused.resolve, canonical };
@@ -185,12 +254,11 @@ async function pausePreparation(
     path.basename(file),
   );
   const previousCanonicalCalls = realpathCalls.get(canonical) ?? 0;
-  await vi.waitFor(() => {
-    expect(realpathFinished.get(file)).toBe(previousResolutions + 1);
-  });
+  await scheduled(file, previousResolutions + 1);
   const paused = Promise.withResolvers<null>();
   realpathPauses.set(canonical, [paused.promise]);
-  await advanceReviews(() => {
+  await vi.advanceTimersByTimeAsync(REVIEW_DEBOUNCE_MS);
+  await until(() => {
     expect(realpathCalls.get(canonical)).toBe(previousCanonicalCalls + 1);
   });
   return { resolve: paused.resolve, canonical };
@@ -2039,16 +2107,23 @@ it("still asks Jev about a pre-existing block the reviewer saw only inside an ap
       },
     },
   });
+  const changed = path.join(environment.cwd, "change.ts");
+  const resolutions = realpathFinished.get(changed) ?? 0;
   await environment.emit("tool_result", {
     toolName: "edit",
     input: { path: "change.ts" },
     isError: false,
   });
-  await advanceReviews(() => {
-    expect(vi.mocked(isInherited).mock.settledResults[0]?.type).toBe(
-      "fulfilled",
+  await fireDebounce(changed, resolutions + 1);
+  await until(() => {
+    expect(vi.mocked(isInherited).mock.settledResults).toHaveLength(1);
+    expect(vi.mocked(isInherited).mock.settledResults[0]?.type).not.toBe(
+      "incomplete",
     );
   });
+  expect(vi.mocked(isInherited).mock.settledResults[0]?.type).toBe(
+    "fulfilled",
+  );
   expect(systemOne.mock.calls).toMatchObject([[{ state: { diff: null } }, {}]]);
   expect(findings(environment.entries)).toEqual([]);
   await environment.emit("session_shutdown");
@@ -3860,7 +3935,9 @@ it.each(["off", "session", "revision"] as const)(
       reading.promise,
     ]);
     review.resolve([inheritedProposal]);
-    await vi.waitFor(() => {
+    // These waits leave the fake clock alone: moving it would let the edit's debounce read the
+    // source again, a number of times that depends on how fast the machine is.
+    await until(() => {
       expect(sourceReadCalls.get(canonical)).toBe(before + 3);
     });
     if (change === "off") await environment.command("toggle");
@@ -3872,12 +3949,10 @@ it.each(["off", "session", "revision"] as const)(
         input: { path: file },
         isError: false,
       });
-      await vi.waitFor(() => {
-        expect(realpathFinished.get(file)).toBe(beforeSchedule + 1);
-      });
+      await scheduled(file, beforeSchedule + 1);
     }
     reading.resolve(null);
-    await vi.waitFor(() => {
+    await until(() => {
       expect(sourceReadFinished.get(canonical)).toBe(before + 3);
     });
     await vi.advanceTimersByTimeAsync(150);
@@ -4269,8 +4344,11 @@ it("ignores a superseded source read while reviewing the newest revision", async
     input: { path: file },
     isError: false,
   });
+  // The edit supersedes the paused read only once its path resolves: resolving the read before
+  // that let it review the first revision too.
+  await fireDebounce(file, previousResolutions + 2);
   reading.resolve(null);
-  await advanceReviews(() => {
+  await until(() => {
     expect(findings(environment.entries)).toHaveLength(2);
   });
   expect(
@@ -4524,7 +4602,9 @@ it("supersedes only the rewritten file's in-flight reviewers", async () => {
       input: { path: file },
       isError: false,
     });
-  await advanceReviews(() => {
+  await scheduled(first, 1);
+  await fireDebounce(second, 1);
+  await until(() => {
     expect(reviewFile).toHaveBeenCalledTimes(4);
   });
   const signals = (name: string): boolean[] =>
@@ -4541,15 +4621,28 @@ it("supersedes only the rewritten file's in-flight reviewers", async () => {
     input: { path: first },
     isError: false,
   });
-  await advanceReviews(() => {
+  await fireDebounce(first, 2);
+  await until(() => {
     expect(reviewFile).toHaveBeenCalledTimes(6);
   });
   expect(signals("first.ts")).toEqual([true, true, false, false]);
   expect(signals("second.ts")).toEqual([false, false]);
+  // The journal order below holds only if the fresh reviews land before the stalled ones resume.
+  await until(() => {
+    expect(
+      findings(environment.entries).map((finding) => [
+        finding.file,
+        finding.title,
+      ]),
+    ).toEqual([
+      ["first.ts", "Current"],
+      ["first.ts", "Current"],
+    ]);
+  });
   stalled.resolve([
     { line: 1, title: "Stale", quote: "value = 1", evidence: "Old" },
   ]);
-  await advanceReviews(() => {
+  await until(() => {
     expect(
       findings(environment.entries).map((finding) => [
         finding.file,
