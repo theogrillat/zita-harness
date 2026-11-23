@@ -129,7 +129,7 @@ A `pending` status whose reason starts with `not decided yet` is one the alignme
 
 With no `checks.json`, zita stays on, every ID has no status, and nothing tied to an ID runs. A file that is not valid JSON or has the wrong shape counts the same, and is named in the warning. When anything is flagged, zita warns once at session start with the counts.
 
-`/zita status` prints the role map (each project with its patterns per role, the roles no project maps, and how many of the repo's files play no role), then, per ID: its name, status, whether it blocks, its reason and what enforces it here (the reviewers that list it, the rules that name it, the lint rules mapped to it and, for `BLD-1`, the type check, each tagged `(blocks)` or `(does not block)`, `nothing yet`, or `off` when it is not applied; a reviewer or rule whose roles are unmapped shows `(off: role not mapped)`, a check whose tool is missing `(off: tool missing)`). Then every flag, the threshold overrides beside zita's defaults and the flagged ones, the applied checks that are off here and why, the refused rules and lint rules, the type check's TypeScript and loaded projects while `BLD-1` is applied, the findings the agent disputed in this session with its reasons, then the counts by status.
+`/zita status` prints the role map (each project with its patterns per role, the roles no project maps, the paths no check reads with how many files they match, and how many of the repo's files play no role), then, per ID: its name, status, whether it blocks, its reason and what enforces it here (the reviewers that list it, the rules that name it, the lint rules mapped to it and, for `BLD-1`, the type check, each tagged `(blocks)` or `(does not block)`, `nothing yet`, or `off` when it is not applied; a reviewer or rule whose roles are unmapped shows `(off: role not mapped)`, a check whose tool is missing `(off: tool missing)`). Then every flag, the threshold overrides beside zita's defaults and the flagged ones, the applied checks that are off here and why, the refused rules and lint rules, the type check's TypeScript and loaded projects while `BLD-1` is applied, the findings the agent disputed in this session with its reasons, then the counts by status.
 
 ## Blocking checks: fix or dispute
 
@@ -255,6 +255,17 @@ The repo maps its paths onto them in `.zita/roles.json`, one map per project:
 - `<feature>` captures the feature's name. It may appear once per pattern, in a segment with no other wildcard (`features/<feature>/**`, `wire/<feature>.ts`).
 - A check that needs only roles no project maps is off, with the reason "role not mapped".
 
+`unread` (optional) lists the paths no check reads, such as generated files and vendored code. One list per repo, globs relative to the folder holding `.zita/`:
+
+```json
+{
+  "unread": ["**/*.gen.ts", "packages/ui/src/components/ui/**"],
+  "projects": []
+}
+```
+
+A file on the list plays no role and sits in no project, so FEA-8 does not report it as a file with no role. No check reports on it, whatever kind: rules, lint, the type check, reviewers, the turn-end checks, the tool checks, the code scans and the push gates. A change to it alone is no change. The tools still see it where the code needs it: a file that imports a generated one still types, and the push gates' copy of the tree holds it. `/zita status` and `zita roles` list the patterns and how many files they match.
+
 With no `roles.json`, no role is mapped and zita stays on. An invalid one maps no role and gives one warning at session start.
 
 ### Previewing check statuses: `zita statuses`
@@ -265,7 +276,7 @@ pigen's statuses, written by hand from its harness's checks list (`docs/harness/
 
 ### Previewing a role map: `zita roles`
 
-`node <zita>/dist/cli.js roles <file>`, run anywhere inside the repo, reads `<file>` as the repo's role map, through the same schema as `.zita/roles.json`, and against the repo's files (`git ls-files`, untracked files included, `.zita/` left out). `<file>` can be a proposed map anywhere on the machine, or `.zita/roles.json` itself. It prints, per project, how many files it holds and how many play no role; per role, its patterns, how many files play it, the features its `<feature>` pattern found and up to three examples (one per feature when it captures features), or `matches no file`; the files of each project that play no role; the files in no project, by folder; and the roles no project maps, with every check that is off while they stay unmapped (zita's turn-end checks and code scans, and the repo's reviewers, rules and lint rules). It writes nothing. It works while `zita.json` is invalid. It exits 1 when there is no `.zita/` up to the git root or the map is missing or invalid (and says why), 0 otherwise. `/zita align-harness` gives the skill the command with full paths.
+`node <zita>/dist/cli.js roles <file>`, run anywhere inside the repo, reads `<file>` as the repo's role map, through the same schema as `.zita/roles.json`, and against the repo's files (`git ls-files`, untracked files included, `.zita/` left out). `<file>` can be a proposed map anywhere on the machine, or `.zita/roles.json` itself. It prints, per project, how many files it holds and how many play no role; per role, its patterns, how many files play it, the features its `<feature>` pattern found and up to three examples (one per feature when it captures features), or `matches no file`; the files of each project that play no role; the paths no check reads and the files they match; the files in no project, by folder; and the roles no project maps, with every check that is off while they stay unmapped (zita's turn-end checks and code scans, and the repo's reviewers, rules and lint rules). It writes nothing. It works while `zita.json` is invalid. It exits 1 when there is no `.zita/` up to the git root or the map is missing or invalid (and says why), 0 otherwise. `/zita align-harness` gives the skill the command with full paths.
 
 ## Reviewers
 
@@ -356,7 +367,8 @@ fixtures:
 
 - `id` (required) names the rule: lowercase words joined by hyphens, unique in the repo.
 - `check` (required) is the zita check ID the rule enforces. A repo can write as many rules for one ID as its stack needs, but no rule without one.
-- `roles` (required, at least one) and `exceptRoles` (optional) scope the rule like a reviewer: it reads the files that play one of its roles and none of its `exceptRoles`. A rule names no path.
+- `roles` (required, at least one) and `exceptRoles` (optional) scope the rule like a reviewer: it reads the files that play one of its roles and none of its `exceptRoles`.
+- `exceptPaths` (optional) lists paths the rule skips although its roles include them, as globs relative to the folder holding `.zita/` (`apps/server/**`). It narrows the roles for this repo and never widens them: a path the roles leave out stays out.
 - `language` is `TypeScript`, `Tsx`, `JavaScript`, `Html` or `Css`. A `TypeScript` rule also reads `.tsx` files, with the TSX grammar.
 - `rule`, and the optional `constraints` and `utils`, are ast-grep's own rule syntax.
 - `fixtures` (required) holds examples of code the rule must flag (`invalid`) and code it must accept (`valid`), at least one of each.
@@ -369,7 +381,7 @@ After each successful `write` or `edit`, the rules whose ID is `applied` and who
 
 pigen's sixty-seven ast-grep rules are copied, in zita's form, into `test/fixtures/pigen/.zita/rules/`, until pigen carries its own `.zita/`. pigen keeps its own copy until it switches. Each rule keeps its id and its message, and its id starts with the zita check ID it names. Its `files` and `ignores` became roles, and pigen's rule tests became its `fixtures`.
 
-Some folder scopes cannot be said in roles: no role is one app, one package or one file. Those rules read more files than before (the web-only rules also read the server's code, for example) or fewer (the rule that kept the agent SDK out of everything but the server's adapters now skips every adapter). `test/pigen-rules.test.ts` lists each one with its reason, and holds every rule to pigen's own scope expectations (`test/fixtures/pigen-rule-scopes.json`) except there. With `PIGEN_DIR` set to a pigen checkout with its dependencies installed, it also runs pigen's harness and zita on pigen's tree, and fails on any difference that is not explained: a file that plays no role (pigen's `scripts/`, the apps' config files), a generated or vendored file pigen's harness skips, or a listed scope change.
+Where roles alone cannot say a folder scope (no role is one app, one package or one file), the rule lists the paths it skips in `exceptPaths`: the web-only rules skip `apps/server/**`, the rule that keeps the agent SDKs in adapters skips only the server's adapters, and so on for twenty-one rules. The generated route tree and the vendored UI folder, which pigen's harness skips for every rule, are on the role map's `unread` list. `test/pigen-rules.test.ts` holds every rule to pigen's own scope expectations (`test/fixtures/pigen-rule-scopes.json`). With `PIGEN_DIR` set to a pigen checkout with its dependencies installed, it also runs pigen's harness and zita on pigen's tree, and fails on any difference but one: zita is silent in a file that plays no role (pigen's `scripts/`, the apps' config files), which pigen's folder scopes read. It also fails on any finding in a generated or vendored file.
 
 ### `zita test-rules`
 
@@ -377,7 +389,7 @@ Some folder scopes cannot be said in roles: no role is one app, one package or o
 
 ## Type errors on each edit
 
-`BLD-1` (No type errors) is the type check. While it is `applied`, each successful `write` or `edit` of a TypeScript file (`.ts`, `.tsx`, `.mts`, `.cts`; not `.d.ts`) under the folder holding `.zita/` is type-checked, whatever role the file plays. Its type errors are findings that go through the same mechanism as a rule's: filtered by the same outside service when the change did not cause them, injected, held until `zita_decide`, and shown as the same card, labelled `type check`. They block by default (fixed or disputed); `blocking` in `.zita/checks.json` overrides that like any ID. A finding's title is `BLD-1 No type errors`; its text is the compiler's code and message, the TypeScript version and project, and `quality-check › Fixing, not passing`. At most ten per file revision, those on changed lines first.
+`BLD-1` (No type errors) is the type check. While it is `applied`, each successful `write` or `edit` of a TypeScript file (`.ts`, `.tsx`, `.mts`, `.cts`; not `.d.ts`) under the folder holding `.zita/` is type-checked, whatever role the file plays, unless the role map says no check reads it. Its type errors are findings that go through the same mechanism as a rule's: filtered by the same outside service when the change did not cause them, injected, held until `zita_decide`, and shown as the same card, labelled `type check`. They block by default (fixed or disputed); `blocking` in `.zita/checks.json` overrides that like any ID. A finding's title is `BLD-1 No type errors`; its text is the compiler's code and message, the TypeScript version and project, and `quality-check › Fixing, not passing`. At most ten per file revision, those on changed lines first.
 
 - **The project** is the nearest `tsconfig.json` above the file, up to the folder holding `.zita/`, that includes the file, directly or through its project references. A file no project includes, or a repo with no `tsconfig.json`, is skipped.
 - **Its own settings and compiler.** The project is checked with its own compiler options, and with the `typescript` package its folder resolves, so zita agrees with the build. zita's own TypeScript is used only when the project has none. `/zita status` says which.
@@ -422,7 +434,7 @@ pigen's mapping, the one its lint scan uses today, is in `test/fixtures/pigen/.z
 
 When the agent stops, before pi settles the run, zita checks the change itself. No hook file and no other extension is needed.
 
-The change is the working tree (committed, staged, unstaged and untracked files) against the commit where the branch left the repo's default branch. The default branch is the one a remote's `HEAD` names (`origin` first), else `init.defaultBranch` when that branch exists; with neither, the change is the working tree against `HEAD`. Only files under the folder holding `.zita/` count, `.zita/` itself left out. A turn with no change runs nothing.
+The change is the working tree (committed, staged, unstaged and untracked files) against the commit where the branch left the repo's default branch. The default branch is the one a remote's `HEAD` names (`origin` first), else `init.defaultBranch` when that branch exists; with neither, the change is the working tree against `HEAD`. Only files under the folder holding `.zita/` count, `.zita/` itself and the [paths no check reads](#roles) left out. A turn with no change runs nothing.
 
 These checks need only git and the role map. Each runs only when its ID is `applied`, and is off when it needs a role no project maps (`/zita status` shows `turn-end check (off: role not mapped)`):
 
@@ -586,7 +598,7 @@ Seventeen checks parse the code. They run at turn end, commit and push, through 
 
 Which code they read:
 
-- The TypeScript files (`.ts`, `.tsx`, `.mts`, `.cts`; no `.d.ts`) that play a role in the role map. The test files are those that play `test`; every other file is production code. Generated `*.gen.*` files are left out (a stopgap until the role map can list paths no check reads).
+- The TypeScript files (`.ts`, `.tsx`, `.mts`, `.cts`; no `.d.ts`) that play a role in the role map. The test files are those that play `test`; every other file is production code. A file on the role map's `unread` list plays no role, so the scans neither judge it nor report on it; the code that imports it still types.
 - A role-map project is TypeScript when a `tsconfig.json` sits at its root or in a folder above it, up to the folder holding `.zita/`. A project that is not TypeScript is skipped. `/zita status` says, per code-scan ID, `off in <project>: not TypeScript`, and lists the applied IDs that turns off there; with no TypeScript project at all, each code scan is `off: no TypeScript project`. The findings log records the skipped projects.
 - Each file is typed with the settings of its own TypeScript project: the nearest `tsconfig.json` above it that includes it, or a project that config references. A file no config includes is not read. Projects whose settings type code the same way (they differ only in paths, output or ambient types) share one program, so a scan follows a call or a type from one to the other; others get a program each, and a name is still matched across them by where it is declared.
 - Imports are followed to the repo's own files and to the outside packages named in `code.typedPackages`, nowhere else, and no ambient `@types` package is loaded. When a typed package the code imports is not installed, every code scan reports that it did not run.
