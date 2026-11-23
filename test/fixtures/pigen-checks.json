@@ -1,0 +1,448 @@
+{
+  "checks": {
+    "DAT-1": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "DAT-2": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule dat-2-second-boolean-field [TypeScript], rule dat-2-second-boolean-state [TypeScript]"
+    },
+    "DAT-3": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule dat-3-async-status-in-state [TypeScript], rule dat-3-fetch-in-effect [TypeScript]"
+    },
+    "DAT-4": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule dat-4-default-hides-a-missing-case [TypeScript], rule dat-4-if-chain-on-a-discriminant [TypeScript], lint useExhaustiveSwitchCases"
+    },
+    "DAT-5": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule dat-5-no-fake-nothing [TypeScript], lint noNonNullAssertion, lint noUnnecessaryConditions"
+    },
+    "DAT-6": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule dat-6-no-blind-casts [TypeScript]"
+    },
+    "DAT-7": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule dat-7-state-seeded-from-another-owner [TypeScript]"
+    },
+    "DAT-9": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule dat-9-navigation-lives-in-the-url [TypeScript]"
+    },
+    "DAT-10": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule dat-10-shared-state-lives-in-atoms [TypeScript]"
+    },
+    "DAT-11": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule dat-11-writes-in-a-row [TypeScript]"
+    },
+    "DAT-12": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule dat-12-effect-that-only-sets-state [TypeScript], lint useExhaustiveDependencies"
+    },
+    "DAT-13": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule dat-13-flag-watched-by-an-effect [TypeScript]"
+    },
+    "DAT-14": {
+      "status": "pending",
+      "reason": "on in pigen through reviewer animation-data; zita has nothing for it here until the applied-text stage writes one"
+    },
+    "DAT-15": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule dat-15-effect-without-cleanup [TypeScript]"
+    },
+    "PRD-8": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule prd-8-no-clobbered-updates [TypeScript]"
+    },
+    "FEA-11": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule fea-11-fetch-only-in-the-api-client [TypeScript], rule fea-11-event-source-only-in-the-stream-client [TypeScript], rule fea-11-toasts-through-notifications [TypeScript], rule fea-11-server-data-through-atoms [TypeScript], rule fea-11-tokens-not-literals [TypeScript], lint noAlert"
+    },
+    "DAT-8": {
+      "status": "pending",
+      "reason": "on in pigen through reviewer server-owns-rules; zita has nothing for it here until the applied-text stage writes one"
+    },
+    "DES-13": {
+      "status": "pending",
+      "reason": "on in pigen through an LLM judge at turn end; zita has nothing for it here until the applied-text stage writes one"
+    },
+    "DES-23": {
+      "status": "applied",
+      "reason": "on in pigen; here: push check"
+    },
+    "SIM-1": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check, lint noUnusedVariables, lint noUnusedFunctionParameters, lint noUnusedImports"
+    },
+    "SIM-2": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "SIM-3": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "SIM-5": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check"
+    },
+    "SIM-6": {
+      "status": "pending",
+      "reason": "on in pigen through an LLM judge at turn end; zita has nothing for it here until the applied-text stage writes one"
+    },
+    "ARC-5": {
+      "status": "applied",
+      "reason": "on in pigen; here: lint noPrivateImports"
+    },
+    "DES-1": {
+      "status": "applied",
+      "reason": "on in pigen; here: push check"
+    },
+    "DES-2": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "DES-3": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan, rule des-3-methods-that-only-pass-along [TypeScript]"
+    },
+    "DES-4": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "DES-5": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "DES-6": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "DES-7": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "DES-8": {
+      "status": "pending",
+      "reason": "on in pigen through reviewer module-design; zita has nothing for it here until the applied-text stage writes one"
+    },
+    "DES-9": {
+      "status": "pending",
+      "reason": "on in pigen through reviewer module-design; zita has nothing for it here until the applied-text stage writes one"
+    },
+    "DES-10": {
+      "status": "applied",
+      "reason": "on in pigen; here: lint noUselessCatch"
+    },
+    "DES-11": {
+      "status": "applied",
+      "reason": "on in pigen; here: lint noExcessiveCognitiveComplexity"
+    },
+    "DES-12": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "DES-14": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "DES-15": {
+      "status": "applied",
+      "reason": "on in pigen; here: push check"
+    },
+    "DES-16": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule des-16-no-type-switch [TypeScript]"
+    },
+    "DES-17": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule des-17-subclasses-keep-promises [TypeScript]"
+    },
+    "DES-18": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "DES-19": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule des-19-general-stays-general [TypeScript]"
+    },
+    "DES-20": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check, rule des-20-vague-name [TypeScript], rule des-20-name-with-and [TypeScript]"
+    },
+    "DES-21": {
+      "status": "pending",
+      "reason": "on in pigen through reviewer comments; zita has nothing for it here until the applied-text stage writes one"
+    },
+    "DES-22": {
+      "status": "applied",
+      "reason": "on in pigen; here: push check"
+    },
+    "SIM-7": {
+      "status": "applied",
+      "reason": "on in pigen; here: lint useMaxParams"
+    },
+    "SIM-8": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "SIM-9": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule sim-9-ask-or-tell-not-both [TypeScript]"
+    },
+    "SIM-10": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule sim-10-dont-mutate-what-youre-given [TypeScript], lint noParameterAssign"
+    },
+    "SIM-11": {
+      "status": "pending",
+      "reason": "on in pigen through reviewer module-design; zita has nothing for it here until the applied-text stage writes one"
+    },
+    "SIM-12": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "SIM-13": {
+      "status": "pending",
+      "reason": "on in pigen through tsc strictPropertyInitialization, which the type check (BLD-1) reports under its own ID; zita has nothing for it here until the applied-text stage writes one"
+    },
+    "SIM-14": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule sim-14-talk-to-neighbours-only [TypeScript]"
+    },
+    "PRD-16": {
+      "status": "applied",
+      "reason": "on in pigen; here: lint noEmptyBlockStatements"
+    },
+    "ARC-16": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule arc-16-pure-domain-imports [TypeScript], rule arc-16-pure-domain-calls [TypeScript]"
+    },
+    "ARC-17": {
+      "status": "pending",
+      "reason": "on in pigen through reviewer ui-text-in-core; zita has nothing for it here until the applied-text stage writes one"
+    },
+    "SIM-15": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule sim-15-transform-dont-loop [TypeScript]"
+    },
+    "TST-9": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check"
+    },
+    "TST-11": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "FEA-1": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check, rule fea-1-nothing-reaches-into-a-feature [TypeScript], rule fea-1-feature-imports-through-alias [TypeScript]"
+    },
+    "FEA-2": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check"
+    },
+    "FEA-3": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check"
+    },
+    "FEA-4": {
+      "status": "applied",
+      "reason": "on in pigen; here: push check"
+    },
+    "FEA-5": {
+      "status": "applied",
+      "reason": "on in pigen; here: push check"
+    },
+    "FEA-6": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check, rule fea-6-platform-never-imports-up [TypeScript]"
+    },
+    "FEA-7": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check"
+    },
+    "FEA-8": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check"
+    },
+    "FEA-9": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check"
+    },
+    "FEA-10": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check"
+    },
+    "TST-1": {
+      "status": "applied",
+      "reason": "on in pigen; here: push check"
+    },
+    "TST-2": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule tst-2-test-through-the-front-door [TypeScript]"
+    },
+    "TST-3": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule tst-3-fake-only-outside-services [TypeScript]"
+    },
+    "TST-4": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule tst-4-dont-check-calls-on-stubs [TypeScript]"
+    },
+    "TST-5": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule tst-5-no-test-only-code-paths [TypeScript]"
+    },
+    "TST-6": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check, lint noFocusedTests, lint noSkippedTests"
+    },
+    "TST-7": {
+      "status": "applied",
+      "reason": "on in pigen; here: push check"
+    },
+    "TST-8": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check"
+    },
+    "TST-10": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check"
+    },
+    "TST-13": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "TST-14": {
+      "status": "applied",
+      "reason": "on in pigen; here: code scan"
+    },
+    "TST-15": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule tst-15-expected-values-are-written-down [TypeScript]"
+    },
+    "TST-16": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule tst-16-no-logic-in-tests [TypeScript]"
+    },
+    "TST-17": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule tst-17-no-snapshots-or-css-checks [TypeScript]"
+    },
+    "TST-18": {
+      "status": "pending",
+      "reason": "on in pigen through reviewer test-intent; zita has nothing for it here until the applied-text stage writes one"
+    },
+    "TST-19": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check"
+    },
+    "TST-20": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule tst-20-tests-dont-share-state [TypeScript]"
+    },
+    "TST-21": {
+      "status": "applied",
+      "reason": "on in pigen; here: push check"
+    },
+    "ARC-8": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule arc-8-agent-sdks-only-in-adapters [TypeScript], rule arc-8-a2ui-renderer-only-in-catalog [TypeScript], rule arc-8-no-raw-records [TypeScript]"
+    },
+    "PRD-1": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule prd-1-every-call-has-a-timeout [TypeScript]"
+    },
+    "PRD-2": {
+      "status": "pending",
+      "reason": "on in pigen through reviewer retry-recover; zita has nothing for it here until the applied-text stage writes one"
+    },
+    "PRD-4": {
+      "status": "applied",
+      "reason": "on in pigen; here: lint noFloatingPromises, lint noMisusedPromises"
+    },
+    "PRD-13": {
+      "status": "applied",
+      "reason": "on in pigen; here: commit check, rule prd-13-no-secrets-in-logs [TypeScript]"
+    },
+    "PRD-18": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check"
+    },
+    "ARC-1": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check, rule arc-1-domain-imports-nothing-above [TypeScript], rule arc-1-adapters-import-nothing-above [TypeScript], rule arc-1-actions-import-nothing-above [TypeScript], rule arc-1-only-registries-know-the-app [TypeScript]"
+    },
+    "ARC-2": {
+      "status": "applied",
+      "reason": "on in pigen; here: lint noImportCycles"
+    },
+    "ARC-3": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule arc-3-action-imports-action [TypeScript], rule arc-3-one-exported-function-per-action [TypeScript]"
+    },
+    "ARC-4": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule arc-4-receive-dependencies [TypeScript], rule arc-4-actions-import-only-adapter-types [TypeScript]"
+    },
+    "ARC-6": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule arc-6-thin-handlers [TypeScript], rule arc-6-thin-route-files [TypeScript], lint noExcessiveLinesPerFunction"
+    },
+    "ARC-7": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule arc-7-no-unknown-in-contracts [TypeScript], lint noExplicitAny"
+    },
+    "ARC-9": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule arc-9-strict-wire-schemas [TypeScript]"
+    },
+    "ARC-10": {
+      "status": "applied",
+      "reason": "on in pigen; here: lint noMagicNumbers"
+    },
+    "ARC-12": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule arc-12-action-declares-its-result [TypeScript], rule arc-12-actions-return-their-errors [TypeScript]"
+    },
+    "PRD-14": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule prd-14-structured-logs [TypeScript], lint noConsole"
+    },
+    "PRD-15": {
+      "status": "pending",
+      "reason": "on in pigen through reviewer log-level; zita has nothing for it here until the applied-text stage writes one"
+    },
+    "PRD-17": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check, rule prd-17-listen-on-loopback-only [TypeScript]"
+    },
+    "ARC-11": {
+      "status": "applied",
+      "reason": "on in pigen; here: rule arc-11-wire-types-live-in-protocol [TypeScript]"
+    },
+    "SIM-4": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check, rule sim-4-suppression-without-a-reason [TypeScript], lint noTsIgnore"
+    },
+    "CTX-1": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check"
+    },
+    "BLD-1": {
+      "status": "applied",
+      "reason": "on in pigen; here: type check"
+    },
+    "BLD-2": {
+      "status": "applied",
+      "reason": "on in pigen; here: turn-end check"
+    }
+  }
+}
