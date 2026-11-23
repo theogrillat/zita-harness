@@ -104,7 +104,40 @@ Only `applied` checks run, whatever their kind. These are flagged, and none of t
 
 With no `checks.json`, zita stays on, every ID has no status, and nothing tied to an ID runs. A file that is not valid JSON or has the wrong shape counts the same, and is named in the warning. When anything is flagged, zita warns once at session start with the counts.
 
-`/zita status` prints, per ID: its name, status, reason and what enforces it here (the reviewers that list it, `nothing yet`, or `off` when it is not applied). Then every flag, then the counts by status.
+`/zita status` prints the role map (each project with its patterns per role, the roles no project maps, and how many of the repo's files play no role), then, per ID: its name, status, reason and what enforces it here (the reviewers that list it, `nothing yet`, or `off` when it is not applied; a reviewer whose roles are unmapped shows `(off: role not mapped)`). Then every flag, then the counts by status.
+
+## Roles
+
+zita's checks are written against a fixed list of roles, not folder names (`src/roles.ts`): `feature`, `registry`, `core` (code an app's features share, which speaks the product), `platform` (building blocks with no product knowledge), `action`, `adapter`, `domain`, `edge`, `wire-types`, `ui-kit` and `test`. A repo cannot add roles.
+
+The repo maps its paths onto them in `.zita/roles.json`, one map per project:
+
+```json
+{
+  "projects": [
+    {
+      "name": "server",
+      "root": "apps/server/src",
+      "roles": {
+        "feature": { "include": ["features/<feature>/**"] },
+        "registry": { "include": ["app/**"] },
+        "core": { "include": ["**"], "exclude": ["features/**", "app/**", "common/**"] },
+        "platform": { "include": ["common/**"] },
+        "action": { "include": ["features/*/actions/**"] }
+      }
+    },
+    { "name": "backend", "root": "backend", "roles": { "feature": { "include": ["<feature>/**"], "exclude": ["config/**"] } } }
+  ]
+}
+```
+
+- `root` is relative to the folder holding `.zita/` (`.` for that folder). Roots are unique; a file belongs to the project with the deepest root that holds it.
+- Patterns are globs relative to the project's root; exclusions win. Unknown roles and keys are rejected.
+- A file can play several roles, for example a feature's action. A file that plays none is skipped by every role-based check. Nothing is inferred: `core` is a pattern like any other.
+- `<feature>` captures the feature's name. It may appear once per pattern, in a segment with no other wildcard (`features/<feature>/**`, `wire/<feature>.ts`).
+- A check that needs only roles no project maps is off, with the reason "role not mapped".
+
+With no `roles.json`, no role is mapped and zita stays on. An invalid one maps no role and gives one warning at session start.
 
 ## Reviewers
 
@@ -120,8 +153,8 @@ The reviewers are read from `.zita/reviewers.json`. Without it, no reviewer runs
       "checks": ["FEA-11", "SIM-4"],
       "model": "current",
       "prompt": "Does this code add entropy?",
-      "include": ["src/**/*.ts"],
-      "exclude": ["**/*.test.ts"]
+      "roles": ["feature", "core"],
+      "exceptRoles": ["test"]
     }
   ]
 }
@@ -130,7 +163,7 @@ The reviewers are read from `.zita/reviewers.json`. Without it, no reviewer runs
 - `name` (optional, 1–24 characters) labels the reviewer in the feed and cards.
 - `checks` (required, at least one) lists the check IDs the reviewer guards. Each must be an ID zita defines. The reviewer is off when none of them is `applied` in `checks.json`.
 - `model` is `current` (the session's model) or a `provider/model` id.
-- `include` and `exclude` are globs relative to the session's working directory; exclusions win.
+- `roles` (required, at least one) are the roles whose files the reviewer reads; `exceptRoles` (optional) are roles it skips, whatever else the file plays. No reviewer names a folder: its files come from the role map. A reviewer none of whose roles is mapped is off, "role not mapped", and `/zita status` says so.
 
 An invalid `reviewers.json` gives one warning at session start naming the file and the problem; zita stays on with no reviewers.
 
@@ -139,7 +172,7 @@ Findings the change did not cause are filtered by an outside model service (Type
 ## Commands
 
 - `/zita`: says whether zita is active here, which `.zita/` it found, and for each skill whether it carries the repo's applied part or is hidden by another skill.
-- `/zita status`: every check ID with its name, status, reason and what enforces it, then the flags and the counts by status.
+- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, reason and what enforces it, then the flags and the counts by status.
 - `/zita unlock`: opens `.zita/` to the agent for this session.
 - `/zita lock`: closes it again.
 - `/zita align-harness [args]`: opens `.zita/` for this session and starts the `align-harness` skill.
