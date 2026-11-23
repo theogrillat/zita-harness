@@ -14,6 +14,7 @@ import { ONBOARDING_FILE } from "./onboarding.ts";
 import { refusalForCall, refusalMessage } from "./guard.ts";
 import { manifestWarning, readManifest } from "./manifest.ts";
 import { loadReviewers } from "./reviews/reviewers.ts";
+import { REVIEWER_CORES, type ReviewerCore } from "./reviewer-cores.ts";
 import { repoHome } from "./home.ts";
 import { listRepoFiles, readRoleMap, roleMapWarning } from "./roles.ts";
 import reviews, { type ReviewHandle } from "./reviews/index.ts";
@@ -67,6 +68,23 @@ function say(ctx: ExtensionContext, message: string, level: Level): void {
  * run; with an invalid one it warns once at session start.
  */
 export default function zita(pi: ExtensionAPI): void {
+  zitaWith({})(pi);
+}
+
+/** What a test may replace in zita. */
+export interface ZitaOptions {
+  /** The reviewers zita ships; the session seam swaps in its own so a test runs only the reviewers it means to. */
+  reviewers?: readonly ReviewerCore[];
+}
+
+/** zita, with `options` in place of what it ships. */
+export function zitaWith(options: ZitaOptions): (pi: ExtensionAPI) => void {
+  return (pi) => {
+    start(pi, options.reviewers ?? REVIEWER_CORES);
+  };
+}
+
+function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
   /** Sessions in which the developer opened `.zita/`. Kept in memory only, so nothing the agent writes can open it. */
   const open = new Set<string>();
   const sessionOf = (ctx: ExtensionContext) => ctx.sessionManager.getSessionId();
@@ -105,7 +123,7 @@ export default function zita(pi: ExtensionAPI): void {
     }
   });
 
-  const reviewCommands = gateReviews(pi);
+  const reviewCommands = gateReviews(pi, cores);
   const names = (): string[] => [...SUBCOMMANDS, ...reviewCommands.names()];
   const usage = () => `Usage: /zita [${names().join(" | ")}]`;
 
@@ -172,7 +190,7 @@ export default function zita(pi: ExtensionAPI): void {
     const manifest = await readManifest(status.zitaDir);
     let reviewers: Awaited<ReturnType<typeof loadReviewers>> | Error;
     try {
-      reviewers = await loadReviewers(status.zitaDir);
+      reviewers = await loadReviewers(status.zitaDir, cores);
     } catch (error) {
       reviewers = error instanceof Error ? error : new Error(String(error));
     }
@@ -244,7 +262,7 @@ export default function zita(pi: ExtensionAPI): void {
  * and decision tool, and opens the gate at each session start while the
  * session's `.zita/` is valid. Returns their commands for `/zita` to route.
  */
-function gateReviews(pi: ExtensionAPI): {
+function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[]): {
   names: () => string[];
   run: (name: string, args: string, ctx: ExtensionCommandContext) => Promise<boolean>;
   /** The disputes open in this session; none while the reviewers are off. */
@@ -297,13 +315,13 @@ function gateReviews(pi: ExtensionAPI): {
     },
   });
   const desk = reviews(gated, {
-    zitaDir: () => active().zitaDir,
     stateDir: () => repoHome(active().gitRoot),
     appliedChecks: async () => (await readManifest(active().zitaDir)).applied,
     blockingOverrides: async () => (await readManifest(active().zitaDir)).overrides,
     roleMap: () => readRoleMap(active().zitaDir),
     rules: () => loadRules(active().zitaDir),
     lint: () => loadLint(active().zitaDir),
+    reviewers: () => loadReviewers(active().zitaDir, cores),
   });
   // The turn-end checks share the gate and the reviewers' decision step.
   turnEnd(

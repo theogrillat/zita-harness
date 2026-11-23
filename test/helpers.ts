@@ -135,3 +135,17 @@ export function listFiles(root: string): Record<string, number> {
   walk(root);
   return files;
 }
+
+/** Languages, libraries, their constructs, pigen's package and folder names, and repo names. */
+export const STACK_WORDS: readonly RegExp[] = [
+  /\breact\b/i, /\bjsx\b/i, /\btsx?\b/i, /typescript/i, /javascript/i, /\bpython\b/i, /\bnode\b/i,
+  /jotai/i, /tanstack/i, /zustand/i, /redux/i, /\bzod\b/i, /ts-pattern/i, /\bvue\b/i, /svelte/i,
+  /\bhono\b/i, /electrobun/i, /\bbun\b/i, /vitest/i, /\bbiome\b/i, /ast-grep/i, /\bsdk\b/i,
+  /\buse[A-Z]\w+/, /\bcontext\b/i, /\batom/i, /\bhook/i, /\bcomponent/i, /\brender/i, /\beffect\b/i,
+  /\binstanceof\b/, /\breadonly\b/, /\bDate\.now\b/, /Math\.random/, /\bcrypto\b/, /toSorted/, /\.exhaustive\(/,
+  /\bpackages\//, /\bapps\//, /\bcommon\//, /\bfeatures\//, /\bdomain\//, /\badapters\//, /\bapp\//,
+  /\bprotocol\b/i, /\bcatalog\b/i,
+  /pigen/i, /belidor/i, /\bhush\b/i, /\bpi\b/i, /\bzita\b/i,
+  /\bjest\b/i, /testing library/i, /a2ui/i, /tailwind/i, /shadcn/i, /\bvi\.\w+/, /abortsignal/i, /eventsource/i,
+  /\bhttp\b/i, /\b[45]xx\b/i, /\bconsole\.\w+/, /@ts-/, /\bRecord</, /agents\.md/i, /routes\.ts/,
+];
