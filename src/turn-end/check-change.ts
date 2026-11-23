@@ -3,8 +3,10 @@ import { gitRepo } from "./git-repo.ts";
 import { fingerprintOf } from "./repeat.ts";
 import type { Repo } from "./repo.ts";
 import { withToolbox } from "./toolbox.ts";
-import { CHECK_FAILED, checksOf, runChecks, type CheckRun, type Stage } from "./run.ts";
+import { CHECK_FAILED, checksOf, failedFinding, runChecks, type CheckRun, type Stage } from "./run.ts";
 import type { BlockingOverrides } from "../blocking.ts";
+import { CODE_SCANS, runCodeScans, type CodeLoader } from "../code-scans/run.ts";
+import { codeSettings, readConfig, type CodeSettings } from "../config.ts";
 import { readManifest } from "../manifest.ts";
 import { readRoleMap } from "../roles.ts";
 
@@ -26,7 +28,7 @@ function readChange(gitRoot: string, base: string, ids: readonly string[]): Repo
       ran: [...ids],
       roleNotMapped: [],
       unavailable: [],
-      findings: ids.map((check) => ({ check, blocking: true, message: `${CHECK_FAILED}: the change could not be read (${reason})` })),
+      findings: ids.map((check) => failedFinding(check, `the change could not be read (${reason})`)),
     };
   }
 }
@@ -45,21 +47,38 @@ function withOverrides(run: CheckRun, overrides: BlockingOverrides): CheckRun {
   };
 }
 
+/** The repo's library names for the code scans; none when `zita.json` cannot be read. */
+async function readCodeSettings(zitaDir: string): Promise<CodeSettings> {
+  const config = await readConfig(zitaDir);
+  return codeSettings(config.ok ? config.config : null);
+}
+
 /**
  * The one engine behind the turn end and the git hooks: reads the repo's
  * statuses and role map, reads the change, and runs the stage's checks whose
- * ID is `applied`, with the repo's blocking overrides. Null when no such check exists or the change is empty:
- * nothing ran. The tools write their reports in a folder under `stateDir`, zita's folder for the checkout.
+ * ID is `applied` (the git checks and the tool checks), then the code scans,
+ * with the repo's blocking overrides. Null when no such check exists or the
+ * change is empty: nothing ran. The tools write their reports in a folder
+ * under `stateDir`, zita's folder for the checkout. `loadCode` is where the
+ * code scans get the parsed code.
  */
-export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage, stateDir: string): Promise<CheckedChange | null> {
-  const [manifest, roles] = await Promise.all([readManifest(zitaDir), readRoleMap(zitaDir)]);
+export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage, stateDir: string, loadCode?: CodeLoader): Promise<CheckedChange | null> {
+  const [manifest, roles, settings] = await Promise.all([readManifest(zitaDir), readRoleMap(zitaDir), readCodeSettings(zitaDir)]);
   const checks = checksOf(stage);
-  const applied = checks.map((check) => check.id).filter((id) => manifest.applied.has(id));
+  const applied = [...checks, ...CODE_SCANS].map((check) => check.id).filter((id) => manifest.applied.has(id));
   if (applied.length === 0) return null;
 
   const change = readChange(gitRoot, roles.base, applied);
   if (!("read" in change)) return { run: change, size: { files: 0, lines: 0 }, fingerprint: "unread" };
   if (change.changedFiles.length === 0) return null;
   const run = await withToolbox({ base: roles.base, gitRoot, roles, applied: manifest.applied, stateDir }, (tools) => runChecks(change, tools, checks));
-  return { run: withOverrides(run, manifest.overrides), size: changeSize(change), fingerprint: fingerprintOf(change) };
+  const code = runCodeScans(change, roles, manifest.applied, settings, failedFinding, loadCode);
+  const merged: CheckRun = {
+    ...run,
+    ran: [...run.ran, ...code.ran],
+    roleNotMapped: [...run.roleNotMapped, ...code.roleNotMapped],
+    ...(code.notTypeScript.projects.length > 0 ? { notTypeScript: code.notTypeScript } : {}),
+    findings: [...run.findings, ...code.findings],
+  };
+  return { run: withOverrides(merged, manifest.overrides), size: changeSize(change), fingerprint: fingerprintOf(change) };
 }

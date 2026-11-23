@@ -8,6 +8,7 @@ import type {
 import { join } from "node:path";
 import { ALIGN_SKILL, prepareAlignment, refreshOnboarding } from "./align.ts";
 import { describeChecks } from "./check-table.ts";
+import { projectsNotTypeScript } from "./code-scans/typescript.ts";
 import { CONFIG_FILE } from "./config.ts";
 import { ONBOARDING_FILE } from "./onboarding.ts";
 import { refusalForCall, refusalMessage } from "./guard.ts";
@@ -194,6 +195,7 @@ export default function zita(pi: ExtensionAPI): void {
       reviewCommands.disputes(),
       manifest.applied.has(TYPE_CHECK.id) ? { base: typeScriptFor(roles.base).origin, projects: reviewCommands.typeProjects() } : null,
       unavailable,
+      projectsNotTypeScript(roles),
     );
     say(ctx, report.text, report.flagged ? "warning" : "info");
   };

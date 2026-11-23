@@ -57,24 +57,25 @@ export interface CheckRun {
   roleNotMapped: string[];
   /** The applied IDs whose check cannot run here, such as a missing tool, with the reason. */
   unavailable: { check: string; reason: string }[];
+  /** The role-map projects the code scans skipped because they are not TypeScript, and the IDs that turns off there. */
+  notTypeScript?: { projects: string[]; checks: string[] };
   findings: CheckFinding[];
 }
 
 /** How a finding that says its check did not run begins. */
 export const CHECK_FAILED = "the check itself failed, so it did not run";
 
+/** The finding of a check that did not run: always blocking, so a crash is never waved through. */
+export function failedFinding(check: string, reason: string): CheckFinding {
+  return { check, blocking: true, message: `${CHECK_FAILED}: ${reason}` };
+}
+
 /** A check that crashes is a blocking finding that says it did not run, never a silent pass. */
 async function guarded(check: TurnEndCheck, repo: Repo, layout: ReturnType<typeof layoutOf>, tools: Toolbox): Promise<CheckFinding[]> {
   try {
     return (await check.run(repo, layout, tools)).map((found) => ({ check: check.id, ...found }));
   } catch (error) {
-    return [
-      {
-        check: check.id,
-        blocking: true,
-        message: `${CHECK_FAILED}: ${error instanceof Error ? error.message : String(error)}`,
-      },
-    ];
+    return [failedFinding(check.id, error instanceof Error ? error.message : String(error))];
   }
 }
 

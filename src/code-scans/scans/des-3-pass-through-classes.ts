@@ -1,0 +1,41 @@
+import { type MethodDeclaration, Node } from "ts-morph";
+import { type CodeScan, findingAt, productionFiles } from "../code.ts";
+import { scopeOf } from "../scope.ts";
+
+const HALF = 0.5;
+const FORWARD_TO_A_FIELD = /^(return\s+)?(await\s+)?this\.\w+\.\w+\([^()]*\);?$/;
+
+/** A method whose whole body hands its arguments to a field. */
+function onlyForwards(method: MethodDeclaration): boolean {
+  const body = method.getBody();
+  const statements = Node.isBlock(body) ? body.getStatements() : [];
+  const [only] = statements;
+  return statements.length === 1 && only !== undefined && FORWARD_TO_A_FIELD.test(only.getText());
+}
+
+/** DES-3 at class level: a class where half the methods or more only forward. */
+export const passThroughClassesScan: CodeScan = {
+  id: "DES-3",
+  roles: [],
+  blocking: true,
+  run(code, repo) {
+    const scope = scopeOf("DES-3", code, repo);
+    return productionFiles(code)
+      .filter(scope.judges)
+      .flatMap((file) => file.getClasses())
+      .filter(scope.reports)
+      .flatMap((classDeclaration) => {
+        const methods = classDeclaration.getMethods().filter((method) => !method.isStatic() && method.getBody() !== undefined);
+        const forwarding = methods.filter(onlyForwards);
+        return methods.length > 1 && forwarding.length / methods.length >= HALF
+          ? [
+              findingAt(code, classDeclaration, {
+                blocking: true,
+                message: `${String(forwarding.length)} of this class's ${String(methods.length)} methods only forward to a field (${forwarding.map((method) => method.getName()).join(", ")}). It adds a layer and hides nothing: let callers use the field's owner, or move real behaviour in`,
+                fix: "deep-modules › Depth",
+              }),
+            ]
+          : [];
+      });
+  },
+};
