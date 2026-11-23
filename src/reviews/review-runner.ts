@@ -223,7 +223,7 @@ function invoke(
   return promise;
 }
 
-async function complete(
+export async function complete(
   host: Host,
   cwd: string,
   model: string,

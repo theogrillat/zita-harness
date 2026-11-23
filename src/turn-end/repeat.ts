@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
 import type { Repo } from "./repo.ts";
 
-/** What a turn-end run saw: the change it judged, and the blocking findings it raised. */
+/**
+ * What a turn-end run saw: the change it judged, and the findings that send
+ * the agent back: the blocking ones, and the verdicts a judge gave in that run.
+ */
 export interface TurnEndRun {
   change: string;
-  blocking: readonly string[];
+  sendsBack: readonly string[];
 }
 
 /** The change as one value: every changed file and what it holds now. */
@@ -17,10 +20,10 @@ export function fingerprintOf(repo: Repo): string {
 
 /**
  * Whether a run only repeats the one before it: the same change, and no
- * blocking finding that was not raised then. The agent has read every one of
- * these and changed nothing, so sending it back again would only repeat the
- * message.
+ * finding that sends the agent back that was not raised then. The agent has
+ * read every one of these and changed nothing, so sending it back again would
+ * only repeat the message.
  */
 export function isRepeat(last: TurnEndRun | null, now: TurnEndRun): boolean {
-  return last !== null && last.change === now.change && now.blocking.every((finding) => last.blocking.includes(finding));
+  return last !== null && last.change === now.change && now.sendsBack.every((finding) => last.sendsBack.includes(finding));
 }

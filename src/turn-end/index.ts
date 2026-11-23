@@ -18,6 +18,7 @@ import { logRun, type RunOutcome } from "./log.ts";
 import { isRepeat, type TurnEndRun } from "./repeat.ts";
 import { FINDINGS_MESSAGE, type DecisionDesk, type OutsideFinding } from "../reviews/index.ts";
 import type { TypeCheck } from "../type-check.ts";
+import { describeUnjudged, type Court } from "../judged/judge.ts";
 
 /** Where a session's repo and its `.zita/` are, and where zita keeps its files for that checkout. */
 export interface TurnEndSetup {
@@ -27,6 +28,8 @@ export interface TurnEndSetup {
   stateDir(cwd: string): string;
   /** The session's loaded type check, reused by the gate so projects are not loaded twice. */
   typeCheck(): TypeCheck | undefined;
+  /** The judge the judged checks ask, with the verdicts it gave before. */
+  court(ctx: ExtensionContext): Court;
 }
 
 /** One stable ID per finding and change: an edit makes every finding new, to be decided again. */
@@ -35,7 +38,11 @@ function idOf(change: string, finding: CheckFinding): string {
 }
 
 function toDecision(change: string, finding: CheckFinding): OutsideFinding {
-  const rule = finding.blocking ? "Blocking: fix it, or dispute it with the reason it is wrong." : "Non-blocking: accept or reject it.";
+  const rule = finding.blocking
+    ? "Blocking: fix it, or dispute it with the reason it is wrong."
+    : finding.judged === undefined
+      ? "Non-blocking: accept or reject it."
+      : "Non-blocking, judged by a model, which can be wrong: accept it and fix it, or reject it with your reason. A rejection stands.";
   const evidence = finding.fix === undefined ? rule : `${rule} → ${finding.fix}`;
   return {
     blocking: finding.blocking,
@@ -66,38 +73,51 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
   pi.on("agent_before_settle", async (event: AgentBeforeSettleEvent, ctx) => {
     if (event.outcome !== "completed") return undefined;
     const stateDir = setup.stateDir(ctx.cwd);
-    const checked = await checkChange(setup.gitRoot(ctx.cwd), setup.zitaDir(ctx.cwd), "turn-end", { stateDir, types: setup.typeCheck() });
+    const checked = await checkChange(setup.gitRoot(ctx.cwd), setup.zitaDir(ctx.cwd), "turn-end", {
+      stateDir,
+      types: setup.typeCheck(),
+      court: setup.court(ctx),
+    });
     if (checked === null) return undefined;
     const { run, size, fingerprint } = checked;
+    // A judge that cannot answer is reported to the developer, and never blocks.
+    if (run.unjudged !== undefined && run.unjudged.length > 0)
+      show(ctx, `zita: some judged checks wait for a later run:\n${describeUnjudged(run.unjudged)}`, "warning");
 
     const blocking = run.findings.filter((finding) => finding.blocking);
-    const now: TurnEndRun = { change: fingerprint, blocking: blocking.map(formatFinding) };
+    // A verdict the judge gave in this run is put to the agent once, though it does not block.
+    const judged = run.findings.filter((finding) => !finding.blocking && finding.judged === "new");
+    // A verdict given before was already put to the agent: its decision stands, so it is not asked again.
+    const toDecide = run.findings.filter((finding) => finding.blocking || finding.judged !== "known");
+    // What sends the agent back: the blocking findings and the new verdicts. A run that only repeats them changed nothing.
+    const sendsBack = [...blocking, ...judged];
+    const now: TurnEndRun = { change: fingerprint, sendsBack: sendsBack.map(formatFinding) };
     const repeat = isRepeat(last, now);
     last = now;
 
     const record = (outcome: RunOutcome) => logRun(stateDir, { stage: "turn-end", size, run, outcome });
-    if (blocking.length === 0) {
+    if (sendsBack.length === 0) {
       await record(run.findings.length === 0 ? "clean" : "recorded");
       return undefined;
     }
-    const list = blocking.map((finding) => `- ${showFinding(finding)}`).join("\n");
+    const list = sendsBack.map((finding) => `- ${showFinding(finding)}`).join("\n");
+    const found = [
+      ...(blocking.length > 0 ? [`${String(blocking.length)} blocking problems`] : []),
+      ...(judged.length > 0 ? [`${String(judged.length)} judged findings`] : []),
+    ].join(" and ");
     if (repeat) {
       await record("left-standing");
-      show(
-        ctx,
-        `zita: the turn ended with ${String(blocking.length)} blocking problems left standing. The agent was sent back with them and changed nothing since:\n${list}`,
-        "warning",
-      );
+      show(ctx, `zita: the turn ended with ${found} left standing. The agent was sent back with them and changed nothing since:\n${list}`, "warning");
       return undefined;
     }
-    const message = desk.admitTurnEnd(run.findings.map((finding) => toDecision(fingerprint, finding)));
+    const message = desk.admitTurnEnd(toDecide.map((finding) => toDecision(fingerprint, finding)));
     if (message === null) {
       await record("recorded");
-      show(ctx, `zita: the turn-end checks found ${String(blocking.length)} blocking problems. The reviews are off, so the agent was not sent back:\n${list}`, "warning");
+      show(ctx, `zita: the turn-end checks found ${found}. The reviews are off, so the agent was not sent back:\n${list}`, "warning");
       return undefined;
     }
     await record("sent-back");
-    show(ctx, `zita: the turn-end checks found ${String(blocking.length)} blocking problems. The agent is sent back once to decide on each.`, "info");
+    show(ctx, `zita: the turn-end checks found ${found}. The agent is sent back once to decide on each.`, "info");
     return {
       entries: [...event.entries, { type: "custom_message" as const, customType: FINDINGS_MESSAGE, content: message, display: false }],
       continue: true,

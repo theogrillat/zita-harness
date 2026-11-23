@@ -23,6 +23,9 @@ import { loadLint, lintWarning } from "./lint.ts";
 import { loadRules, rulesWarning } from "./rules.ts";
 import { buildSkills, findShadows, readApplied, servedFile, SKILLS } from "./skills.ts";
 import turnEnd from "./turn-end/index.ts";
+import { fileJudgements } from "./judged/judgements.ts";
+import { piJudge } from "./judged/pi-judge.ts";
+import { hostOf } from "./reviews/host.ts";
 import { TYPE_CHECK, typeScriptFor } from "./type-check.ts";
 import { unavailableChecks } from "./turn-end/run.ts";
 import { PACKAGE_ROOT } from "./tools.ts";
@@ -341,6 +344,10 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[]): {
       zitaDir: () => active().zitaDir,
       stateDir: () => repoHome(active().gitRoot),
       typeCheck: () => desk.typeCheck(),
+      court: (ctx) => ({
+        judge: piJudge({ host: hostOf(ctx), cwd: ctx.cwd, model: ctx.model === undefined ? null : `${ctx.model.provider}/${ctx.model.id}` }),
+        judgements: fileJudgements(),
+      }),
     },
     desk,
   );

@@ -17,6 +17,7 @@ import { layoutOf } from "./layout.ts";
 import type { Repo } from "./repo.ts";
 import type { Toolbox, Where } from "./toolbox.ts";
 import { unmappedRoles } from "../roles.ts";
+import type { Unjudged } from "../judged/judge.ts";
 
 /** The checks that need only git and the role map. */
 export const GIT_CHECKS: readonly GitCheck[] = [
@@ -61,6 +62,8 @@ export interface CheckRun {
   /** The role-map projects the code scans skipped because they are not TypeScript, and the IDs that turns off there. */
   notTypeScript?: { projects: string[]; checks: string[] };
   findings: CheckFinding[];
+  /** The judged checks' candidates left for a later run, by check and why: a judge that cannot answer, or the question limit. */
+  unjudged?: Unjudged[];
 }
 
 /** How a finding that says its check did not run begins. */
