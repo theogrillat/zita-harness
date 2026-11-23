@@ -37,7 +37,8 @@ interface RpcRecord {
   id?: string;
   type: string;
   method?: string;
-  message?: string;
+  /** The notification text, or the message a `message_*` event carries. */
+  message?: string | { role?: string; content?: string | { type: string; text?: string }[] };
   notifyType?: string;
   data?: {
     commands?: { name: string; source?: string; description?: string; sourceInfo?: { path?: string; baseDir?: string } }[];
@@ -51,11 +52,12 @@ interface RpcRecord {
 /**
  * Sends commands to `pi --mode rpc` in `cwd`, one at a time, and returns every
  * stdout record. A prompt that starts the agent is waited out (`agent_settled`)
- * before the next command is sent.
+ * before the next command is sent. `settles: true` marks a command, such as an
+ * extension command that sends a message, whose run starts after its response.
  */
 async function rpc(
   cwd: string,
-  commands: { id: string; type: string; message?: string }[],
+  commands: { id: string; type: string; message?: string; settles?: boolean }[],
   options: { args?: string[]; env?: Record<string, string> } = {},
 ): Promise<RpcRecord[]> {
   const child = spawn(process.execPath, [PI_CLI, "--mode", "rpc", "--no-session", ...(options.args ?? [])], {
@@ -80,9 +82,13 @@ async function rpc(
     child.on("exit", (code) => {
       if (pending > 0) fail(new Error(`pi exited with ${code}.\nstderr:\n${stderr}`));
     });
+    let current: (typeof commands)[number] | undefined;
     const sendNext = () => {
-      const command = queue.shift();
-      if (command) child.stdin.write(`${JSON.stringify(command)}\n`);
+      current = queue.shift();
+      if (current) {
+        const { settles: _settles, ...command } = current;
+        child.stdin.write(`${JSON.stringify(command)}\n`);
+      }
     };
     const finishOne = () => {
       pending--;
@@ -100,7 +106,7 @@ async function rpc(
         const record = JSON.parse(line) as RpcRecord;
         records.push(record);
         if (record.type === "response" && record.id) {
-          if (record.data?.disposition === "started") waitingForSettle = true;
+          if (record.data?.disposition === "started" || current?.settles === true) waitingForSettle = true;
           else finishOne();
         } else if (record.type === "agent_settled" && waitingForSettle) {
           waitingForSettle = false;
@@ -115,11 +121,17 @@ async function rpc(
   return records;
 }
 
+/** rpc options for a scripted model that makes `calls` on each prompt; zita comes from the installed package. */
+const scripted = (calls: { name: string; arguments: Record<string, unknown> }[]) => ({
+  args: SCRIPTED_MODEL,
+  env: { ZITA_TEST_TOOL_CALLS: JSON.stringify(calls) },
+});
+
 /** The notifications pi forwarded, as `[level, message]` pairs. */
 const notifications = (records: RpcRecord[]) =>
   records
     .filter((r) => r.type === "extension_ui_request" && r.method === "notify")
-    .map((r) => [r.notifyType, r.message]);
+    .flatMap((r) => (typeof r.message === "string" ? [[r.notifyType, r.message]] : []));
 
 test("installing the package makes /zita available, and it is the only thing zita adds", async () => {
   const root = makeRepo();
@@ -192,6 +204,27 @@ test("in a real pi session, the served skill is available and holds the paradigm
   expect(listFiles(root)).toEqual(before);
 });
 
+test("in a real pi session, /zita align-harness creates .zita/, starts the skill and lets the agent read onboarding.md", async () => {
+  const root = makeRepo();
+  const records = await rpc(
+    root,
+    [{ id: "align", type: "prompt", message: "/zita align-harness", settles: true }],
+    scripted([{ name: "read", arguments: { path: ".zita/onboarding.md" } }]),
+  );
+  const userMessages = records.flatMap((r) => {
+    if (r.type !== "message_end" || typeof r.message !== "object" || r.message.role !== "user") return [];
+    const content = r.message.content ?? "";
+    return [typeof content === "string" ? content : content.map((part) => part.text ?? "").join("")];
+  });
+  expect(userMessages).toHaveLength(1);
+  expect(userMessages[0]).toMatch(/^<skill name="align-harness" location="[^"]+\/skills\/align-harness\/SKILL\.md">/);
+  expect(userMessages[0]).toContain("## Tool check");
+  const read = records.find((r) => r.type === "tool_execution_end" && r.toolName === "read");
+  expect(read?.isError ?? false).toBe(false);
+  expect(read?.result?.content?.[0]?.text).toContain("# zita onboarding");
+  expect(readFileSync(join(root, ".zita/zita.json"), "utf8")).toBe('{"version":1}\n');
+});
+
 test("in a real pi session, the agent is refused .zita/ until the developer unlocks it", async () => {
   const root = makeRepo();
   write(root, ".zita/zita.json", '{"version":1}\n');
@@ -210,11 +243,7 @@ test("in a real pi session, the agent is refused .zita/ until the developer unlo
       { id: "lock", type: "prompt", message: "/zita lock" },
       go("closed"),
     ],
-    {
-      // A scripted model makes the tool calls; zita comes from the installed package.
-      args: SCRIPTED_MODEL,
-      env: { ZITA_TEST_TOOL_CALLS: JSON.stringify(calls) },
-    },
+    scripted(calls),
   );
   const results = records
     .filter((r) => r.type === "tool_execution_end")
