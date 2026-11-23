@@ -37,6 +37,8 @@ When zita is off it does nothing and says nothing, except that warning, or when 
 { "version": 1 }
 ```
 
+It may also hold a `code` section, the library names the [code scans](#code-scans) read (see there).
+
 zita writes nothing inside the repo, except `.zita/zita.json` and `.zita/onboarding.md` during an alignment (`/zita align-harness`, `/zita onboarding`). What it builds goes in its own folder on the machine: `$ZITA_HOME`, else `$PI_CODING_AGENT_DIR/zita`, else `~/.pi/agent/zita`, with one `repos/<name>-<hash>/` folder per repo.
 
 ## Skills
@@ -370,14 +372,68 @@ node <zita>/dist/cli.js hooks uninstall
 - A hook that was already there is kept as `<hook>.before-zita` and runs first, with the same arguments and input. If it fails, git stops there. Uninstalling removes zita's hook and puts the kept one back as it was. Installing again updates zita's hook and keeps the same kept one.
 - In a checkout with no `.zita/`, the hook does nothing.
 
-`zita check commit|push` runs the same engine as the turn end, on the same change: the working tree, unstaged files included, against where the branch left the default branch. Commit runs the checks that need no tests, and is the only stage that scans the staged secrets (PRD-13); push runs every other check, the tests included. Only `applied` IDs run, with the repo's `blocking` overrides. A check that is off here, such as for a missing tool, is printed with the reason and how to install it, and git goes on.
+`zita check commit|push` runs the same engine as the turn end, on the same change: the working tree, unstaged files included, against where the branch left the default branch. Commit runs the checks that need no tests, and is the only stage that scans the staged secrets (PRD-13); push runs every other check, the tests included. Both run the [code scans](#code-scans) last. Only `applied` IDs run, with the repo's `blocking` overrides. A check that is off here, such as for a missing tool, is printed with the reason and how to install it, and git goes on.
 
 A blocking finding stops the commit or the push. zita prints every finding, blocking or not, with the skill section that teaches the fix, and how to go on. A finding the agent disputed in a pi session still blocks here: a dispute is recorded, it clears nothing. Non-blocking findings are printed as notes and let git go on. Every run goes to the findings log.
+
+## Code scans
+
+Seventeen checks parse the code. They run at turn end, commit and push, through the same engine and the same decision step as the git checks and the tool checks, after them. Each runs only when its ID is `applied`.
+
+| ID | What it reports | Blocking | Reports on |
+|---|---|---|---|
+| DAT-1 | a state type (an interface, a type alias, or a state call's state) with more than 4 combinations of flags and modes | no | changed files |
+| DES-2 | core or platform code whose interface cost (exports, parameters, boolean flags) grew against the base | no | changed files |
+| DES-3 | a class where half the methods or more only forward to a field | yes | all code |
+| DES-4 | a value handed on unchanged through 3 or more functions or components | yes | all code |
+| DES-5 | a function that takes nearly the parameters of one it calls in another folder | no | all code |
+| DES-6 | a required parameter that 90% of 5 or more callers set to the same literal | yes | all code |
+| DES-7 | the same try/catch or `??` fallback around one function at 3 or more call sites | yes | all code |
+| DES-12 | a key, path or format written out as a string in two zones (a feature, or a project's registry, core or platform code) | yes | added lines |
+| DES-14 | a class whose methods fall into groups that share no field and never call each other | yes | all code |
+| DES-18 | a function that takes one of the repo's types with 4 or more members and reads a third of them or fewer | no | all code |
+| SIM-2 | an interface with behaviour and one implementation; an optional parameter no caller passes | yes | all code |
+| SIM-3 | a function added to core or platform code (adapters left out) that one other file calls | no | added lines |
+| SIM-8 | the same 3 or more parameter names in 3 or more signatures | yes | all code |
+| SIM-12 | a class method that reads one parameter more than its own object | yes | all code |
+| TST-11 | a function with complexity 5 or more that also uses 3 or more imports | no | changed files |
+| TST-13 | a test over 30 lines, or with more than 8 statements before its first assertion | no | changed files |
+| TST-14 | per test file, how many assertions check outputs, values read back, and calls | no | changed files |
+
+"Reports on" is the part of the code a scan reports findings in, kept as the harness zita came from had it, in one table (`src/code-scans/scope.ts`). Every scan reads the whole code to follow calls and types.
+
+Which code they read:
+
+- The TypeScript files (`.ts`, `.tsx`, `.mts`, `.cts`; no `.d.ts`) that play a role in the role map. The test files are those that play `test`; every other file is production code. Generated `*.gen.*` files are left out (a stopgap until the role map can list paths no check reads).
+- A role-map project is TypeScript when a `tsconfig.json` sits at its root or in a folder above it, up to the folder holding `.zita/`. A project that is not TypeScript is skipped. `/zita status` says, per code-scan ID, `off in <project>: not TypeScript`, and lists the applied IDs that turns off there; with no TypeScript project at all, each code scan is `off: no TypeScript project`. The findings log records the skipped projects.
+- Each file is typed with the settings of its own TypeScript project: the nearest `tsconfig.json` above it that includes it, or a project that config references. A file no config includes is not read. Projects whose settings type code the same way (they differ only in paths, output or ambient types) share one program, so a scan follows a call or a type from one to the other; others get a program each, and a name is still matched across them by where it is declared.
+- Imports are followed to the repo's own files and to the outside packages named in `code.typedPackages`, nowhere else, and no ambient `@types` package is loaded. When a typed package the code imports is not installed, every code scan reports that it did not run.
+
+The code is parsed once per run and shared by every scan. A scan that crashes, or code that cannot be read, is a blocking finding that says the scan did not run.
+
+zita names no library. The repo names the ones its code uses, in `.zita/zita.json`; a list left out turns off the part of a scan that reads it:
+
+```json
+{
+  "version": 1,
+  "code": {
+    "typedPackages": ["zod", "ts-pattern"],
+    "stateCalls": ["useState", "atom"],
+    "classNameCalls": ["cn", "cva", "clsx"],
+    "matchCalls": ["match"]
+  }
+}
+```
+
+- `typedPackages`: the outside packages whose types the scans read, because the repo's own types flow through them.
+- `stateCalls` (DAT-1): functions whose call holds a piece of state, typed by its type argument or its first argument.
+- `classNameCalls` (DES-12): functions that only build a class name; a string inside their call is not data.
+- `matchCalls` (DES-12, TST-11): functions that start a pattern-matching chain, `m(value).with(pattern, handler)`. Each `.with` or `.when` counts as a branch, and a literal in a `.with` pattern is checked by the compiler.
 
 ## Commands
 
 - `/zita`: says whether zita is active here, which `.zita/` it found, and for each skill whether it carries the repo's applied part or is hidden by another skill.
-- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, whether it blocks (overrides marked), reason and what enforces it (reviewers, rules, lint rules, the type check and the turn-end checks), then the flags, the applied checks that are off here (a missing tool) and why, the refused rules and lint rules, the type check's TypeScript and the projects it loaded in this session (files, load and check times), the open disputes and the counts by status.
+- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, whether it blocks (overrides marked), reason and what enforces it (reviewers, rules, lint rules, the type check, the turn-end checks and the code scans), the projects the code scans skip because they are not TypeScript, then the flags, the applied checks that are off here (a missing tool) and why, the refused rules and lint rules, the type check's TypeScript and the projects it loaded in this session (files, load and check times), the open disputes and the counts by status.
 - `/zita unlock`: opens `.zita/` to the agent for this session.
 - `/zita lock`: closes it again.
 - `/zita align-harness [args]`: creates `.zita/` if needed, opens it for this session and starts the `align-harness` skill.
@@ -405,4 +461,4 @@ npm test          # builds dist/, then runs the vitest suite
 npm run typecheck
 ```
 
-`test/turn-end/` runs each turn-end check on a fake repo read through pigen's role map, and reads a change from a real git repo; the checks that run a tool get a canned tool report from a fake toolbox (`test/turn-end/fake-tools.ts`). `test/tool-checks-command.test.ts` runs the built `zita check` on temporary repos with real tools: zita's own vitest stands in for the repo's, and a real `git commit` meets the machine's gitleaks (skipped when gitleaks is not installed). The tests never use the developer's opengrep: `vitest.config.ts` points `PI_LENS_HOME` at a folder that does not exist. `test/extension.test.ts`, `test/closed.test.ts`, `test/reviews-session.test.ts` and `test/turn-end-session.test.ts` drive the extension through a fake pi API against temporary repos; for the reviewers, the model is a fake pi CLI and the outside model service is a fake. The type-check tests in `test/reviews-session.test.ts` drive edits to small TypeScript projects through the same seam. `test/rules.test.ts` runs the built `zita test-rules` on temporary repos and checks its exit code and output, and checks what the rule reader refuses. `test/lint.test.ts` checks the lint reader, pigen's mapping and the lint worker on a real git repo; `test/reviews-session.test.ts` drives lint through the session seam. `test/pigen-rules.test.ts` checks pigen's rules in `test/fixtures/pigen/.zita/rules/` (see "pigen's rules"). `test/hooks.test.ts` installs the built zita's hooks in temporary repos, with no user git config, and runs real `git commit` and `git push` through them, with and without a hook that was there before. `test/reviews/` holds pi-pair-programmer's own tests. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. Two tests also load `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls: one checks the refusal and the unlock of `.zita/`, the other that a turn ending with a blocking finding is sent back once and ends on the unchanged second stop. Your own pi settings are not touched.
+`test/turn-end/` runs each turn-end check on a fake repo read through pigen's role map, and reads a change from a real git repo; the checks that run a tool get a canned tool report from a fake toolbox (`test/turn-end/fake-tools.ts`). `test/code-scans/` runs each code scan on fake code parsed in memory and placed through pigen's role map and library names (`test/fixtures/pigen/.zita/`), and reads real TypeScript projects from temporary repos. `test/tool-checks-command.test.ts` runs the built `zita check` on temporary repos with real tools: zita's own vitest stands in for the repo's, and a real `git commit` meets the machine's gitleaks (skipped when gitleaks is not installed). The tests never use the developer's opengrep: `vitest.config.ts` points `PI_LENS_HOME` at a folder that does not exist. `test/extension.test.ts`, `test/closed.test.ts`, `test/reviews-session.test.ts` and `test/turn-end-session.test.ts` drive the extension through a fake pi API against temporary repos; for the reviewers, the model is a fake pi CLI and the outside model service is a fake. The type-check tests in `test/reviews-session.test.ts` drive edits to small TypeScript projects through the same seam. `test/rules.test.ts` runs the built `zita test-rules` on temporary repos and checks its exit code and output, and checks what the rule reader refuses. `test/lint.test.ts` checks the lint reader, pigen's mapping and the lint worker on a real git repo; `test/reviews-session.test.ts` drives lint through the session seam. `test/pigen-rules.test.ts` checks pigen's rules in `test/fixtures/pigen/.zita/rules/` (see "pigen's rules"). `test/hooks.test.ts` installs the built zita's hooks in temporary repos, with no user git config, and runs real `git commit` and `git push` through them, with and without a hook that was there before. `test/reviews/` holds pi-pair-programmer's own tests. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. Two tests also load `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls: one checks the refusal and the unlock of `.zita/`, the other that a turn ending with a blocking finding is sent back once and ends on the unchanged second stop. Your own pi settings are not touched.
