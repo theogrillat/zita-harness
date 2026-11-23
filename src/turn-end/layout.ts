@@ -18,8 +18,22 @@ export interface Layout {
   featureOf(path: string, features: readonly string[]): string | null;
 }
 
-/** A layout over `map`. Placements are cached: the checks ask about the same paths many times. */
+const layouts = new WeakMap<RoleMap, Layout>();
+
+/**
+ * The layout over `map`, one per map. Placements are cached: the checks ask
+ * about the same paths many times.
+ */
 export function layoutOf(map: RoleMap): Layout {
+  let layout = layouts.get(map);
+  if (layout === undefined) {
+    layout = newLayout(map);
+    layouts.set(map, layout);
+  }
+  return layout;
+}
+
+function newLayout(map: RoleMap): Layout {
   const cache = new Map<string, Placement>();
   const place = (path: string): Placement => {
     let placement = cache.get(path);
