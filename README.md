@@ -37,7 +37,7 @@ When zita is off it does nothing and says nothing, except that warning, or when 
 { "version": 1 }
 ```
 
-zita writes nothing inside the repo. What it builds goes in its own folder on the machine: `$ZITA_HOME`, else `$PI_CODING_AGENT_DIR/zita`, else `~/.pi/agent/zita`, with one `repos/<name>-<hash>/` folder per repo.
+zita writes nothing inside the repo, except `.zita/zita.json` and `.zita/onboarding.md` during an alignment (`/zita align-harness`, `/zita onboarding`). What it builds goes in its own folder on the machine: `$ZITA_HOME`, else `$PI_CODING_AGENT_DIR/zita`, else `~/.pi/agent/zita`, with one `repos/<name>-<hash>/` folder per repo.
 
 ## Skills
 
@@ -65,7 +65,20 @@ Served today as paradigm plus applied: `choose-the-right-state`, `design-doctrin
 
 pigen's applied files live in `test/fixtures/pigen/.zita/` until pigen carries its own `.zita/`. The tests serve every skill from it.
 
-The `align-harness` skill that `/zita align-harness` starts is not one of these. It comes in a later ticket, and until then the command says it is missing.
+The `align-harness` skill is not one of these: see below.
+
+## Aligning a repo: `/zita align-harness`
+
+`align-harness` is a skill shipped with zita (`skills/align-harness/SKILL.md`). pi never lists it and the agent cannot load it by itself: only `/zita align-harness [args]` starts it. The command:
+
+1. creates `.zita/` at the git root with `zita.json` when there is none (outside a git repo it refuses; an invalid `zita.json` is left for the skill to fix);
+2. rewrites the counts in `.zita/onboarding.md`;
+3. checks the machine and the repo: Node 24 or later, git, pi, the tools zita brings (none yet), the tools the machine must have (gitleaks), `TYPESAFE_API_KEY`, and the test runner of each project (the git root until the role map lists projects);
+4. opens `.zita/` for the session and starts the skill with the tool check and `onboarding.md` as it is now, so a second run starts where the last one stopped.
+
+The skill runs in stages (role map, check statuses, applied text and rules). The stages come in later tickets; today the skill shows what is missing, looks at the repo and writes its notes.
+
+`.zita/onboarding.md` has two parts. Between `<!-- zita:generated:start ... -->` and `<!-- zita:generated:end -->`, zita writes, from `.zita/` only: the stages done, the check IDs by status, the skills with and without an applied file, and the overrides. Never edit that part: it is rewritten when `/zita align-harness` starts, on `/zita onboarding`, and when a turn ends in a session where `.zita/` is open. Everything outside it (decisions, open questions, next steps) belongs to the skill and is kept as it is. If the markers are gone, zita puts a new generated part on top and keeps the old text below it.
 
 ## `.zita/` is closed to the agent
 
@@ -273,7 +286,8 @@ Every run goes to the findings log, `findings.jsonl` in zita's folder for the ch
 - `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, whether it blocks (overrides marked), reason and what enforces it (reviewers, rules and the turn-end checks), then the flags, the refused rules, the open disputes and the counts by status.
 - `/zita unlock`: opens `.zita/` to the agent for this session.
 - `/zita lock`: closes it again.
-- `/zita align-harness [args]`: opens `.zita/` for this session and starts the `align-harness` skill.
+- `/zita align-harness [args]`: creates `.zita/` if needed, opens it for this session and starts the `align-harness` skill.
+- `/zita onboarding`: rewrites the counts in `.zita/onboarding.md`, keeping the notes.
 - `/zita toggle`: turns the reviewers off or on for this session.
 - `/zita clear`: cancels running reviews and clears all findings.
 - `/zita feed` or `alt+r`: toggles the live review sidebar.
