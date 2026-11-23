@@ -22,6 +22,37 @@ export const SKILLS: readonly SkillDefinition[] = [
       "update; or starting a listener, timer or subscription. Also for sync bugs: a value that drifts, " +
       "goes stale after a link or a refresh, or a handler that outlives its owner.",
   },
+  {
+    name: "design-doctrine",
+    description:
+      "Use when choosing between designs, proposing or reviewing a refactor, deciding what the client decides and " +
+      "what the server decides, about to add a layer, interface, wrapper, helper, option or abstraction \"for later\", " +
+      "about to write a helper that may already exist, or adding a new path next to an old one.",
+  },
+  {
+    name: "deep-modules",
+    description:
+      "Use when creating or reshaping a module, class, service, shared function or interface; when a file grows " +
+      "hard to read or hard to name; when adding to shared code; when about to write a wrapper that forwards to " +
+      "another object, a chain of type checks, a function with many parameters or a boolean mode flag, or a name " +
+      "with \"and\", \"utils\", \"helper\" or \"manager\" in it.",
+  },
+  {
+    name: "functional-core",
+    description:
+      "Use when writing or changing a rule that decides something (how events become what a screen shows, " +
+      "ordering, grouping, naming, limits, validation), a value type or a closed set of variants, or any domain " +
+      "code. Also use when about to read the clock, create an ID or draw a random value inside a rule, import a " +
+      "framework or an outside service's client into domain code, or grow an action or a view that both decides " +
+      "and coordinates.",
+  },
+  {
+    name: "feature-slices",
+    description:
+      "Use when adding, changing or deleting a feature, a route or a registry line; when code imports from " +
+      "another feature; when creating a file or folder and choosing the role it plays (feature, registry, shared " +
+      "code); when deciding whether code moves into shared code; or when a file has no obvious place.",
+  },
 ];
 
 /** Where the repo writes the applied part of a skill, relative to `.zita/`. */
