@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { refusedDecision } from "../blocking.ts";
 
 const FindingSchema = z.object({
   id: z.string(),
@@ -9,9 +10,11 @@ const FindingSchema = z.object({
   line: z.number(),
   title: z.string(),
   evidence: z.string(),
+  /** From a blocking check: fixed or disputed, never rejected. Absent in older sessions: not blocking. */
+  blocking: z.boolean().optional(),
 });
 
-const VerdictSchema = z.enum(["accept", "reject"]);
+const VerdictSchema = z.enum(["accept", "reject", "dispute"]);
 const EventSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("add"), finding: FindingSchema }),
   z.object({ action: z.literal("deliver"), ids: z.array(z.string()) }),
@@ -45,7 +48,7 @@ export interface StoredFinding {
 }
 
 export type FindingStatus =
-  "queued" | "awaiting" | "accepted" | "rejected" | "discarded";
+  "queued" | "awaiting" | "accepted" | "rejected" | "disputed" | "discarded";
 
 export interface FindingView {
   title: string;
@@ -63,6 +66,7 @@ interface FindingState extends StoredFinding {
 function statusOf(state: FindingState): FindingStatus {
   if (state.verdict === "accept") return "accepted";
   if (state.verdict === "reject") return "rejected";
+  if (state.verdict === "dispute") return "disputed";
   if (state.discarded) return "discarded";
   return state.delivered ? "awaiting" : "queued";
 }
@@ -72,6 +76,7 @@ const SUMMARY_KEY = {
   awaiting: "outstanding",
   accepted: "accepted",
   rejected: "rejected",
+  disputed: "disputed",
   discarded: "discarded",
 } as const satisfies Record<FindingStatus, string>;
 
@@ -102,6 +107,7 @@ export class ReviewStore {
     outstanding: number;
     accepted: number;
     rejected: number;
+    disputed: number;
     discarded: number;
   } {
     const counts = {
@@ -109,11 +115,25 @@ export class ReviewStore {
       outstanding: 0,
       accepted: 0,
       rejected: 0,
+      disputed: 0,
       discarded: 0,
     };
     for (const state of this.findings.values())
       counts[SUMMARY_KEY[statusOf(state)]] += 1;
     return counts;
+  }
+
+  /**
+   * Findings the agent disputed, with its reason. A dispute releases the hold
+   * but settles nothing: the finding stays open.
+   */
+  disputed(): readonly { finding: Finding; reason: string }[] {
+    const result: { finding: Finding; reason: string }[] = [];
+    for (const state of this.findings.values()) {
+      if (state.verdict === "dispute")
+        result.push({ finding: { ...state.finding }, reason: state.reason ?? "" });
+    }
+    return result;
   }
 
   clear(): void {
@@ -188,7 +208,7 @@ export class ReviewStore {
   hotspots(): { file: string; accepted: number; rejected: number }[] {
     const files = new Map<string, { accepted: number; rejected: number }>();
     for (const { finding, verdict } of this.findings.values()) {
-      if (verdict === undefined) continue;
+      if (verdict === undefined || verdict === "dispute") continue;
       const counts = files.get(finding.file) ?? { accepted: 0, rejected: 0 };
       if (verdict === "accept") counts.accepted += 1;
       else counts.rejected += 1;
@@ -227,7 +247,8 @@ export class ReviewStore {
     if (
       state?.delivered !== true ||
       state.verdict !== undefined ||
-      reason.trim().length === 0
+      reason.trim().length === 0 ||
+      refusedDecision(state.finding.blocking === true, verdict) !== null
     ) {
       return false;
     }

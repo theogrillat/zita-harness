@@ -17,7 +17,7 @@ vi.mock("@typesafe-ai/sdk", async (importOriginal) => ({
 type Handler = (event: unknown, ctx: unknown) => unknown;
 interface Tool {
   name: string;
-  execute: (id: string, params: { findingId: string; decision: "accept" | "reject"; reason: string }) => Promise<{
+  execute: (id: string, params: { findingId: string; decision: "accept" | "reject" | "dispute"; reason: string }) => Promise<{
     content: { text: string }[];
     details: { saved: boolean };
   }>;
@@ -371,7 +371,9 @@ describe("reviewers from .zita/", () => {
     await pi.command("status");
     const status = pi.notifications.at(-1)!.message;
     expect(status).toContain("DAT-5");
-    expect(status.split("\n").find((line) => line.startsWith("DAT-5 "))).toContain("reviewer actions, reviewer edges (off: role not mapped)");
+    expect(status.split("\n").find((line) => line.startsWith("DAT-5 "))).toContain(
+      "reviewer actions (does not block), reviewer edges (off: role not mapped)",
+    );
     await pi.emit("session_shutdown", { type: "session_shutdown" });
   });
 
@@ -571,9 +573,131 @@ describe("rules from .zita/rules/", () => {
     await pi.command("status");
     const status = pi.notifications.at(-1)!;
     expect(status.level).toBe("warning");
-    expect(status.message.split("\n").find((line) => line.startsWith("DAT-6 "))).toMatch(/rule no-blind-casts$/);
+    expect(status.message.split("\n").find((line) => line.startsWith("DAT-6 "))).toMatch(/rule no-blind-casts \(blocks\)$/);
     expect(status.message).toContain("Refused rules (2)");
     expect(status.message).toContain("- unknown-id (casts.yml): check: XYZ-1 is not a zita check ID");
+  });
+});
+
+describe("blocking checks: fix or dispute", () => {
+  /** A repo with zita on, every ID applied but for `checks`, the cast rule, and optionally a reviewer list. */
+  const repo = (checks?: Record<string, unknown>, reviewers?: unknown[]) => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { ...allApplied(), ...checks } }));
+    writeRoles(root);
+    write(root, ".zita/rules/casts.yml", castRule);
+    if (reviewers !== undefined) write(root, ".zita/reviewers.json", JSON.stringify({ reviewers }));
+    return root;
+  };
+
+  /** Starts a session, writes a cast into domain code and waits for the rule's finding. Returns the session and the finding's ID. */
+  const castFinding = async (root: string) => {
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "export const user = input as User;\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    const id = /- ([0-9a-f]+) src\/user\.ts:1/.exec(pi.sent[0]!.content)![1]!;
+    return { pi, id, decide: pi.tools[0]!, read: () => pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } }) };
+  };
+  const cards = (pi: ReturnType<typeof session>) => (pi.entries as Message[]).filter((entry) => entry.customType === "zita-decision");
+
+  test("a blocking finding cannot be rejected; a dispute needs a reason, shows as a card, releases the hold and leaves the finding open", async () => {
+    const root = repo();
+    const { pi, id, decide, read } = await castFinding(root);
+    // The agent is told the finding blocks.
+    expect(pi.sent[0]!.content).toContain("Blocking: fix it and accept it, or dispute it.");
+
+    // A rejection is refused, says why, and the hold stays.
+    const rejected = await decide.execute("call-1", { findingId: id, decision: "reject", reason: "casts are fine here" });
+    expect(rejected.details.saved).toBe(false);
+    expect(rejected.content[0]!.text).toContain("blocking check: it cannot be rejected");
+    expect(await read()).toMatchObject({ block: true });
+    expect(cards(pi)).toEqual([]);
+
+    // A dispute with no reason is not taken.
+    const blank = await decide.execute("call-2", { findingId: id, decision: "dispute", reason: "   " });
+    expect(blank.details.saved).toBe(false);
+    expect(await read()).toMatchObject({ block: true });
+
+    // A dispute with a reason is recorded and shown as the same card.
+    const disputed = await decide.execute("call-3", { findingId: id, decision: "dispute", reason: "input is already parsed by the caller" });
+    expect(disputed.details.saved).toBe(true);
+    expect(cards(pi)).toHaveLength(1);
+    expect(pi.draw(cards(pi)[0]!)).toEqual([
+      "⚑ DAT-6 No blind casts ▾",
+      "  src/user.ts:1 · no-blind-casts · disputed",
+      "  input as User — A cast tells the compiler to stop checking. Parse or narrow the value instead. (rule no-blind-casts; the choose-the-right-state skill teaches the fix)",
+      "  “input is already parsed by the caller”",
+    ]);
+    expect(cards(pi)[0]!.content).toContain("**Why disputed:** input is already parsed by the caller");
+
+    // The agent goes on, but the finding stays open: it cannot be decided again, and the status lists it.
+    expect(await read()).toBeUndefined();
+    const again = await decide.execute("call-4", { findingId: id, decision: "accept", reason: "fixing it after all" });
+    expect(again.details.saved).toBe(false);
+    await pi.command("status");
+    const status = pi.notifications.at(-1)!.message;
+    expect(status).toContain('Open disputes in this session: 1\n- src/user.ts:1 DAT-6 No blind casts: "input is already parsed by the caller"');
+
+    // A reload keeps the dispute open and its card.
+    await pi.emit("session_shutdown", { type: "session_shutdown" });
+    const reloaded = session(root, pi.entries);
+    await reloaded.emit("session_start", { type: "session_start", reason: "reload" });
+    expect(reloaded.draw(cards(pi)[0]!)![1]).toBe("  src/user.ts:1 · no-blind-casts · disputed");
+    await reloaded.command("status");
+    expect(reloaded.notifications.at(-1)!.message).toContain("Open disputes in this session: 1");
+  });
+
+  test("accepting a blocking finding (I will fix it) is taken", async () => {
+    const { id, decide, read } = await castFinding(repo());
+    expect((await decide.execute("call-1", { findingId: id, decision: "accept", reason: "parse it with the schema" })).details.saved).toBe(true);
+    expect(await read()).toBeUndefined();
+  });
+
+  test("an override in .zita/ makes the same finding accept-or-reject: a dispute is refused, a rejection stands", async () => {
+    const root = repo({ "DAT-6": { status: "applied", blocking: false } });
+    const { pi, id, decide, read } = await castFinding(root);
+    expect(pi.sent[0]!.content).not.toContain("Blocking:");
+
+    const disputed = await decide.execute("call-1", { findingId: id, decision: "dispute", reason: "the check is wrong" });
+    expect(disputed.details.saved).toBe(false);
+    expect(disputed.content[0]!.text).toContain("non-blocking check: it is accepted or rejected, not disputed");
+    expect(await read()).toMatchObject({ block: true });
+
+    const rejected = await decide.execute("call-2", { findingId: id, decision: "reject", reason: "casts are fine here" });
+    expect(rejected.details.saved).toBe(true);
+    expect(await read()).toBeUndefined();
+    expect(pi.draw(cards(pi)[0]!)![1]).toBe("  src/user.ts:1 · no-blind-casts · rejected");
+
+    await pi.command("status");
+    const status = pi.notifications.at(-1)!.message;
+    expect(status.split("\n").find((line) => line.startsWith("DAT-6 "))).toMatch(/no \(override\) .*rule no-blind-casts \(does not block\)$/);
+    expect(status).toContain("Open disputes in this session: 0");
+  });
+
+  test("a reviewer's finding is accepted or rejected by default, and blocks when the repo makes one of its IDs blocking", async () => {
+    const model = fakeModel(makeDir("zita-model-"), [finding]);
+    process.argv[1] = model.script;
+    const reviewed = async (checks?: Record<string, unknown>) => {
+      const root = repo(checks, [reviewer]);
+      const pi = session(root);
+      await pi.emit("session_start", { type: "session_start", reason: "startup" });
+      // No cast in this file: only the reviewer finds something.
+      write(root, "src/user.ts", "const user = null;\nconsole.log(user.name);\n");
+      await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+      await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+      return { decide: pi.tools[0]!, id: /- ([0-9a-f]+) src\/user\.ts:2/.exec(pi.sent[0]!.content)![1]! };
+    };
+
+    const soft = await reviewed();
+    expect((await soft.decide.execute("c", { findingId: soft.id, decision: "dispute", reason: "wrong" })).details.saved).toBe(false);
+    expect((await soft.decide.execute("c", { findingId: soft.id, decision: "reject", reason: "never null" })).details.saved).toBe(true);
+
+    const hard = await reviewed({ "DAT-5": { status: "applied", blocking: true } });
+    expect((await hard.decide.execute("c", { findingId: hard.id, decision: "reject", reason: "never null" })).details.saved).toBe(false);
+    expect((await hard.decide.execute("c", { findingId: hard.id, decision: "dispute", reason: "never null" })).details.saved).toBe(true);
   });
 });
 

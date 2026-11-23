@@ -11,7 +11,7 @@ import { manifestWarning, readManifest } from "./manifest.ts";
 import { loadReviewers } from "./reviews/reviewers.ts";
 import { repoHome } from "./home.ts";
 import { listRepoFiles, readRoleMap, roleMapWarning } from "./roles.ts";
-import reviews from "./reviews/index.ts";
+import reviews, { type ReviewHandle } from "./reviews/index.ts";
 import { loadRules, rulesWarning } from "./rules.ts";
 import { buildSkills, findShadows, readApplied, servedFile, SKILLS } from "./skills.ts";
 import turnEnd from "./turn-end/index.ts";
@@ -138,7 +138,14 @@ export default function zita(pi: ExtensionAPI): void {
       reviewers = error instanceof Error ? error : new Error(String(error));
     }
     const roles = await readRoleMap(status.zitaDir);
-    const report = describeChecks(manifest, reviewers, roles, await listRepoFiles(roles.base), await loadRules(status.zitaDir));
+    const report = describeChecks(
+      manifest,
+      reviewers,
+      roles,
+      await listRepoFiles(roles.base),
+      await loadRules(status.zitaDir),
+      reviewCommands.disputes(),
+    );
     say(ctx, report.text, report.flagged ? "warning" : "info");
   };
 
@@ -186,6 +193,8 @@ export default function zita(pi: ExtensionAPI): void {
 function gateReviews(pi: ExtensionAPI): {
   names: () => string[];
   run: (name: string, args: string, ctx: ExtensionCommandContext) => Promise<boolean>;
+  /** The disputes open in this session; none while the reviewers are off. */
+  disputes: ReviewHandle["disputes"];
 } {
   const handlers = new Map<string, Handler[]>();
   const commands = new Map<string, CommandOptions>();
@@ -235,6 +244,7 @@ function gateReviews(pi: ExtensionAPI): {
     zitaDir: () => active().zitaDir,
     stateDir: () => repoHome(active().gitRoot),
     appliedChecks: async () => (await readManifest(active().zitaDir)).applied,
+    blockingOverrides: async () => (await readManifest(active().zitaDir)).overrides,
     roleMap: () => readRoleMap(active().zitaDir),
     rules: () => loadRules(active().zitaDir),
   });
@@ -308,6 +318,7 @@ function gateReviews(pi: ExtensionAPI): {
   }
 
   return {
+    disputes: () => (reviewsOn ? desk.disputes() : []),
     names: () => [...commands.keys()],
     run: async (name, args, ctx) => {
       const command = commands.get(name);
