@@ -10,7 +10,7 @@ import { loadCode } from "../../src/code-scans/code.ts";
 import { CODE_SCANS, runCodeScans } from "../../src/code-scans/run.ts";
 import { stateCardinalityScan } from "../../src/code-scans/scans/dat-1-state-cardinality.ts";
 import { projectsNotTypeScript } from "../../src/code-scans/typescript.ts";
-import { codeSettings } from "../../src/config.ts";
+import { ConfigSchema, codeSettings } from "../../src/config.ts";
 import zita from "../../src/index.ts";
 import { readRoleMap, type RoleMap } from "../../src/roles.ts";
 import { failedFinding } from "../../src/turn-end/run.ts";
@@ -167,6 +167,19 @@ describe("/zita status for the code scans", () => {
     expect(text).toContain(
       "Not TypeScript (no tsconfig.json from the project's root up to the folder holding .zita/): py. The code scans skip it, so these applied checks are off there: DAT-1, DES-3, TST-13.",
     );
+  });
+});
+
+describe("the library names in zita.json", () => {
+  test("are optional lists of names; an unknown key is refused", () => {
+    expect(codeSettings(ConfigSchema.parse({ version: 1, code: { stateCalls: ["useState"] } }))).toEqual({
+      typedPackages: [],
+      stateCalls: ["useState"],
+      classNameCalls: [],
+      matchCalls: [],
+    });
+    expect(ConfigSchema.safeParse({ version: 1, code: { libraries: ["zod"] } }).success).toBe(false);
+    expect(ConfigSchema.safeParse({ version: 1, code: { stateCalls: [""] } }).success).toBe(false);
   });
 });
 
