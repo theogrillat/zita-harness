@@ -32,9 +32,20 @@ const CHECK_SOURCES = [...sourceFiles("src/code-scans/scans"), ...sourceFiles("s
 
 /**
  * Named numbers in the checks that are not thresholds: units, a fact about
- * booleans, an output buffer and how many planted bugs a message lists.
+ * booleans, an output buffer, how many planted bugs a message lists, and the
+ * numbers a skill states as its rule, which a repo cannot move.
  */
-const NOT_THRESHOLDS = new Set(["BOOLEAN_VALUES", "PERCENT", "MS_PER_DAY", "MS_PER_SECOND", "MAX_OUTPUT_BYTES", "MAX_LISTED"]);
+const NOT_THRESHOLDS = new Set([
+  "BOOLEAN_VALUES",
+  "PERCENT",
+  "MS_PER_DAY",
+  "MS_PER_SECOND",
+  "MAX_OUTPUT_BYTES",
+  "MAX_LISTED",
+  // feature-slices › Shared on the third use (SIM-5); deep-modules › One job (DES-15).
+  "COPIES_ALLOWED_ACROSS_FEATURES",
+  "MIN_FEATURES",
+]);
 
 describe("zita's thresholds", () => {
   test("each has a unique name that says what it measures, the check IDs that read it, and a valid default", () => {
@@ -51,7 +62,7 @@ describe("zita's thresholds", () => {
     }
   });
 
-  test("no check holds a number of its own: every named number in a check is a unit or a display limit", () => {
+  test("no check holds a number of its own: every named number in a check is a unit, a display limit or a skill's own rule", () => {
     for (const file of CHECK_SOURCES) {
       const named = [...readFileSync(join(ROOT, file), "utf8").matchAll(/^const ([A-Z][A-Z0-9_]*) = ("?[\d_.]+"?);/gm)].map((match) => match[1]!);
       expect(named.filter((name) => !NOT_THRESHOLDS.has(name)), file).toEqual([]);
