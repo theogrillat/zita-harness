@@ -127,6 +127,20 @@ test("installing the package makes /zita available, and it is the only thing zit
   expect(notifications(records)).toEqual([]);
 });
 
+test("a real pi session warns once at start about an invalid .zita/, and says nothing with a valid one", async () => {
+  const invalid = makeRepo();
+  write(invalid, ".zita/zita.json", '{"version":2}\n');
+  const invalidRecords = await rpc(invalid, [{ id: "commands", type: "get_commands" }]);
+  expect(notifications(invalidRecords)).toEqual([
+    ["warning", `zita is off: ${join(invalid, ".zita/zita.json")} is invalid: version: Invalid input: expected 1`],
+  ]);
+
+  const valid = makeRepo();
+  write(valid, ".zita/zita.json", '{"version":1}\n');
+  const validRecords = await rpc(valid, [{ id: "commands", type: "get_commands" }]);
+  expect(notifications(validRecords)).toEqual([]);
+});
+
 test("/zita in a real pi session reports off without .zita/ and names it when present", async () => {
   const off = makeRepo();
   const offRecords = await rpc(off, [{ id: "zita", type: "prompt", message: "/zita" }]);

@@ -1,15 +1,21 @@
-import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ExtensionCommandContext,
+  ExtensionContext,
+  RegisteredCommand,
+  ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
 import { refusalForCall, refusalMessage } from "./guard.ts";
+import { repoHome } from "./home.ts";
+import reviews from "./reviews/index.ts";
 import { buildSkills, findShadows, readApplied, servedFile, SKILLS } from "./skills.ts";
-import { describeShadow, describeSkill, describeStatus, resolveStatus } from "./status.ts";
+import { describeShadow, describeSkill, describeStatus, resolveStatus, type ZitaStatus } from "./status.ts";
 
 /** The skill `/zita align-harness` starts. */
 export const ALIGN_SKILL = "align-harness";
 
-/** What `/zita` takes after its name. The handler's switch covers each. */
+/** What `/zita` takes after its name for `.zita/` itself. The reviewers add their own commands. */
 const SUBCOMMANDS = ["unlock", "lock", ALIGN_SKILL] as const;
-
-const USAGE = `Usage: /zita [${SUBCOMMANDS.join(" | ")}]`;
 
 export const OPENED_MESSAGE = [
   ".zita/ is open to the agent for this session.",
@@ -23,6 +29,12 @@ export const CLOSED_MESSAGE = [
 ].join("\n");
 
 type Level = "info" | "warning" | "error";
+type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
+type CommandOptions = Omit<RegisteredCommand, "name" | "sourceInfo">;
+type ActiveStatus = Extract<ZitaStatus, { state: "active" }>;
+
+/** Events after which the session, and so maybe its repo, has changed. Only `session_start` warns. */
+const SESSION_STARTS = new Set(["session_start", "session_tree", "session_switch", "session_branch"]);
 
 function say(ctx: ExtensionContext, message: string, level: Level): void {
   if (ctx.hasUI) ctx.ui.notify(message, level);
@@ -32,11 +44,13 @@ function say(ctx: ExtensionContext, message: string, level: Level): void {
 /**
  * zita's single pi extension.
  *
- * It registers `/zita`, serves zita's skills at session start, and keeps the
- * agent out of `.zita/`. `.zita/` opens for a session only through
+ * It registers `/zita`, serves zita's skills at session start, keeps the agent
+ * out of `.zita/`, and runs the per-edit reviewers (copied from
+ * pi-pair-programmer) while the session's `.zita/` is valid. `.zita/` opens for a session only through
  * `/zita unlock` or `/zita align-harness`, which only the developer can run:
- * zita gives the agent no tool. Without a valid `.zita/` it serves nothing,
- * refuses nothing, and stays silent until `/zita` is run.
+ * zita gives the agent no tool that opens it. Without a `.zita/` it serves
+ * nothing, refuses nothing, reviews nothing, and stays silent until `/zita` is
+ * run; with an invalid one it warns once at session start.
  */
 export default function zita(pi: ExtensionAPI): void {
   /** Sessions in which the developer opened `.zita/`. Kept in memory only, so nothing the agent writes can open it. */
@@ -63,6 +77,10 @@ export default function zita(pi: ExtensionAPI): void {
   pi.on("session_shutdown", (_event, ctx) => {
     open.delete(sessionOf(ctx));
   });
+
+  const reviewCommands = gateReviews(pi);
+  const names = (): string[] => [...SUBCOMMANDS, ...reviewCommands.names()];
+  const usage = () => `Usage: /zita [${names().join(" | ")}]`;
 
   /** The one way `.zita/` opens: a command the developer runs. */
   const openZita = (ctx: ExtensionCommandContext) => {
@@ -100,10 +118,12 @@ export default function zita(pi: ExtensionAPI): void {
   };
 
   pi.registerCommand("zita", {
-    description:
-      "Show whether zita is active here and what each skill holds. `unlock` or `lock` opens or closes .zita/ for this session; `align-harness` opens it and starts the skill",
+    description: `Show whether zita is active here and what each skill holds. \`unlock\` or \`lock\` opens or closes .zita/ for this session; \`align-harness\` opens it and starts the skill; ${reviewCommands
+      .names()
+      .map((name) => `\`${name}\``)
+      .join(", ")} drive the reviewers`,
     getArgumentCompletions: (prefix) => {
-      const items = SUBCOMMANDS.filter((value) => value.startsWith(prefix));
+      const items = names().filter((value) => value.startsWith(prefix.trim()));
       return items.length > 0 ? items.map((value) => ({ value, label: value })) : null;
     },
     handler: async (args, ctx) => {
@@ -123,8 +143,132 @@ export default function zita(pi: ExtensionAPI): void {
           startAlignment(rest.join(" "), ctx);
           return;
         default:
-          say(ctx, `Unknown /zita argument "${subcommand}". ${USAGE}`, "error");
+          if (!(await reviewCommands.run(subcommand, rest.join(" "), ctx)))
+            say(ctx, `Unknown /zita argument "${subcommand}". ${usage()}`, "error");
       }
     },
   });
+}
+
+/**
+ * Loads the reviewers through a view of pi that holds their events, commands
+ * and decision tool, and opens the gate at each session start while the
+ * session's `.zita/` is valid. Returns their commands for `/zita` to route.
+ */
+function gateReviews(pi: ExtensionAPI): {
+  names: () => string[];
+  run: (name: string, args: string, ctx: ExtensionCommandContext) => Promise<boolean>;
+} {
+  const handlers = new Map<string, Handler[]>();
+  const commands = new Map<string, CommandOptions>();
+  let decisionTool: ToolDefinition | undefined;
+  let toolRegistered = false;
+  let status: ZitaStatus | undefined;
+  let reviewsOn = false;
+
+  const active = (): ActiveStatus => {
+    if (status?.state !== "active") throw new Error("zita reviews ran without an active .zita/");
+    return status;
+  };
+
+  const gated = new Proxy(pi, {
+    get(target, property, receiver) {
+      switch (property) {
+        case "on":
+          return (name: string, handler: Handler) => {
+            handlers.set(name, [...(handlers.get(name) ?? []), handler]);
+          };
+        case "registerCommand":
+          return (name: string, options: CommandOptions) => {
+            commands.set(name, options);
+          };
+        case "registerTool":
+          return (tool: ToolDefinition) => {
+            decisionTool = tool;
+          };
+        case "registerShortcut":
+          return (
+            key: Parameters<ExtensionAPI["registerShortcut"]>[0],
+            options: Parameters<ExtensionAPI["registerShortcut"]>[1],
+          ) => {
+            target.registerShortcut(key, {
+              ...options,
+              handler: (ctx) => (reviewsOn ? options.handler(ctx) : undefined),
+            });
+          };
+        default: {
+          const value: unknown = Reflect.get(target, property, receiver);
+          return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+        }
+      }
+    },
+  });
+  reviews(gated, {
+    zitaDir: () => active().zitaDir,
+    stateDir: () => repoHome(active().gitRoot),
+  });
+
+  async function dispatch(name: string, event: unknown, ctx: ExtensionContext): Promise<unknown> {
+    let result: unknown;
+    for (const handler of handlers.get(name) ?? []) result = (await handler(event, ctx)) ?? result;
+    return result;
+  }
+
+  function enableTool(): void {
+    if (decisionTool === undefined) return;
+    if (!toolRegistered) {
+      pi.registerTool(decisionTool);
+      toolRegistered = true;
+      return;
+    }
+    const tools = pi.getActiveTools();
+    if (!tools.includes(decisionTool.name)) pi.setActiveTools([...tools, decisionTool.name]);
+  }
+
+  function disableTool(): void {
+    if (decisionTool === undefined || !toolRegistered) return;
+    const name = decisionTool.name;
+    const tools = pi.getActiveTools();
+    if (tools.includes(name)) pi.setActiveTools(tools.filter((tool) => tool !== name));
+  }
+
+  /** Re-reads `.zita/` for the session in `ctx` and opens or closes the gate. */
+  async function refresh(ctx: ExtensionContext, warn: boolean): Promise<void> {
+    status = await resolveStatus(ctx.cwd);
+    if (warn && status.state === "invalid") say(ctx, describeStatus(status), "warning");
+    const on = status.state === "active";
+    if (on) enableTool();
+    else {
+      disableTool();
+      // A previous session in this process had reviews running: stop them.
+      if (reviewsOn) await dispatch("session_shutdown", { type: "session_shutdown" }, ctx);
+    }
+    reviewsOn = on;
+  }
+
+  // SAFETY: the names come from the reviewers' own `pi.on` calls, including
+  // OMP-only events that pi never emits.
+  const on = pi.on.bind(pi) as unknown as (name: string, handler: Handler) => void;
+  for (const name of new Set([...handlers.keys(), "session_start"])) {
+    on(name, async (event, ctx) => {
+      if (SESSION_STARTS.has(name)) await refresh(ctx, name === "session_start");
+      if (!reviewsOn) return undefined;
+      return await dispatch(name, event, ctx);
+    });
+  }
+
+  return {
+    names: () => [...commands.keys()],
+    run: async (name, args, ctx) => {
+      const command = commands.get(name);
+      if (command === undefined) return false;
+      if (!reviewsOn) {
+        const current = status ?? (await resolveStatus(ctx.cwd));
+        say(ctx, describeStatus(current), current.state === "invalid" ? "error" : "info");
+        return true;
+      }
+      await command.handler(args, ctx);
+      return true;
+    },
+  };
 }
