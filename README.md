@@ -61,7 +61,7 @@ Skills are rebuilt at every session start and `/reload`, so an edit to `.zita/` 
 
 pi keeps the first skill of a name it finds, and skills from an extension come last. A user or project skill with the same name as one of zita's hides zita's. zita warns at session start and in `/zita`, naming the skill pi kept. Remove it to get zita's.
 
-Served today as paradigm plus applied: `choose-the-right-state`, `design-doctrine`, `deep-modules`, `functional-core`, `feature-slices`, `testing`, `outside-services`, `server-use-case`, `quality-check` and `skills-retrospective`. Where a paradigm speaks of where code lives, it names roles (feature, registry, shared code, action, adapter, domain, edge, wire types, UI kit), not folders. `skills-retrospective` is served with `disable-model-invocation: true`: the model never picks it, and only a person starts it with `/skill:skills-retrospective`.
+Served today as paradigm plus applied: `choose-the-right-state`, `design-doctrine`, `deep-modules`, `functional-core`, `feature-slices`, `testing`, `outside-services`, `server-use-case`, `frontend-dialect`, `quality-check` and `skills-retrospective`. A repo cannot add a skill of its own: every skill has a paradigm in zita. Where a paradigm speaks of where code lives, it names roles (feature, registry, shared code, action, adapter, domain, edge, wire types, UI kit), not folders. `skills-retrospective` is served with `disable-model-invocation: true`: the model never picks it, and only a person starts it with `/skill:skills-retrospective`.
 
 pigen's applied files live in `test/fixtures/pigen/.zita/` until pigen carries its own `.zita/`. The tests serve every skill from it.
 
