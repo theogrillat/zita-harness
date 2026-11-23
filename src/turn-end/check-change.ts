@@ -103,7 +103,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const change = readChange(gitRoot, roles.base, ids);
   if (!("read" in change)) return { run: change, size: { files: 0, lines: 0 }, fingerprint: "unread" };
   if (change.changedFiles.length === 0) return null;
-  const tools = await withToolbox({ base: roles.base, gitRoot, roles, applied: manifest.applied, stateDir }, (toolbox) => runChecks(change, toolbox, checks));
+  const tools = await withToolbox({ base: roles.base, gitRoot, roles, applied: manifest.applied, stateDir, settings }, (toolbox) => runChecks(change, toolbox, checks));
   const scans = runCodeScans(change, roles, manifest.applied, settings, failedFinding, loadCode);
   const run = merge(
     { ...tools, ...(scans.notTypeScript.projects.length > 0 ? { notTypeScript: scans.notTypeScript } : {}) },

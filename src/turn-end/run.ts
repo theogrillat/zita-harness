@@ -11,6 +11,7 @@ import { frontDoorTestCheck } from "./checks/tst-10-front-door-test.ts";
 import { weakenedSuiteCheck } from "./checks/tst-6-weakened-suite.ts";
 import { domainHasUnitTestsCheck } from "./checks/tst-9-domain-has-unit-tests.ts";
 import { TOOL_CHECKS } from "./checks/tool-checks.ts";
+import { GATES } from "../gates/index.ts";
 import type { CheckFinding, GitCheck, TurnEndCheck } from "./findings.ts";
 import { layoutOf } from "./layout.ts";
 import type { Repo } from "./repo.ts";
@@ -33,8 +34,8 @@ export const GIT_CHECKS: readonly GitCheck[] = [
   domainHasUnitTestsCheck,
 ];
 
-/** Every single-run check: the git ones, then the ones that run a tool. */
-export const TURN_END_CHECKS: readonly TurnEndCheck[] = [...GIT_CHECKS, ...TOOL_CHECKS];
+/** Every single-run check: the git ones, the ones that run a tool, then the gates that run at push only. */
+export const TURN_END_CHECKS: readonly TurnEndCheck[] = [...GIT_CHECKS, ...TOOL_CHECKS, ...GATES];
 
 /**
  * Where the single-run checks run: when the agent ends a turn, and in the git
