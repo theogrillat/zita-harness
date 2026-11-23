@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { countStatuses, type Manifest } from "./manifest.ts";
+import { countStatuses, isNotDecided, type Manifest } from "./manifest.ts";
 import { ROLE_IDS, type RoleMap } from "./roles.ts";
 import type { Applied } from "./skills.ts";
 import { showValue, type ThresholdSet } from "./thresholds.ts";
@@ -81,6 +81,9 @@ function thresholdLines(set: ThresholdSet): string[] {
 function statusStage(manifest: Manifest): string {
   if (manifest.problem === "missing") return "not started: checks.json is missing";
   if (manifest.problem !== null) return `not done: checks.json is invalid (${manifest.problem})`;
+  const notDecided = manifest.rows.filter(isNotDecided).length;
+  if (manifest.flags.length === 0 && notDecided > 0)
+    return `in progress: nothing flagged, ${plural(notDecided, "ID is", "IDs are")} pending and not decided yet`;
   if (manifest.flags.length === 0) return "done: every check ID has a status, nothing flagged";
   const none = countStatuses(manifest).none;
   const parts: string[] = [];

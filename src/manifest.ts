@@ -77,9 +77,29 @@ function judge(file: string, problem: string | null, entries: Record<string, z.i
   return { file, problem, rows, flags, applied, overrides };
 }
 
+/**
+ * How the reason of a `pending` status begins when the alignment has not
+ * decided it yet: the developer stopped before reaching it. The status holds,
+ * and the next alignment run picks it up.
+ */
+export const NOT_DECIDED = "not decided yet";
+
+/** Whether a row is `pending` only because the alignment has not decided it yet. */
+export function isNotDecided(row: CheckRow): boolean {
+  return row.status === "pending" && row.reason !== null && row.reason.toLowerCase().startsWith(NOT_DECIDED);
+}
+
 /** Reads `<zitaDir>/checks.json` and judges it. Never throws: a bad file counts as no statuses. */
-export async function readManifest(zitaDir: string): Promise<Manifest> {
-  const file = join(zitaDir, CHECKS_FILE);
+export function readManifest(zitaDir: string): Promise<Manifest> {
+  return readManifestFile(join(zitaDir, CHECKS_FILE));
+}
+
+/**
+ * Reads `file` as a manifest, through the same schema as `checks.json`: a
+ * proposed manifest is judged exactly as the written one will be. Never
+ * throws: a bad file counts as no statuses.
+ */
+export async function readManifestFile(file: string): Promise<Manifest> {
   let text: string;
   try {
     text = await readFile(file, "utf8");
