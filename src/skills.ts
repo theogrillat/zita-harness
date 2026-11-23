@@ -80,6 +80,14 @@ export const SKILLS: readonly SkillDefinition[] = [
       "another, printing to the console, or putting a value inside a log message.",
   },
   {
+    name: "frontend-dialect",
+    description:
+      "Use when writing, editing or reviewing UI code: a page, a view, a dialog, a notice, a style or the shared UI " +
+      "kit. Load it whenever you would otherwise write a response type by hand, call a notice library directly, " +
+      "open the browser's confirm box, write a colour value, put logic in a page file, edit a generated primitive, " +
+      'or add a "helper" module. State and server data live in choose-the-right-state.',
+  },
+  {
     name: "quality-check",
     description:
       "Use when you are given a finding to fix, a message that points at a skill section, or a reviewer's finding " +
