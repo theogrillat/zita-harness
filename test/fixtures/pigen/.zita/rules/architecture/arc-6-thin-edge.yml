@@ -27,6 +27,10 @@ fixtures:
 id: arc-6-thin-route-files
 check: ARC-6
 roles: [registry]
+exceptPaths:
+  - apps/server/**
+  - apps/web/src/app/*
+  - apps/web/src/app/!(routes)/**
 language: TypeScript
 message: "ARC-6: a route file only maps a URL to a feature component. Move the hook into that component or a hook in the feature folder. → frontend-dialect › Component shape"
 rule:

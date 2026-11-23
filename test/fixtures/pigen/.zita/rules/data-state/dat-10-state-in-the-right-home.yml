@@ -2,6 +2,7 @@ id: dat-10-shared-state-lives-in-atoms
 check: DAT-10
 roles: [feature, registry, core, platform]
 exceptRoles: [ui-kit, wire-types]
+exceptPaths: ["apps/server/**"]
 language: TypeScript
 message: "DAT-10: shared client state lives in a Jotai atom and server data in a query atom. A React Context re-renders every consumer and hides who owns the value. → choose-the-right-state › Where state lives"
 rule:
