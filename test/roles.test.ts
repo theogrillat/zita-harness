@@ -47,7 +47,8 @@ describe("the role list", () => {
 
 describe("pigen's layout", () => {
   const files = readFileSync(fixture("pigen-files.txt"), "utf8").trim().split("\n");
-  const pigen = () => readMap(readFileSync(fixture("pigen-roles.json"), "utf8"));
+  const pigen = () =>
+    readMap(readFileSync(fixture("pigen/.zita/roles.json"), "utf8"));
 
   test("gives every file the same zone as pigen's own zones", async () => {
     const map = await pigen();
