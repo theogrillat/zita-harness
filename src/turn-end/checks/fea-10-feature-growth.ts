@@ -1,4 +1,4 @@
-import type { TurnEndCheck } from "../findings.ts";
+import type { GitCheck } from "../findings.ts";
 import type { Layout } from "../layout.ts";
 
 const PERCENT = 100;
@@ -13,7 +13,7 @@ function featureLines(layout: Layout, feature: string, files: readonly string[],
 }
 
 /** The size of each feature the change touched, tests left out, against its size at the base. */
-export const featureGrowthCheck: TurnEndCheck = {
+export const featureGrowthCheck: GitCheck = {
   id: "FEA-10",
   roles: ["feature"],
   run(repo, layout) {

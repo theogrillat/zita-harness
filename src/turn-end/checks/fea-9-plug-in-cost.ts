@@ -1,10 +1,10 @@
-import type { TurnEndCheck } from "../findings.ts";
+import type { GitCheck } from "../findings.ts";
 
 /**
  * When a change adds a feature, the files it touched outside that feature and
  * the registries. Each one is a place the feature leaked into.
  */
-export const plugInCostCheck: TurnEndCheck = {
+export const plugInCostCheck: GitCheck = {
   id: "FEA-9",
   roles: ["feature"],
   run(repo, layout) {

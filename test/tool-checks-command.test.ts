@@ -1,0 +1,120 @@
+/**
+ * Command seam: zita's built command runs the tool-backed checks on
+ * temporary git repos, with real tools: the repo's own vitest, and the
+ * gitleaks on this machine through a real `git commit`.
+ */
+import { spawnSync } from "node:child_process";
+import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, test } from "vitest";
+import { repoHome } from "../src/home.ts";
+import { FINDINGS_LOG } from "../src/turn-end/log.ts";
+import { which } from "../src/tools.ts";
+import { makeDir, write, writeRoles } from "./helpers.ts";
+
+const ZITA = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const CLI = join(ZITA, "dist/cli.js");
+const GITLEAKS = await which("gitleaks", process.env);
+
+const home = makeDir("zita-home-");
+const globalConfig = join(home, "gitconfig");
+writeFileSync(globalConfig, "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n");
+const env = { ...process.env, ZITA_HOME: home, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" };
+
+function run(command: string, args: readonly string[], cwd: string, extra: NodeJS.ProcessEnv = {}) {
+  const result = spawnSync(command, args, { cwd, encoding: "utf8", env: { ...env, ...extra } });
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+const git = (cwd: string, ...args: string[]) => run("git", args, cwd);
+const zita = (cwd: string, args: string[], extra: NodeJS.ProcessEnv = {}) => run(process.execPath, [CLI, ...args], cwd, extra);
+
+/** A committed repo with zita on, `checks` applied, and domain code under `src/` with its tests. */
+function zitaRepo(checks: string[], files: Record<string, string> = {}): string {
+  const root = makeDir();
+  git(root, "init", "-q");
+  write(root, ".zita/zita.json", '{"version":1}');
+  write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, { status: "applied" }])) }));
+  writeRoles(root);
+  for (const [path, content] of Object.entries(files)) write(root, path, content);
+  git(root, "add", ".");
+  expect(git(root, "commit", "-qm", "start", "--no-verify").code).toBe(0);
+  return root;
+}
+
+function loggedRuns(root: string): { stage: string; outcome: string; unavailable: { check: string }[] }[] {
+  return readFileSync(join(repoHome(root, env), FINDINGS_LOG), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { type: string; stage: string; outcome: string; unavailable: { check: string }[] })
+    .filter((record) => record.type === "run");
+}
+
+describe("the affected tests, with the repo's own vitest", () => {
+  /** A repo whose tests run with vitest: zita's own install stands in for the repo's. */
+  function vitestRepo(): string {
+    const root = zitaRepo(["BLD-2", "TST-8"], {
+      ".gitignore": "node_modules\n",
+      "package.json": JSON.stringify({ type: "module", devDependencies: { vitest: "*", "@vitest/coverage-v8": "*" } }),
+      "src/clock.ts": "export function tick(): number {\n  return 1;\n}\n",
+      "src/clock.test.ts": 'import { expect, test } from "vitest";\nimport { tick } from "./clock.ts";\n\ntest("ticks", () => {\n  expect(tick()).toBe(1);\n});\n',
+    });
+    symlinkSync(join(ZITA, "node_modules"), join(root, "node_modules"));
+    return root;
+  }
+
+  test("a new line no test runs is reported, and blocks the push", () => {
+    const root = vitestRepo();
+    write(root, "src/clock.ts", "export function tick(): number {\n  return 1;\n}\n\nexport function tock(): number {\n  return 2;\n}\n");
+
+    const { code, stderr } = zita(root, ["check", "push"]);
+
+    expect(stderr).toContain("TST-8 · 1 new statements are not run by any test (lines 6). Add the case that reaches them, or delete them (src/clock.ts) → testing › A test must be able to fail");
+    expect(stderr).not.toContain("BLD-2");
+    expect(code).toBe(1);
+  });
+
+  test("a failing test it affects blocks the push; the commit does not run tests", () => {
+    const root = vitestRepo();
+    write(root, "src/clock.ts", "export function tick(): number {\n  return 2;\n}\n");
+
+    expect(zita(root, ["check", "commit"]).code).toBe(0);
+    const { code, stderr } = zita(root, ["check", "push"]);
+
+    expect(stderr).toContain("BLD-2 · test failed: ticks. AssertionError: expected 2 to be 1");
+    expect(stderr).toContain("(src/clock.test.ts) → quality-check › Fixing, not passing");
+    expect(code).toBe(1);
+  });
+});
+
+describe("staged secrets", () => {
+  const SECRET = 'export const key = "AKIAIOSFODNN7EXAMPLA";\n';
+
+  test.skipIf(GITLEAKS === null)("stop a real commit through zita's hook, with gitleaks on the machine", () => {
+    const root = zitaRepo(["PRD-13"]);
+    expect(zita(root, ["hooks", "install"]).code).toBe(0);
+    write(root, "src/token.ts", SECRET);
+    git(root, "add", "src/token.ts");
+
+    const commit = git(root, "commit", "-qm", "add a token");
+
+    expect(commit.code).not.toBe(0);
+    expect(commit.stderr).toContain("zita stopped the commit");
+    expect(commit.stderr).toMatch(/PRD-13 · a secret is about to be committed \(aws-access-token: .*\(src\/token\.ts:1\) → outside-services › Secrets stay secret/);
+    expect(git(root, "log", "--oneline").stdout.trim().split("\n")).toHaveLength(1);
+  });
+
+  test("with no gitleaks on the machine, the check is off and the commit says so", () => {
+    const root = zitaRepo(["PRD-13", "DES-20"]);
+    write(root, "src/token.ts", SECRET);
+    git(root, "add", "src/token.ts");
+
+    // Only git's own folder on PATH: no gitleaks.
+    const gitDir = dirname(spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim());
+    const { code, stdout } = zita(root, ["check", "commit"], { PATH: gitDir });
+
+    expect(code).toBe(0);
+    expect(stdout).toContain("zita: 1 check did not run at this commit:\n- PRD-13: gitleaks is not on this machine. Install: brew install gitleaks");
+    expect(loggedRuns(root).at(-1)).toMatchObject({ stage: "commit", outcome: "clean", unavailable: [{ check: "PRD-13" }] });
+  });
+});

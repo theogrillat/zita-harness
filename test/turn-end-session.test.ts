@@ -3,13 +3,13 @@
  * temporary git repo with a `.zita/`.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import zita from "../src/index.ts";
 import { repoHome } from "../src/home.ts";
 import { FINDINGS_LOG } from "../src/turn-end/log.ts";
-import { TURN_END_CHECKS } from "../src/turn-end/run.ts";
+import { GIT_CHECKS, TURN_END_CHECKS } from "../src/turn-end/run.ts";
 import { allApplied, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
@@ -143,6 +143,7 @@ interface LogRecord {
   type: string;
   outcome?: string;
   ran?: string[];
+  unavailable?: { check: string; reason: string }[];
   check?: string;
   blocking?: boolean;
 }
@@ -324,7 +325,30 @@ describe("checks when a turn ends", () => {
     expect(pi.notifications).toEqual([]);
   });
 
-  test("ending a turn in pigen runs the twelve checks, from zita alone", async () => {
+  test("the tests the change affects run with the repo's own vitest, and a new line no test runs is sent back", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "BLD-2": { status: "applied" }, "TST-8": { status: "applied" }, "TST-19": { status: "applied" } } }));
+    writeRoles(root);
+    write(root, ".gitignore", "node_modules\n");
+    write(root, "package.json", JSON.stringify({ type: "module", devDependencies: { vitest: "*", "@vitest/coverage-v8": "*" } }));
+    write(root, "src/clock.ts", "export function tick(): number {\n  return 1;\n}\n");
+    write(root, "src/clock.test.ts", 'import { expect, test } from "vitest";\nimport { tick } from "./clock.ts";\n\ntest("ticks", () => {\n  expect(tick()).toBe(1);\n});\n');
+    commitAll(root);
+    // zita's own install stands in for the repo's.
+    symlinkSync(join(import.meta.dirname, "..", "node_modules"), join(root, "node_modules"));
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/clock.ts", "export function tick(): number {\n  return 1;\n}\n\nexport function tock(): number {\n  return 2;\n}\n");
+
+    const result = await pi.stop();
+    expect(result?.continue).toBe(true);
+    expect(result!.entries[0]!.content).toContain("src/clock.ts TST-8 · 1 new statements are not run by any test (lines 6)");
+    expect(result!.entries[0]!.content).toMatch(/TST-19 · 1 tests ran in \d+ ms; slowest: ticks/);
+    expect(runs(root)[0]!.ran).toEqual(["BLD-2", "TST-8", "TST-19"]);
+  });
+
+  test("ending a turn in pigen runs the git checks and every tool check it can, from zita alone", async () => {
     const root = makeRepo();
     const files = readFileSync(join(import.meta.dirname, "fixtures", "pigen-files.txt"), "utf8").trim().split("\n");
     // pigen without its hook file: zita runs the checks itself.
@@ -339,7 +363,13 @@ describe("checks when a turn ends", () => {
 
     const result = await pi.stop();
     expect(runs(root)).toHaveLength(1);
-    expect(runs(root)[0]!.ran).toEqual(TURN_END_CHECKS.map((check) => check.id));
+    const [run] = runs(root);
+    expect(run!.ran!.slice(0, GIT_CHECKS.length)).toEqual(GIT_CHECKS.map((check) => check.id));
+    // pigen's empty files install no vitest; the secrets scan runs at commit only.
+    expect(run!.unavailable!.map((off) => off.check)).toEqual(["BLD-2", "TST-8", "TST-19", "PRD-17"]);
+    expect([...run!.ran!, ...run!.unavailable!.map((off) => off.check)].toSorted()).toEqual(
+      TURN_END_CHECKS.map((check) => check.id).filter((id) => id !== "PRD-13").toSorted(),
+    );
     expect(result?.continue).toBe(true);
     expect(result!.entries[0]!.content).toContain("apps/server/src/common/utils.ts DES-20 · a file with this name collects unrelated functions");
   });

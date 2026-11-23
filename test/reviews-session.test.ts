@@ -857,7 +857,7 @@ describe("the check manifest at session start", () => {
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     expect(pi.notifications).toEqual([
       {
-        message: `zita: ${manifest(root)} is missing: 110 check IDs have no status. /zita status lists them.`,
+        message: `zita: ${manifest(root)} is missing: 111 check IDs have no status. /zita status lists them.`,
         level: "warning",
       },
     ]);

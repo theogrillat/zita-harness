@@ -1,0 +1,68 @@
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import type { Found } from "./findings.ts";
+import type { Repo } from "./repo.ts";
+import { execTool, PACKAGE_ROOT, type ToolRun } from "../tools.ts";
+import type { RoleMap } from "../roles.ts";
+
+/** Where the checks run: what a check reads to know whether it can run here. */
+export interface Where {
+  /** The folder holding `.zita/`: the base of every path a check reports. */
+  base: string;
+  gitRoot: string;
+  roles: RoleMap;
+  /** The check IDs the repo marks `applied`. */
+  applied: ReadonlySet<string>;
+  env: NodeJS.ProcessEnv;
+  /** Where zita's own dependencies are looked for. */
+  packageRoot: string;
+}
+
+/** What a tool-backed check uses to run its tool. Tests hand a check a fake one. */
+export interface Toolbox extends Where {
+  /** A folder of zita's, outside the repo, for the reports tools write. Emptied after the run. */
+  scratch: string;
+  /** Runs a program and waits for it. */
+  exec(file: string, args: readonly string[], cwd: string): Promise<ToolRun>;
+  /** Runs `make` once per run and key: checks that read one tool's report share it. */
+  once<T>(key: string, make: () => Promise<T>): Promise<T>;
+}
+
+/**
+ * Whether the checks that scan the code (dead code, the import graph,
+ * copy-paste, security) report over the whole tree or only on the files the
+ * change touched. The whole tree for now, as pigen's harness does; how "new
+ * edits only" works is its own decision. This is the one place to switch it.
+ */
+export const SCAN_SCOPE: "tree" | "change" = "tree";
+
+/** A scan's findings, kept to the scope above. */
+export function inScanScope(found: readonly Found[], repo: Repo, scope: "tree" | "change" = SCAN_SCOPE): Found[] {
+  if (scope === "tree") return [...found];
+  const changed = new Set(repo.changedFiles.map((file) => file.path));
+  return found.filter((finding) => finding.file !== undefined && changed.has(finding.file));
+}
+
+/** Runs `use` with a real toolbox whose scratch folder lives in `stateDir`, and removes that folder after. */
+export async function withToolbox<T>(where: Omit<Where, "env" | "packageRoot"> & { stateDir: string; env?: NodeJS.ProcessEnv }, use: (tools: Toolbox) => Promise<T>): Promise<T> {
+  const { stateDir, env = process.env, ...rest } = where;
+  await mkdir(stateDir, { recursive: true });
+  const scratch = await mkdtemp(join(stateDir, "run-"));
+  const shared = new Map<string, Promise<unknown>>();
+  const tools: Toolbox = {
+    ...rest,
+    env,
+    packageRoot: PACKAGE_ROOT,
+    scratch,
+    exec: (file, args, cwd) => execTool(file, args, cwd, env),
+    once: <V>(key: string, make: () => Promise<V>) => {
+      if (!shared.has(key)) shared.set(key, make());
+      return shared.get(key) as Promise<V>;
+    },
+  };
+  try {
+    return await use(tools);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
