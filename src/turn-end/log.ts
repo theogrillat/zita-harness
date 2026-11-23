@@ -1,6 +1,6 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { CheckFinding } from "./findings.ts";
+import type { CheckFinding, CodeSource } from "./findings.ts";
 import type { CheckRun, Stage } from "./run.ts";
 
 /** The findings log's name inside zita's folder for one checkout. */
@@ -17,6 +17,39 @@ export interface LoggedRun {
   size: { files: number; lines: number };
   run: CheckRun;
   outcome: RunOutcome;
+}
+
+/** Where a decided finding was raised: after an edit, or by the turn-end checks. */
+export type DecisionStage = "edit" | "turn-end";
+
+/** What produced a decided finding. */
+export type DecisionSource = "reviewer" | CodeSource | "turn-end";
+
+/** The agent's decision on one finding, as the findings log keeps it. */
+export interface LoggedDecision {
+  stage: DecisionStage;
+  /** The check ID the finding belongs to; null for a reviewer's finding whose title names none of the IDs it covers. */
+  check: string | null;
+  /** Absent when it is no longer known, such as after `.zita/` changed between the finding and the decision. */
+  source?: DecisionSource | undefined;
+  /** The reviewer's name, the rule's id, the lint rule's name or `type check`, when known. */
+  by?: string | undefined;
+  blocking: boolean;
+  decision: "accept" | "reject" | "dispute";
+  reason: string;
+  title: string;
+  file?: string | undefined;
+  line?: number | undefined;
+}
+
+/**
+ * Appends the agent's decision on one finding to the findings log in `dir`, so
+ * the summary can count rejections and disputes per check, with their reasons.
+ */
+export async function logDecision(dir: string, entry: LoggedDecision, time = new Date()): Promise<void> {
+  const record = { type: "decision", time: time.toISOString(), ...entry };
+  await mkdir(dir, { recursive: true });
+  await appendFile(join(dir, FINDINGS_LOG), `${JSON.stringify(record)}\n`);
 }
 
 /**
