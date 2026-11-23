@@ -1,5 +1,7 @@
 import { countStatuses, describeFlag, type Manifest } from "./manifest.ts";
-import { REVIEWERS_FILE, type ReviewerConfig } from "./reviews/reviewers.ts";
+import { REVIEWERS_FILE, roleNotMapped, type ReviewerConfig } from "./reviews/reviewers.ts";
+import { describeRoleMap } from "./role-table.ts";
+import type { RoleMap } from "./roles.ts";
 
 /** What `/zita status` shows, and whether anything in it is flagged. */
 export interface CheckReport {
@@ -14,10 +16,14 @@ function reviewerName(reviewer: ReviewerConfig, index: number): string {
 }
 
 /** What runs for one ID in this repo. A check that is not applied runs nothing. */
-function enforcement(id: string, applied: boolean, reviewers: readonly ReviewerConfig[] | Error): string {
+function enforcement(id: string, applied: boolean, reviewers: readonly ReviewerConfig[] | Error, roles: RoleMap): string {
   if (!applied) return "off";
   if (reviewers instanceof Error) return `unknown (${REVIEWERS_FILE} is invalid)`;
-  const names = reviewers.flatMap((reviewer, index) => (reviewer.checks.includes(id) ? [reviewerName(reviewer, index)] : []));
+  const names = reviewers.flatMap((reviewer, index) => {
+    if (!reviewer.checks.includes(id)) return [];
+    const name = reviewerName(reviewer, index);
+    return [roleNotMapped(reviewer, roles) ? `${name} (off: role not mapped)` : name];
+  });
   return names.length > 0 ? names.join(", ") : "nothing yet";
 }
 
@@ -33,23 +39,29 @@ function table(rows: string[][]): string[] {
 
 /**
  * `/zita status`: per check ID, its name, status, reason and what enforces it
- * here; then every flag; then the counts by status. `reviewers` is the repo's
+ * here; then every flag; then the counts by status. Before the table, the
+ * role map and how many of `files` play no role. `reviewers` is the repo's
  * reviewer list, or the error that kept it from loading.
  */
-export function describeChecks(manifest: Manifest, reviewers: readonly ReviewerConfig[] | Error): CheckReport {
+export function describeChecks(
+  manifest: Manifest,
+  reviewers: readonly ReviewerConfig[] | Error,
+  roles: RoleMap,
+  files: readonly string[],
+): CheckReport {
   const lines: string[] = [];
   if (manifest.problem === "missing") lines.push(`No ${manifest.file}: no check ID has a status.`);
   else if (manifest.problem !== null) lines.push(`${manifest.file} is invalid: ${manifest.problem}. Every check ID counts as having no status.`);
   else lines.push(`Check statuses from ${manifest.file}`);
   if (reviewers instanceof Error) lines.push(`Reviewers not loaded: ${reviewers.message}`);
-  lines.push("");
+  lines.push("", ...describeRoleMap(roles, files), "");
 
   const rows = manifest.rows.map((row) => [
     row.check.id,
     row.check.name,
     row.status ?? "NO STATUS",
     row.reason ?? NONE,
-    enforcement(row.check.id, row.status === "applied", reviewers),
+    enforcement(row.check.id, row.status === "applied", reviewers, roles),
   ]);
   lines.push(...table([["ID", "Check", "Status", "Reason", "Enforced by"], ...rows]));
 
@@ -65,6 +77,6 @@ export function describeChecks(manifest: Manifest, reviewers: readonly ReviewerC
   );
   return {
     text: lines.join("\n"),
-    flagged: manifest.flags.length > 0 || (manifest.problem !== null && manifest.problem !== "missing") || reviewers instanceof Error,
+    flagged: manifest.flags.length > 0 || (manifest.problem !== null && manifest.problem !== "missing") || reviewers instanceof Error || (roles.problem !== null && roles.problem !== "missing"),
   };
 }
