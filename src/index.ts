@@ -16,6 +16,7 @@ import { loadReviewers } from "./reviews/reviewers.ts";
 import { repoHome } from "./home.ts";
 import { listRepoFiles, readRoleMap, roleMapWarning } from "./roles.ts";
 import reviews, { type ReviewHandle } from "./reviews/index.ts";
+import { loadLint, lintWarning } from "./lint.ts";
 import { loadRules, rulesWarning } from "./rules.ts";
 import { buildSkills, findShadows, readApplied, servedFile, SKILLS } from "./skills.ts";
 import turnEnd from "./turn-end/index.ts";
@@ -179,6 +180,7 @@ export default function zita(pi: ExtensionAPI): void {
       roles,
       await listRepoFiles(roles.base),
       await loadRules(status.zitaDir),
+      await loadLint(status.zitaDir),
       reviewCommands.disputes(),
       manifest.applied.has(TYPE_CHECK.id) ? { base: typeScriptFor(roles.base).origin, projects: reviewCommands.typeProjects() } : null,
     );
@@ -288,6 +290,7 @@ function gateReviews(pi: ExtensionAPI): {
     blockingOverrides: async () => (await readManifest(active().zitaDir)).overrides,
     roleMap: () => readRoleMap(active().zitaDir),
     rules: () => loadRules(active().zitaDir),
+    lint: () => loadLint(active().zitaDir),
   });
   // The turn-end checks share the gate and the reviewers' decision step.
   turnEnd(
@@ -336,6 +339,8 @@ function gateReviews(pi: ExtensionAPI): {
       if (roles !== null) say(ctx, roles, "warning");
       const rules = rulesWarning(await loadRules(status.zitaDir));
       if (rules !== null) say(ctx, rules, "warning");
+      const lint = lintWarning(await loadLint(status.zitaDir));
+      if (lint !== null) say(ctx, lint, "warning");
     }
     const on = status.state === "active";
     if (on) enableTool();

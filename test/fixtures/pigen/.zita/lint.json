@@ -1,0 +1,28 @@
+{
+  "rules": {
+    "noAlert": { "check": "FEA-11" },
+    "noConsole": { "check": "PRD-14" },
+    "noImportCycles": { "check": "ARC-2" },
+    "noPrivateImports": { "check": "ARC-5" },
+    "noExcessiveLinesPerFunction": { "check": "ARC-6", "roles": ["registry"], "options": { "maxLines": 30 } },
+    "noExplicitAny": { "check": "ARC-7" },
+    "noMagicNumbers": { "check": "ARC-10", "exceptRoles": ["test"] },
+    "useExhaustiveSwitchCases": { "check": "DAT-4" },
+    "noNonNullAssertion": { "check": "DAT-5" },
+    "noUnnecessaryConditions": { "check": "DAT-5" },
+    "useExhaustiveDependencies": { "check": "DAT-12" },
+    "noUselessCatch": { "check": "DES-10" },
+    "noExcessiveCognitiveComplexity": { "check": "DES-11", "options": { "maxAllowedComplexity": 12 } },
+    "noUnusedVariables": { "check": "SIM-1" },
+    "noUnusedFunctionParameters": { "check": "SIM-1" },
+    "noUnusedImports": { "check": "SIM-1" },
+    "noTsIgnore": { "check": "SIM-4" },
+    "useMaxParams": { "check": "SIM-7" },
+    "noParameterAssign": { "check": "SIM-10", "options": { "propertyAssignment": "deny" } },
+    "noFocusedTests": { "check": "TST-6" },
+    "noSkippedTests": { "check": "TST-6" },
+    "noFloatingPromises": { "check": "PRD-4" },
+    "noMisusedPromises": { "check": "PRD-4" },
+    "noEmptyBlockStatements": { "check": "PRD-16" }
+  }
+}
