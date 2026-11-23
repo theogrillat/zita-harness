@@ -6,6 +6,7 @@ import {
   mkdtemp,
   open,
   opendir,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -597,7 +598,9 @@ async function copyOverlay(
 }> {
   const storage = await attempt("storage-failed", async () => {
     await mkdir(storageRoot, { recursive: true, mode: 0o700 });
-    return await mkdtemp(path.join(storageRoot, "zita-baseline-"));
+    return await mkdtemp(
+      path.join(storageRoot, `${BASELINE_PREFIX}${String(process.pid)}-`),
+    );
   });
   const overlay = new Map<string, OverlayEntry>();
   const buffer = Buffer.alloc(MAX_FILE_BYTES + 1);
@@ -632,6 +635,42 @@ async function copyOverlay(
     throw error;
   }
   return { overlay, storage };
+}
+
+const BASELINE_PREFIX = "zita-baseline-";
+const BASELINE_PATTERN = /^zita-baseline-(\d+)-/u;
+
+function processGone(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
+/**
+ * Removes task-start copies under `storageRoot` whose pi process has exited.
+ * A session's copies are removed when it ends, but pi may exit before that
+ * removal finishes. Never throws.
+ */
+export async function pruneBaselines(storageRoot: string): Promise<void> {
+  let names: string[];
+  try {
+    names = await readdir(storageRoot);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const pid = BASELINE_PATTERN.exec(name)?.[1];
+    if (pid === undefined || !processGone(Number(pid))) continue;
+    try {
+      await rm(path.join(storageRoot, name), { recursive: true, force: true });
+    } catch {
+      // Another process may be removing it too; the next start retries.
+      continue;
+    }
+  }
 }
 
 /** Copies of task-start files go in a fresh folder under `storageRoot` (the OS temp folder by default). */

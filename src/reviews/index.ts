@@ -11,6 +11,7 @@ import {
   buildChangeEvidence,
   captureBaseline,
   lineChanges,
+  pruneBaselines,
   type TaskBaseline,
 } from "./change-evidence.js";
 import {
@@ -780,12 +781,15 @@ export default function pairProgrammer(
         replaceBaseline(undefined);
         baselineSession = header?.id;
         if (isFreshSession(event.reason, header, manager.getEntries?.())) {
+          const storage =
+            stateDir === undefined
+              ? undefined
+              : path.join(stateDir, "baselines");
+          if (storage !== undefined) await pruneBaselines(storage);
           const capture = await captureBaseline(
             root,
             controller.signal,
-            stateDir === undefined
-              ? undefined
-              : path.join(stateDir, "baselines"),
+            storage,
           );
           const captured =
             capture.status === "available" ? capture.baseline : undefined;
