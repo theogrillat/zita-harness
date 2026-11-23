@@ -25,7 +25,14 @@ interface Tool {
 interface Message {
   customType: string;
   content: string;
+  display?: boolean;
+  details?: unknown;
 }
+type Renderer = (
+  message: unknown,
+  options: { expanded: boolean; outputPad: number },
+  theme: unknown,
+) => { render: (width: number) => string[] } | undefined;
 
 /**
  * A fake model: pi's CLI as the reviewers launch it (`node <argv[1]> ... --mode json --print`).
@@ -57,15 +64,19 @@ process.stdin.on("end", () => {
   return { script, calls };
 }
 
-/** Session seam: zita loaded into a fake pi, driven by pi's events for a session in `cwd`. */
-function session(cwd: string) {
+/**
+ * Session seam: zita loaded into a fake pi, driven by pi's events for a session in `cwd`.
+ * Pass the `entries` of an earlier instance to load zita again on the same session file,
+ * as a reload or a resume does.
+ */
+function session(cwd: string, entries: unknown[] = []) {
   const handlers = new Map<string, Handler[]>();
   const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
   const tools: Tool[] = [];
   let activeTools = ["read", "write", "edit", "bash"];
   const sent: Message[] = [];
   const notifications: { message: string; level: string }[] = [];
-  const entries: unknown[] = [];
+  const renderers = new Map<string, Renderer>();
   const api = {
     on: (name: string, handler: Handler) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
     registerCommand: (name: string, options: { handler: (args: string, ctx: unknown) => Promise<void> }) =>
@@ -75,12 +86,16 @@ function session(cwd: string) {
       activeTools = [...activeTools, tool.name];
     },
     registerShortcut: () => undefined,
-    registerMessageRenderer: () => undefined,
+    registerMessageRenderer: (customType: string, renderer: Renderer) => renderers.set(customType, renderer),
     getActiveTools: () => activeTools,
     setActiveTools: (names: string[]) => {
       activeTools = names;
     },
-    sendMessage: (message: Message) => sent.push(message),
+    // pi stores a sent message in the session as a custom_message entry.
+    sendMessage: (message: Message) => {
+      sent.push(message);
+      entries.push({ type: "custom_message", ...message });
+    },
     appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data }),
   };
   zita(api as never);
@@ -118,6 +133,13 @@ function session(cwd: string) {
     activeTools: () => activeTools,
     sent,
     notifications,
+    entries,
+    /** Draws a stored transcript entry the way pi's TUI does: by its customType's renderer. */
+    draw: (entry: Message) =>
+      renderers
+        .get(entry.customType)
+        ?.(entry, { expanded: true, outputPad: 0 }, { fg: (_color: string, text: string) => text, bold: (text: string) => text })
+        ?.render(200),
   };
 }
 
@@ -205,6 +227,53 @@ describe("reviewers from .zita/", () => {
     expect(readdirSync(join(repoHome(root), "logs")).length).toBeGreaterThan(0);
     expect(existsSync(join(root, "logs"))).toBe(false);
     await pi.emit("session_shutdown", { type: "session_shutdown" });
+  });
+
+  test("every decision is stored in the transcript as the same card, which survives a reload and a resume", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/reviewers.json", JSON.stringify({ reviewers: [reviewer] }));
+    const second = { line: 1, title: "Null assigned", quote: "null", evidence: "user starts as null." };
+    const model = fakeModel(makeDir("zita-model-"), [finding, second]);
+    process.argv[1] = model.script;
+
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "const user = null;\nconsole.log(user.name);\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    const ids = [...pi.sent[0]!.content.matchAll(/- ([0-9a-f]+) src\/user\.ts:(\d)/g)];
+    const idAt = (line: number) => ids.find((match) => match[2] === String(line))![1]!;
+
+    const decide = pi.tools[0]!;
+    await decide.execute("call-1", { findingId: idAt(2), decision: "reject", reason: "user is never null here" });
+    await decide.execute("call-2", { findingId: idAt(1), decision: "accept", reason: "the default should be a guest user" });
+
+    // Both decisions are in the transcript, as the same kind of entry.
+    const cards = () =>
+      (pi.entries as Message[]).filter((entry) => entry.customType !== "zita-findings" && "display" in entry);
+    expect(cards().map((card) => [card.customType, card.display, (card.details as { decision: string }).decision])).toEqual([
+      ["zita-decision", true, "reject"],
+      ["zita-decision", true, "accept"],
+    ]);
+    const [rejected, accepted] = cards().map((card) => pi.draw(card)!);
+    expect(rejected).toEqual([
+      "✗ Null dereference ▾",
+      "  src/user.ts:2 · nulls · rejected",
+      "  user.name — user is null when name is read.",
+      "  “user is never null here”",
+    ]);
+    expect(accepted![1]).toBe("  src/user.ts:1 · nulls · accepted");
+    expect(accepted![3]).toBe("  “the default should be a guest user”");
+    await pi.emit("session_shutdown", { type: "session_shutdown" });
+
+    // A reload and a resume load zita afresh on the same session: the stored cards still draw.
+    for (const reason of ["reload", "resume"]) {
+      const again = session(root, pi.entries);
+      await again.emit("session_start", { type: "session_start", reason });
+      expect(cards().map((card) => again.draw(card))).toEqual([rejected, accepted]);
+      await again.emit("session_shutdown", { type: "session_shutdown" });
+    }
   });
 
   test("with no .zita/ the reviewers stay silent and add no tool", async () => {
