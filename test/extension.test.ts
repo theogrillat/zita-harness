@@ -2,30 +2,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import zita from "../src/index.ts";
-import { listFiles, makeDir, makeRepo, write } from "./helpers.ts";
+import { listFiles, loadExtension, makeDir, makeRepo, write } from "./helpers.ts";
 
-type Handler = (args: string, ctx: unknown) => Promise<void>;
-
-/**
- * Session seam: a stand-in for pi's ExtensionAPI that records every call the
- * extension makes, so a test can assert what is registered and nothing else.
- */
-function loadZita() {
-  const calls: string[] = [];
-  const commands = new Map<string, Handler>();
-  const api = new Proxy(
-    {},
-    {
-      get: (_target, method: string) =>
-        (...args: unknown[]) => {
-          calls.push(method === "registerCommand" ? `registerCommand:${String(args[0])}` : method);
-          if (method === "registerCommand") commands.set(args[0] as string, (args[1] as { handler: Handler }).handler);
-        },
-    },
-  );
-  zita(api as never);
-  return { calls, commands };
-}
+const loadZita = () => loadExtension(zita);
 
 async function runZita(cwd: string) {
   const { commands } = loadZita();
@@ -40,8 +19,8 @@ async function runZita(cwd: string) {
   return notifications[0]!;
 }
 
-test("registers /zita and nothing else", () => {
-  expect(loadZita().calls).toEqual(["registerCommand:zita"]);
+test("registers /zita and its guard, and gives the agent no tool", () => {
+  expect(loadZita().calls).toEqual(["on:tool_call", "on:session_shutdown", "registerCommand:zita"]);
 });
 
 describe("/zita", () => {
