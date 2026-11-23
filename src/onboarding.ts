@@ -46,7 +46,9 @@ const plural = (count: number, one: string, many: string) => `${String(count)} $
 function roleStage(map: RoleMap): string {
   if (map.problem === "missing") return "not started: roles.json is missing";
   if (map.problem !== null) return `not done: roles.json is invalid (${map.problem})`;
-  return `done: ${plural(map.projects.length, "project", "projects")}, ${String(map.mapped.size)} of ${String(ROLE_IDS.length)} roles mapped`;
+  const unmapped = ROLE_IDS.filter((role) => !map.mapped.has(role));
+  const left = unmapped.length === 0 ? "" : ` (not mapped: ${unmapped.join(", ")})`;
+  return `done: ${plural(map.projects.length, "project", "projects")}, ${String(map.mapped.size)} of ${String(ROLE_IDS.length)} roles mapped${left}`;
 }
 
 function overrideLines(manifest: Manifest): string[] {
