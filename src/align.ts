@@ -7,6 +7,7 @@ import { ZITA_DIR } from "./locate.ts";
 import { checkTools, describeTools, type Machine, thisMachine } from "./machine.ts";
 import { readManifest } from "./manifest.ts";
 import { writeOnboarding } from "./onboarding.ts";
+import { readRoleMap } from "./roles.ts";
 import { readApplied, SKILLS } from "./skills.ts";
 import type { ZitaStatus } from "./status.ts";
 
@@ -18,10 +19,18 @@ export const ALIGN_SKILL_FILE = fileURLToPath(new URL(`../skills/${ALIGN_SKILL}/
 
 /** Rewrites the generated part of `<zitaDir>/onboarding.md` from `.zita/`, keeping the notes. */
 export async function refreshOnboarding(zitaDir: string) {
+  const roles = await readRoleMap(zitaDir);
   const manifest = await readManifest(zitaDir);
   const skills = [];
   for (const skill of SKILLS) skills.push({ name: skill.name, applied: await readApplied(zitaDir, skill) });
-  return writeOnboarding(zitaDir, { manifest, skills });
+  return writeOnboarding(zitaDir, { roles, manifest, skills });
+}
+
+/** The folders of the repo's projects: from the role map, or the folder holding `.zita/` while no project is mapped. */
+async function projectRoots(zitaDir: string): Promise<string[]> {
+  const map = await readRoleMap(zitaDir);
+  if (map.projects.length === 0) return [map.base];
+  return map.projects.map((project) => (project.root === "." ? map.base : join(map.base, project.root)));
 }
 
 /** What `/zita align-harness` found and did before handing over to the skill. */
@@ -67,7 +76,7 @@ export async function prepareAlignment(status: ZitaStatus, args: string, machine
   if (status.state === "no-repo") return { ok: false, problem: `${status.cwd} is not inside a git repo, so there is nowhere to put .zita/.` };
   const { zitaDir, created } = await ensureZitaDir(status);
   const onboarding = await refreshOnboarding(zitaDir);
-  const tools = describeTools(await checkTools([status.gitRoot], machine));
+  const tools = describeTools(await checkTools(await projectRoots(zitaDir), machine));
   const prompt = await composePrompt(args, tools, onboarding);
   return { ok: true, zitaDir, created, onboarding, tools, prompt };
 }
