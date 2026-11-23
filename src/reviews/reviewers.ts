@@ -92,10 +92,14 @@ const ReviewerSchema = z.strictObject({
 const ConfigSchema = z.strictObject({ reviewers: z.array(ReviewerSchema) });
 const MissingConfigErrorSchema = z.object({ code: z.literal("ENOENT") });
 
+/** The reviewer list's file name inside a repo's `.zita/` directory. */
+export const REVIEWERS_FILE = "reviewers.json";
+
+/** Reads `<zitaDir>/reviewers.json`; without it, the default reviewer applies. */
 export async function loadReviewers(
-  cwd: string,
+  zitaDir: string,
 ): Promise<readonly ReviewerConfig[]> {
-  const file = path.join(cwd, "pair-programmer.reviewers.json");
+  const file = path.join(zitaDir, REVIEWERS_FILE);
   let contents: string;
   try {
     contents = await readFile(file, "utf8");

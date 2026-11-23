@@ -38,14 +38,14 @@ it("uses one current-model reviewer when the optional config does not exist", as
 
 it("reports a non-missing unreadable config instead of falling back", async () => {
   const directory = await temporaryDirectory();
-  const file = path.join(directory, "pair-programmer.reviewers.json");
+  const file = path.join(directory, "reviewers.json");
   await mkdir(file);
   await expect(loadReviewers(directory)).rejects.toThrow(file);
 });
 
 it("loads exactly the configured reviewers and honors an explicitly empty list", async () => {
   const directory = await temporaryDirectory();
-  const file = path.join(directory, "pair-programmer.reviewers.json");
+  const file = path.join(directory, "reviewers.json");
   await writeFile(file, JSON.stringify({ reviewers: [] }));
   expect(await loadReviewers(directory)).toEqual([]);
 
@@ -64,7 +64,7 @@ it("loads exactly the configured reviewers and honors an explicitly empty list",
 
 it("rejects invalid JSON with the configuration path", async () => {
   const directory = await temporaryDirectory();
-  const file = path.join(directory, "pair-programmer.reviewers.json");
+  const file = path.join(directory, "reviewers.json");
   await writeFile(file, "not JSON");
   await expect(loadReviewers(directory)).rejects.toThrow(file);
 });
@@ -176,7 +176,7 @@ it.each([
   "rejects malformed config at the relevant field: %s",
   async (contents, field) => {
     const directory = await temporaryDirectory();
-    const file = path.join(directory, "pair-programmer.reviewers.json");
+    const file = path.join(directory, "reviewers.json");
     await writeFile(file, contents);
     const loading = loadReviewers(directory);
     await expect(loading).rejects.toThrow(file);
@@ -221,7 +221,7 @@ it("matches valid brace globs and hidden files without letting exclusions escape
     exclude: ["src/**/generated/**"],
   };
   await writeFile(
-    path.join(directory, "pair-programmer.reviewers.json"),
+    path.join(directory, "reviewers.json"),
     JSON.stringify({ reviewers: [configured] }),
   );
   const reviewers = await loadReviewers(directory);
@@ -279,7 +279,7 @@ it("uses semantic reviewer identity regardless of pattern order", () => {
 
 it("accepts short reviewer names that label without changing identity", async () => {
   const directory = await temporaryDirectory();
-  const file = path.join(directory, "pair-programmer.reviewers.json");
+  const file = path.join(directory, "reviewers.json");
   const named: ReviewerConfig = {
     name: "security",
     model: "provider/model",

@@ -441,14 +441,15 @@ it.each([
   ]);
 });
 
-it("uses the configured Pi state directory", async () => {
+it("uses zita's folder under the configured Pi state directory", async () => {
   const directory = await temporaryDirectory();
+  vi.stubEnv("ZITA_HOME", "");
   vi.stubEnv("PI_CODING_AGENT_DIR", directory);
   const logger = await createPairLogger({});
   logger.log("session.start");
   await logger.close();
   expect(
-    await logRecords(path.join(directory, "logs", "zita-review")),
+    await logRecords(path.join(directory, "zita", "logs")),
   ).toEqual([
     {
       level: 30,
