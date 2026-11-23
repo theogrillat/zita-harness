@@ -27,9 +27,13 @@ type Handler = (event: unknown, ctx: unknown) => unknown;
 /**
  * Session seam: a stand-in for pi's ExtensionAPI that records every call the
  * extension makes, and lets a test fire the events and commands it registered.
- * `skills` is what `getCommands()` reports as installed skills.
+ * `skills` is what `getCommands()` reports as installed skills: a name, or a
+ * name and the `SKILL.md` pi loaded it from.
  */
-export function loadExtension(factory: (pi: never) => void, options: { skills?: string[] } = {}) {
+export function loadExtension(
+  factory: (pi: never) => void,
+  options: { skills?: (string | { name: string; path: string })[] } = {},
+) {
   const calls: string[] = [];
   const sent: { content: unknown; options: unknown }[] = [];
   const handlers = new Map<string, Handler[]>();
@@ -51,7 +55,11 @@ export function loadExtension(factory: (pi: never) => void, options: { skills?: 
               commands.set(args[0] as string, (args[1] as { handler: (args: string, ctx: unknown) => Promise<void> }).handler);
               return;
             case "getCommands":
-              return (options.skills ?? []).map((name) => ({ name: `skill:${name}`, source: "skill" }));
+              return (options.skills ?? []).map((skill) =>
+                typeof skill === "string"
+                  ? { name: `skill:${skill}`, source: "skill" }
+                  : { name: `skill:${skill.name}`, source: "skill", sourceInfo: { path: skill.path } },
+              );
             case "sendUserMessage":
               sent.push({ content: args[0], options: args[1] });
               return;

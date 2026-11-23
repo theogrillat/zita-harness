@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { refusalForCall, refusalMessage } from "./guard.ts";
-import { describeStatus, resolveStatus } from "./status.ts";
+import { buildSkills, findShadows, readApplied, servedFile, SKILLS } from "./skills.ts";
+import { describeShadow, describeSkill, describeStatus, resolveStatus } from "./status.ts";
 
 /** The skill `/zita align-harness` starts. */
 export const ALIGN_SKILL = "align-harness";
@@ -31,15 +32,27 @@ function say(ctx: ExtensionContext, message: string, level: Level): void {
 /**
  * zita's single pi extension.
  *
- * It registers `/zita` and keeps the agent out of `.zita/`. `.zita/` opens for
- * a session only through `/zita unlock` or `/zita align-harness`, which only
- * the developer can run: zita gives the agent no tool. Without a `.zita/`
- * there is nothing to refuse, and zita stays silent until `/zita` is run.
+ * It registers `/zita`, serves zita's skills at session start, and keeps the
+ * agent out of `.zita/`. `.zita/` opens for a session only through
+ * `/zita unlock` or `/zita align-harness`, which only the developer can run:
+ * zita gives the agent no tool. Without a valid `.zita/` it serves nothing,
+ * refuses nothing, and stays silent until `/zita` is run.
  */
 export default function zita(pi: ExtensionAPI): void {
   /** Sessions in which the developer opened `.zita/`. Kept in memory only, so nothing the agent writes can open it. */
   const open = new Set<string>();
   const sessionOf = (ctx: ExtensionContext) => ctx.sessionManager.getSessionId();
+
+  pi.on("resources_discover", async (event, ctx) => {
+    const status = await resolveStatus(event.cwd);
+    if (status.state !== "active") return {};
+    const served = await buildSkills(status.gitRoot, status.zitaDir);
+    // pi has loaded every user and project skill by now; a same-named one wins over zita's.
+    for (const shadow of findShadows(pi.getCommands(), served)) {
+      if (ctx.hasUI) ctx.ui.notify(describeShadow(shadow), "warning");
+    }
+    return { skillPaths: served.map((skill) => skill.file) };
+  });
 
   pi.on("tool_call", (event, ctx) => {
     if (open.has(sessionOf(ctx))) return;
@@ -68,8 +81,27 @@ export default function zita(pi: ExtensionAPI): void {
     pi.sendUserMessage(prompt, ctx.isIdle() ? { expandPromptTemplates: true } : { expandPromptTemplates: true, deliverAs: "followUp" });
   };
 
+  /** `/zita` alone: the status, then for each served skill what it holds and whether another skill hides it. */
+  const showStatus = async (ctx: ExtensionCommandContext) => {
+    const status = await resolveStatus(ctx.cwd);
+    const lines = [describeStatus(status)];
+    let level: Level = status.state === "invalid" ? "error" : "info";
+    if (status.state === "active") {
+      const served = SKILLS.map((skill) => ({ name: skill.name, file: servedFile(status.gitRoot, skill.name) }));
+      const shadows = findShadows(pi.getCommands(), served);
+      for (const skill of SKILLS) {
+        lines.push(describeSkill(skill.name, await readApplied(status.zitaDir, skill)));
+        const shadow = shadows.find((s) => s.name === skill.name);
+        if (shadow) lines.push(describeShadow(shadow));
+      }
+      if (shadows.length > 0) level = "warning";
+    }
+    say(ctx, lines.join("\n"), level);
+  };
+
   pi.registerCommand("zita", {
-    description: "Show whether zita is active here. `unlock` or `lock` opens or closes .zita/ for this session; `align-harness` opens it and starts the skill",
+    description:
+      "Show whether zita is active here and what each skill holds. `unlock` or `lock` opens or closes .zita/ for this session; `align-harness` opens it and starts the skill",
     getArgumentCompletions: (prefix) => {
       const items = SUBCOMMANDS.filter((value) => value.startsWith(prefix));
       return items.length > 0 ? items.map((value) => ({ value, label: value })) : null;
@@ -77,11 +109,9 @@ export default function zita(pi: ExtensionAPI): void {
     handler: async (args, ctx) => {
       const [subcommand = "", ...rest] = args.trim().split(/\s+/);
       switch (subcommand) {
-        case "": {
-          const status = await resolveStatus(ctx.cwd);
-          say(ctx, describeStatus(status), status.state === "invalid" ? "error" : "info");
+        case "":
+          await showStatus(ctx);
           return;
-        }
         case "unlock":
           openZita(ctx);
           return;
