@@ -12,6 +12,7 @@ import { loadReviewers } from "./reviews/reviewers.ts";
 import { repoHome } from "./home.ts";
 import { listRepoFiles, readRoleMap, roleMapWarning } from "./roles.ts";
 import reviews from "./reviews/index.ts";
+import { loadRules, rulesWarning } from "./rules.ts";
 import { buildSkills, findShadows, readApplied, servedFile, SKILLS } from "./skills.ts";
 import { describeShadow, describeSkill, describeStatus, resolveStatus, type ZitaStatus } from "./status.ts";
 
@@ -136,7 +137,7 @@ export default function zita(pi: ExtensionAPI): void {
       reviewers = error instanceof Error ? error : new Error(String(error));
     }
     const roles = await readRoleMap(status.zitaDir);
-    const report = describeChecks(manifest, reviewers, roles, await listRepoFiles(roles.base));
+    const report = describeChecks(manifest, reviewers, roles, await listRepoFiles(roles.base), await loadRules(status.zitaDir));
     say(ctx, report.text, report.flagged ? "warning" : "info");
   };
 
@@ -234,6 +235,7 @@ function gateReviews(pi: ExtensionAPI): {
     stateDir: () => repoHome(active().gitRoot),
     appliedChecks: async () => (await readManifest(active().zitaDir)).applied,
     roleMap: () => readRoleMap(active().zitaDir),
+    rules: () => loadRules(active().zitaDir),
   });
 
   async function dispatch(name: string, event: unknown, ctx: ExtensionContext): Promise<unknown> {
@@ -270,6 +272,8 @@ function gateReviews(pi: ExtensionAPI): {
       if (warning !== null) say(ctx, warning, "warning");
       const roles = roleMapWarning(await readRoleMap(status.zitaDir));
       if (roles !== null) say(ctx, roles, "warning");
+      const rules = rulesWarning(await loadRules(status.zitaDir));
+      if (rules !== null) say(ctx, rules, "warning");
     }
     const on = status.state === "active";
     if (on) enableTool();
