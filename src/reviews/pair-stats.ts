@@ -3,8 +3,8 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { z } from "zod";
 import type { ModelCallObservation } from "./model-usage.js";
 
-export const STATS_ENTRY = "pair-programmer-stats";
-const pendingStatsKey = Symbol.for("pi-pair-programmer.pending-stats.v1");
+export const STATS_ENTRY = "zita-review-stats";
+const pendingStatsKey = Symbol.for("zita.pending-stats.v1");
 const retainedStats = Reflect.get(globalThis, pendingStatsKey) as
   Map<string, PairStats> | undefined;
 const pendingStats = retainedStats ?? new Map<string, PairStats>();

@@ -151,7 +151,7 @@ const maxFileBytes = 1024 * 1024;
 const maxBufferedBytes = 64 * 1024;
 const retainedFiles = 5;
 const filePattern = /^pair-\d+-(\d+)-[\da-f-]+\.jsonl$/u;
-const activeFilesKey = Symbol.for("pi-pair-programmer.active-log-files.v1");
+const activeFilesKey = Symbol.for("zita.active-log-files.v1");
 const retainedFilesInProcess = Reflect.get(globalThis, activeFilesKey) as
   Set<string> | undefined;
 const activeFiles = retainedFilesInProcess ?? new Set<string>();
@@ -408,7 +408,7 @@ export async function createPairLogger(
       process.env["PI_CODING_AGENT_DIR"] ??
       path.join(homedir(), ".pi", "agent");
     return await fileLogger(
-      options.directory ?? path.join(stateDirectory, "logs", "pair-programmer"),
+      options.directory ?? path.join(stateDirectory, "logs", "zita-review"),
     );
   } catch {
     return guardedLogger(

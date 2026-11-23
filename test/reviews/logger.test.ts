@@ -448,7 +448,7 @@ it("uses the configured Pi state directory", async () => {
   logger.log("session.start");
   await logger.close();
   expect(
-    await logRecords(path.join(directory, "logs", "pair-programmer")),
+    await logRecords(path.join(directory, "logs", "zita-review")),
   ).toEqual([
     {
       level: 30,

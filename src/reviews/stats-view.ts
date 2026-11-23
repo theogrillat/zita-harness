@@ -179,7 +179,7 @@ export class StatsView {
     initial: Tab = "overview",
   ): Promise<void> {
     this.close();
-    const unavailable = "/pair-stats requires an interactive terminal (TUI).";
+    const unavailable = "/zita stats requires an interactive terminal (TUI).";
     if (!ctx.hasUI) throw new Error(unavailable);
 
     const mode = (ctx as Partial<ExtensionContext>).mode;
@@ -241,7 +241,7 @@ export class StatsView {
               );
               offset = Math.min(offset, Math.max(0, wrapped.length - pageSize));
               if (compact) return wrapped.slice(offset, offset + pageSize);
-              const title = theme.bold(theme.fg("accent", "Pair Programmer"));
+              const title = theme.bold(theme.fg("accent", "zita"));
               const position = `${String(offset + 1)}–${String(Math.min(offset + pageSize, wrapped.length))}/${String(wrapped.length)}`;
               const others = TABS.filter(([, name]) => name !== tab);
               const tabs = others

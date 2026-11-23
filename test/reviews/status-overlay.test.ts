@@ -22,7 +22,7 @@ describe("StatusOverlay", () => {
     expect(badge?.options?.visible?.(39, 20)).toBe(false);
     expect(badge?.options?.visible?.(40, 20)).toBe(true);
     expect(tui.render(badge, 80)).toEqual([
-      " <success>◆ <muted>pair · watching ",
+      " <success>◆ <muted>zita · watching ",
     ]);
     overlay.show(tui.event(), {
       tone: "warning",
@@ -33,7 +33,7 @@ describe("StatusOverlay", () => {
     expect(tui.render(badge, 80)[0]).toContain("<warning>◆");
     expect(tui.render(badge, 5)[0]).toContain("…");
     expect(tui.setWidget).not.toHaveBeenCalledWith(
-      "pair-programmer",
+      "zita-review",
       expect.anything(),
     );
     overlay.dispose();
@@ -91,7 +91,7 @@ describe("StatusOverlay", () => {
     await flush();
     expect(tui.stack).toEqual([]);
     expect(tui.setWidget).not.toHaveBeenCalledWith(
-      "pair-programmer",
+      "zita-review",
       expect.anything(),
     );
   });
@@ -108,17 +108,17 @@ describe("StatusOverlay", () => {
       const overlay = new StatusOverlay();
       overlay.show(tui.ctx, { tone: "dim", text: "paused" });
       expect(tui.custom).not.toHaveBeenCalled();
-      expect(tui.setWidget).toHaveBeenLastCalledWith("pair-programmer", [
-        "◆ pair · paused",
+      expect(tui.setWidget).toHaveBeenLastCalledWith("zita-review", [
+        "◆ zita · paused",
       ]);
       Object.assign(tui.ctx.ui, { theme: colored });
       overlay.show(tui.event(), { tone: "accent", text: "1 queued" });
-      expect(tui.setWidget).toHaveBeenLastCalledWith("pair-programmer", [
-        "<accent>◆ <muted>pair · 1 queued",
+      expect(tui.setWidget).toHaveBeenLastCalledWith("zita-review", [
+        "<accent>◆ <muted>zita · 1 queued",
       ]);
       overlay.dispose();
       expect(tui.setWidget).toHaveBeenLastCalledWith(
-        "pair-programmer",
+        "zita-review",
         undefined,
       );
     },
@@ -133,13 +133,13 @@ describe("StatusOverlay", () => {
       const overlay = new StatusOverlay();
       overlay.show(tui.ctx, { tone: "success", text: "watching" });
       await flush();
-      expect(tui.setWidget).toHaveBeenLastCalledWith("pair-programmer", [
-        "◆ pair · watching",
+      expect(tui.setWidget).toHaveBeenLastCalledWith("zita-review", [
+        "◆ zita · watching",
       ]);
       overlay.show(tui.event(), { tone: "dim", text: "paused" });
       expect(tui.custom).toHaveBeenCalledTimes(1);
-      expect(tui.setWidget).toHaveBeenLastCalledWith("pair-programmer", [
-        "◆ pair · paused",
+      expect(tui.setWidget).toHaveBeenLastCalledWith("zita-review", [
+        "◆ zita · paused",
       ]);
     }
   });
@@ -153,14 +153,14 @@ describe("StatusOverlay", () => {
     overlay.show(rpc.ctx, { tone: "success", text: "watching" });
     await flush();
     expect(first.stack).toEqual([]);
-    expect(rpc.setWidget).toHaveBeenLastCalledWith("pair-programmer", [
-      "◆ pair · watching",
+    expect(rpc.setWidget).toHaveBeenLastCalledWith("zita-review", [
+      "◆ zita · watching",
     ]);
     const second = fakeHost();
     overlay.show(second.ctx, { tone: "dim", text: "paused" });
     await flush();
     expect(rpc.setWidget).toHaveBeenLastCalledWith(
-      "pair-programmer",
+      "zita-review",
       undefined,
     );
     expect(second.stack).toHaveLength(1);
@@ -174,11 +174,11 @@ describe("StatusOverlay", () => {
     overlay.show(first.ctx, { tone: "dim", text: "paused" });
     overlay.show(second.ctx, { tone: "dim", text: "paused" });
     expect(first.setWidget).toHaveBeenLastCalledWith(
-      "pair-programmer",
+      "zita-review",
       undefined,
     );
-    expect(second.setWidget).toHaveBeenLastCalledWith("pair-programmer", [
-      "◆ pair · paused",
+    expect(second.setWidget).toHaveBeenLastCalledWith("zita-review", [
+      "◆ zita · paused",
     ]);
   });
 

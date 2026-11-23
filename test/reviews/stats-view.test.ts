@@ -250,7 +250,7 @@ describe("StatsView", () => {
     await host.mounted;
     const component = host.component();
     expect(component.render(11)).toEqual([
-      "Pair Progr\u{1B}[0m…\u{1B}[0m",
+      "zita",
       "Session ov\u{1B}[0m…\u{1B}[0m",
       "",
       "Review",

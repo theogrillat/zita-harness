@@ -8,7 +8,7 @@ import {
 import { z } from "zod";
 import { truncatePath } from "./format.js";
 
-export const ACCEPTED_MESSAGE = "pair-programmer-accepted";
+export const ACCEPTED_MESSAGE = "zita-accepted";
 
 const CardDetails = z.object({
   title: z.string(),

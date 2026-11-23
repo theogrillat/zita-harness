@@ -56,7 +56,7 @@ function session(entries: unknown[] = []): {
   entries: unknown[];
 } {
   const store = new ReviewStore((data) => {
-    entries.push({ type: "custom", customType: "pair-programmer", data });
+    entries.push({ type: "custom", customType: "zita-review", data });
   }, entries);
   return { store, admission: new FindingAdmission(store), entries };
 }
@@ -208,7 +208,7 @@ it("retains legacy decisions and duplicate identity without rewriting historical
   ];
   const entries = events.map((data) => ({
     type: "custom",
-    customType: "pair-programmer",
+    customType: "zita-review",
     data,
   }));
   const { admission, store } = session(entries);

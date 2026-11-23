@@ -28,7 +28,7 @@ const EventSchema = z.discriminatedUnion("action", [
 const EntrySchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("custom"),
-    customType: z.literal("pair-programmer"),
+    customType: z.literal("zita-review"),
     data: EventSchema,
   }),
   z.object({ type: z.literal("reset_boundary") }),
