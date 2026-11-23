@@ -10,6 +10,8 @@ import zita from "../src/index.ts";
 import { repoHome } from "../src/home.ts";
 import { FINDINGS_LOG } from "../src/turn-end/log.ts";
 import { CODE_SCANS } from "../src/code-scans/run.ts";
+import { JUDGED_CHECKS } from "../src/judged/run.ts";
+import { checkChange } from "../src/turn-end/check-change.ts";
 import { checksOf, GIT_CHECKS } from "../src/turn-end/run.ts";
 import { allApplied, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
 
@@ -143,6 +145,7 @@ function repoWithZita(): string {
 interface LogRecord {
   type: string;
   outcome?: string;
+  unjudged?: unknown;
   ran?: string[];
   unavailable?: { check: string; reason: string }[];
   check?: string;
@@ -167,6 +170,172 @@ beforeEach(() => {
 afterEach(async () => {
   for (const pi of open.splice(0)) await pi.emit("session_shutdown", { type: "session_shutdown" });
   vi.unstubAllEnvs();
+});
+
+/**
+ * A fake judge: pi's CLI as the judge launches it (`node <argv[1]> ... --mode json --print`).
+ * It logs each question and answers with what `answer.json` holds, or fails when it holds `"fail"`.
+ */
+function fakeJudge(dir: string) {
+  const log = join(dir, "questions.jsonl");
+  const answer = join(dir, "answer.json");
+  const script = write(
+    dir,
+    "fake-pi.mjs",
+    `import { appendFileSync, readFileSync } from "node:fs";
+let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => { input += chunk; });
+process.stdin.on("end", () => {
+  appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2), input }) + "\\n");
+  const text = readFileSync(${JSON.stringify(answer)}, "utf8");
+  if (text.trim() === '"fail"') { process.stderr.write("model unreachable"); process.exit(1); }
+  const message = { role: "assistant", provider: "fake", model: "model", stopReason: "stop", content: [{ type: "text", text }] };
+  process.stdout.write(JSON.stringify({ type: "message_end", message }) + "\\n");
+  process.stdout.write(JSON.stringify({ type: "agent_end", messages: [message] }) + "\\n");
+});
+`,
+  );
+  return {
+    script,
+    answer: (verdict: unknown) => write(dir, "answer.json", JSON.stringify(verdict)),
+    questions: () =>
+      existsSync(log)
+        ? readFileSync(log, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line) as { args: string[]; input: string })
+        : [],
+  };
+}
+
+/** A TypeScript repo where only SIM-6 is applied, with an existing function a new one may repeat. */
+function repoForJudge(): string {
+  const root = makeRepo();
+  write(root, ".zita/zita.json", '{"version":1}');
+  write(root, ".zita/checks.json", JSON.stringify({ checks: { "SIM-6": { status: "applied" } } }));
+  writeRoles(root);
+  write(root, "tsconfig.json", JSON.stringify({ compilerOptions: { strict: true, noEmit: true }, include: ["src"] }));
+  write(root, "src/time.ts", "export function elapsedLabel(seconds: number): string {\n  return `${String(seconds)} s`;\n}\n");
+  commitAll(root);
+  return root;
+}
+
+const NEW_FUNCTION = "export function formatElapsed(seconds: number): string {\n  return `${String(seconds)} s`;\n}\n";
+
+describe("the judged checks at turn end", () => {
+  let argv1: string | undefined;
+  beforeEach(() => {
+    argv1 = process.argv[1];
+  });
+  afterEach(() => {
+    process.argv[1] = argv1!;
+  });
+
+  test("a model's verdict is put to the agent once to accept or reject; the question is not asked again, and a rejection stands", async () => {
+    const root = repoForJudge();
+    const judge = fakeJudge(makeDir("judge-"));
+    judge.answer({ violation: true, reason: "formatElapsed does what elapsedLabel does." });
+    process.argv[1] = judge.script;
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/clock.ts", NEW_FUNCTION);
+
+    // A non-blocking verdict still sends the agent back, once, to decide.
+    const first = await pi.stop();
+    expect(first?.continue).toBe(true);
+    const content = first!.entries[0]!.content;
+    expect(content).toContain(
+      "src/clock.ts:1 SIM-6 · formatElapsed is new, and elapsedLabel in src/time.ts has a similar name. formatElapsed does what elapsedLabel does.",
+    );
+    expect(content).toContain("Non-blocking, judged by a model, which can be wrong: accept it and fix it, or reject it with your reason. A rejection stands. → design-doctrine › Reuse before you write");
+    // The judge ran on the session's model, through pi's CLI, with the question and the code.
+    expect(judge.questions()).toHaveLength(1);
+    expect(judge.questions()[0]!.args).toEqual(expect.arrayContaining(["--model", "fake/model", "--no-tools", "--print"]));
+    expect(judge.questions()[0]!.input).toContain("<criterion>\nReuse what exists.");
+    expect(judge.questions()[0]!.input).toContain("New function, in src/clock.ts:\nexport function formatElapsed");
+
+    // A judged finding cannot be disputed: it is accepted or rejected, and the rejection is saved.
+    const id = /^- ([0-9a-f]{16}) /m.exec(content)![1]!;
+    const decide = pi.tools[0]!;
+    expect((await decide.execute("c", { findingId: id, decision: "dispute", reason: "different" })).details.saved).toBe(false);
+    expect((await decide.execute("c", { findingId: id, decision: "reject", reason: "formatElapsed is for the chat, elapsedLabel for logs" })).details.saved).toBe(true);
+    expect(pi.sent.filter((sent) => sent.customType === "zita-decision").map((card) => card.details)).toEqual([
+      expect.objectContaining({ decision: "reject", reviewer: "turn-end check", file: "src/clock.ts" }),
+    ]);
+
+    // It stops again: the verdict is known, so it is only recorded and nothing is asked.
+    expect(await pi.stop()).toBeUndefined();
+    // An unrelated edit makes a new change, but the same question is still not asked or put to the agent.
+    write(root, "src/other.ts", "export const other = 1;\n");
+    expect(await pi.stop()).toBeUndefined();
+    // A new session on the same machine reuses the verdict too.
+    const next = session(root);
+    await next.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(await next.stop()).toBeUndefined();
+    expect(judge.questions()).toHaveLength(1);
+    expect(runs(root).map((run) => run.outcome)).toEqual(["sent-back", "recorded", "recorded", "recorded"]);
+    expect(logOf(root).filter((record) => record.type === "finding").map((record) => record.check)).toEqual(["SIM-6", "SIM-6", "SIM-6", "SIM-6"]);
+
+    // A change to the code in the question asks it again.
+    write(root, "src/clock.ts", NEW_FUNCTION.replace("s`", "sec`"));
+    expect((await next.stop())?.continue).toBe(true);
+    expect(judge.questions()).toHaveLength(2);
+  });
+
+  test("a verdict that finds nothing is recorded as clean, and not asked again", async () => {
+    const root = repoForJudge();
+    const judge = fakeJudge(makeDir("judge-"));
+    judge.answer({ violation: false, reason: "Different jobs." });
+    process.argv[1] = judge.script;
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/clock.ts", NEW_FUNCTION);
+
+    expect(await pi.stop()).toBeUndefined();
+    expect(await pi.stop()).toBeUndefined();
+    expect(judge.questions()).toHaveLength(1);
+    expect(runs(root).map((run) => run.outcome)).toEqual(["clean", "clean"]);
+  });
+
+  test("a judge that fails is reported to the developer and does not block; the question waits for a later run", async () => {
+    const root = repoForJudge();
+    const judge = fakeJudge(makeDir("judge-"));
+    judge.answer("fail");
+    process.argv[1] = judge.script;
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/clock.ts", NEW_FUNCTION);
+
+    expect(await pi.stop()).toBeUndefined();
+    expect(pi.notifications.at(-1)).toMatchObject({
+      level: "warning",
+      message: expect.stringContaining("SIM-6: 1 candidate not judged, because the judge could not answer: model unreachable"),
+    });
+    expect(logOf(root)).toEqual([
+      expect.objectContaining({ type: "run", outcome: "clean", unjudged: [{ check: "SIM-6", candidates: 1, reason: "the judge could not answer: model unreachable" }] }),
+    ]);
+
+    // The judge is back: the question is asked on the next stop.
+    judge.answer({ violation: true, reason: "Same job." });
+    expect((await pi.stop())?.continue).toBe(true);
+    expect(judge.questions()).toHaveLength(2);
+  });
+
+  test("the judged checks run at turn end only: a commit or a push asks nothing", async () => {
+    const root = repoForJudge();
+    const judge = fakeJudge(makeDir("judge-"));
+    judge.answer({ violation: true, reason: "Same job." });
+    write(root, "src/clock.ts", NEW_FUNCTION);
+    const court = { judge: { ask: () => Promise.reject(new Error("asked")) }, judgements: { get: () => null, set: () => undefined } };
+
+    for (const stage of ["commit", "push"] as const) {
+      expect(await checkChange(root, join(root, ".zita"), stage, { stateDir: makeDir("state-"), court })).toBeNull();
+    }
+    const atTurnEnd = await checkChange(root, join(root, ".zita"), "turn-end", { stateDir: makeDir("state-"), court });
+    expect(atTurnEnd?.run.ran).toEqual(["SIM-6"]);
+    expect(atTurnEnd?.run.unjudged).toEqual([{ check: "SIM-6", candidates: 1, reason: "the judge could not answer: asked" }]);
+  });
 });
 
 describe("checks when a turn ends", () => {
@@ -366,15 +535,16 @@ describe("checks when a turn ends", () => {
     expect(runs(root)).toHaveLength(1);
     const [run] = runs(root);
     expect(run!.ran!.slice(0, GIT_CHECKS.length)).toEqual(GIT_CHECKS.map((check) => check.id));
-    // The code scans run after the git and tool checks, and the type check last.
-    expect(run!.ran!.slice(-CODE_SCANS.length - 1, -1)).toEqual(CODE_SCANS.map((scan) => scan.id));
+    // The code scans run after the git and tool checks, then the judged checks, and the type check last.
+    const parsed = [...CODE_SCANS, ...JUDGED_CHECKS].map((check) => check.id);
+    expect(run!.ran!.slice(-parsed.length - 1, -1)).toEqual(parsed);
     // pigen's empty files install no vitest; the secrets scan runs at commit only.
     expect(run!.unavailable!.map((off) => off.check)).toEqual(["BLD-2", "TST-8", "TST-19", "PRD-17"]);
     // BLD-1 is the type check, run again at the gate: the tree has tsconfig files.
     expect(run!.ran!.at(-1)).toBe("BLD-1");
     // The secrets scan runs at commit only, and the gates at push only.
     expect([...run!.ran!, ...run!.unavailable!.map((off) => off.check)].toSorted()).toEqual(
-      [...checksOf("turn-end").map((check) => check.id), ...CODE_SCANS.map((scan) => scan.id), "BLD-1"].toSorted(),
+      [...checksOf("turn-end").map((check) => check.id), ...parsed, "BLD-1"].toSorted(),
     );
     expect(run!.ran).not.toContain("PRD-13");
     expect(run!.ran).not.toContain("FEA-4");

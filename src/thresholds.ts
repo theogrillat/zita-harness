@@ -285,6 +285,36 @@ const DEFINITIONS = [
     min: 1,
     measures: "the young lines a change rewrites before it is a redo, not a fix",
   },
+  {
+    name: "judged-questions-max",
+    checks: ["SIM-6", "DES-13", "FEA-11", "DES-19"],
+    default: 6,
+    kind: "count",
+    min: 0,
+    measures: "the most new questions one turn-end run puts to the model; the rest wait for the next run",
+  },
+  {
+    name: "reuse-name-similarity-min",
+    checks: ["SIM-6"],
+    default: 0.33,
+    kind: "share",
+    measures: "the share of meaningful words two function names must have in common before the model is asked whether the new one repeats the old",
+  },
+  {
+    name: "layer-calling-functions-share-min",
+    checks: ["DES-13"],
+    default: 0.5,
+    kind: "share",
+    measures: "the share of a new file's exported functions that call into an existing module before the model is asked whether it is a second path",
+  },
+  {
+    name: "one-way-siblings-max",
+    checks: ["FEA-11"],
+    default: 2,
+    kind: "count",
+    min: 1,
+    measures: "the most files from other features shown to the model beside a changed feature file",
+  },
 ] as const satisfies readonly ThresholdDefinition[];
 
 export type ThresholdName = (typeof DEFINITIONS)[number]["name"];

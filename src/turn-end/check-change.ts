@@ -7,7 +7,10 @@ import type { Repo } from "./repo.ts";
 import { withToolbox } from "./toolbox.ts";
 import { CHECK_FAILED, checksOf, failedFinding, runChecks, type CheckRun, type Stage } from "./run.ts";
 import type { BlockingOverrides } from "../blocking.ts";
+import { loadCode as loadFromDisk, type Code } from "../code-scans/code.ts";
 import { CODE_SCANS, runCodeScans, type CodeLoader } from "../code-scans/run.ts";
+import type { Court } from "../judged/judge.ts";
+import { JUDGED_CHECKS, runJudgedChecks } from "../judged/run.ts";
 import { codeSettings, readConfig, type CodeSettings } from "../config.ts";
 import { readManifest } from "../manifest.ts";
 import { readRoleMap } from "../roles.ts";
@@ -65,6 +68,37 @@ export interface StageContext {
   types?: TypeCheck | undefined;
   /** Where the code scans get the parsed code. */
   loadCode?: CodeLoader | undefined;
+  /** The judge and its verdicts. The judged checks run at turn end only, and only with one. */
+  court?: Court | undefined;
+}
+
+/**
+ * A loader that parses the code once per run: the code scans and the judged
+ * checks share it. It reuses what it parsed only for the very same arguments;
+ * any other call parses again.
+ */
+function once(load: CodeLoader): CodeLoader {
+  let last: { args: Parameters<CodeLoader>; result: { code: Code } | { error: unknown } } | null = null;
+  return (...args) => {
+    if (last === null || args.some((arg, index) => arg !== last!.args[index])) {
+      let result: { code: Code } | { error: unknown };
+      try {
+        result = { code: load(...args) };
+      } catch (error) {
+        result = { error };
+      }
+      last = { args, result };
+    }
+    if ("error" in last.result) throw last.result.error;
+    return last.result.code;
+  };
+}
+
+/** The projects the code scans and the judged checks skip (the same ones), with every check that turns off there. */
+function combinedNotTypeScript(first: CheckRun["notTypeScript"], second: CheckRun["notTypeScript"]): Pick<CheckRun, "notTypeScript"> {
+  const skipped = [first, second].filter((part) => part !== undefined && part.projects.length > 0);
+  if (skipped.length === 0) return {};
+  return { notTypeScript: { projects: skipped[0]!.projects, checks: [...new Set(skipped.flatMap((part) => part!.checks))] } };
 }
 
 /** One run from the runs of the git and tool checks, the code scans, and the rules, lint and type check. */
@@ -76,6 +110,8 @@ function merge(first: CheckRun, ...others: CheckRun[]): CheckRun {
       roleNotMapped: [...merged.roleNotMapped, ...other.roleNotMapped],
       unavailable: [...merged.unavailable, ...other.unavailable],
       findings: [...merged.findings, ...other.findings],
+      ...combinedNotTypeScript(merged.notTypeScript, other.notTypeScript),
+      ...(merged.unjudged === undefined && other.unjudged === undefined ? {} : { unjudged: [...(merged.unjudged ?? []), ...(other.unjudged ?? [])] }),
     }),
     first,
   );
@@ -91,7 +127,11 @@ function merge(first: CheckRun, ...others: CheckRun[]): CheckRun {
  * empty: nothing ran.
  */
 export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage, context: StageContext): Promise<CheckedChange | null> {
-  const { stateDir, types, loadCode } = context;
+  const { stateDir, types } = context;
+  const loadCode = once(context.loadCode ?? loadFromDisk);
+  // The judged checks run at turn end only, and only with a judge.
+  const court = stage === "turn-end" ? context.court : undefined;
+  const judged = court === undefined ? [] : JUDGED_CHECKS;
   const [manifest, roles, settings, thresholds] = await Promise.all([
     readManifest(zitaDir),
     readRoleMap(zitaDir),
@@ -102,7 +142,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const code = await loadCodeChecks(zitaDir, roles, manifest.applied);
   // Every ID that would run here: the stage's checks, the code scans, and the rules, lint and type check.
   const ids = [
-    ...new Set([...[...checks, ...CODE_SCANS].map((check) => check.id).filter((id) => manifest.applied.has(id)), ...codeCheckIds(code)]),
+    ...new Set([...[...checks, ...CODE_SCANS, ...judged].map((check) => check.id).filter((id) => manifest.applied.has(id)), ...codeCheckIds(code)]),
   ];
   if (ids.length === 0) return null;
 
@@ -114,9 +154,11 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
     runChecks(change, toolbox, checks),
   );
   const scans = runCodeScans(change, roles, manifest.applied, settings, failedFinding, loadCode, limits);
+  const judging = court === undefined ? [] : [await runJudgedChecks(change, roles, manifest.applied, settings, court, failedFinding, loadCode, limits)];
   const run = merge(
-    { ...tools, ...(scans.notTypeScript.projects.length > 0 ? { notTypeScript: scans.notTypeScript } : {}) },
-    { ran: scans.ran, roleNotMapped: scans.roleNotMapped, unavailable: [], findings: scans.findings },
+    tools,
+    { ran: scans.ran, roleNotMapped: scans.roleNotMapped, unavailable: [], findings: scans.findings, notTypeScript: scans.notTypeScript },
+    ...judging,
     await runCodeChecks(change, roles, code, types),
   );
   return {
