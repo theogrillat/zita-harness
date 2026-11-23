@@ -87,7 +87,7 @@ describe("zita test-rules", () => {
   test("an unknown command prints the usage", () => {
     const { code, stderr } = run(makeRepo(), "nope");
     expect(code).toBe(2);
-    expect(stderr).toBe("Usage: zita test-rules\n       zita hooks install | uninstall\n       zita check commit | push [dir]\n");
+    expect(stderr).toBe("Usage: zita test-rules\n       zita hooks install | uninstall\n       zita check commit | push [dir]\n       zita roles <file>\n");
   });
 });
 
