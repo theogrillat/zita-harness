@@ -130,6 +130,7 @@ const reasonCodes = {
   ready: true,
   outstanding: true,
   passive: true,
+  turn_end: true,
   baseline_unavailable: true,
   configuration_failed: true,
   ui_unavailable: true,
@@ -234,14 +235,18 @@ function guardedLogger(
         if (!closed && Object.hasOwn(events, event)) {
           emit(event, safeFields(fields));
         }
-      } catch {}
+      } catch {
+        // A log line that cannot be written must never break the session.
+      }
     },
     close() {
       closed = true;
       closing ??= (async () => {
         try {
           await finish();
-        } catch {}
+        } catch {
+          // Closing the log is best effort: the session is ending anyway.
+        }
       })();
       return closing;
     },
@@ -305,7 +310,9 @@ async function pruneRetiredFiles(directory: string): Promise<void> {
   )) {
     try {
       await unlink(path.join(directory, name));
-    } catch {}
+    } catch {
+      // An old log already gone, or held by another process, is left for the next prune.
+    }
   }
 }
 

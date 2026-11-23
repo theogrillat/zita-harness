@@ -65,11 +65,12 @@ export function cardLines(
     const first = index === 0 ? theme.fg(look.color, look.icon) : " ";
     return `${first} ${theme.bold(part)}${index === title.length - 1 ? marker : ""}`;
   });
-  const location = `:${String(details.line)}`;
+  // A finding on a whole file has no line; one on the whole change has no file either.
+  const location = details.line > 0 ? `:${String(details.line)}` : "";
   const by = details.reviewer === undefined ? "" : ` · ${details.reviewer}`;
   const meta = `${location}${by} · `;
   const path = truncatePath(
-    details.file,
+    details.file === "" ? "(the change)" : details.file,
     Math.max(1, inner - visibleWidth(meta + look.label)),
   );
   lines.push(

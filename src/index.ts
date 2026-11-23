@@ -14,6 +14,7 @@ import { listRepoFiles, readRoleMap, roleMapWarning } from "./roles.ts";
 import reviews from "./reviews/index.ts";
 import { loadRules, rulesWarning } from "./rules.ts";
 import { buildSkills, findShadows, readApplied, servedFile, SKILLS } from "./skills.ts";
+import turnEnd from "./turn-end/index.ts";
 import { describeShadow, describeSkill, describeStatus, resolveStatus, type ZitaStatus } from "./status.ts";
 
 /** The skill `/zita align-harness` starts. */
@@ -230,13 +231,23 @@ function gateReviews(pi: ExtensionAPI): {
       }
     },
   });
-  reviews(gated, {
+  const desk = reviews(gated, {
     zitaDir: () => active().zitaDir,
     stateDir: () => repoHome(active().gitRoot),
     appliedChecks: async () => (await readManifest(active().zitaDir)).applied,
     roleMap: () => readRoleMap(active().zitaDir),
     rules: () => loadRules(active().zitaDir),
   });
+  // The turn-end checks share the gate and the reviewers' decision step.
+  turnEnd(
+    gated,
+    {
+      gitRoot: () => active().gitRoot,
+      zitaDir: () => active().zitaDir,
+      stateDir: () => repoHome(active().gitRoot),
+    },
+    desk,
+  );
 
   async function dispatch(name: string, event: unknown, ctx: ExtensionContext): Promise<unknown> {
     let result: unknown;

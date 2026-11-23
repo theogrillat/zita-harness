@@ -202,12 +202,33 @@ function revisionOf(source: string): string {
   return createHash("sha256").update(source).digest("hex");
 }
 
+/** The custom message that presents findings to the agent. */
+export const FINDINGS_MESSAGE = "zita-findings";
+
+/** The reviewer key of findings the turn-end checks raise. */
+export const TURN_END_REVIEWER = "turn-end";
+
+/** Closes a list that holds turn-end findings. A finding is fixed from the skill, never from the code that produced it. */
+const TURN_END_GUIDANCE = [
+  "The turn-end checks found these when you stopped. How to fix them:",
+  "- Each one ends with `→ skill › Section`. Load that skill, read that section, and change the code that way.",
+  "- Don't look at how a finding was produced. The skill section is the answer.",
+  "- If one looks wrong, reject it with the reason, and leave the code. The developer decides.",
+].join("\n");
+
+/** Where a finding sits: `file:line`, the file alone with no line, or the change as a whole with no file. */
+export function findingPlace(file: string, line: number): string {
+  if (file === "") return "(the change)";
+  return line > 0 ? `${file}:${String(line)}` : file;
+}
+
 function describe(findings: readonly Finding[]): string {
   const lines = findings.map(
     (finding) =>
-      `- ${finding.id} ${finding.file}:${String(finding.line)} ${finding.title}\n  ${finding.evidence}`,
+      `- ${finding.id} ${findingPlace(finding.file, finding.line)} ${finding.title}\n  ${finding.evidence}`,
   );
-  return `Review findings:\n${lines.join("\n")}\nAccept or reject every finding with zita_decide(findingId, decision, reason) before using another tool. Give a concrete reason for each decision.`;
+  const guidance = findings.some((finding) => finding.reviewer === TURN_END_REVIEWER) ? `\n${TURN_END_GUIDANCE}` : "";
+  return `Review findings:\n${lines.join("\n")}${guidance}\nAccept or reject every finding with zita_decide(findingId, decision, reason) before using another tool. Give a concrete reason for each decision.`;
 }
 
 function optionalReviewer(name: string | undefined): { reviewer?: string } {
@@ -222,7 +243,7 @@ function decidedReview(
 ): string {
   const { label } = decisionLook(decision);
   const heading = label.charAt(0).toUpperCase() + label.slice(1);
-  return `**${heading} review · ${finding.title}**\n\n\`${finding.file}:${String(finding.line)}\`\n\n${finding.evidence}\n\n**Why ${label}:** ${reason}`;
+  return `**${heading} review · ${finding.title}**\n\n\`${findingPlace(finding.file, finding.line)}\`\n\n${finding.evidence}\n\n**Why ${label}:** ${reason}`;
 }
 
 /** Where a session's reviewers come from and where its files go. Read at each session start. */
@@ -239,10 +260,31 @@ export interface ReviewSetup {
   rules(cwd: string): Promise<RuleSet>;
 }
 
+/** A finding raised outside the per-edit reviews, to go through the same decision step. */
+export interface OutsideFinding {
+  id: string;
+  file: string;
+  line: number;
+  title: string;
+  evidence: string;
+  /** What the change looked like when it was raised. */
+  revision: string;
+}
+
+/** How the turn-end checks hand their findings to the reviewers' decision step. */
+export interface DecisionDesk {
+  /**
+   * Adds the turn-end findings and marks them delivered, so every other tool
+   * call is refused until each is decided. Returns the message that presents
+   * the ones awaiting a decision, or null when the reviews are toggled off.
+   */
+  admitTurnEnd(findings: readonly OutsideFinding[]): string | null;
+}
+
 export default function pairProgrammer(
   pi: ExtensionAPI,
   setup: ReviewSetup,
-): void {
+): DecisionDesk {
   const appendReviewEntry = (data: unknown): void => {
     pi.appendEntry("zita-review", data);
   };
@@ -402,23 +444,31 @@ export default function pairProgrammer(
       options = { deliverAs: "nextTurn", triggerTurn: true };
     pi.sendMessage(
       {
-        customType: "zita-findings",
+        customType: FINDINGS_MESSAGE,
         content: describe(batch),
         display: false,
       },
       options,
     );
     const ids = batch.map((finding) => finding.id);
+    markDelivered(ids, waking === undefined ? "passive" : "ready");
+    if (waking === undefined) return;
+    wakePending = true;
+    for (const id of ids) presented.add(id);
+  }
+
+  /** The bookkeeping of every delivery: the store, the status line and the log. */
+  function markDelivered(
+    ids: readonly string[],
+    reasonCode: "passive" | "ready" | "turn_end",
+  ): void {
     store.deliver(ids);
     showState();
     logger?.log("delivery.sent", {
       sessionId: accounting.stats.sessionId,
       count: ids.length,
-      reasonCode: waking === undefined ? "passive" : "ready",
+      reasonCode,
     });
-    if (waking === undefined) return;
-    wakePending = true;
-    for (const id of ids) presented.add(id);
   }
 
   function deliver(): void {
@@ -1043,7 +1093,7 @@ export default function pairProgrammer(
       event.messages.every(
         (message) =>
           message.role !== "custom" ||
-          message.customType !== "zita-findings",
+          message.customType !== FINDINGS_MESSAGE,
       )
     )
       return;
@@ -1052,7 +1102,7 @@ export default function pairProgrammer(
       messages: event.messages.flatMap((message) => {
         if (
           message.role !== "custom" ||
-          message.customType !== "zita-findings"
+          message.customType !== FINDINGS_MESSAGE
         )
           return [message];
         const relevant = outstanding.filter(
@@ -1237,4 +1287,22 @@ export default function pairProgrammer(
       "Show on-demand zita review activity, findings and extension usage",
     handler: (_args, ctx) => openStats(ctx),
   });
+
+  reviewerNames.set(TURN_END_REVIEWER, "turn-end check");
+  return {
+    admitTurnEnd(findings) {
+      checkReset?.();
+      if (!store.enabled) return null;
+      for (const finding of findings)
+        store.add({ ...finding, reviewer: TURN_END_REVIEWER });
+      const ids = new Set(findings.map((finding) => finding.id));
+      markDelivered([...ids], "turn_end");
+      const awaiting = store
+        .outstanding()
+        .filter((finding) => ids.has(finding.id));
+      // The turn-end message presents them; a wake must not send them again.
+      for (const finding of awaiting) presented.add(finding.id);
+      return awaiting.length === 0 ? null : describe(awaiting);
+    },
+  };
 }
