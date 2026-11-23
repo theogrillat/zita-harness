@@ -66,6 +66,7 @@ import {
   type LintSet,
 } from "../lint.ts";
 import type { RoleMap } from "../roles.ts";
+import { recordDispute, type DisputeKey } from "../turn-end/disputes.ts";
 import {
   findMatches,
   matchingRules,
@@ -180,6 +181,20 @@ function proposeRuleFindings(
     findMatches(rule, file, source).map((match) => ruleFinding(rule, match)),
     changes,
   );
+}
+
+/** What a gate knows a checker's findings by; `null` for a reviewer, which never runs at a gate. */
+function originOf(checker: Checker): Pick<DisputeKey, "source" | "check"> | null {
+  switch (checker.kind) {
+    case "reviewer":
+      return null;
+    case "rule":
+      return { source: "rule", check: checker.rule.check.id };
+    case "lint":
+      return { source: "lint", check: checker.lint.check.id };
+    case "types":
+      return { source: "types", check: TYPE_CHECK.id };
+  }
 }
 
 function checkerLabel(checker: Checker, model: string): string {
@@ -331,6 +346,8 @@ export interface ReviewHandle {
   disputes(): readonly { finding: Finding; reason: string }[];
   /** The TypeScript projects the type check loaded in this session. */
   typeProjects(): readonly ProjectInfo[];
+  /** The session's type check, with the projects it loaded: the gates reuse it. */
+  typeCheck(): TypeCheck | undefined;
 }
 
 /** A finding raised outside the per-edit reviews, to go through the same decision step. */
@@ -344,6 +361,8 @@ export interface OutsideFinding {
   revision: string;
   /** From a blocking check, after the repo's override: fixed or disputed, never rejected. */
   blocking: boolean;
+  /** What makes it the same problem at a later gate, should the agent dispute it. */
+  origin: DisputeKey;
 }
 
 /** How the turn-end checks hand their findings to the reviewers' decision step. */
@@ -473,6 +492,12 @@ export default function pairProgrammer(
   const reviewed = new Map<string, string>();
   const timers = new Map<string, NodeJS.Timeout>();
   const presented = new Set<string>();
+  /**
+   * What makes each finding from a rule, lint, the type check or a turn-end
+   * check the same problem at a gate. A dispute of one of them is written to
+   * the checkout's disputes file, so every gate shows it.
+   */
+  const disputeKeys = new Map<string, DisputeKey>();
   let wakeTimer: NodeJS.Timeout | undefined;
   let wakePending = false;
   const controllers = new Map<AbortController, string>();
@@ -563,8 +588,11 @@ export default function pairProgrammer(
       types?.dispose();
       types = undefined;
     }
-    if (reasonCode === "session_change" || reasonCode === "cleared")
+    if (reasonCode === "session_change" || reasonCode === "cleared") {
       feed.clear();
+      // The findings they belong to are gone with the session or the clear.
+      disputeKeys.clear();
+    }
   }
 
   function deliverable(): readonly Finding[] {
@@ -887,6 +915,15 @@ export default function pairProgrammer(
       outcome: result.outcome,
     });
     if (result.outcome === "obsolete") return "obsolete";
+    const origin = originOf(job.checker);
+    const admitted = new Set(result.ids);
+    if (origin !== null && roles !== undefined)
+      for (const { finding } of judged.filter(({ finding }) => admitted.has(findingId(scope, finding))))
+        disputeKeys.set(findingId(scope, finding), {
+          ...origin,
+          file: path.relative(roles.base, job.fullPath).split(path.sep).join("/"),
+          text: finding.quote.trim(),
+        });
     if (result.outcome === "added") {
       feed.attach(job.id, result.ids);
       scheduleWake(job.ctx);
@@ -1387,6 +1424,11 @@ export default function pairProgrammer(
         params.decision,
         params.reason,
       );
+      const key = disputeKeys.get(params.findingId);
+      const disputed =
+        saved && params.decision === "dispute" && finding !== undefined && key !== undefined && stateDir !== undefined
+          ? recordDispute(stateDir, { ...key, title: finding.title, reason: params.reason.trim() }).catch(() => undefined)
+          : Promise.resolve();
       showState();
       logger?.log("finding.verdict", {
         sessionId: accounting.stats.sessionId,
@@ -1413,7 +1455,7 @@ export default function pairProgrammer(
           { triggerTurn: false },
         );
       }
-      return Promise.resolve({
+      return disputed.then(() => ({
         content: [
           {
             type: "text" as const,
@@ -1423,7 +1465,7 @@ export default function pairProgrammer(
           },
         ],
         details: { saved },
-      });
+      }));
     },
   });
 
@@ -1511,12 +1553,14 @@ export default function pairProgrammer(
     admitTurnEnd(findings) {
       checkReset?.();
       if (!store.enabled) return null;
-      for (const { blocking, ...finding } of findings)
+      for (const { blocking, origin, ...finding } of findings) {
+        disputeKeys.set(finding.id, origin);
         store.add({
           ...finding,
           reviewer: TURN_END_REVIEWER,
           ...(blocking ? { blocking: true } : {}),
         });
+      }
       const ids = new Set(findings.map((finding) => finding.id));
       markDelivered([...ids], "turn_end");
       const awaiting = store
@@ -1531,5 +1575,6 @@ export default function pairProgrammer(
       return store.disputed();
     },
     typeProjects: () => types?.describe() ?? [],
+    typeCheck: () => types,
   };
 }
