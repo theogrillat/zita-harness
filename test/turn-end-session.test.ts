@@ -1,0 +1,318 @@
+/**
+ * Session seam: the turn-end checks driven through pi's events against a
+ * temporary git repo with a `.zita/`.
+ */
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import zita from "../src/index.ts";
+import { repoHome } from "../src/home.ts";
+import { FINDINGS_LOG } from "../src/turn-end/log.ts";
+import { TURN_END_CHECKS } from "../src/turn-end/run.ts";
+import { allApplied, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
+
+/** The outside model service is a fake that is never reachable. */
+vi.mock("@typesafe-ai/sdk", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  TypeSafeClient: class {
+    readonly systemOne = () => Promise.reject(new Error("offline in tests"));
+  },
+}));
+
+/** Set to make the TST-9 check crash. */
+const crash = vi.hoisted(() => ({ on: false }));
+vi.mock("../src/turn-end/checks/tst-9-domain-has-unit-tests.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/turn-end/checks/tst-9-domain-has-unit-tests.ts")>();
+  return {
+    domainHasUnitTestsCheck: {
+      ...real.domainHasUnitTestsCheck,
+      run: (...args: Parameters<typeof real.domainHasUnitTestsCheck.run>) => {
+        if (crash.on) throw new Error("cannot parse src/clock.ts");
+        return real.domainHasUnitTestsCheck.run(...args);
+      },
+    },
+  };
+});
+
+type Handler = (event: unknown, ctx: unknown) => unknown;
+interface Tool {
+  name: string;
+  execute: (id: string, params: { findingId: string; decision: "accept" | "reject"; reason: string }) => Promise<{ details: { saved: boolean } }>;
+}
+interface Message {
+  customType: string;
+  content: string;
+  display?: boolean;
+  details?: unknown;
+}
+interface Settle {
+  entries: Message[];
+  continue: boolean;
+}
+
+/** Every session a test opens; each is shut down after the test, which closes its log. */
+const open: { emit: (name: string, event?: unknown) => Promise<unknown> }[] = [];
+
+function session(cwd: string) {
+  const handlers = new Map<string, Handler[]>();
+  const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
+  const tools: Tool[] = [];
+  let activeTools = ["read", "write", "edit", "bash"];
+  const entries: unknown[] = [];
+  const sent: Message[] = [];
+  const notifications: { message: string; level: string }[] = [];
+  const api = {
+    on: (name: string, handler: Handler) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
+    registerCommand: (name: string, options: { handler: (args: string, ctx: unknown) => Promise<void> }) => commands.set(name, options),
+    registerTool: (tool: Tool) => {
+      tools.push(tool);
+      activeTools = [...activeTools, tool.name];
+    },
+    registerShortcut: () => undefined,
+    registerMessageRenderer: () => undefined,
+    getActiveTools: () => activeTools,
+    setActiveTools: (names: string[]) => {
+      activeTools = names;
+    },
+    sendMessage: (message: Message) => {
+      sent.push(message);
+      entries.push({ type: "custom_message", ...message });
+    },
+    appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data }),
+  };
+  zita(api as never);
+  const ctx = {
+    cwd,
+    hasUI: true,
+    mode: "rpc",
+    model: { provider: "fake", id: "model" },
+    modelRegistry: { streamSimple: () => undefined },
+    isIdle: () => false,
+    sessionManager: {
+      getHeader: () => ({ id: "session-1" }),
+      getSessionId: () => "session-1",
+      getEntries: () => entries,
+      getBranch: () => entries,
+      getLeafId: () => null,
+    },
+    ui: {
+      notify: (message: string, level: string) => notifications.push({ message, level }),
+      setWidget: () => undefined,
+      custom: () => Promise.resolve(),
+    },
+  };
+  const emit = async (name: string, event: unknown = {}) => {
+    let result: unknown;
+    for (const handler of handlers.get(name) ?? []) result = (await handler(event, ctx)) ?? result;
+    return result;
+  };
+  open.push({ emit });
+  return {
+    emit,
+    /** The agent stops: pi's last actionable boundary before the run settles. */
+    stop: () =>
+      emit("agent_before_settle", { type: "agent_before_settle", outcome: "completed", entries: [], continue: false, context: {} }) as Promise<
+        Settle | undefined
+      >,
+    command: (args: string) => commands.get("zita")!.handler(args, ctx),
+    tools,
+    sent,
+    notifications,
+  };
+}
+
+const gitIn = (root: string, ...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
+function commitAll(root: string): void {
+  gitIn(root, "add", "-A");
+  gitIn(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base");
+}
+
+/** A repo with `.zita/` committed, every check applied, and domain code under `src/`. */
+function repoWithZita(): string {
+  const root = makeRepo();
+  write(root, ".zita/zita.json", '{"version":1}');
+  writeAllApplied(root);
+  writeRoles(root);
+  write(root, "src/start.ts", "export const start = 1;\n");
+  commitAll(root);
+  return root;
+}
+
+interface LogRecord {
+  type: string;
+  outcome?: string;
+  ran?: string[];
+  check?: string;
+  blocking?: boolean;
+}
+function logOf(root: string): LogRecord[] {
+  const file = join(repoHome(root), FINDINGS_LOG);
+  return existsSync(file)
+    ? readFileSync(file, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as LogRecord)
+    : [];
+}
+const runs = (root: string) => logOf(root).filter((record) => record.type === "run");
+
+beforeEach(() => {
+  vi.stubEnv("ZITA_HOME", makeDir("zita-home-"));
+  vi.stubEnv("TYPESAFE_API_KEY", "");
+  crash.on = false;
+});
+afterEach(async () => {
+  for (const pi of open.splice(0)) await pi.emit("session_shutdown", { type: "session_shutdown" });
+  vi.unstubAllEnvs();
+});
+
+describe("checks when a turn ends", () => {
+  test("a blocking finding sends the agent back once; it must decide on each finding; an unchanged second stop ends the turn and shows what is left", async () => {
+    const root = repoWithZita();
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/clock.ts", "export function tick() {}\n");
+
+    const first = await pi.stop();
+    expect(first?.continue).toBe(true);
+    expect(first?.entries).toHaveLength(1);
+    const [message] = first!.entries;
+    expect(message).toMatchObject({ type: "custom_message", customType: "zita-findings", display: false });
+    expect(message!.content).toContain("src/clock.ts:1 TST-9 · domain function tick has no unit test beside it");
+    expect(message!.content).toContain("Blocking: fix it, or reject it with the reason it is wrong. → functional-core › Values in, values out");
+    // The non-blocking findings come along, to be decided too.
+    expect(message!.content).toContain("(the change) CTX-1 · 1 lines changed in 1 files");
+    expect(message!.content).toContain("zita_decide(findingId, decision, reason)");
+    expect(pi.notifications.at(-1)).toMatchObject({ level: "info", message: expect.stringContaining("sent back once") });
+
+    // Every other tool call is refused until each finding is decided.
+    const ids = [...message!.content.matchAll(/^- ([0-9a-f]{16}) /gm)].map((match) => match[1]!);
+    expect(ids).toHaveLength(2);
+    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/clock.ts" } })).toMatchObject({ block: true });
+    const decide = pi.tools[0]!;
+    for (const id of ids) expect((await decide.execute("c", { findingId: id, decision: "reject", reason: "tick is wired, not a rule" })).details.saved).toBe(true);
+    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/clock.ts" } })).toBeUndefined();
+    // Each decision is the same card as a per-edit finding's.
+    const cards = pi.sent.filter((sent) => sent.customType === "zita-decision");
+    expect(cards).toHaveLength(2);
+    expect(cards.map((card) => card.details)).toEqual([
+      expect.objectContaining({ title: "CTX-1 · 1 lines changed in 1 files", file: "", line: 0, decision: "reject", reviewer: "turn-end check" }),
+      expect.objectContaining({ file: "src/clock.ts", line: 1, decision: "reject", reviewer: "turn-end check" }),
+    ]);
+
+    // It stops again having changed nothing: the turn ends, and the developer sees what is left.
+    expect(await pi.stop()).toBeUndefined();
+    expect(pi.notifications.at(-1)!.level).toBe("warning");
+    expect(pi.notifications.at(-1)!.message).toContain("left standing");
+    expect(pi.notifications.at(-1)!.message).toContain("- TST-9 · domain function tick has no unit test beside it");
+
+    // Each run is in the findings log, on the machine, not in the repo.
+    expect(runs(root).map((run) => run.outcome)).toEqual(["sent-back", "left-standing"]);
+    expect(logOf(root).filter((record) => record.type === "finding").map((record) => record.check)).toEqual(["CTX-1", "TST-9", "CTX-1", "TST-9"]);
+    expect(existsSync(join(root, FINDINGS_LOG))).toBe(false);
+  });
+
+  test("an edit after the send-back is a new change: it is checked again, and sent back again if a blocking finding stays", async () => {
+    const root = repoWithZita();
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/clock.ts", "export function tick() {}\n");
+    expect((await pi.stop())?.continue).toBe(true);
+
+    write(root, "src/clock.ts", "export function tick() {}\nexport function tock() {}\n");
+    const again = await pi.stop();
+    expect(again?.continue).toBe(true);
+    expect(again!.entries[0]!.content).toContain("TST-9 · domain function tock");
+
+    write(root, "src/clock.test.ts", "expect(tick()).toBe(tock());\n");
+    expect(await pi.stop()).toBeUndefined();
+    expect(runs(root).map((run) => run.outcome)).toEqual(["sent-back", "sent-back", "recorded"]);
+  });
+
+  test("only checks whose ID is applied run", async () => {
+    const root = repoWithZita();
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { ...allApplied(), "TST-9": { status: "pending", reason: "no tests yet" } } }));
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/clock.ts", "export function tick() {}\n");
+
+    expect(await pi.stop()).toBeUndefined();
+    expect(runs(root)).toHaveLength(1);
+    expect(runs(root)[0]!.ran).not.toContain("TST-9");
+  });
+
+  test("a check that crashes blocks and says it did not run", async () => {
+    const root = repoWithZita();
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/clock.ts", "export const ok = 1;\n");
+    crash.on = true;
+
+    const result = await pi.stop();
+    expect(result?.continue).toBe(true);
+    expect(result!.entries[0]!.content).toContain("TST-9 · the check itself failed, so it did not run: cannot parse src/clock.ts");
+    expect(logOf(root)).toContainEqual(expect.objectContaining({ type: "finding", check: "TST-9", blocking: true }));
+  });
+
+  test("with no change, nothing runs and nothing is logged", async () => {
+    const root = repoWithZita();
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+
+    expect(await pi.stop()).toBeUndefined();
+    expect(logOf(root)).toEqual([]);
+  });
+
+  test("an aborted run is not checked", async () => {
+    const root = repoWithZita();
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/clock.ts", "export function tick() {}\n");
+
+    expect(await pi.emit("agent_before_settle", { type: "agent_before_settle", outcome: "aborted", entries: [], continue: false })).toBeUndefined();
+    expect(logOf(root)).toEqual([]);
+  });
+
+  test("with the reviews toggled off, the agent is not sent back, and the developer sees the findings", async () => {
+    const root = repoWithZita();
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    await pi.command("toggle");
+    write(root, "src/clock.ts", "export function tick() {}\n");
+
+    expect(await pi.stop()).toBeUndefined();
+    expect(pi.notifications.at(-1)).toMatchObject({ level: "warning", message: expect.stringContaining("TST-9 · domain function tick") });
+    expect(runs(root).map((run) => run.outcome)).toEqual(["recorded"]);
+  });
+
+  test("without .zita/ nothing runs", async () => {
+    const root = makeRepo();
+    write(root, "src/utils.ts", "export function tick() {}\n");
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+
+    expect(await pi.stop()).toBeUndefined();
+    expect(pi.notifications).toEqual([]);
+  });
+
+  test("ending a turn in pigen runs the twelve checks, from zita alone", async () => {
+    const root = makeRepo();
+    const files = readFileSync(join(import.meta.dirname, "fixtures", "pigen-files.txt"), "utf8").trim().split("\n");
+    // pigen without its hook file: zita runs the checks itself.
+    for (const file of files.filter((file) => file !== ".agents/hooks/turn-end.sh")) write(root, file, "\n");
+    write(root, ".zita/zita.json", '{"version":1}');
+    writeAllApplied(root);
+    write(root, ".zita/roles.json", readFileSync(join(import.meta.dirname, "fixtures", "pigen", ".zita", "roles.json"), "utf8"));
+    commitAll(root);
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "apps/server/src/common/utils.ts", "export const now = 1;\n");
+
+    const result = await pi.stop();
+    expect(runs(root)).toHaveLength(1);
+    expect(runs(root)[0]!.ran).toEqual(TURN_END_CHECKS.map((check) => check.id));
+    expect(result?.continue).toBe(true);
+    expect(result!.entries[0]!.content).toContain("apps/server/src/common/utils.ts DES-20 · a file with this name collects unrelated functions");
+  });
+});

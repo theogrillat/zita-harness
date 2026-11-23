@@ -1,8 +1,9 @@
 import { countStatuses, describeFlag, type Manifest } from "./manifest.ts";
 import { REVIEWERS_FILE, roleNotMapped, type ReviewerConfig } from "./reviews/reviewers.ts";
 import { describeRoleMap } from "./role-table.ts";
-import type { RoleMap } from "./roles.ts";
+import { unmappedRoles, type RoleMap } from "./roles.ts";
 import { describeRefusal, ruleRoleNotMapped, type RuleSet } from "./rules.ts";
+import { TURN_END_CHECKS } from "./turn-end/run.ts";
 
 /** What `/zita status` shows, and whether anything in it is flagged. */
 export interface CheckReport {
@@ -29,6 +30,8 @@ function enforcement(id: string, applied: boolean, reviewers: readonly ReviewerC
   for (const rule of rules.rules) {
     if (rule.check.id === id) names.push(offWhenUnmapped(`rule ${rule.id}`, ruleRoleNotMapped(rule, roles)));
   }
+  const turnEnd = TURN_END_CHECKS.find((check) => check.id === id);
+  if (turnEnd !== undefined) names.unshift(offWhenUnmapped("turn-end check", unmappedRoles(roles, turnEnd.roles).length > 0));
   return names.length > 0 ? names.join(", ") : "nothing yet";
 }
 
