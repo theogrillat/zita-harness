@@ -4,6 +4,19 @@ import type { Stage } from "./run.ts";
 import type { Toolbox, Where } from "./toolbox.ts";
 import type { Role } from "../roles.ts";
 
+/**
+ * What runs again at a gate, besides the turn-end checks: the repo's rules,
+ * its mapped lint rules and the type check.
+ */
+export type CodeSource = "rule" | "lint" | "types";
+
+/** The dispute an agent made on the same problem in a pi session, shown with the finding. */
+export interface ShownDispute {
+  reason: string;
+  /** When it was made, ISO 8601. */
+  time: string;
+}
+
 /** What a turn-end check reports. A blocking finding sends the agent back; a non-blocking one is recorded. */
 export interface CheckFinding {
   /** The check ID zita defines, such as "FEA-8". */
@@ -14,6 +27,14 @@ export interface CheckFinding {
   fix?: string;
   file?: string;
   line?: number;
+  /** What produced it, when it is not a turn-end check. */
+  source?: CodeSource;
+  /** The rule's id, the lint rule's name, or `type check`. */
+  by?: string;
+  /** The flagged code, from the first line of the match. */
+  quote?: string;
+  /** The agent's dispute of this problem, when it made one. It clears nothing: the finding still blocks. */
+  dispute?: ShownDispute;
 }
 
 /** What one check returns: a finding without its check ID, which the runner stamps from the check's `id`. */
@@ -41,7 +62,11 @@ function location(finding: CheckFinding): string {
   return finding.line === undefined ? ` (${finding.file})` : ` (${finding.file}:${String(finding.line)})`;
 }
 
-/** One line per finding: what is wrong, where, and the approach that fixes it. */
+/**
+ * One line per finding: what is wrong, where, and the approach that fixes it.
+ * It leaves out the dispute, so a dispute made after a run does not make the
+ * same finding look new.
+ */
 export function formatFinding(finding: CheckFinding): string {
   const fix = finding.fix === undefined ? "" : ` → ${finding.fix}`;
   return `${finding.check} · ${finding.message}${location(finding)}${fix}`;
@@ -50,4 +75,15 @@ export function formatFinding(finding: CheckFinding): string {
 /** A check that needs only git and the role map: it runs no tool, and answers at once. */
 export interface GitCheck extends TurnEndCheck {
   run(repo: Repo, layout: Layout): Found[];
+}
+
+/** How a dispute reads under its finding. */
+export function describeDispute(dispute: ShownDispute): string {
+  return `disputed by the agent: “${dispute.reason}”. A dispute clears nothing: it still blocks until a person settles it.`;
+}
+
+/** A finding as shown to a person: its line, then its dispute on the next line when it has one. */
+export function showFinding(finding: CheckFinding): string {
+  const line = formatFinding(finding);
+  return finding.dispute === undefined ? line : `${line}\n  ${describeDispute(finding.dispute)}`;
 }

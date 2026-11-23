@@ -10,7 +10,7 @@ import { existsSync } from "node:fs";
 import { repoHome } from "./home.ts";
 import { describeStatus, resolveStatus } from "./status.ts";
 import { checkChange } from "./turn-end/check-change.ts";
-import { formatFinding, type CheckFinding } from "./turn-end/findings.ts";
+import { showFinding, type CheckFinding } from "./turn-end/findings.ts";
 import { logRun } from "./turn-end/log.ts";
 import type { Stage } from "./turn-end/run.ts";
 
@@ -23,7 +23,7 @@ export interface Output {
   err: (text: string) => void;
 }
 
-const list = (findings: readonly CheckFinding[]) => findings.map((finding) => `- ${formatFinding(finding)}`);
+const list = (findings: readonly CheckFinding[]) => findings.map((finding) => `- ${showFinding(finding)}`);
 const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? "" : "s"}`;
 
 function howToFix(stage: HookStage): string[] {
@@ -32,7 +32,7 @@ function howToFix(stage: HookStage): string[] {
     "- Each one ends with `→ skill › Section`. That section of the zita skill says how to change the code; in a pi session with zita, the agent has the skill.",
     "- Don't look at how a finding was produced. The skill section is the answer.",
     `- Fix them, then ${stage === "commit" ? "stage the fix and commit" : "commit the fix and push"} again.`,
-    "- If one looks wrong, leave the code as it is and raise it with whoever keeps the repo's .zita/. A finding disputed in a pi session still blocks here: a dispute is recorded, it clears nothing.",
+    "- If one looks wrong, leave the code as it is and raise it with whoever keeps the repo's .zita/. A finding the agent disputed in a pi session still blocks here, with its dispute shown under it: a dispute is recorded, it clears nothing. You decide.",
   ];
 }
 
@@ -44,7 +44,8 @@ export async function checkStage(stage: HookStage, dir: string, { out, err }: Ou
   if (status.state === "invalid") err(`${describeStatus(status)} The ${stage} is not checked.`);
   if (status.state !== "active") return 0;
 
-  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, repoHome(status.gitRoot));
+  const stateDir = repoHome(status.gitRoot);
+  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir });
   if (checked === null) return 0;
   const { run, size } = checked;
   // A check that cannot run here is said, never silently skipped.
@@ -53,11 +54,11 @@ export async function checkStage(stage: HookStage, dir: string, { out, err }: Ou
   const blocking = run.findings.filter((finding) => finding.blocking);
   const others = run.findings.filter((finding) => !finding.blocking);
   if (blocking.length === 0) {
-    await logRun(repoHome(status.gitRoot), { stage, size, run, outcome: others.length > 0 ? "recorded" : "clean" });
+    await logRun(stateDir, { stage, size, run, outcome: others.length > 0 ? "recorded" : "clean" });
     if (others.length > 0) out([`zita: the ${stage} checks passed, with ${plural(others.length, "note")}:`, ...list(others)].join("\n"));
     return 0;
   }
-  await logRun(repoHome(status.gitRoot), { stage, size, run, outcome: "blocked" });
+  await logRun(stateDir, { stage, size, run, outcome: "blocked" });
   err(
     [
       `zita stopped the ${stage}: the checks found ${plural(blocking.length, "blocking problem")}.`,

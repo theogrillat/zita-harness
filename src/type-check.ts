@@ -125,6 +125,26 @@ interface Project {
   overlay: Map<string, { text: string; version: string }>;
 }
 
+/** The type errors the project's program reports in `file`, whose text is `source`. */
+function errorsIn(project: Project, file: string, source: string): TypeError[] {
+  const diagnostics = [...project.service.getSyntacticDiagnostics(file), ...project.service.getSemanticDiagnostics(file)];
+  const { ts } = project.loaded;
+  const lines = source.split("\n");
+  return diagnostics
+    .filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error)
+    .map((diagnostic): TypeError => {
+      const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
+      if (diagnostic.file === undefined || diagnostic.start === undefined)
+        return { line: 0, code: `TS${String(diagnostic.code)}`, message, quote: "" };
+      const start = diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start);
+      const end = diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start + (diagnostic.length ?? 0));
+      const text = lines[start.line] ?? "";
+      let quote = text.slice(start.character, end.line === start.line ? end.character : text.length).trim();
+      if (quote.length === 0) quote = text.trim();
+      return { line: start.line + 1, code: `TS${String(diagnostic.code)}`, message, quote: quote.slice(0, MAX_QUOTE) };
+    });
+}
+
 function diskVersion(file: string): string {
   try {
     const stats = statSync(file);
@@ -176,31 +196,71 @@ export class TypeCheck {
     const started = performance.now();
     const version = `edit:${createHash("sha256").update(source).digest("hex")}`;
     project.overlay.set(resolve(file), { text: source, version });
-    let diagnostics: TS.Diagnostic[];
+    let errors: TypeError[];
     try {
-      diagnostics = [...project.service.getSyntacticDiagnostics(file), ...project.service.getSemanticDiagnostics(file)];
+      errors = errorsIn(project, file, source);
     } finally {
       // Read from disk again from now on: a later change by another means shows.
       project.overlay.delete(resolve(file));
     }
-    const { ts } = project.loaded;
-    const lines = source.split("\n");
-    const errors = diagnostics
-      .filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error)
-      .map((diagnostic): TypeError => {
-        const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
-        if (diagnostic.file === undefined || diagnostic.start === undefined)
-          return { line: 0, code: `TS${String(diagnostic.code)}`, message, quote: "" };
-        const start = diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start);
-        const end = diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start + (diagnostic.length ?? 0));
-        const text = lines[start.line] ?? "";
-        let quote = text.slice(start.character, end.line === start.line ? end.character : text.length).trim();
-        if (quote.length === 0) quote = text.trim();
-        return { line: start.line + 1, code: `TS${String(diagnostic.code)}`, message, quote: quote.slice(0, MAX_QUOTE) };
-      });
     project.info.checks += 1;
     project.info.lastCheckMs = performance.now() - started;
     return { project: { ...project.info }, errors };
+  }
+
+  /**
+   * The `tsconfig.json` of the project holding `file` (absolute): the one the
+   * per-edit check would use. For a file that no longer exists, the nearest
+   * `tsconfig.json` above it under the base. `null` when there is none.
+   */
+  projectOf(file: string): string | null {
+    if (!this.inside(file)) return null;
+    if (existsSync(file)) return isTypeScriptFile(file) ? this.configFor(file) : null;
+    return this.configsAbove(file)[0] ?? null;
+  }
+
+  /** `configs` and every project they reference, at any depth, that exists. */
+  withReferences(configs: Iterable<string>): string[] {
+    const found = new Set<string>();
+    const visit = (config: string) => {
+      if (found.has(config) || !existsSync(config)) return;
+      found.add(config);
+      this.parse(config, false);
+      for (const reference of this.references(config)) visit(reference);
+    };
+    for (const config of configs) visit(resolve(config));
+    return [...found];
+  }
+
+  /** The projects that reference `config` directly, among `configs`. */
+  referencedBy(config: string, configs: Iterable<string>): string[] {
+    const target = resolve(config);
+    return [...configs].filter((other) => {
+      if (resolve(other) === target) return false;
+      this.parse(resolve(other), false);
+      return this.references(resolve(other)).includes(target);
+    });
+  }
+
+  /**
+   * Every type error in the files of the project `config`, as they are on
+   * disk, under the base: the whole project, not one file. Files with no error
+   * are left out. `null` when the config cannot be read.
+   */
+  checkProject(config: string): { project: ProjectInfo; files: { file: string; errors: TypeError[] }[] } | null {
+    const project = this.projects.get(resolve(config)) ?? this.open(resolve(config));
+    if (project === null) return null;
+    // Read again: a file added since the last check joins the program.
+    this.parse(resolve(config), true);
+    const started = performance.now();
+    const files = project.current.parsed.fileNames
+      .map((name) => resolve(name))
+      .filter((file) => isTypeScriptFile(file) && this.inside(file))
+      .map((file) => ({ file, errors: errorsIn(project, file, project.loaded.ts.sys.readFile(file) ?? "") }))
+      .filter(({ errors }) => errors.length > 0);
+    project.info.checks += 1;
+    project.info.lastCheckMs = performance.now() - started;
+    return { project: { ...project.info }, files };
   }
 
   private inside(file: string): boolean {
@@ -243,30 +303,40 @@ export class TypeCheck {
     if (seen.has(config)) return null;
     seen.add(config);
     if (this.includes(config, file)) return config;
-    const parsed = this.configs.get(config);
-    const ts = this.projects.get(config)?.loaded.ts ?? typeScriptFor(dirname(config)).ts;
-    for (const reference of parsed?.projectReferences ?? []) {
-      const target = resolve(ts.resolveProjectReferencePath(reference));
-      if (!existsSync(target)) continue;
-      const found = this.holder(target, file, seen);
+    for (const reference of this.references(config)) {
+      const found = this.holder(reference, file, seen);
       if (found !== null) return found;
     }
     return null;
   }
 
-  /** The nearest `tsconfig.json` above `file`, up to the base, that includes it or references a project that does. */
-  private configFor(file: string): string | null {
-    const seen = new Set<string>();
+  /** The projects a read config references, resolved, that exist. */
+  private references(config: string): string[] {
+    const parsed = this.configs.get(config);
+    const ts = this.projects.get(config)?.loaded.ts ?? typeScriptFor(dirname(config)).ts;
+    return (parsed?.projectReferences ?? []).map((reference) => resolve(ts.resolveProjectReferencePath(reference))).filter((target) => existsSync(target));
+  }
+
+  /** Every `tsconfig.json` in the folders from `file`'s up to the base, nearest first. */
+  private configsAbove(file: string): string[] {
+    const found: string[] = [];
     let dir = dirname(file);
     for (;;) {
       const config = join(dir, "tsconfig.json");
-      if (existsSync(config)) {
-        const found = this.holder(config, file, seen);
-        if (found !== null) return found;
-      }
-      if (dir === this.base || dirname(dir) === dir || relative(this.base, dir).startsWith("..")) return null;
+      if (existsSync(config)) found.push(config);
+      if (dir === this.base || dirname(dir) === dir || relative(this.base, dir).startsWith("..")) return found;
       dir = dirname(dir);
     }
+  }
+
+  /** The nearest `tsconfig.json` above `file`, up to the base, that includes it or references a project that does. */
+  private configFor(file: string): string | null {
+    const seen = new Set<string>();
+    for (const config of this.configsAbove(file)) {
+      const found = this.holder(config, file, seen);
+      if (found !== null) return found;
+    }
+    return null;
   }
 
   private open(config: string): Project | null {
