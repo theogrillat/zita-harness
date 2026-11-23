@@ -18,6 +18,7 @@ import { generatedPart } from "../src/onboarding.ts";
 import { readRoleMap, readRoleMapFile, roleMap, type RoleMap } from "../src/roles.ts";
 import { loadRules, type RuleSet } from "../src/rules.ts";
 import { SKILLS } from "../src/skills.ts";
+import { defaultThresholds } from "../src/thresholds.ts";
 import { allApplied, listFiles, makeDir, makeRepo, write } from "./helpers.ts";
 
 const CLI = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "dist/cli.js");
@@ -190,7 +191,7 @@ describe("the check-status preview", () => {
 
     const roles = await readRoleMap(PIGEN_ZITA);
     expect(describeChecks(manifest, [], roles, [], NO_RULES, NO_LINT).flagged).toBe(false);
-    expect(generatedPart({ roles, manifest, skills: [] })).toContain(
+    expect(generatedPart({ roles, manifest, skills: [], thresholds: defaultThresholds(PIGEN_ZITA) })).toContain(
       `- Check statuses: in progress: nothing flagged, ${String(rest.length)} IDs are pending and not decided yet`,
     );
   });
