@@ -16,7 +16,7 @@ import { Lang, parse, type NapiConfig, type SgNode } from "@ast-grep/napi";
 import { parseAllDocuments } from "yaml";
 import { z } from "zod";
 import { findCheck, isCheckId, type CheckDefinition } from "./checks.ts";
-import { normalizeRelative } from "./globs.ts";
+import { matchesGlob, normalizeRelative, validRelativeGlob } from "./globs.ts";
 import { isRole, placeOf, unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 
 /** The rule folder's name inside a repo's `.zita/`. */
@@ -45,6 +45,8 @@ export interface Rule {
   check: CheckDefinition;
   roles: readonly Role[];
   exceptRoles: readonly Role[];
+  /** Paths the rule skips although its roles include them, relative to the folder holding `.zita/`. They narrow its roles, never widen them. */
+  exceptPaths: readonly string[];
   language: RuleLanguage;
   message: string;
   /** What the engine looks for: `rule`, and `constraints` and `utils` when given. */
@@ -81,6 +83,13 @@ const RuleSchema = z.strictObject({
   }),
   roles: z.array(RoleSchema).min(1),
   exceptRoles: z.array(RoleSchema).optional(),
+  exceptPaths: z
+    .array(
+      z.string().refine(validRelativeGlob, {
+        message: "must be a nonempty POSIX glob relative to the folder holding .zita/, with balanced syntax",
+      }),
+    )
+    .optional(),
   language: z.enum(LANGUAGE_NAMES),
   message: Text,
   rule: Matcher,
@@ -162,13 +171,24 @@ function readRule(file: string, data: unknown, seen: ReadonlySet<string>): Rule 
   const name = typeof data === "object" && data !== null && "id" in data && typeof data.id === "string" ? data.id : null;
   const parsed = RuleSchema.safeParse(data);
   if (!parsed.success) return { file, rule: name, problem: describeIssues(parsed.error) };
-  const { id, check, roles, exceptRoles, language, message, rule, constraints, utils, fixtures } = parsed.data;
+  const { id, check, roles, exceptRoles, exceptPaths, language, message, rule, constraints, utils, fixtures } = parsed.data;
   if (seen.has(id)) return { file, rule: id, problem: `another rule is already named ${id}` };
   // SAFETY: the shape of an ast-grep rule is checked by the engine itself, just below.
   const matcher = { rule, ...(constraints === undefined ? {} : { constraints }), ...(utils === undefined ? {} : { utils }) } as NapiConfig;
   const problem = compileProblem(language, matcher);
   if (problem !== null) return { file, rule: id, problem };
-  return { id, check: findCheck(check)!, roles, exceptRoles: exceptRoles ?? [], language, message: message.trim(), matcher, fixtures, file };
+  return {
+    id,
+    check: findCheck(check)!,
+    roles,
+    exceptRoles: exceptRoles ?? [],
+    exceptPaths: exceptPaths ?? [],
+    language,
+    message: message.trim(),
+    matcher,
+    fixtures,
+    file,
+  };
 }
 
 /** How a refused rule is named: its file relative to `.zita/rules/`, and its id when it has one. */
@@ -203,7 +223,8 @@ export function ruleRoleNotMapped(rule: Rule, roles: RoleMap): boolean {
 /**
  * The rules that run on `file`, a path relative to the role map's base: the
  * rule's ID is applied, the file plays one of its roles and none of its
- * `exceptRoles`, and the rule's language reads the file.
+ * `exceptRoles`, matches none of its `exceptPaths`, and the rule's language
+ * reads the file. A file no check reads plays no role, so no rule runs on it.
  */
 export function matchingRules(file: string, rules: readonly Rule[], roles: RoleMap, applied: ReadonlySet<string>): Rule[] {
   const normalized = normalizeRelative(file);
@@ -214,7 +235,8 @@ export function matchingRules(file: string, rules: readonly Rule[], roles: RoleM
       applied.has(rule.check.id) &&
       grammarFor(rule.language, normalized) !== null &&
       rule.roles.some((role) => plays.has(role)) &&
-      rule.exceptRoles.every((role) => !plays.has(role)),
+      rule.exceptRoles.every((role) => !plays.has(role)) &&
+      rule.exceptPaths.every((pattern) => !matchesGlob(normalized, pattern)),
   );
 }
 
