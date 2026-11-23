@@ -1,1 +1,9 @@
-{ "version": 1 }
+{
+  "version": 1,
+  "code": {
+    "typedPackages": ["zod", "ts-pattern"],
+    "stateCalls": ["useState", "atom"],
+    "classNameCalls": ["cn", "cva", "clsx"],
+    "matchCalls": ["match"]
+  }
+}

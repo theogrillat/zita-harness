@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import zita from "../src/index.ts";
 import { repoHome } from "../src/home.ts";
 import { FINDINGS_LOG } from "../src/turn-end/log.ts";
+import { CODE_SCANS } from "../src/code-scans/run.ts";
 import { GIT_CHECKS, TURN_END_CHECKS } from "../src/turn-end/run.ts";
 import { allApplied, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
 
@@ -348,7 +349,7 @@ describe("checks when a turn ends", () => {
     expect(runs(root)[0]!.ran).toEqual(["BLD-2", "TST-8", "TST-19"]);
   });
 
-  test("ending a turn in pigen runs the git checks and every tool check it can, from zita alone", async () => {
+  test("ending a turn in pigen runs the git checks, every tool check it can and the code scans, from zita alone", async () => {
     const root = makeRepo();
     const files = readFileSync(join(import.meta.dirname, "fixtures", "pigen-files.txt"), "utf8").trim().split("\n");
     // pigen without its hook file: zita runs the checks itself.
@@ -365,10 +366,12 @@ describe("checks when a turn ends", () => {
     expect(runs(root)).toHaveLength(1);
     const [run] = runs(root);
     expect(run!.ran!.slice(0, GIT_CHECKS.length)).toEqual(GIT_CHECKS.map((check) => check.id));
+    // The code scans run after the git and tool checks.
+    expect(run!.ran!.slice(-CODE_SCANS.length)).toEqual(CODE_SCANS.map((scan) => scan.id));
     // pigen's empty files install no vitest; the secrets scan runs at commit only.
     expect(run!.unavailable!.map((off) => off.check)).toEqual(["BLD-2", "TST-8", "TST-19", "PRD-17"]);
     expect([...run!.ran!, ...run!.unavailable!.map((off) => off.check)].toSorted()).toEqual(
-      TURN_END_CHECKS.map((check) => check.id).filter((id) => id !== "PRD-13").toSorted(),
+      [...TURN_END_CHECKS.map((check) => check.id).filter((id) => id !== "PRD-13"), ...CODE_SCANS.map((scan) => scan.id)].toSorted(),
     );
     expect(result?.continue).toBe(true);
     expect(result!.entries[0]!.content).toContain("apps/server/src/common/utils.ts DES-20 · a file with this name collects unrelated functions");
