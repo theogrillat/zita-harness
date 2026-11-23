@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import zita from "../src/index.ts";
@@ -730,7 +731,7 @@ describe("the check manifest at session start", () => {
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     expect(pi.notifications).toEqual([
       {
-        message: `zita: ${manifest(root)} is missing: 109 check IDs have no status. /zita status lists them.`,
+        message: `zita: ${manifest(root)} is missing: 110 check IDs have no status. /zita status lists them.`,
         level: "warning",
       },
     ]);
@@ -787,5 +788,139 @@ describe("/zita subcommands", () => {
     expect(pi.notifications).toEqual([
       { message: `zita is off: no .zita/ directory between ${root} and the git root ${root}.`, level: "info" },
     ]);
+  });
+});
+
+describe("type errors on each edit", () => {
+  /** A repo with zita on, every ID applied but for `checks`, the default role map and a strict TypeScript project over `src/` and `scripts/`. */
+  const typedRepo = (checks?: Record<string, unknown>, tsconfig: unknown = { compilerOptions: { strict: true, noEmit: true, types: [] }, include: ["src", "scripts"] }) => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { ...allApplied(), ...checks } }));
+    writeRoles(root);
+    if (tsconfig !== null) write(root, "tsconfig.json", JSON.stringify(tsconfig));
+    write(root, "src/age.ts", "export function age(born: number): number {\n  return 2026 - born;\n}\n");
+    return root;
+  };
+  const edit = (pi: ReturnType<typeof session>, path: string) => pi.emit("tool_result", { toolName: "edit", input: { path }, isError: false });
+  const settle = () => new Promise((done) => setTimeout(done, 800));
+  const status = async (pi: ReturnType<typeof session>) => {
+    await pi.command("status");
+    return pi.notifications.at(-1)!.message;
+  };
+
+  test("an edit that introduces a type error gives a blocking BLD-1 finding for that file; the edit that fixes it gives none", async () => {
+    const root = typedRepo();
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([]);
+
+    // scripts/ plays no role: the type check reads every TypeScript file all the same.
+    write(root, "scripts/report.ts", 'import { age } from "../src/age";\n\nexport const years: string = age(1990);\n');
+    await edit(pi, "scripts/report.ts");
+    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    const message = pi.sent[0]!.content;
+    const lines = message.split("\n").filter((line) => line.startsWith("- "));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^- [0-9a-f]+ scripts\/report\.ts:3 BLD-1 No type errors$/);
+    expect(message).toContain("TS2322: Type 'number' is not assignable to type 'string'.");
+    expect(message).toContain("quality-check › Fixing, not passing");
+    expect(message).toContain("Blocking: fix it and accept it, or dispute it.");
+    const id = /- ([0-9a-f]+) scripts\/report\.ts:3/.exec(message)![1]!;
+
+    // Held like any finding; it blocks, so it cannot be rejected.
+    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/age.ts" } })).toMatchObject({ block: true });
+    const decide = pi.tools[0]!;
+    expect((await decide.execute("c1", { findingId: id, decision: "reject", reason: "it is fine" })).details.saved).toBe(false);
+    expect((await decide.execute("c2", { findingId: id, decision: "accept", reason: "the years are a number" })).details.saved).toBe(true);
+    const card = (pi.entries as Message[]).find((entry) => entry.customType === "zita-decision")!;
+    expect(pi.draw(card)![1]).toBe("  scripts/report.ts:3 · type check · accepted");
+
+    write(root, "scripts/report.ts", 'import { age } from "../src/age";\n\nexport const years: number = age(1990);\n');
+    await edit(pi, "scripts/report.ts");
+    await settle();
+    expect(pi.sent.filter((sent) => sent.customType === "zita-findings")).toHaveLength(1);
+    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/age.ts" } })).toBeUndefined();
+  });
+
+  test("only errors in the edited file are reported", async () => {
+    const root = typedRepo();
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/caller.ts", 'import { age } from "./age";\n\nexport const years: number = age(1990);\n');
+    await edit(pi, "src/caller.ts");
+    await settle();
+    // The edit breaks the caller, which it did not touch: that waits for the gates.
+    write(root, "src/age.ts", "export function age(born: number): string {\n  return String(2026 - born);\n}\n");
+    await edit(pi, "src/age.ts");
+    await settle();
+    expect(pi.sent).toEqual([]);
+  });
+
+  test("the program is loaded once per project: a second edit checks it again without reloading it", async () => {
+    const root = typedRepo();
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(await status(pi)).toContain("No TypeScript project loaded in this session yet");
+
+    write(root, "src/a.ts", "export const a = 1;\n");
+    await edit(pi, "src/a.ts");
+    await settle();
+    // A new file joins the loaded program.
+    write(root, "src/b.ts", 'import { a } from "./a";\n\nexport const b: string = a;\n');
+    await edit(pi, "src/b.ts");
+    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    expect(pi.sent[0]!.content).toMatch(/src\/b\.ts:3 BLD-1 No type errors/);
+
+    const text = await status(pi);
+    const projects = text.split("\n").filter((line) => line.startsWith("- tsconfig.json: "));
+    expect(projects).toHaveLength(1);
+    expect(projects[0]).toMatch(/TypeScript [\d.]+ \(zita's own: the project has none, .*\), 3 files, loaded once in [\d.]+ s, 2 checks, last [\d.]+ s$/);
+    expect(text.split("\n").find((line) => line.startsWith("BLD-1 "))).toMatch(/type check \(blocks\)$/);
+
+    // The memory is released when the session ends.
+    await pi.emit("session_shutdown", { type: "session_shutdown" });
+    const again = session(root, pi.entries);
+    await again.emit("session_start", { type: "session_start", reason: "reload" });
+    expect(await status(again)).toContain("No TypeScript project loaded in this session yet");
+  });
+
+  test("a project is checked with its own TypeScript when it has one, and its own settings", async () => {
+    // Without strict, an implicit any is no error in this project.
+    const root = typedRepo(undefined, { compilerOptions: { strict: false, noEmit: true, types: [] }, include: ["src"] });
+    const real = createRequire(import.meta.url).resolve("typescript");
+    write(root, "node_modules/typescript/package.json", JSON.stringify({ name: "typescript", version: "5.9.9-repo", main: "index.js" }));
+    write(root, "node_modules/typescript/index.js", `module.exports = { ...require(${JSON.stringify(real)}), version: "5.9.9-repo" };\n`);
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/loose.ts", "export function twice(value) {\n  return value * 2;\n}\n");
+    await edit(pi, "src/loose.ts");
+    await settle();
+    expect(pi.sent).toEqual([]);
+    const text = await status(pi);
+    expect(text).toContain(`Type check (BLD-1): TypeScript 5.9.9-repo (the project's, ${join(root, "node_modules/typescript")}) at ${root}`);
+    expect(text).toMatch(/- tsconfig\.json: TypeScript 5\.9\.9-repo \(the project's, .*\), 2 files, loaded once/);
+  });
+
+  test("a project that is not TypeScript is skipped, and so is every file while BLD-1 is not applied", async () => {
+    const plain = typedRepo(undefined, null);
+    const pi = session(plain);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(plain, "src/bad.ts", "export const n: number = 'x';\n");
+    await edit(pi, "src/bad.ts");
+    await settle();
+    expect(pi.sent).toEqual([]);
+    expect(await status(pi)).toContain("No TypeScript project loaded in this session yet");
+
+    const pending = typedRepo({ "BLD-1": { status: "pending", reason: "too many errors today" } });
+    const off = session(pending);
+    await off.emit("session_start", { type: "session_start", reason: "startup" });
+    write(pending, "src/bad.ts", "export const n: number = 'x';\n");
+    await edit(off, "src/bad.ts");
+    await settle();
+    expect(off.sent).toEqual([]);
+    const text = await status(off);
+    expect(text).not.toContain("Type check (BLD-1)");
+    expect(text.split("\n").find((line) => line.startsWith("BLD-1 "))).toMatch(/ off$/);
   });
 });
