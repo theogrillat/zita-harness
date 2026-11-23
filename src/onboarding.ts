@@ -1,0 +1,176 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { countStatuses, type Manifest } from "./manifest.ts";
+import { ROLE_IDS, type RoleMap } from "./roles.ts";
+import type { Applied } from "./skills.ts";
+
+/** The progress file inside `.zita/`. */
+export const ONBOARDING_FILE = "onboarding.md";
+
+/** The markers around the part zita rewrites. Everything outside them is the skill's notes. */
+export const GENERATED_START = "<!-- zita:generated:start — rewritten by zita from .zita/; never edit between these markers -->";
+export const GENERATED_END = "<!-- zita:generated:end -->";
+
+const START_PATTERN = /^<!-- zita:generated:start\b.*-->$/gm;
+const END_PATTERN = /^<!-- zita:generated:end -->$/gm;
+
+const TITLE = "# zita onboarding";
+
+/** The notes a new file starts with. The `align-harness` skill owns them. */
+export const INITIAL_NOTES = [
+  "## Decisions",
+  "",
+  "None yet.",
+  "",
+  "## Open questions",
+  "",
+  "None yet.",
+  "",
+  "## Next steps",
+  "",
+  "- Install what the tool check lists as missing.",
+  "- Map the repo's paths to zita's roles.",
+  "",
+].join("\n");
+
+/** What the generated part is built from. */
+export interface OnboardingFacts {
+  roles: RoleMap;
+  manifest: Manifest;
+  /** Each skill zita serves and what the repo's applied file holds. */
+  skills: readonly { name: string; applied: Applied }[];
+}
+
+const plural = (count: number, one: string, many: string) => `${String(count)} ${count === 1 ? one : many}`;
+
+function roleStage(map: RoleMap): string {
+  if (map.problem === "missing") return "not started: roles.json is missing";
+  if (map.problem !== null) return `not done: roles.json is invalid (${map.problem})`;
+  return `done: ${plural(map.projects.length, "project", "projects")}, ${String(map.mapped.size)} of ${String(ROLE_IDS.length)} roles mapped`;
+}
+
+function overrideLines(manifest: Manifest): string[] {
+  if (manifest.overrides.size === 0) return ["No check ID overrides whether it blocks."];
+  return [
+    `Blocking overridden for ${plural(manifest.overrides.size, "check ID", "check IDs")}:`,
+    "",
+    ...[...manifest.overrides].map(([id, blocking]) => `- ${id}: ${blocking ? "blocks" : "does not block"}`),
+  ];
+}
+
+function statusStage(manifest: Manifest): string {
+  if (manifest.problem === "missing") return "not started: checks.json is missing";
+  if (manifest.problem !== null) return `not done: checks.json is invalid (${manifest.problem})`;
+  if (manifest.flags.length === 0) return "done: every check ID has a status, nothing flagged";
+  const none = countStatuses(manifest).none;
+  const parts: string[] = [];
+  if (none > 0) parts.push(`${plural(none, "ID has", "IDs have")} no status`);
+  const other = manifest.flags.length - none;
+  if (other > 0) parts.push(plural(other, "other flag", "other flags"));
+  return `not done: ${parts.join(", ")}`;
+}
+
+function appliedStage(skills: OnboardingFacts["skills"]): string {
+  const withFile = skills.filter((skill) => skill.applied.kind === "applied").length;
+  const of = `${String(withFile)} of ${plural(skills.length, "skill has", "skills have")} an applied file`;
+  if (withFile === skills.length) return `done: ${of}`;
+  return `${withFile === 0 ? "not started" : "in progress"}: ${of}`;
+}
+
+function skillName(skill: OnboardingFacts["skills"][number]): string {
+  return skill.applied.kind === "invalid" ? `${skill.name} (file invalid: ${skill.applied.problem})` : skill.name;
+}
+
+/** The part zita writes, markers included. Built only from `.zita/`, so the same repo always gives the same text. */
+export function generatedPart(facts: OnboardingFacts): string {
+  const { roles, manifest, skills } = facts;
+  const counts = countStatuses(manifest);
+  const withFile = skills.filter((skill) => skill.applied.kind === "applied");
+  const without = skills.filter((skill) => skill.applied.kind !== "applied");
+  const lines = [
+    GENERATED_START,
+    "",
+    "## Where the setup is",
+    "",
+    "### Stages",
+    "",
+    `- Role map: ${roleStage(roles)}`,
+    `- Check statuses: ${statusStage(manifest)}`,
+    `- Applied text: ${appliedStage(skills)}`,
+    "",
+    "### Check IDs by status",
+    "",
+    `${plural(manifest.rows.length, "check ID", "check IDs")}:`,
+    "",
+    `- applied: ${String(counts.applied)}`,
+    `- pending: ${String(counts.pending)}`,
+    `- not-applicable: ${String(counts["not-applicable"])}`,
+    `- no status: ${String(counts.none)}`,
+    "",
+  ];
+  if (manifest.problem === null && manifest.flags.length > 0) {
+    lines.push(`${plural(manifest.flags.length, "flag", "flags")} in checks.json; \`/zita status\` lists them.`, "");
+  }
+  lines.push(
+    "### Skills",
+    "",
+    `With an applied file (${String(withFile.length)}): ${withFile.length === 0 ? "none" : withFile.map(skillName).join(", ")}`,
+    "",
+    `Without one (${String(without.length)}): ${without.length === 0 ? "none" : without.map(skillName).join(", ")}`,
+    "",
+    "### Overrides",
+    "",
+    ...overrideLines(manifest),
+    "",
+    "zita reads no threshold overrides yet.",
+    "",
+    GENERATED_END,
+  );
+  return lines.join("\n");
+}
+
+/** Where the one generated part sits, or `null` when the markers are missing, repeated or out of order. */
+function findGenerated(text: string): { start: number; end: number } | null {
+  const starts = [...text.matchAll(START_PATTERN)];
+  const ends = [...text.matchAll(END_PATTERN)];
+  if (starts.length !== 1 || ends.length !== 1) return null;
+  const start = starts[0]!;
+  const end = ends[0]!;
+  if (start.index > end.index) return null;
+  return { start: start.index, end: end.index + end[0].length };
+}
+
+/**
+ * The file with its generated part replaced and everything else kept. With no
+ * file, a new one with the starting notes. When the markers are missing,
+ * repeated or out of order, the new part goes on top and the old text is kept
+ * whole below it: the notes are never lost.
+ */
+export function mergeOnboarding(existing: string | null, generated: string): string {
+  if (existing === null) return `${TITLE}\n\n${generated}\n\n${INITIAL_NOTES}`;
+  const found = findGenerated(existing);
+  if (found === null) return `${TITLE}\n\n${generated}\n\n${existing}`;
+  return existing.slice(0, found.start) + generated + existing.slice(found.end);
+}
+
+/** The notes: everything outside the generated part. */
+export function notesOf(text: string): string {
+  const found = findGenerated(text);
+  return found === null ? text : text.slice(0, found.start) + text.slice(found.end);
+}
+
+/** Rewrites the generated part of `<zitaDir>/onboarding.md`, keeping the notes. Writes only when it changes. */
+export async function writeOnboarding(zitaDir: string, facts: OnboardingFacts): Promise<{ file: string; text: string; changed: boolean }> {
+  const file = join(zitaDir, ONBOARDING_FILE);
+  let existing: string | null;
+  try {
+    existing = await readFile(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    existing = null;
+  }
+  const text = mergeOnboarding(existing, generatedPart(facts));
+  if (text === existing) return { file, text, changed: false };
+  await writeFile(file, text);
+  return { file, text, changed: true };
+}
