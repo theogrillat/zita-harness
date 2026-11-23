@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { ALIGN_SKILL_FILE } from "../src/align.ts";
+import { ALIGN_SKILL_FILE, CLI_FILE, ROLES_COMMAND } from "../src/align.ts";
 import { CHECKS } from "../src/checks.ts";
 import zita, { OPENED_MESSAGE } from "../src/index.ts";
 import { checkTestRunner, checkTools, describeTools, type Machine } from "../src/machine.ts";
@@ -100,6 +100,33 @@ describe("/zita align-harness", () => {
     expect(prompt).toContain(`## ${join(root, ".zita/onboarding.md")}, as it is now\n\n~~~~markdown\n${onboardingOf(root).trimEnd()}\n~~~~`);
   });
 
+  test("gives the skill the command that previews a role map, pointing at the built zita", async () => {
+    const root = activeRepo();
+    const { sent } = await runZita(root, "align-harness");
+    const prompt = sent[0]!.content as string;
+    expect(ROLES_COMMAND).toBe(`${JSON.stringify(process.execPath)} ${JSON.stringify(CLI_FILE)} roles`);
+    expect(CLI_FILE.endsWith(join("dist", "cli.js"))).toBe(true);
+    expect(existsSync(CLI_FILE)).toBe(true);
+    expect(prompt).toContain(`## The role-map preview\n\n`);
+    expect(prompt).toContain("```sh\n" + `${ROLES_COMMAND} <map.json>` + "\n```");
+  });
+
+  test("the role-map stage shows done once the agreed map is written, at the end of the turn", async () => {
+    const root = activeRepo();
+    const { commands, emit } = loadExtension(zita);
+    const ctx = makeContext(root);
+    await commands.get("zita")!("align-harness", ctx);
+    expect(onboardingOf(root)).toContain("- Role map: not started: roles.json is missing");
+
+    writeRoles(root, [
+      { name: "backend", root: "backend", roles: { feature: { include: ["<feature>/**"], exclude: ["config/**"] }, test: { include: ["**/*.test.ts"] } } },
+    ]);
+    await emit("turn_end", { type: "turn_end" }, ctx);
+    expect(onboardingOf(root)).toContain(
+      "- Role map: done: 1 project, 2 of 11 roles mapped (not mapped: registry, core, platform, action, adapter, domain, edge, wire-types, ui-kit)",
+    );
+  });
+
   test("checks the test runner of each project the role map lists", async () => {
     const root = activeRepo();
     writeRoles(root, [
@@ -154,7 +181,7 @@ describe("onboarding.md", () => {
         "",
         "### Stages",
         "",
-        "- Role map: done: 1 project, 2 of 11 roles mapped",
+        "- Role map: done: 1 project, 2 of 11 roles mapped (not mapped: feature, registry, core, platform, action, adapter, edge, wire-types, ui-kit)",
         `- Check statuses: not done: ${String(CHECKS.length - 6)} IDs have no status, 2 other flags`,
         `- Applied text: in progress: 1 of ${String(SKILLS.length)} skills have an applied file`,
         "",

@@ -141,8 +141,16 @@ export function roleMap(base: string, projects: readonly Project[], file = join(
 }
 
 /** Reads `<zitaDir>/roles.json`. Never throws: a missing or bad file maps no role. */
-export async function readRoleMap(zitaDir: string): Promise<RoleMap> {
-  const file = join(zitaDir, ROLES_FILE);
+export function readRoleMap(zitaDir: string): Promise<RoleMap> {
+  return readRoleMapFile(join(zitaDir, ROLES_FILE), zitaDir);
+}
+
+/**
+ * Reads `file` as the role map of the repo whose `.zita/` is `zitaDir`,
+ * through the same schema as `roles.json`: a proposed map is judged exactly
+ * as the written one will be. Never throws: a missing or bad file maps no role.
+ */
+export async function readRoleMapFile(file: string, zitaDir: string): Promise<RoleMap> {
   let base = dirname(zitaDir);
   try {
     base = await realpath(base);
