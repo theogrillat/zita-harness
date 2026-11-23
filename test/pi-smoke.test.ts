@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, expect, test } from "vitest";
+import { SKILLS } from "../src/skills.ts";
 import { listFiles, makeDir, makeRepo, write, writeAllApplied } from "./helpers.ts";
 
 /**
@@ -156,8 +157,12 @@ test("/zita in a real pi session reports off without .zita/ and names it when pr
   expect(notifications(onRecords)).toEqual([
     [
       "info",
-      `zita is active: using ${join(on, ".zita")}\n` +
-        `skill choose-the-right-state: paradigm only, no applied part at ${join(on, ".zita/skills/choose-the-right-state.md")}`,
+      [
+        `zita is active: using ${join(on, ".zita")}`,
+        ...SKILLS.map(
+          (skill) => `skill ${skill.name}: paradigm only, no applied part at ${join(on, ".zita/skills", `${skill.name}.md`)}`,
+        ),
+      ].join("\n"),
     ],
   ]);
   expect(onRecords.find((r) => r.id === "zita")).toMatchObject({ success: true, data: { disposition: "handled" } });

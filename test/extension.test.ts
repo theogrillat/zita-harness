@@ -1,16 +1,19 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { repoHome, zitaHome } from "../src/home.ts";
 import zita from "../src/index.ts";
+import { SKILLS, servedFile } from "../src/skills.ts";
 import { listFiles, loadExtension, makeContext, makeDir, makeRepo, write } from "./helpers.ts";
 
-const PARADIGM = readFileSync(
-  fileURLToPath(new URL("../paradigms/choose-the-right-state.md", import.meta.url)),
-  "utf8",
-).trim();
+const paradigm = (name: string) =>
+  readFileSync(fileURLToPath(new URL(`../paradigms/${name}.md`, import.meta.url)), "utf8").trim();
+const PARADIGM = paradigm("choose-the-right-state");
+
+/** pigen's `.zita/`, kept here until pigen carries it (TECH-172). */
+const PIGEN_ZITA = fileURLToPath(new URL("./fixtures/pigen/.zita/", import.meta.url));
 
 /** Every test gets its own zita home, so nothing lands in the user's. */
 let home: string;
@@ -47,11 +50,12 @@ async function discover(cwd: string, reason: "startup" | "reload" = "startup", s
   return { skillPaths: result?.skillPaths, notifications: ctx.notifications };
 }
 
-/** The one skill zita serves for `cwd`: its file, frontmatter and body. */
-async function servedSkill(cwd: string) {
+/** One skill zita serves for `cwd`: its file, frontmatter and body. */
+async function servedSkill(cwd: string, name = "choose-the-right-state") {
   const { skillPaths } = await discover(cwd);
-  expect(skillPaths).toHaveLength(1);
-  const file = skillPaths![0]!;
+  expect(skillPaths).toHaveLength(SKILLS.length);
+  const file = skillPaths!.find((path) => path.endsWith(join("skills", name, "SKILL.md")))!;
+  expect(file).toBeDefined();
   const { frontmatter, body } = parseFrontmatter<{ name: string; description: string }>(readFileSync(file, "utf8"));
   return { file, frontmatter, body };
 }
@@ -253,8 +257,8 @@ describe("served skill", () => {
     expect((await servedSkill(root)).body).toContain("First version.");
 
     write(root, ".zita/skills/choose-the-right-state.md", "Second version.\n");
-    const { skillPaths } = await discover(root, "reload");
-    const text = readFileSync(skillPaths![0]!, "utf8");
+    await discover(root, "reload");
+    const text = readFileSync(servedFile(root, "choose-the-right-state"), "utf8");
     expect(text).toContain("Second version.");
     expect(text).not.toContain("First version.");
   });
@@ -275,14 +279,14 @@ describe("served skill", () => {
     const root = activeRepo();
     const by = "/home/me/.agents/skills/choose-the-right-state/SKILL.md";
     const { skillPaths, notifications } = await discover(root, "startup", [{ name: "choose-the-right-state", path: by }]);
-    expect(skillPaths).toHaveLength(1);
+    expect(skillPaths).toHaveLength(SKILLS.length);
     expect(notifications).toEqual([{ level: "warning", message: shadowWarning(by) }]);
   });
 
   test("warns of nothing when zita's own skill is the one pi loaded", async () => {
     const root = activeRepo();
-    const { skillPaths } = await discover(root);
-    const again = await discover(root, "reload", [{ name: "choose-the-right-state", path: skillPaths![0]! }]);
+    const { file } = await servedSkill(root);
+    const again = await discover(root, "reload", [{ name: "choose-the-right-state", path: file }]);
     expect(again.notifications).toEqual([]);
     const other = await discover(root, "startup", [{ name: "another-skill", path: "/x/SKILL.md" }]);
     expect(other.notifications).toEqual([]);
@@ -305,13 +309,52 @@ describe("zita home", () => {
 });
 
 describe("paradigm", () => {
-  test("names no language, library or repo", () => {
-    const named = [
-      /\breact\b/i, /\bjsx\b/i, /\btsx?\b/i, /typescript/i, /javascript/i, /\bpython\b/i, /\bnode\b/i,
-      /jotai/i, /tanstack/i, /zustand/i, /redux/i, /\bzod\b/i, /ts-pattern/i, /\bvue\b/i, /svelte/i,
-      /\buse[A-Z]\w+/, /\bcontext\b/i, /\batom/i, /\bhook/i, /\bcomponent/i, /\brender/i, /\beffect\b/i,
-      /pigen/i, /belidor/i, /\bhush\b/i, /\bpi\b/i, /\bzita\b/i,
-    ];
-    for (const pattern of named) expect(PARADIGM, String(pattern)).not.toMatch(pattern);
+  /** Languages, libraries, their constructs, pigen's package and folder names, and repo names. */
+  const named = [
+    /\breact\b/i, /\bjsx\b/i, /\btsx?\b/i, /typescript/i, /javascript/i, /\bpython\b/i, /\bnode\b/i,
+    /jotai/i, /tanstack/i, /zustand/i, /redux/i, /\bzod\b/i, /ts-pattern/i, /\bvue\b/i, /svelte/i,
+    /\bhono\b/i, /electrobun/i, /\bbun\b/i, /vitest/i, /\bbiome\b/i, /ast-grep/i, /\bsdk\b/i,
+    /\buse[A-Z]\w+/, /\bcontext\b/i, /\batom/i, /\bhook/i, /\bcomponent/i, /\brender/i, /\beffect\b/i,
+    /\binstanceof\b/, /\breadonly\b/, /\bDate\.now\b/, /Math\.random/, /\bcrypto\b/, /toSorted/, /\.exhaustive\(/,
+    /\bpackages\//, /\bapps\//, /\bcommon\//, /\bfeatures\//, /\bdomain\//, /\badapters\//, /\bapp\//,
+    /\bprotocol\b/i, /\bcatalog\b/i,
+    /pigen/i, /belidor/i, /\bhush\b/i, /\bpi\b/i, /\bzita\b/i,
+  ];
+
+  test.each(SKILLS.map((skill) => skill.name))("%s names no language, library or repo", (name) => {
+    const text = paradigm(name);
+    for (const pattern of named) expect(text, String(pattern)).not.toMatch(pattern);
+  });
+});
+
+describe("in pigen", () => {
+  function pigenRepo(): string {
+    const root = makeRepo();
+    cpSync(PIGEN_ZITA, join(root, ".zita"), { recursive: true });
+    return root;
+  }
+
+  test.each(SKILLS.map((skill) => skill.name))("%s is served with its paradigm, then pigen's applied part", async (name) => {
+    const root = pigenRepo();
+    const applied = parseFrontmatter(readFileSync(join(PIGEN_ZITA, "skills", `${name}.md`), "utf8")).body.trim();
+    const { frontmatter, body } = await servedSkill(root, name);
+    expect(frontmatter.name).toBe(name);
+    expect(frontmatter.description).toContain(" In this codebase, also: ");
+    const paradigmAt = body.indexOf(paradigm(name));
+    const headingAt = body.indexOf("\n## In this codebase\n");
+    expect(paradigmAt).toBeGreaterThanOrEqual(0);
+    expect(headingAt).toBeGreaterThan(paradigmAt);
+    expect(body.indexOf(applied)).toBeGreaterThan(headingAt);
+  });
+
+  test("/zita says every skill carries pigen's applied part", async () => {
+    const root = pigenRepo();
+    const lines = (await runZita(root)).message.split("\n").slice(1);
+    expect(lines).toEqual(
+      SKILLS.map(
+        (skill) =>
+          `skill ${skill.name}: paradigm, then the applied part from ${join(root, ".zita/skills", `${skill.name}.md`)}`,
+      ),
+    );
   });
 });
