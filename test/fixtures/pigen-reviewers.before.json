@@ -1,0 +1,278 @@
+{
+  "reviewers": [
+    {
+      "name": "ui-text-in-core",
+      "model": "anthropic/claude-sonnet-5-5:medium",
+      "prompt": "ARC-17 · No user-facing text below the screen. The server, `domain/` code and wire schemas return facts; components choose the words, so a copy change never touches them. Flag code that builds a sentence, label or message meant for the person using the app: a template string with counts or names, a pluralised phrase, a human-readable status name, an error sentence that ends up on screen. It should return structured facts instead: a `kind`, a code, counts, IDs. Do not flag log event names, messages of thrown errors meant for developers, prompts sent to a model, or the `kind` values of a result union. Start each finding title with `ARC-17:`. End its evidence with `→ functional-core › Domain types`.",
+      "include": [
+        "apps/server/src/**/*.ts",
+        "apps/web/src/**/domain/**/*.ts",
+        "packages/protocol/src/**/*.ts"
+      ],
+      "exclude": ["**/*.test.ts", "**/*.test.tsx", "**/*.gen.ts", "**/*.d.ts"]
+    },
+    {
+      "name": "state-home",
+      "model": "anthropic/claude-sonnet-5-5:medium",
+      "prompt": "DAT-7, DAT-10, DAT-13 · State lives in one place, in the right home. Flag: (a) DAT-7: a second copy of a fact kept in sync, such as state or an atom that mirrors a prop, query data or a search param and is updated by an effect or a subscription, unless it is an explicit draft that resets on a key or on submit. End the evidence with `→ choose-the-right-state › One owner per fact`. (b) DAT-10: server data copied out of its query atom into `useState` or a plain atom; or fast-changing state (input text, hover, open or closed, selection) held far above the components that use it, so unrelated parts re-render, or passed down through several components that only forward it. End with `→ choose-the-right-state › Where state lives`. (c) DAT-13: an event modelled as state, where a handler sets a flag, a counter or a timestamp and something else watches it to do the work, instead of the handler doing the work. End with `→ choose-the-right-state › Derive, don't sync`. Do not flag what a lint rule already reports: `useState` seeded directly from a prop, a React Context, or an effect that only resets a boolean flag. Start each finding title with its check ID.",
+      "include": [
+        "apps/web/src/**/*.tsx",
+        "apps/web/src/**/use-*.ts",
+        "apps/web/src/**/*-atoms.ts",
+        "packages/catalog/src/**/*.tsx"
+      ],
+      "exclude": ["**/*.test.ts", "**/*.test.tsx", "**/*.gen.ts", "**/*.d.ts"]
+    },
+    {
+      "name": "server-owns-rules",
+      "model": "anthropic/claude-sonnet-5-5:medium",
+      "prompt": "DAT-8 · The server owns the rules. If the server decides it, the browser may preview it but never decides it: two copies of a rule end up disagreeing. Flag browser code that decides something about a session and sends or acts on the result instead of letting the server decide: assigning IDs, numbers or order (`messages.length + 1`), computing a status or a title that is then submitted or trusted, deciding what is allowed (whether a session can be resumed, whether a tool may run) beyond hiding a control, validating a generated component beyond its schema, or picking a default the server should own. Do not flag display formatting, sorting and filtering for display, optimistic previews that the server's answer replaces, or input-shape checks for a better form. Start each finding title with `DAT-8:`. End its evidence with `→ design-doctrine › The server owns the truth`.",
+      "include": [
+        "apps/web/src/**/*.ts",
+        "apps/web/src/**/*.tsx",
+        "packages/catalog/src/**/*.ts",
+        "packages/catalog/src/**/*.tsx"
+      ],
+      "exclude": ["**/*.test.ts", "**/*.test.tsx", "**/*.gen.ts", "**/*.d.ts"]
+    },
+    {
+      "name": "animation-data",
+      "model": "anthropic/claude-sonnet-5-5:medium",
+      "prompt": "DAT-14 · Animations don't touch data. Animation is decoration: it plays on the click, and data changes when the server confirms, never when an animation ends. Flag a mutation, a cache or atom write of server data, or a navigation triggered from an animation or transition callback (`onAnimationEnd`, `onTransitionEnd`, `onExitComplete`, an `animationend` listener, a `setTimeout` sized to an animation), and data held back or hidden until an animation finishes. Return no findings when the file has no animation or transition. Start each finding title with `DAT-14:`. End its evidence with `→ choose-the-right-state › Derive, don't sync`.",
+      "include": [
+        "apps/web/src/**/*.tsx",
+        "packages/catalog/src/**/*.tsx",
+        "packages/ui/src/**/*.tsx"
+      ],
+      "exclude": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.gen.ts",
+        "**/*.d.ts",
+        "packages/ui/src/components/ui/**"
+      ]
+    },
+    {
+      "name": "module-design",
+      "model": "anthropic/claude-opus-5-5:medium",
+      "prompt": "DES-8, DES-9, DES-10, SIM-11 · Deep, readable modules. Flag: (a) DES-8: code split by time step rather than by knowledge, such as separate read, parse, write or validate functions or files that each encode the same format, layout or rule, so a change to that knowledge must touch all of them. End the evidence with `→ deep-modules › One job`. (b) DES-9: conjoined functions, two you cannot understand alone because they share hidden state (one sets a module variable or a field, the other consumes it) or must always change together. End with `→ deep-modules › Honest functions`. (c) DES-10: error handling pushed onto callers, such as a function returning or throwing a failure every caller handles the same way, several failure kinds that lead to the same outcome, or a `catch` that only rethrows; define the error away when the outcome is the same. End with `→ deep-modules › Pull complexity down`. (d) SIM-11: hidden call order, where the code breaks unless A is called before B and nothing in the signatures enforces it (a `load()`, `init()` or `prepare()` that must run before `run()`), when returning a value the next step requires would make the order impossible to get wrong. End with `→ deep-modules › Honest functions`. Start each finding title with its check ID.",
+      "include": [
+        "apps/*/src/**/*.ts",
+        "apps/*/src/**/*.tsx",
+        "packages/*/src/**/*.ts",
+        "packages/*/src/**/*.tsx"
+      ],
+      "exclude": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.gen.ts",
+        "**/*.d.ts",
+        "packages/ui/src/components/ui/**",
+        "apps/*/src/features/**"
+      ]
+    },
+    {
+      "name": "type-switch",
+      "model": "anthropic/claude-sonnet-5-5:medium",
+      "prompt": "DES-16 · Open types, no type switch. A chain of checks over a family of things anyone can extend means editing the chain for every new member. Flag a chain of `instanceof`, `typeof x.method`, `in` checks or string comparisons over an open family (tool kinds, providers, renderers, component types, file formats) where a lookup table or a function carried by each member would let a new one be added without editing this code. Do not flag a `match(…).exhaustive()` on a closed union, or an exhaustive `switch` that ends in `assertNever` (the compiler keeps both complete), or narrowing on built-in types such as string, number or array. Start each finding title with `DES-16:`. End its evidence with `→ deep-modules › One job`.",
+      "include": [
+        "apps/*/src/**/*.ts",
+        "apps/*/src/**/*.tsx",
+        "packages/*/src/**/*.ts",
+        "packages/*/src/**/*.tsx"
+      ],
+      "exclude": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.gen.ts",
+        "**/*.d.ts",
+        "packages/ui/src/components/ui/**",
+        "apps/*/src/features/**"
+      ]
+    },
+    {
+      "name": "names",
+      "model": "anthropic/claude-sonnet-5-5:medium",
+      "prompt": "DES-20 · Names that say what it does. Flag names that are abbreviated (`mgr`, `cfg`, `ctx`, `btn`, apart from the product's own terms), inconsistent with the name used for the same concept elsewhere in the file, or wrong: the name promises something the code does not do, or hides an important effect (a `get…` that writes, an `is…` that is not a boolean, a `use…` that is not a hook). Also flag a name that only makes sense with its file open, such as a generic word for a specific thing (`item` for a session, `result` held across twenty lines). Do not flag what a lint rule already reports (`data`, `info`, `helper`, `utils`, `manager`, names with `And`), short callback parameters, conventional names (`context`, `error`, `index`), test names, or names imposed by a framework. Start each finding title with `DES-20:`. End its evidence with `→ deep-modules › Names that explain`.",
+      "include": [
+        "apps/*/src/**/*.ts",
+        "apps/*/src/**/*.tsx",
+        "packages/*/src/**/*.ts",
+        "packages/*/src/**/*.tsx"
+      ],
+      "exclude": [
+        "**/*.gen.ts",
+        "**/*.d.ts",
+        "packages/ui/src/components/ui/**"
+      ]
+    },
+    {
+      "name": "comments",
+      "model": "anthropic/claude-sonnet-5-5:medium",
+      "prompt": "DES-21 · Comments that add something. By default, write no comment; write one when a reader would otherwise guess wrong. Flag comments that repeat what the code says (`// increment the counter`), narrate the change or its history (`now we`, `changed to`, `new approach`, `fixed`), describe internals in the doc comment of an interface, have gone stale and contradict the code, or are commented-out code. Also flag a missing comment where the code follows a rule nobody could guess from the code (an ordering requirement, an outside system's quirk, a constant whose reason is invisible) and getting it wrong would break something. Do not flag suppression directives that carry a reason, or doc comments that state a contract. Start each finding title with `DES-21:`. End its evidence with `→ deep-modules › Names that explain`.",
+      "include": [
+        "apps/*/src/**/*.ts",
+        "apps/*/src/**/*.tsx",
+        "packages/*/src/**/*.ts",
+        "packages/*/src/**/*.tsx"
+      ],
+      "exclude": [
+        "**/*.gen.ts",
+        "**/*.d.ts",
+        "packages/ui/src/components/ui/**"
+      ]
+    },
+    {
+      "name": "built-for-today",
+      "model": "anthropic/claude-opus-5-5:medium",
+      "prompt": "SIM-2 · Built for today. Code serves the callers that exist now; a layer added for later costs every reader. Flag an interface or abstract class with only one implementation in sight (a test fake counts as a second, and an interface in front of an outside service in `adapters/` is expected), a factory or registry with a single entry, a parameter or option that no caller in the file passes or that is always given the same value, a configuration hook or extension point nothing uses, a generic type parameter used with one type, or a wrapper that only forwards to one implementation. Only flag when the file itself shows the single use; do not guess about callers in other files. Start each finding title with `SIM-2:`. End its evidence with `→ design-doctrine › Build for today`.",
+      "include": [
+        "apps/*/src/**/*.ts",
+        "apps/*/src/**/*.tsx",
+        "packages/*/src/**/*.ts",
+        "packages/*/src/**/*.tsx"
+      ],
+      "exclude": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.gen.ts",
+        "**/*.d.ts",
+        "packages/ui/src/components/ui/**"
+      ]
+    },
+    {
+      "name": "test-intent",
+      "model": "anthropic/claude-sonnet-5-5:medium",
+      "prompt": "TST-15, TST-18 · Tests state intent. Flag: (a) TST-15: an expected value computed the way the code under test computes it (a formula over the inputs, a call to a production function to build the expectation, a value re-derived from the fixture) instead of a literal written down: if the formula is wrong both are wrong and the test passes. Do not flag fixture values passed through unchanged. End the evidence with `→ testing › A test must be able to fail`. (b) TST-18: a test name that does not read as a sentence about behaviour someone who does not program would understand (`works`, `handles the case`, `returns a value`, `happy path`, a name that only repeats the function under test); prefer `is zero when the clock reads earlier than the start`. End with `→ testing › Readable tests`. Start each finding title with its check ID.",
+      "include": [
+        "apps/**/*.test.ts",
+        "apps/**/*.test.tsx",
+        "packages/**/*.test.ts",
+        "packages/**/*.test.tsx"
+      ],
+      "exclude": []
+    },
+    {
+      "name": "retry-recover",
+      "model": "anthropic/claude-sonnet-5-5:medium",
+      "prompt": "PRD-2 · Retry only what can recover, and twice means once. Outside calls fail, streams reconnect and events arrive more than once. Flag: (a) a retry (a loop, a recursive call on failure, a retry option) that retries every error, or errors that cannot recover (a 4xx other than 408 or 429, a validation or parse failure, an aborted request), instead of only timeouts, dropped connections, 429 and 5xx; (b) a retry with no cap or no delay between attempts; (c) a retry around a call that is not safe to repeat (starting a session, sending a prompt, running a tool) with nothing that lets the other side recognise the repeat; (d) a handler of stream events or messages whose effect would happen again if the same event arrived twice, with no check on the event's ID. Return no findings when the file makes no outside call and handles no event. Start each finding title with `PRD-2:`. End its evidence with `→ outside-services › Retry what can recover`.",
+      "include": ["apps/*/src/**/adapters/**/*.ts"],
+      "exclude": ["**/*.test.ts", "**/*.test.tsx", "**/*.gen.ts", "**/*.d.ts"]
+    },
+    {
+      "name": "log-level",
+      "model": "anthropic/claude-sonnet-5-5:medium",
+      "prompt": "PRD-15 · Error means act now. Log at `error` only when someone has to do something: a bug, a broken dependency, a session left in a bad state. Flag an `error` log for an outcome the system already handles: invalid input, something not found, a request the user cancelled, a retry that will run again, an event received twice. Those are `warn` or `info`. Also flag the reverse: a real failure nobody would notice (lost output, a skipped write, a turn given up on) logged at `debug` or `info`, or not logged at all at the boundary where it is caught. Return no findings when the file does not log. Start each finding title with `PRD-15:`. End its evidence with `→ server-use-case › Logs at the boundaries`.",
+      "include": ["apps/server/src/**/*.ts"],
+      "exclude": ["**/*.test.ts", "**/*.test.tsx", "**/*.gen.ts", "**/*.d.ts"]
+    },
+    {
+      "name": "cardinality",
+      "model": "anthropic/claude-sonnet-5-5:medium",
+      "prompt": "DAT-1 · Count the possible states. A type's cardinality is the product of its fields' possibilities: two booleans make 4 states, two booleans and an optional make 8. Every state the type allows is a case some code must handle or silently get wrong. For each type, component state, atom or function signature in the change, count the states it allows and compare them with the states the product really has. Flag a shape whose count is larger than the legal count, and say both numbers: optional fields that together describe one status (`error?` beside `data?`), parallel optionals that are only ever set together, a `string` that only ever holds a few known values, or a boolean added beside a status. Do not flag a second boolean in one type or one component, which a lint rule already reports, or independent options that really can combine freely, such as display preferences. Start each finding title with `DAT-1:`. End its evidence with `→ choose-the-right-state › Only legal states`.",
+      "include": [
+        "apps/*/src/**/*.ts",
+        "apps/*/src/**/*.tsx",
+        "packages/*/src/**/*.ts",
+        "packages/*/src/**/*.tsx"
+      ],
+      "exclude": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.gen.ts",
+        "**/*.d.ts",
+        "packages/ui/src/components/ui/**"
+      ]
+    },
+    {
+      "name": "illegal-states",
+      "model": "anthropic/claude-sonnet-5-5:medium",
+      "prompt": "DAT-2, ARC-9 · Only legal states can be built, and outside values are parsed once. Flag: (a) DAT-2: a combination of fields the product forbids but the type allows, so code must remember not to create it (an `endedAt` on a running session, an error and a result both present, a selected item in a list that is empty), or a sentinel standing for absence (`0`, `-1`, `[]`, a magic string) instead of `null`. Name the illegal state and the shape that would make it impossible. End the evidence with `→ choose-the-right-state › Only legal states`. (b) ARC-9: a value that comes from outside (a request, an SDK result, model output, a search param, storage, an event) used without being parsed into its type by a schema, or converted on the way with `Number(...)`, `String(...)` or `JSON.parse` instead of at the edge. End with `→ server-use-case › Parse at the edge`. Do not flag what a lint rule already reports: `as` casts, an empty string for absence, the `!` assertion, an `if` chain on a discriminant, or a `switch` with a plain `default`. Start each finding title with its check ID.",
+      "include": [
+        "apps/*/src/**/*.ts",
+        "apps/*/src/**/*.tsx",
+        "packages/*/src/**/*.ts",
+        "packages/*/src/**/*.tsx"
+      ],
+      "exclude": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.gen.ts",
+        "**/*.d.ts",
+        "packages/ui/src/components/ui/**"
+      ]
+    },
+    {
+      "name": "state-ownership",
+      "model": "anthropic/claude-opus-5-5:medium",
+      "prompt": "DAT-9, DAT-10, DAT-15 · Every fact has one named owner, and the owner controls its lifetime. Complements the `state-home` reviewer; do not repeat its findings (copies kept in sync, state lifted too high, events modelled as state). Flag: (a) DAT-9: navigation state (the selected session, tab, filter, sort, page, or a panel someone could link to) held in `useState` or an atom instead of the route's search params. End the evidence with `→ choose-the-right-state › Where state lives`. (b) DAT-15: a listener, interval, timeout, observer, subscription or `AbortController` whose cleanup misses one of the things the effect started, or a stream or a child process on the server that nothing closes when its session ends. End with `→ choose-the-right-state › Effects end with their owner`. (c) DAT-10: mutable state with no owner, such as a module-level `let`, a mutable module object, a cache or a map written from several places, or in-memory server state that outlives the session it belongs to. Name the owner the fact should have. End with `→ choose-the-right-state › One owner per fact`. Do not flag an effect with no cleanup at all, which a lint rule already reports. Start each finding title with its check ID.",
+      "include": [
+        "apps/*/src/**/*.ts",
+        "apps/*/src/**/*.tsx",
+        "packages/*/src/**/*.ts",
+        "packages/*/src/**/*.tsx"
+      ],
+      "exclude": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.gen.ts",
+        "**/*.d.ts",
+        "packages/ui/src/components/ui/**"
+      ]
+    },
+    {
+      "name": "state-entropy",
+      "model": "anthropic/claude-sonnet-5-5:medium",
+      "prompt": "DAT-11 · Keep state from spreading. State entropy is how many places can change a fact and how freely it can change. Flag code that raises it: (a) a new writer for an existing fact, such as another call site of the same setter, another write to the same atom, or another assignment of the same field, when one function could own the change; (b) a status or lifecycle value assigned directly to any value instead of through a named transition that checks the current state (`session.status = \"closed\"` anywhere, versus `close(session)` that refuses a session already closed); (c) state widened in scope or lifetime without need: a local turned into a module variable or an atom, component state turned into shared state, a short-lived value written to storage. Say how many places can now change the fact and which single place should own it. Do not flag two setters called one after the other, which a lint rule already reports. Start each finding title with `DAT-11:`. End its evidence with `→ choose-the-right-state › One owner per fact`.",
+      "include": [
+        "apps/*/src/**/*.ts",
+        "apps/*/src/**/*.tsx",
+        "packages/*/src/**/*.ts",
+        "packages/*/src/**/*.tsx"
+      ],
+      "exclude": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.gen.ts",
+        "**/*.d.ts",
+        "packages/ui/src/components/ui/**"
+      ]
+    },
+    {
+      "name": "code-entropy",
+      "model": "anthropic/claude-opus-5-5:medium",
+      "prompt": "FEA-11, SIM-4 · One way to do each job. Each concern has an established way to do it; a second way makes the next reader guess and the next agent copy the wrong one. Flag: (a) FEA-11: code that adds a parallel way to do something the surrounding code or the file's imports already do one way, such as a second API client or fetch wrapper, date or duration function, logger, error type, toast, confirm dialog, retry policy or test fake beside the existing one; a local copy of a function that already exists; or a pattern that contradicts its siblings in the same folder (an action shaped differently from the actions next to it, a component that reads server data differently from its neighbours). Name the existing way when the file shows it. End the evidence with `→ design-doctrine › Reuse before you write`. (b) SIM-4: shortcuts piling up, such as a TODO, a temporary flag, a commented-out block, or a workaround with no reason given. End with `→ AGENTS.md › pigen dialect`. Only flag what the file's own code, imports and neighbours show; do not guess about the rest of the repository. Do not flag a suppression directive, which a lint rule already reports. Start each finding title with its check ID.",
+      "include": [
+        "apps/*/src/**/*.ts",
+        "apps/*/src/**/*.tsx",
+        "packages/*/src/**/*.ts",
+        "packages/*/src/**/*.tsx"
+      ],
+      "exclude": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.gen.ts",
+        "**/*.d.ts",
+        "packages/ui/src/components/ui/**"
+      ]
+    },
+    {
+      "name": "declarative",
+      "model": "anthropic/claude-sonnet-5-5:medium",
+      "prompt": "SIM-15 · Declarative over imperative: say what the result is, not the steps to build it. Flag code that spells out how when the language or an existing library already expresses what: (a) a loop that sums into a counter, fills an object or a map, or searches for one item, where `reduce`, `Object.fromEntries`, `Map.groupBy`, `some`, `every`, `find` or a set operation states the result; (b) React code that drives the screen by hand instead of describing it from state: DOM manipulation, refs used to toggle classes, visibility or text, `setTimeout` to sequence rendering; (c) a chain of `if`/`else` or a `switch` that maps keys to values where a lookup table (an object, a `Record`, a `Map`) states the mapping; (d) validation written as nested `if`s where a schema would declare the shape; (e) an object built up step by step by assignment where one expression would build it. Only flag when the declarative version is shorter or clearer. Do not flag a loop that only pushes into a list, which a lint rule already reports, loops with early exits, side effects per item that must happen in order, or imperative code a browser or library API requires. Start each finding title with `SIM-15:`. End its evidence with `→ AGENTS.md › pigen dialect`.",
+      "include": [
+        "apps/*/src/**/*.ts",
+        "apps/*/src/**/*.tsx",
+        "packages/*/src/**/*.ts",
+        "packages/*/src/**/*.tsx"
+      ],
+      "exclude": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.gen.ts",
+        "**/*.d.ts",
+        "packages/ui/src/components/ui/**"
+      ]
+    }
+  ]
+}

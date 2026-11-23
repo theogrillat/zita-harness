@@ -11,7 +11,7 @@ import { CODE_SCANS, runCodeScans } from "../../src/code-scans/run.ts";
 import { stateCardinalityScan } from "../../src/code-scans/scans/dat-1-state-cardinality.ts";
 import { projectsNotTypeScript } from "../../src/code-scans/typescript.ts";
 import { ConfigSchema, codeSettings } from "../../src/config.ts";
-import zita from "../../src/index.ts";
+import { zitaWith } from "../../src/index.ts";
 import { readRoleMap, type RoleMap } from "../../src/roles.ts";
 import { failedFinding } from "../../src/turn-end/run.ts";
 import { layoutOf } from "../../src/turn-end/layout.ts";
@@ -154,7 +154,8 @@ describe("/zita status for the code scans", () => {
   test("shows each code scan and says which applied checks a project that is not TypeScript turns off", async () => {
     const { root } = await threeProjects();
     write(root, ".zita/checks.json", JSON.stringify({ checks: { "DAT-1": { status: "applied" }, "DES-3": { status: "applied", blocking: false }, "TST-13": { status: "applied" } } }));
-    const { commands } = loadExtension(zita);
+    // No reviewer: the row shows what the code scans do.
+    const { commands } = loadExtension(zitaWith({ reviewers: [] }));
     const ctx = makeContext(root);
     await commands.get("zita")!("status", ctx);
     const text = ctx.notifications[0]!.message;

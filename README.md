@@ -194,29 +194,64 @@ With no `roles.json`, no role is mapped and zita stays on. An invalid one maps n
 
 When zita is active, LLM reviewers run in the background after each successful `write` or `edit`. Their findings are injected into the agent's context, and the agent's next tool call is refused until it decides on each finding with `zita_decide(findingId, decision, reason)`: accept or reject, or, for a finding from a blocking check, accept or dispute (see [Blocking checks](#blocking-checks-fix-or-dispute)). Every decided finding shows in the transcript as a card: the reviewer, the file and line, the finding, the decision and the agent's reason. Accepted, rejected and disputed findings use the same card, and the cards are stored in the session, so they come back after a reload or a resume. The feed lists them too.
 
-The reviewers are read from `.zita/reviewers.json`. Without it, no reviewer runs. A `pair-programmer.reviewers.json` at the repo root is ignored.
+zita ships its reviewers (`src/reviewer-cores.ts`). A repo cannot add one. Each reviewer has:
+
+- **a core**, owned by zita: the check IDs it covers and what it judges, with no language, library or repo in it;
+- **a default model** (Sonnet for most, Opus for `module-design`, `built-for-today`, `state-ownership` and `code-entropy`) and **default roles**.
+
+| Reviewer | Check IDs |
+|---|---|
+| `ui-text-in-core` | ARC-17 |
+| `state-home` | DAT-7, DAT-10, DAT-13 |
+| `server-owns-rules` | DAT-8 |
+| `animation-data` | DAT-14 |
+| `module-design` | DES-8, DES-9, DES-10, SIM-11 |
+| `type-switch` | DES-16 |
+| `names` | DES-20 |
+| `comments` | DES-21 |
+| `built-for-today` | SIM-2 |
+| `test-intent` | TST-15, TST-18 |
+| `retry-recover` | PRD-2 |
+| `log-level` | PRD-15 |
+| `cardinality` | DAT-1 |
+| `illegal-states` | DAT-2, ARC-9 |
+| `state-ownership` | DAT-9, DAT-10, DAT-15 |
+| `state-entropy` | DAT-11 |
+| `code-entropy` | FEA-11, SIM-4 |
+| `declarative` | SIM-15 |
+
+A reviewer runs when one of its IDs is `applied` in `checks.json` and one of its roles is mapped. It reads the files that play one of its roles and none of its `exceptRoles`; a reviewer none of whose roles is mapped is off, "role not mapped", and `/zita status` says so.
+
+The repo tailors a reviewer in `.zita/reviewers.json`, keyed by the reviewer's name. The file is optional, and so is every key in it:
 
 ```json
 {
-  "reviewers": [
-    {
-      "name": "entropy",
-      "checks": ["FEA-11", "SIM-4"],
+  "reviewers": {
+    "state-home": {
+      "note": "Shared state is a Jotai atom; the address is the router's search params.",
       "model": "current",
-      "prompt": "Does this code add entropy?",
       "roles": ["feature", "core"],
-      "exceptRoles": ["test"]
+      "exceptRoles": ["test", "domain"]
     }
-  ]
+  }
 }
 ```
 
-- `name` (optional, 1–24 characters) labels the reviewer in the feed and cards.
-- `checks` (required, at least one) lists the check IDs the reviewer guards. Each must be an ID zita defines. The reviewer is off when none of them is `applied` in `checks.json`.
-- `model` is `current` (the session's model) or a `provider/model` id.
-- `roles` (required, at least one) are the roles whose files the reviewer reads; `exceptRoles` (optional) are roles it skips, whatever else the file plays. No reviewer names a folder: its files come from the role map. A reviewer none of whose roles is mapped is off, "role not mapped", and `/zita status` says so.
+- `note` is the applied part: how the reviewer's principle shows up in this codebase (its libraries, constructs and examples), and what it should leave to rules of other IDs.
+- `model` is `current` (the session's model) or a `provider/model` id, in place of zita's default.
+- `roles` and `exceptRoles` replace zita's, each on its own. Only roles, never paths.
+
+A name zita does not ship, or any other key, makes the file invalid. A `pair-programmer.reviewers.json` at the repo root is ignored.
+
+The prompt the reviewer's model receives is, in this order:
+
+1. the core, which ends by asking each finding to start its title with its check ID and end its evidence with `→ <ID> · <skill> › <section>`, the skill section that teaches the fix;
+2. `## In this codebase` and the repo's note, when there is one; if the two disagree, the core wins;
+3. `## Already reported`: generated at session start from the repo's rules whose ID is applied and its mapped lint rules, those that name one of the reviewer's IDs, with each rule's message. The reviewer is told not to flag what they report. Nothing in it is written by hand.
 
 An invalid `reviewers.json` gives one warning at session start naming the file and the problem; zita stays on with no reviewers.
+
+pigen's notes are in `test/fixtures/pigen/.zita/reviewers.json`, until pigen carries its own `.zita/`. They hold what the split took out of pigen's eighteen prompts (`test/fixtures/pigen-reviewers.before.json`): library names and constructs, pigen's folders and product terms, and the exclusions that point at rules of other IDs. pigen narrows two reviewers with roles: `state-home` skips actions, adapters, domain code, edges and wire types, and `animation-data` skips server-side roles. Where roles cannot say pigen's old folder scope, the reviewer now reads more: `ui-text-in-core` reads every project's domain code, actions, adapters, edges and wire types (pigen read the whole server, the web app's domain code and the protocol package); `server-owns-rules` and `log-level` read every app's code (pigen read the web app and the catalog, and the server, each), and their core says to return nothing outside their side.
 
 Findings the change did not cause are filtered by an outside model service (TypeSafe's Jev). Set `TYPESAFE_API_KEY` before starting pi. Without it, reviews still run, but only exact duplicate findings are filtered.
 
@@ -510,4 +545,4 @@ npm test          # builds dist/, then runs the vitest suite
 npm run typecheck
 ```
 
-`test/turn-end/` runs each turn-end check on a fake repo read through pigen's role map, and reads a change from a real git repo; the checks that run a tool get a canned tool report from a fake toolbox (`test/turn-end/fake-tools.ts`). `test/code-scans/` runs each code scan on fake code parsed in memory and placed through pigen's role map and library names (`test/fixtures/pigen/.zita/`), and reads real TypeScript projects from temporary repos. `test/tool-checks-command.test.ts` runs the built `zita check` on temporary repos with real tools: zita's own vitest stands in for the repo's, and a real `git commit` meets the machine's gitleaks (skipped when gitleaks is not installed). The tests never use the developer's opengrep: `vitest.config.ts` points `PI_LENS_HOME` at a folder that does not exist. `test/extension.test.ts`, `test/closed.test.ts`, `test/reviews-session.test.ts` and `test/turn-end-session.test.ts` drive the extension through a fake pi API against temporary repos; for the reviewers, the model is a fake pi CLI and the outside model service is a fake. The type-check tests in `test/reviews-session.test.ts` drive edits to small TypeScript projects through the same seam. `test/role-preview.test.ts` checks the role-map preview on pigen's map and file list and on a project with features at its top, and runs the built `zita roles` on temporary repos. `test/rules.test.ts` runs the built `zita test-rules` on temporary repos and checks its exit code and output, and checks what the rule reader refuses. `test/lint.test.ts` checks the lint reader, pigen's mapping and the lint worker on a real git repo; `test/reviews-session.test.ts` drives lint through the session seam. `test/pigen-rules.test.ts` checks pigen's rules in `test/fixtures/pigen/.zita/rules/` (see "pigen's rules"). `test/hooks.test.ts` installs the built zita's hooks in temporary repos, with no user git config, and runs real `git commit` and `git push` through them, with and without a hook that was there before. `test/gates.test.ts` commits code written outside pi through the built zita's hooks and `zita check`: a broken rule, a lint finding, a type error in a second project caused by a shared change, and a disputed finding. `test/reviews/` holds pi-pair-programmer's own tests. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. Two tests also load `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls: one checks the refusal and the unlock of `.zita/`, the other that a turn ending with a blocking finding is sent back once and ends on the unchanged second stop. Your own pi settings are not touched. `test/push-gates/` runs each push gate's own logic (pigen's gate tests) on fake code, fake history and a fake repo; `test/push-gates-command.test.ts` runs the built `zita check push` on temporary repos with zita's own vitest, TypeScript and Stryker, checks that FEA-4 and TST-7 stop the push, and that the working tree is the same, byte for byte, after the run.
+`test/turn-end/` runs each turn-end check on a fake repo read through pigen's role map, and reads a change from a real git repo; the checks that run a tool get a canned tool report from a fake toolbox (`test/turn-end/fake-tools.ts`). `test/code-scans/` runs each code scan on fake code parsed in memory and placed through pigen's role map and library names (`test/fixtures/pigen/.zita/`), and reads real TypeScript projects from temporary repos. `test/tool-checks-command.test.ts` runs the built `zita check` on temporary repos with real tools: zita's own vitest stands in for the repo's, and a real `git commit` meets the machine's gitleaks (skipped when gitleaks is not installed). The tests never use the developer's opengrep: `vitest.config.ts` points `PI_LENS_HOME` at a folder that does not exist. `test/extension.test.ts`, `test/closed.test.ts`, `test/reviews-session.test.ts` and `test/turn-end-session.test.ts` drive the extension through a fake pi API against temporary repos; for the reviewers, the model is a fake pi CLI and the outside model service is a fake. The type-check tests in `test/reviews-session.test.ts` drive edits to small TypeScript projects through the same seam. `test/role-preview.test.ts` checks the role-map preview on pigen's map and file list and on a project with features at its top, and runs the built `zita roles` on temporary repos. `test/rules.test.ts` runs the built `zita test-rules` on temporary repos and checks its exit code and output, and checks what the rule reader refuses. `test/lint.test.ts` checks the lint reader, pigen's mapping and the lint worker on a real git repo; `test/reviews-session.test.ts` drives lint through the session seam. `test/pigen-rules.test.ts` checks pigen's rules in `test/fixtures/pigen/.zita/rules/` (see "pigen's rules"). `test/hooks.test.ts` installs the built zita's hooks in temporary repos, with no user git config, and runs real `git commit` and `git push` through them, with and without a hook that was there before. `test/gates.test.ts` commits code written outside pi through the built zita's hooks and `zita check`: a broken rule, a lint finding, a type error in a second project caused by a shared change, and a disputed finding. `test/reviews/` holds pi-pair-programmer's own tests. `test/pi-smoke.test.ts` installs the built package into a throwaway pi agent dir (`PI_CODING_AGENT_DIR`) with `pi install`, then runs a real pi in RPC mode with a throwaway `HOME`, sends `/zita` and checks the served skill. Two tests also load `test/fixtures/scripted-model.ts`, a scripted model that makes tool calls: one checks the refusal and the unlock of `.zita/`, the other that a turn ending with a blocking finding is sent back once and ends on the unchanged second stop. Your own pi settings are not touched. `test/push-gates/` runs each push gate's own logic (pigen's gate tests) on fake code, fake history and a fake repo; `test/push-gates-command.test.ts` runs the built `zita check push` on temporary repos with zita's own vitest, TypeScript and Stryker, checks that FEA-4 and TST-7 stop the push, and that the working tree is the same, byte for byte, after the run. `test/reviewer-cores.test.ts` holds zita's reviewer cores to the stack-word list the paradigms use, checks that each fix pointer names a real skill section, and checks pigen's notes; `test/reviews-session.test.ts` asserts, on pigen's `.zita/`, the order of what the fake model receives.

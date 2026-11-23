@@ -10,6 +10,7 @@ import {
   roleNotMapped,
   type ReviewerConfig,
 } from "../../src/reviews/reviewers.js";
+import { coreText, REVIEWER_CORES, type ReviewerCore } from "../../src/reviewer-cores.js";
 import { roleMap } from "../../src/roles.js";
 
 const directories: string[] = [];
@@ -30,111 +31,113 @@ afterEach(async () => {
   );
 });
 
-it("runs no reviewer when the optional config does not exist", async () => {
+/** Two cores standing in for the ones zita ships. */
+const cores: ReviewerCore[] = [
+  {
+    name: "states",
+    title: "Only legal states",
+    checks: [{ id: "DAT-2", section: "Only legal states" }],
+    judges: "Flag a combination of fields the product forbids.",
+    model: "provider/model",
+    roles: ["domain", "action"],
+    exceptRoles: ["test"],
+  },
+  {
+    name: "names",
+    title: "Names that say what it does",
+    checks: [{ id: "DES-20", section: "Names that explain" }],
+    judges: "Flag a name that does not say what the thing does.",
+    model: "provider/other",
+    roles: ["domain"],
+    exceptRoles: [],
+  },
+];
+const states: ReviewerConfig = {
+  name: "states",
+  checks: ["DAT-2"],
+  model: "provider/model",
+  prompt: coreText(cores[0]!),
+  roles: ["domain", "action"],
+  exceptRoles: ["test"],
+};
+const names: ReviewerConfig = {
+  name: "names",
+  checks: ["DES-20"],
+  model: "provider/other",
+  prompt: coreText(cores[1]!),
+  roles: ["domain"],
+  exceptRoles: [],
+};
+
+it("runs every reviewer zita ships, as shipped, when the repo has no reviewers.json", async () => {
   const directory = await temporaryDirectory();
-  expect(await loadReviewers(directory)).toEqual([]);
+  expect(await loadReviewers(directory, cores)).toEqual([states, names]);
+  expect((await loadReviewers(directory)).map((reviewer) => reviewer.name)).toEqual(
+    REVIEWER_CORES.map((core) => core.name),
+  );
 });
 
-it("rejects a reviewer with no check ID or an unknown one", async () => {
+it("takes the repo's note, model and roles per reviewer, and keeps zita's for what it leaves out", async () => {
   const directory = await temporaryDirectory();
   const file = path.join(directory, "reviewers.json");
-  const reviewer = { model: "current", prompt: "review", roles: ["domain"] };
-  await writeFile(file, JSON.stringify({ reviewers: [reviewer] }));
-  await expect(loadReviewers(directory)).rejects.toThrow("reviewers[0].checks");
-  await writeFile(file, JSON.stringify({ reviewers: [{ ...reviewer, checks: [] }] }));
-  await expect(loadReviewers(directory)).rejects.toThrow("reviewers[0].checks");
-  await writeFile(file, JSON.stringify({ reviewers: [{ ...reviewer, checks: ["DAT-2", "XYZ-9"] }] }));
-  await expect(loadReviewers(directory)).rejects.toThrow("reviewers[0].checks[1] XYZ-9 is not a zita check ID");
+  await writeFile(
+    file,
+    JSON.stringify({
+      reviewers: {
+        states: { note: "  Here, states are tagged unions.\n", model: "current" },
+        names: { roles: ["action"], exceptRoles: ["edge"] },
+      },
+    }),
+  );
+  expect(await loadReviewers(directory, cores)).toEqual([
+    { ...states, note: "Here, states are tagged unions.", model: "current" },
+    { ...names, roles: ["action"], exceptRoles: ["edge"] },
+  ]);
+  await writeFile(file, JSON.stringify({ reviewers: { names: { exceptRoles: ["test"] } } }));
+  expect(await loadReviewers(directory, cores)).toEqual([states, { ...names, exceptRoles: ["test"] }]);
+  await writeFile(file, JSON.stringify({ reviewers: {} }));
+  expect(await loadReviewers(directory, cores)).toEqual([states, names]);
 });
 
 it("reports a non-missing unreadable config instead of falling back", async () => {
   const directory = await temporaryDirectory();
   const file = path.join(directory, "reviewers.json");
   await mkdir(file);
-  await expect(loadReviewers(directory)).rejects.toThrow(file);
-});
-
-it("loads exactly the configured reviewers and honors an explicitly empty list", async () => {
-  const directory = await temporaryDirectory();
-  const file = path.join(directory, "reviewers.json");
-  await writeFile(file, JSON.stringify({ reviewers: [] }));
-  expect(await loadReviewers(directory)).toEqual([]);
-
-  const configured: ReviewerConfig = {
-    checks: ["DAT-2"],
-    model: "provider/model",
-    prompt: "Find material errors with file and line evidence",
-    roles: ["domain", "action"],
-    exceptRoles: ["test"],
-  };
-  await writeFile(file, JSON.stringify({ reviewers: [configured] }));
-  expect(await loadReviewers(directory)).toEqual([configured]);
-  const firstLoad = await loadReviewers(directory);
-  const secondLoad = await loadReviewers(directory);
-  expect(firstLoad.map(reviewerKey)).toEqual(secondLoad.map(reviewerKey));
+  await expect(loadReviewers(directory, cores)).rejects.toThrow(file);
 });
 
 it("rejects invalid JSON with the configuration path", async () => {
   const directory = await temporaryDirectory();
   const file = path.join(directory, "reviewers.json");
   await writeFile(file, "not JSON");
-  await expect(loadReviewers(directory)).rejects.toThrow(file);
+  await expect(loadReviewers(directory, cores)).rejects.toThrow(file);
 });
 
 it.each([
   ["null", "configuration"],
   ["[]", "configuration"],
   ["{}", "reviewers"],
-  ['{"reviewers":{}}', "reviewers"],
-  ['{"reviewers":[],"retry":1}', "retry"],
-  ['{"reviewers":[null]}', "reviewers[0]"],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","roles":["domain"],"timeout":1}]}',
-    "reviewers[0].timeout",
-  ],
-  [
-    '{"reviewers":[{"model":"","prompt":"review","roles":["domain"]}]}',
-    "reviewers[0].model",
-  ],
-  [
-    '{"reviewers":[{"model":"  ","prompt":"review","roles":["domain"]}]}',
-    "reviewers[0].model",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"  ","roles":["domain"]}]}',
-    "reviewers[0].prompt",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":3,"roles":["domain"]}]}',
-    "reviewers[0].prompt",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","roles":null}]}',
-    "reviewers[0].roles",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","roles":[]}]}',
-    "reviewers[0].roles",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","roles":["features"]}]}',
-    "reviewers[0].roles[0] features is not a zita role",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","roles":["domain"],"exceptRoles":["src/**"]}]}',
-    "reviewers[0].exceptRoles[0]",
-  ],
-  [
-    '{"reviewers":[{"model":"current","prompt":"review","roles":["domain"],"include":["src/**"]}]}',
-    "reviewers[0].include",
-  ],
+  ['{"reviewers":[]}', "reviewers"],
+  ['{"reviewers":{},"retry":1}', "retry"],
+  ['{"reviewers":{"security":{"note":"x"}}}', "reviewers.security"],
+  ['{"reviewers":{"states":null}}', "reviewers.states"],
+  ['{"reviewers":{"states":{"prompt":"my own"}}}', "reviewers.states.prompt"],
+  ['{"reviewers":{"states":{"checks":["DAT-5"]}}}', "reviewers.states.checks"],
+  ['{"reviewers":{"states":{"include":["src/**"]}}}', "reviewers.states.include"],
+  ['{"reviewers":{"states":{"note":"  "}}}', "reviewers.states.note"],
+  ['{"reviewers":{"states":{"note":3}}}', "reviewers.states.note"],
+  ['{"reviewers":{"states":{"model":""}}}', "reviewers.states.model"],
+  ['{"reviewers":{"states":{"roles":[]}}}', "reviewers.states.roles"],
+  ['{"reviewers":{"states":{"roles":null}}}', "reviewers.states.roles"],
+  ['{"reviewers":{"states":{"roles":["features"]}}}', "reviewers.states.roles[0] features is not a zita role"],
+  ['{"reviewers":{"states":{"exceptRoles":["src/**"]}}}', "reviewers.states.exceptRoles[0]"],
 ])(
   "rejects malformed config at the relevant field: %s",
   async (contents, field) => {
     const directory = await temporaryDirectory();
     const file = path.join(directory, "reviewers.json");
     await writeFile(file, contents);
-    const loading = loadReviewers(directory);
+    const loading = loadReviewers(directory, cores);
     await expect(loading).rejects.toThrow(file);
     await expect(loading).rejects.toThrow(field);
   },
@@ -232,33 +235,17 @@ it("uses semantic reviewer identity regardless of pattern order", () => {
   expect(key).not.toBe(reviewerKey({ ...first, exceptRoles: [] }));
 });
 
-it("accepts short reviewer names that label without changing identity", async () => {
-  const directory = await temporaryDirectory();
-  const file = path.join(directory, "reviewers.json");
-  const named: ReviewerConfig = {
-    checks: ["DAT-2"],
-    name: "security",
-    model: "provider/model",
-    prompt: "Is it exploitable?",
-    roles: ["edge"],
-  };
-  await writeFile(file, JSON.stringify({ reviewers: [named] }));
-  expect(await loadReviewers(directory)).toEqual([named]);
-  for (const name of ["", " padded ", "x".repeat(25), "bad\u{7}"]) {
-    await writeFile(file, JSON.stringify({ reviewers: [{ ...named, name }] }));
-    await expect(loadReviewers(directory)).rejects.toThrow(
-      "reviewers[0].name must be 1-24 characters",
-    );
-  }
+it("labels a reviewer by its name, which is not part of its identity", () => {
   const unnamed: ReviewerConfig = {
-    checks: named.checks,
-    model: named.model,
-    prompt: named.prompt,
-    roles: named.roles,
+    checks: states.checks,
+    model: states.model,
+    prompt: states.prompt,
+    roles: states.roles,
   };
-  expect(reviewerKey(named)).toBe(reviewerKey(unnamed));
-  expect(reviewerKey({ ...named, name: "renamed" })).toBe(reviewerKey(named));
-  expect(reviewerLabel(named, "provider/model")).toBe("security");
+  expect(reviewerKey({ ...states, exceptRoles: undefined })).toBe(reviewerKey(unnamed));
+  expect(reviewerKey({ ...states, name: "renamed" })).toBe(reviewerKey(states));
+  expect(reviewerKey({ ...states, note: "a note" })).not.toBe(reviewerKey(states));
+  expect(reviewerLabel(states, "provider/model")).toBe("states");
   expect(reviewerLabel(unnamed, "openai/gpt-5")).toBe("gpt-5");
   expect(reviewerLabel(unnamed, "local")).toBe("local");
 });

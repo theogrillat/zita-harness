@@ -1,8 +1,9 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import zita from "../src/index.ts";
+import { zitaWith } from "../src/index.ts";
+import { coreText, REVIEWER_CORES, type ReviewerCore } from "../src/reviewer-cores.ts";
 import { repoHome } from "../src/home.ts";
 import { allApplied, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
 
@@ -71,9 +72,10 @@ const started: (() => Promise<unknown>)[] = [];
 /**
  * Session seam: zita loaded into a fake pi, driven by pi's events for a session in `cwd`.
  * Pass the `entries` of an earlier instance to load zita again on the same session file,
- * as a reload or a resume does. Every session is shut down after the test.
+ * as a reload or a resume does. `reviewers` stands for the reviewers zita ships: none unless
+ * a test says so. Every session is shut down after the test.
  */
-function session(cwd: string, entries: unknown[] = []) {
+function session(cwd: string, entries: unknown[] = [], reviewers: readonly ReviewerCore[] = []) {
   const handlers = new Map<string, Handler[]>();
   const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
   const tools: Tool[] = [];
@@ -102,7 +104,7 @@ function session(cwd: string, entries: unknown[] = []) {
     },
     appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data }),
   };
-  zita(api as never);
+  zitaWith({ reviewers })(api as never);
   const ctx = {
     cwd,
     hasUI: true,
@@ -154,13 +156,18 @@ const finding = {
   quote: "user.name",
   evidence: "user is null when name is read.",
 };
-const reviewer = {
+/** A reviewer core standing in for the ones zita ships. */
+const nulls: ReviewerCore = {
   name: "nulls",
-  checks: ["DAT-5"],
+  title: "No null reads",
+  checks: [{ id: "DAT-5", section: "Only legal states" }],
+  judges: "Does this code read a property of null?",
   model: "fake/reviewer",
-  prompt: "Does this code read a property of null?",
   roles: ["domain"],
+  exceptRoles: [],
 };
+/** The reviewer as pi-pair-programmer wrote it, for the root file zita ignores. */
+const reviewer = { name: "nulls", checks: ["DAT-5"], model: "fake/reviewer", prompt: "ROOT FILE REVIEWER", roles: ["domain"] };
 
 let argv1: string | undefined;
 beforeEach(() => {
@@ -177,22 +184,17 @@ afterEach(async () => {
 });
 
 describe("reviewers from .zita/", () => {
-  test("a write to a matching file runs the .zita/ reviewer, injects its finding and holds the next tool call until it is decided", async () => {
+  test("a write to a matching file runs zita's reviewer, injects its finding and holds the next tool call until it is decided", async () => {
     const root = makeRepo();
     write(root, ".zita/zita.json", '{"version":1}');
     writeAllApplied(root);
-    write(root, ".zita/reviewers.json", JSON.stringify({ reviewers: [reviewer] }));
     writeRoles(root);
     // The old root file names another reviewer: it must be ignored.
-    write(
-      root,
-      "pair-programmer.reviewers.json",
-      JSON.stringify({ reviewers: [{ ...reviewer, prompt: "ROOT FILE REVIEWER" }] }),
-    );
+    write(root, "pair-programmer.reviewers.json", JSON.stringify({ reviewers: [reviewer] }));
     const model = fakeModel(makeDir("zita-model-"), [finding]);
     process.argv[1] = model.script;
 
-    const pi = session(root);
+    const pi = session(root, [], [nulls]);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     expect(pi.notifications).toEqual([]);
     expect(pi.tools.map((tool) => tool.name)).toEqual(["zita_decide"]);
@@ -204,12 +206,12 @@ describe("reviewers from .zita/", () => {
 
     await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
 
-    // One review, of the matching file, by the .zita/ reviewer only.
+    // One review, of the matching file, by zita's reviewer only.
     const calls = model.calls();
     expect(calls).toHaveLength(1);
     const args = calls[0]!;
     expect(args[args.indexOf("--model") + 1]).toBe("fake/reviewer");
-    expect(args[args.indexOf("--system-prompt") + 1]).toContain(reviewer.prompt);
+    expect(args[args.indexOf("--system-prompt") + 1]).toContain(coreText(nulls));
     expect(args.join(" ")).not.toContain("ROOT FILE REVIEWER");
 
     // The finding is injected into the agent's context.
@@ -242,13 +244,12 @@ describe("reviewers from .zita/", () => {
     const root = makeRepo();
     write(root, ".zita/zita.json", '{"version":1}');
     writeAllApplied(root);
-    write(root, ".zita/reviewers.json", JSON.stringify({ reviewers: [reviewer] }));
     writeRoles(root);
     const second = { line: 1, title: "Null assigned", quote: "null", evidence: "user starts as null." };
     const model = fakeModel(makeDir("zita-model-"), [finding, second]);
     process.argv[1] = model.script;
 
-    const pi = session(root);
+    const pi = session(root, [], [nulls]);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(root, "src/user.ts", "const user = null;\nconsole.log(user.name);\n");
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
@@ -280,7 +281,7 @@ describe("reviewers from .zita/", () => {
 
     // A reload and a resume load zita afresh on the same session: the stored cards still draw.
     for (const reason of ["reload", "resume"]) {
-      const again = session(root, pi.entries);
+      const again = session(root, pi.entries, [nulls]);
       await again.emit("session_start", { type: "session_start", reason });
       expect(cards().map((card) => again.draw(card))).toEqual([rejected, accepted]);
       await again.emit("session_shutdown", { type: "session_shutdown" });
@@ -301,21 +302,14 @@ describe("reviewers from .zita/", () => {
         },
       }),
     );
-    write(
-      root,
-      ".zita/reviewers.json",
-      JSON.stringify({
-        reviewers: [
-          { ...reviewer, name: "off", checks: ["DAT-5", "DAT-6"], prompt: "OFF REVIEWER" },
-          { ...reviewer, name: "on", checks: ["DAT-5", "DAT-2"], prompt: "ON REVIEWER" },
-        ],
-      }),
-    );
     writeRoles(root);
     const model = fakeModel(makeDir("zita-model-"), []);
     process.argv[1] = model.script;
-
-    const pi = session(root);
+    const section = "Only legal states";
+    const pi = session(root, [], [
+      { ...nulls, name: "off", checks: [{ id: "DAT-5", section }, { id: "DAT-6", section }], judges: "OFF REVIEWER" },
+      { ...nulls, name: "on", checks: [{ id: "DAT-5", section }, { id: "DAT-2", section }], judges: "ON REVIEWER" },
+    ]);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(root, "src/user.ts", "const user = null;\n");
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
@@ -334,16 +328,6 @@ describe("reviewers from .zita/", () => {
     const root = makeRepo();
     write(root, ".zita/zita.json", '{"version":1}');
     writeAllApplied(root);
-    write(
-      root,
-      ".zita/reviewers.json",
-      JSON.stringify({
-        reviewers: [
-          { ...reviewer, name: "actions", roles: ["action"], prompt: "ACTION REVIEWER" },
-          { ...reviewer, name: "edges", roles: ["edge"], prompt: "EDGE REVIEWER" },
-        ],
-      }),
-    );
     // Two projects, each with its own layout: actions sit in different folders.
     writeRoles(root, [
       { name: "server", root: "server", roles: { action: { include: ["features/*/actions/**"] } } },
@@ -352,7 +336,10 @@ describe("reviewers from .zita/", () => {
     const model = fakeModel(makeDir("zita-model-"), []);
     process.argv[1] = model.script;
 
-    const pi = session(root);
+    const pi = session(root, [], [
+      { ...nulls, name: "actions", roles: ["action"], judges: "ACTION REVIEWER" },
+      { ...nulls, name: "edges", roles: ["edge"], judges: "EDGE REVIEWER" },
+    ]);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     expect(pi.notifications).toEqual([]);
     write(root, "server/features/billing/domain/invoice.ts", "export const total = 1;\n");
@@ -382,11 +369,10 @@ describe("reviewers from .zita/", () => {
     const root = makeRepo();
     write(root, ".zita/zita.json", '{"version":1}');
     writeAllApplied(root);
-    write(root, ".zita/reviewers.json", JSON.stringify({ reviewers: [reviewer] }));
     const model = fakeModel(makeDir("zita-model-"), [finding]);
     process.argv[1] = model.script;
 
-    const pi = session(root);
+    const pi = session(root, [], [nulls]);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     expect(pi.notifications).toEqual([]);
     write(root, "src/user.ts", "const user = null;\n");
@@ -395,27 +381,60 @@ describe("reviewers from .zita/", () => {
     expect(model.calls()).toEqual([]);
 
     write(root, ".zita/roles.json", JSON.stringify({ projects: [{ name: "app", root: ".", roles: { features: { include: ["**"] } } }] }));
-    const again = session(root);
+    const again = session(root, [], [nulls]);
     await again.emit("session_start", { type: "session_start", reason: "startup" });
     expect(again.notifications).toHaveLength(1);
     expect(again.notifications[0]!.level).toBe("warning");
     expect(again.notifications[0]!.message).toContain(`zita: ${join(root, ".zita/roles.json")} is invalid: projects.0.roles`);
   });
 
-  test("with no reviewers.json no reviewer runs", async () => {
+  test("with no reviewers.json zita's reviewers run as shipped; the repo's file sets a reviewer's note, model and roles", async () => {
     const root = makeRepo();
     write(root, ".zita/zita.json", '{"version":1}');
     writeAllApplied(root);
-    const model = fakeModel(makeDir("zita-model-"), [finding]);
+    writeRoles(root);
+    const model = fakeModel(makeDir("zita-model-"), []);
     process.argv[1] = model.script;
+    const edit = async (pi: ReturnType<typeof session>, file: string) => {
+      write(root, file, "export const user = null;\n");
+      await pi.emit("tool_result", { toolName: "write", input: { path: file }, isError: false });
+    };
 
-    const pi = session(root);
-    await pi.emit("session_start", { type: "session_start", reason: "startup" });
-    write(root, "src/user.ts", "const user = null;\n");
-    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    const shipped = session(root, [], [nulls]);
+    await shipped.emit("session_start", { type: "session_start", reason: "startup" });
+    await edit(shipped, "src/user.ts");
+    await vi.waitFor(() => expect(model.calls()).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    const [first] = model.calls();
+    expect(first![first!.indexOf("--model") + 1]).toBe("fake/reviewer");
+    expect(first![first!.indexOf("--system-prompt") + 1]).not.toContain("## In this codebase");
+    await shipped.emit("session_shutdown", { type: "session_shutdown" });
+
+    // The repo moves the reviewer to its tests, on another model, with a note.
+    write(
+      root,
+      ".zita/reviewers.json",
+      JSON.stringify({ reviewers: { nulls: { note: "NULLS NOTE", model: "other/model", roles: ["test"] } } }),
+    );
+    const overridden = session(root, [], [nulls]);
+    await overridden.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(overridden.notifications).toEqual([]);
+    await edit(overridden, "src/user.ts");
+    await edit(overridden, "src/user.test.ts");
+    await vi.waitFor(() => expect(model.calls()).toHaveLength(2), { timeout: 15_000, interval: 50 });
     await new Promise((done) => setTimeout(done, 600));
-    expect(model.calls()).toEqual([]);
-    expect(pi.sent).toEqual([]);
+    const calls = model.calls();
+    expect(calls).toHaveLength(2);
+    const second = calls[1]!;
+    // Only the test file was reviewed: src/user.ts is domain code, which the reviewer no longer reads.
+    expect(second[second.indexOf("--model") + 1]).toBe("other/model");
+    expect(second[second.indexOf("--system-prompt") + 1]).toContain("## In this codebase\n\nHow the criterion above shows up in this repo. If this note and the criterion disagree, the criterion wins.\n\nNULLS NOTE");
+
+    // A reviewer zita does not ship is refused, with the file named once at session start.
+    write(root, ".zita/reviewers.json", JSON.stringify({ reviewers: { mine: { note: "x" } } }));
+    const refused = session(root, [], [nulls]);
+    await refused.emit("session_start", { type: "session_start", reason: "startup" });
+    await vi.waitFor(() => expect(refused.notifications).toHaveLength(1));
+    expect(refused.notifications[0]!.message).toContain(`${join(root, ".zita/reviewers.json")}: reviewers`);
   });
 
   test("with no .zita/ the reviewers stay silent and add no tool", async () => {
@@ -424,7 +443,7 @@ describe("reviewers from .zita/", () => {
     const model = fakeModel(makeDir("zita-model-"), [finding]);
     process.argv[1] = model.script;
 
-    const pi = session(root);
+    const pi = session(root, [], [nulls]);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(root, "src/user.ts", "const user = null;\nconsole.log(user.name);\n");
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
@@ -509,6 +528,61 @@ const zitaRepo = (files: Record<string, string>, checks?: Record<string, unknown
 
 /** The lines of a findings message that each present one finding. */
 const findingLines = (message: Message) => message.content.split("\n").filter((line) => line.startsWith("- "));
+
+describe("zita's reviewers in pigen", () => {
+  test("the model receives the reviewer's core, then pigen's note, then what pigen's rules and lint already report for its IDs", async () => {
+    const root = makeRepo();
+    cpSync(join(import.meta.dirname, "fixtures", "pigen", ".zita"), join(root, ".zita"), { recursive: true });
+    writeAllApplied(root);
+    const notes = (JSON.parse(readFileSync(join(root, ".zita/reviewers.json"), "utf8")) as { reviewers: Record<string, { note: string }> })
+      .reviewers;
+    const model = fakeModel(makeDir("zita-model-"), []);
+    process.argv[1] = model.script;
+
+    const pi = session(root, [], REVIEWER_CORES);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([]);
+    // Web domain code inside a feature.
+    const file = "apps/web/src/features/session/domain/turns.ts";
+    write(root, file, "export const turns = (count: number) => count + 1;\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: file }, isError: false });
+
+    const promptOf = (name: string) => {
+      const core = REVIEWER_CORES.find((each) => each.name === name)!;
+      const args = model.calls().find((call) => call[call.indexOf("--system-prompt") + 1]!.includes(coreText(core)));
+      return args?.[args.indexOf("--system-prompt") + 1];
+    };
+    await vi.waitFor(
+      () => {
+        expect(promptOf("illegal-states")).toBeDefined();
+        expect(promptOf("code-entropy")).toBeDefined();
+      },
+      { timeout: 30_000, interval: 50 },
+    );
+
+    const states = promptOf("illegal-states")!;
+    const core = coreText(REVIEWER_CORES.find((each) => each.name === "illegal-states")!);
+    const order = [
+      core,
+      "## In this codebase",
+      notes["illegal-states"]!.note,
+      "## Already reported",
+    ].map((part) => states.indexOf(part));
+    expect(order.every((at) => at >= 0), String(order)).toBe(true);
+    expect(order).toEqual(order.toSorted((left, right) => left - right));
+    const reported = states.slice(order.at(-1));
+    expect(reported).toContain("- DAT-2, rule dat-2-second-boolean-field: DAT-2: a second boolean in one type multiplies its states");
+    expect(reported).toContain("- ARC-9, rule arc-9-strict-wire-schemas: ARC-9: a wire schema rejects keys it does not know.");
+    // Only its own IDs: a rule of another ID is the note's business, not the generated list's.
+    expect(states).not.toContain("rule dat-6-no-blind-casts");
+
+    // Lint mapped to one of a reviewer's IDs is listed too.
+    expect(promptOf("code-entropy")).toContain("- SIM-4, lint rule noTsIgnore (Biome, suspicious)");
+    expect(promptOf("code-entropy")).toContain("- FEA-11, lint rule noAlert (Biome, suspicious)");
+    // A reviewer pigen keeps off domain code does not read the file.
+    expect(promptOf("state-home")).toBeUndefined();
+  });
+});
 
 describe("rules from .zita/rules/", () => {
   /** `rules` as one rule file. */
@@ -711,12 +785,8 @@ describe("lint from .zita/lint.json", () => {
 });
 
 describe("blocking checks: fix or dispute", () => {
-  /** A repo with zita on, every ID applied but for `checks`, the cast rule, and optionally a reviewer list. */
-  const repo = (checks?: Record<string, unknown>, reviewers?: unknown[]) =>
-    zitaRepo(
-      { "rules/casts.yml": castRule, ...(reviewers === undefined ? {} : { "reviewers.json": JSON.stringify({ reviewers }) }) },
-      checks,
-    );
+  /** A repo with zita on, every ID applied but for `checks`, and the cast rule. */
+  const repo = (checks?: Record<string, unknown>) => zitaRepo({ "rules/casts.yml": castRule }, checks);
 
   /** Starts a session, writes a cast into domain code and waits for the rule's finding. Returns the session and the finding's ID. */
   const castFinding = async (root: string) => {
@@ -808,8 +878,8 @@ describe("blocking checks: fix or dispute", () => {
     const model = fakeModel(makeDir("zita-model-"), [finding]);
     process.argv[1] = model.script;
     const reviewed = async (checks?: Record<string, unknown>) => {
-      const root = repo(checks, [reviewer]);
-      const pi = session(root);
+      const root = repo(checks);
+      const pi = session(root, [], [nulls]);
       await pi.emit("session_start", { type: "session_start", reason: "startup" });
       // No cast in this file: only the reviewer finds something.
       write(root, "src/user.ts", "const user = null;\nconsole.log(user.name);\n");
@@ -840,8 +910,9 @@ describe("the per-edit checks run again at turn end", () => {
   test("a finding disputed per edit is sent back at turn end with its dispute, and left standing with it; no reviewer runs there", async () => {
     const model = fakeModel(makeDir("zita-model-"), [finding]);
     process.argv[1] = model.script;
-    const root = zitaRepo({ "rules/casts.yml": castRule, "reviewers.json": JSON.stringify({ reviewers: [reviewer] }) });
-    const pi = session(root);
+    // One of zita's shipped reviewers, on domain code, given the fake model by the repo's override.
+    const root = zitaRepo({ "rules/casts.yml": castRule, "reviewers.json": JSON.stringify({ reviewers: { "illegal-states": { model: "fake/reviewer" } } }) });
+    const pi = session(root, [], REVIEWER_CORES.filter((core) => core.name === "illegal-states"));
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(root, "src/user.ts", "export const user = input as User;\nconsole.log(user.name);\n");
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });

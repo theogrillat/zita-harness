@@ -1,7 +1,9 @@
 import { join } from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { CHECKS } from "../src/checks.ts";
-import zita from "../src/index.ts";
+import { zitaWith } from "../src/index.ts";
+import type { ReviewerCore } from "../src/reviewer-cores.ts";
+import type { Role } from "../src/roles.ts";
 import { loadExtension, makeContext, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
 
 beforeEach(() => {
@@ -9,17 +11,28 @@ beforeEach(() => {
   return () => vi.unstubAllEnvs();
 });
 
-/** A repo whose `.zita/` holds `checks` as its manifest, and optionally a reviewer list. */
-function repoWith(checks: string | null, reviewers?: unknown[]): string {
+/** A repo whose `.zita/` holds `checks` as its manifest. */
+function repoWith(checks: string | null): string {
   const root = makeRepo();
   write(root, ".zita/zita.json", '{"version":1}');
   if (checks !== null) write(root, ".zita/checks.json", checks);
-  if (reviewers !== undefined) write(root, ".zita/reviewers.json", JSON.stringify({ reviewers }));
   return root;
 }
 
-async function status(root: string) {
-  const { commands } = loadExtension(zita);
+/** A reviewer core standing in for the ones zita ships. */
+const core = (name: string, checks: string[], roles: Role[]): ReviewerCore => ({
+  name,
+  title: name,
+  checks: checks.map((id) => ({ id, section: "Only legal states" })),
+  judges: "judges",
+  model: "current",
+  roles,
+  exceptRoles: [],
+});
+
+/** `/zita status` in `root`, with `reviewers` standing for the ones zita ships. */
+async function status(root: string, reviewers: readonly ReviewerCore[] = []) {
+  const { commands } = loadExtension(zitaWith({ reviewers }));
   const ctx = makeContext(root);
   await commands.get("zita")!("status", ctx);
   expect(ctx.notifications).toHaveLength(1);
@@ -74,13 +87,9 @@ describe("/zita status", () => {
           "XYZ-1": { status: "applied" },
         },
       }),
-      [
-        { name: "states", checks: ["DAT-2", "FEA-5"], model: "current", prompt: "p", roles: ["domain"] },
-        { checks: ["DAT-2"], model: "current", prompt: "q", roles: ["domain"] },
-      ],
     );
     writeRoles(root);
-    const { message, level } = await status(root);
+    const { message, level } = await status(root, [core("states", ["DAT-2", "FEA-5"], ["domain"]), core("second", ["DAT-2"], ["domain"])]);
     expect(level).toBe("warning");
     expect(message.split("\n")[0]).toBe(`Check statuses from ${join(root, ".zita/checks.json")}`);
 
@@ -91,7 +100,7 @@ describe("/zita status", () => {
       "applied",
       "default",
       "-",
-      "reviewer states (does not block), reviewer #2 (does not block)",
+      "reviewer states (does not block), reviewer second (does not block)",
     ]);
     expect(row(message, "DAT-5")).toEqual(["DAT-5", 'No fake "nothing"', "applied", "default", "-", "nothing yet"]);
     // The turn-end checks enforce their IDs; one that needs a role no project maps is off.
@@ -125,10 +134,8 @@ describe("/zita status", () => {
   });
 
   test("shows the role map of each project and how many files play no role", async () => {
-    const root = repoWith(null, [
-      { name: "actions", checks: ["ARC-3"], model: "current", prompt: "p", roles: ["action"] },
-      { name: "edges", checks: ["ARC-3"], model: "current", prompt: "q", roles: ["edge"] },
-    ]);
+    const root = repoWith(null);
+    const reviewers = [core("actions", ["ARC-3"], ["action"]), core("edges", ["ARC-3"], ["edge"])];
     writeAllApplied(root);
     writeRoles(root, [
       {
@@ -150,7 +157,7 @@ describe("/zita status", () => {
       "README.md",
     ])
       write(root, file, "");
-    const { message, level } = await status(root);
+    const { message, level } = await status(root, reviewers);
     expect(level).toBe("info");
     const lines = message.split("\n");
     const map = lines.slice(lines.indexOf(`Roles from ${join(root, ".zita/roles.json")}`));
@@ -236,10 +243,8 @@ describe("/zita status", () => {
     checks["DAT-6"] = { status: "applied", blocking: false };
     checks["DAT-2"] = { status: "applied", blocking: true };
     checks["FEA-5"] = { status: "pending", reason: "later", blocking: false };
-    const root = repoWith(JSON.stringify({ checks }), [
-      { name: "states", checks: ["DAT-2"], model: "current", prompt: "p", roles: ["domain"] },
-      { name: "nulls", checks: ["DAT-5"], model: "current", prompt: "q", roles: ["domain"] },
-    ]);
+    const root = repoWith(JSON.stringify({ checks }));
+    const reviewers = [core("states", ["DAT-2"], ["domain"]), core("nulls", ["DAT-5"], ["domain"])];
     writeRoles(root);
     const rule = (id: string, check: string) =>
       [
@@ -259,7 +264,7 @@ describe("/zita status", () => {
       ].join("\n");
     write(root, ".zita/rules/r.yml", [rule("casts", "DAT-6"), rule("absence", "DAT-5")].join("---\n"));
 
-    const { message, level } = await status(root);
+    const { message, level } = await status(root, reviewers);
     expect(level).toBe("info");
     // Defaults: a rule blocks, a reviewer does not.
     expect(row(message, "DAT-5")).toEqual([

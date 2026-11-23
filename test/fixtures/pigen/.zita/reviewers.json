@@ -1,0 +1,61 @@
+{
+  "reviewers": {
+    "ui-text-in-core": {
+      "note": "The screens are the web app's React components. Server code is `apps/server`, domain code is any `domain/` folder, and wire types are the Zod schemas in `packages/protocol`. A string assembled from counts or names is usually a template string. Text for another program includes the prompts sent to the agent's model. The facts to return are a `kind`, a code, counts and IDs."
+    },
+    "state-home": {
+      "note": "State is React and Jotai: local state is `useState`, shared state is a Jotai atom, server data lives in a query atom (jotai-tanstack-query), and the address is TanStack Router's search params. (a) is state or an atom that mirrors a prop, query data or a search param and is updated by an effect or a subscription. (b) is server data copied out of its query atom into `useState` or a plain atom, or props passed through components that only forward them; redrawing is re-rendering.",
+      "roles": ["feature", "registry", "core", "platform"],
+      "exceptRoles": ["test", "action", "adapter", "domain", "edge", "wire-types", "ui-kit"]
+    },
+    "server-owns-rules": {
+      "note": "The client is `apps/web` and `packages/catalog`. The records are sessions and their messages. Examples: an ID or an order such as `messages.length + 1`, whether a session can be resumed, whether a tool may run, or validating a generated A2UI component beyond its schema."
+    },
+    "animation-data": {
+      "note": "An animation or a transition ends in `onAnimationEnd`, `onTransitionEnd`, motion's `onExitComplete`, an `animationend` listener, or a `setTimeout` sized to an animation. A cache write is a TanStack Query cache write or a Jotai atom write of server data.",
+      "exceptRoles": ["test", "action", "adapter", "domain", "edge", "wire-types"]
+    },
+    "module-design": {
+      "note": "A step that must run first is a `load()`, `init()` or `prepare()` before `run()`. A handler that only throws again is a `catch` that only rethrows."
+    },
+    "type-switch": {
+      "note": "Type tests are `instanceof`, `typeof x.method` and `in` checks. The open families here are tool kinds, providers, renderers, A2UI component types and file formats. An exhaustive branch the compiler keeps complete is a ts-pattern `match(…).exhaustive()` on a closed union, or a `switch` that ends in `assertNever`. Built-in types are string, number and array."
+    },
+    "names": {
+      "note": "Abbreviations to flag include `mgr`, `cfg`, `ctx` and `btn`. A getter is a `get…` name, a predicate an `is…` name, and the framework convention is React's `use…` prefix, which promises a hook. A generic word for a specific thing: `item` for a session; a generic result: `result` held across twenty lines. Conventional names that are fine: `context`, `error`, `index`."
+    },
+    "comments": {
+      "note": "A comment that repeats the code looks like `// increment the counter`. A suppression directive with a reason is a `// biome-ignore …: reason` or `// @ts-expect-error reason` comment."
+    },
+    "built-for-today": {
+      "note": "Outside services sit behind an interface in an `adapters/` folder; that interface is expected even with one implementation."
+    },
+    "test-intent": {
+      "note": "Tests are Vitest: a test's name is the first argument of `it(...)` or `test(...)`, read after the names of its `describe(...)` blocks."
+    },
+    "retry-recover": {
+      "note": "Recoverable failures are timeouts, dropped connections, HTTP 408, 429 and 5xx; any other 4xx cannot recover. Calls that are not safe to repeat here: starting a session, sending a prompt, running a tool."
+    },
+    "log-level": {
+      "note": "Only the server logs, through pino, at `error`, `warn`, `info` and `debug`. A record left in a bad state is a session; work given up on is a turn."
+    },
+    "cardinality": {
+      "note": "State includes component state and Jotai atoms. An optional error beside optional data is `error?` beside `data?`. Not this reviewer's: a second boolean in one type or one component, which the DAT-2 rules report."
+    },
+    "illegal-states": {
+      "note": "An end time on something still running is an `endedAt` on a running session. The explicit empty value is `null`. Outside values include SDK results, model output and TanStack Router search params; schemas are Zod; conversion by hand is `Number(...)`, `String(...)` or `JSON.parse`. Not this reviewer's, as rules and lint of other IDs report them: `as` casts (DAT-6), an empty string for absence and the `!` assertion (DAT-5), an `if` chain on a discriminant and a `switch` with a plain `default` (DAT-4)."
+    },
+    "state-ownership": {
+      "note": "Local or shared state is `useState` or a Jotai atom; the address is the route's search params (TanStack Router). The selected record is a session. A setup with a cleanup is a React effect; a cancellation handle is an `AbortController`. A module-level variable is a `let`. In-memory server state outlives the session it belongs to."
+    },
+    "state-entropy": {
+      "note": "Shared state is a Jotai atom; a screen's own state is component state. The transition example here: `session.status = \"closed\"` anywhere, versus `close(session)` that refuses a session already closed."
+    },
+    "code-entropy": {
+      "note": "Parallel ways seen here: a second API client or `fetch` wrapper, a toast beside the notifications service, a component that reads server data differently from its neighbours. A to-do note is a `TODO`. The house way for each job is in AGENTS.md, under \"pigen dialect\"."
+    },
+    "declarative": {
+      "note": "The declarative forms are `reduce`, `Object.fromEntries`, `Map.groupBy`, `some`, `every`, `find` and set operations; a lookup table is an object, a `Record` or a `Map`; a schema is Zod; a multi-way branch is a `switch`. Screen code is React: DOM manipulation, refs used to toggle classes, visibility or text, and `setTimeout` to sequence rendering are driving the screen by hand. Browser APIs may require imperative code. The house constructs are in AGENTS.md, under \"pigen dialect\"."
+    }
+  }
+}
