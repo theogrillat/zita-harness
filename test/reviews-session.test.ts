@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import zita from "../src/index.ts";
 import { repoHome } from "../src/home.ts";
-import { allApplied, makeDir, makeRepo, write, writeAllApplied } from "./helpers.ts";
+import { allApplied, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
 const service = vi.hoisted(() => vi.fn(() => Promise.reject(new Error("outside model service is offline in tests"))));
@@ -154,8 +154,7 @@ const reviewer = {
   checks: ["DAT-5"],
   model: "fake/reviewer",
   prompt: "Does this code read a property of null?",
-  include: ["src/**/*.ts"],
-  exclude: [],
+  roles: ["domain"],
 };
 
 let argv1: string | undefined;
@@ -176,6 +175,7 @@ describe("reviewers from .zita/", () => {
     write(root, ".zita/zita.json", '{"version":1}');
     writeAllApplied(root);
     write(root, ".zita/reviewers.json", JSON.stringify({ reviewers: [reviewer] }));
+    writeRoles(root);
     // The old root file names another reviewer: it must be ignored.
     write(
       root,
@@ -236,6 +236,7 @@ describe("reviewers from .zita/", () => {
     write(root, ".zita/zita.json", '{"version":1}');
     writeAllApplied(root);
     write(root, ".zita/reviewers.json", JSON.stringify({ reviewers: [reviewer] }));
+    writeRoles(root);
     const second = { line: 1, title: "Null assigned", quote: "null", evidence: "user starts as null." };
     const model = fakeModel(makeDir("zita-model-"), [finding, second]);
     process.argv[1] = model.script;
@@ -303,6 +304,7 @@ describe("reviewers from .zita/", () => {
         ],
       }),
     );
+    writeRoles(root);
     const model = fakeModel(makeDir("zita-model-"), []);
     process.argv[1] = model.script;
 
@@ -319,6 +321,76 @@ describe("reviewers from .zita/", () => {
     expect(prompt).toContain("ON REVIEWER");
     expect(calls.flat().join(" ")).not.toContain("OFF REVIEWER");
     await pi.emit("session_shutdown", { type: "session_shutdown" });
+  });
+
+  test("a reviewer scoped to a role runs on a file that plays it and not on one that does not", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    writeAllApplied(root);
+    write(
+      root,
+      ".zita/reviewers.json",
+      JSON.stringify({
+        reviewers: [
+          { ...reviewer, name: "actions", roles: ["action"], prompt: "ACTION REVIEWER" },
+          { ...reviewer, name: "edges", roles: ["edge"], prompt: "EDGE REVIEWER" },
+        ],
+      }),
+    );
+    // Two projects, each with its own layout: actions sit in different folders.
+    writeRoles(root, [
+      { name: "server", root: "server", roles: { action: { include: ["features/*/actions/**"] } } },
+      { name: "web", root: "web", roles: { action: { include: ["src/mutations/**"] } } },
+    ]);
+    const model = fakeModel(makeDir("zita-model-"), []);
+    process.argv[1] = model.script;
+
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([]);
+    write(root, "server/features/billing/domain/invoice.ts", "export const total = 1;\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "server/features/billing/domain/invoice.ts" }, isError: false });
+    write(root, "web/src/mutations/pay.ts", "export const pay = 1;\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "web/src/mutations/pay.ts" }, isError: false });
+
+    await vi.waitFor(() => expect(model.calls()).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    await new Promise((done) => setTimeout(done, 600));
+    const calls = model.calls();
+    // Only the web action was reviewed: the server file is domain code, not an action.
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.join(" ")).toContain("ACTION REVIEWER");
+    // No project maps the edge role, so its reviewer is off.
+    expect(calls.flat().join(" ")).not.toContain("EDGE REVIEWER");
+
+    await pi.command("status");
+    const status = pi.notifications.at(-1)!.message;
+    expect(status).toContain("DAT-5");
+    expect(status.split("\n").find((line) => line.startsWith("DAT-5 "))).toContain("reviewer actions, reviewer edges (off: role not mapped)");
+    await pi.emit("session_shutdown", { type: "session_shutdown" });
+  });
+
+  test("without roles.json no role is mapped and no reviewer runs; an invalid one is named once at session start", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    writeAllApplied(root);
+    write(root, ".zita/reviewers.json", JSON.stringify({ reviewers: [reviewer] }));
+    const model = fakeModel(makeDir("zita-model-"), [finding]);
+    process.argv[1] = model.script;
+
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([]);
+    write(root, "src/user.ts", "const user = null;\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    await new Promise((done) => setTimeout(done, 600));
+    expect(model.calls()).toEqual([]);
+
+    write(root, ".zita/roles.json", JSON.stringify({ projects: [{ name: "app", root: ".", roles: { features: { include: ["**"] } } }] }));
+    const again = session(root);
+    await again.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(again.notifications).toHaveLength(1);
+    expect(again.notifications[0]!.level).toBe("warning");
+    expect(again.notifications[0]!.message).toContain(`zita: ${join(root, ".zita/roles.json")} is invalid: projects.0.roles`);
   });
 
   test("with no reviewers.json no reviewer runs", async () => {

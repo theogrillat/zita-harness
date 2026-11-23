@@ -22,6 +22,7 @@ import {
 } from "../../src/reviews/review-runner.js";
 import type { Finding } from "../../src/reviews/review-store.js";
 import * as reviewerModule from "../../src/reviews/reviewers.js";
+import { roleMap, type RoleMap } from "../../src/roles.js";
 
 const lifecycleLog = vi.hoisted(() => vi.fn());
 vi.mock("../../src/reviews/logger.js", () => ({
@@ -92,9 +93,10 @@ vi.mock("../../src/reviews/reviewers.js", async (importOriginal) => {
     matchingReviewers: (
       file: string,
       reviewers: readonly reviewerModule.ReviewerConfig[],
+      roles: RoleMap,
     ) => {
       matchingCalls.set(file, (matchingCalls.get(file) ?? 0) + 1);
-      return original.matchingReviewers(file, reviewers);
+      return original.matchingReviewers(file, reviewers, roles);
     },
   };
 });
@@ -246,8 +248,7 @@ async function setup(
               checks: ["DAT-2"],
               model: "current",
               prompt: "Does it add entropy ?",
-              include: ["**/*"],
-              exclude: [],
+              roles: ["platform"],
             },
           ]
         : [
@@ -255,15 +256,13 @@ async function setup(
               checks: ["DAT-2"],
               model: "current",
               prompt: "Review behavior",
-              include: ["**/*"],
-              exclude: [],
+              roles: ["platform"],
             },
             {
               checks: ["DAT-2"],
               model: "current",
               prompt: "Review risks",
-              include: ["**/*"],
-              exclude: [],
+              roles: ["platform"],
             },
           ],
     }),
@@ -345,6 +344,18 @@ async function setup(
     zitaDir: (sessionCwd) => path.join(sessionCwd, ".zita"),
     stateDir: () => state,
     appliedChecks: () => Promise.resolve(new Set(["DAT-2"])),
+    // Every file is platform code; TypeScript files are also domain code.
+    roleMap: async (sessionCwd) =>
+      roleMap(await fsPromises.realpath(sessionCwd), [
+        {
+          name: "all",
+          root: ".",
+          roles: {
+            platform: { include: ["**/*"], exclude: [] },
+            domain: { include: ["**/*.ts"], exclude: [] },
+          },
+        },
+      ]),
   });
   if (decide === undefined) throw new Error("Decision tool not registered");
   const ctx = {
@@ -1230,8 +1241,7 @@ it("starts every reviewer at once and separates attribution and deduplication wi
           checks: ["DAT-2"],
           model: "current",
           prompt: `private-prompt-${String(index)}`,
-          include: ["**/*"],
-          exclude: [],
+          roles: ["platform"],
         })),
       }),
     );
@@ -1569,8 +1579,7 @@ it("cancels every in-flight reviewer on disable, whether it rejects or resolves 
           checks: ["DAT-2"],
           model: "current",
           prompt: `Review criterion ${String(index)}`,
-          include: ["**/*"],
-          exclude: [],
+          roles: ["platform"],
         })),
       }),
     );
@@ -2076,8 +2085,7 @@ it.each(["resolve", "reject"] as const)(
           checks: ["DAT-2"],
           model: "current",
           prompt: "Current reviewer",
-          include: ["**/*.ts"],
-          exclude: [],
+          roles: ["domain"],
         },
       ]);
     const earlier = environment.emit("session_start");
@@ -3344,8 +3352,7 @@ it("reviews every written file at once and sends the next finding batch only aft
           checks: ["DAT-2"],
           model: "current",
           prompt: "Find correctness defects",
-          include: ["**/*.ts"],
-          exclude: [],
+          roles: ["domain"],
         },
       ],
     }),
@@ -3676,8 +3683,7 @@ it("runs a configured explicit reviewer without an active host model", async () 
     checks: ["DAT-2"],
     model: "anthropic/claude-sonnet",
     prompt: "Review correctness",
-    include: ["**/*.ts"],
-    exclude: [],
+    roles: ["domain"],
   };
   await fsPromises.writeFile(
     path.join(environment.cwd, ".zita", "reviewers.json"),
@@ -3864,8 +3870,7 @@ it("stores one file's findings while dropping another file changed during dedupl
     checks: ["DAT-2"],
     model: "current",
     prompt: "Correctness review",
-    include: ["**/*.ts"],
-    exclude: [],
+    roles: ["domain"],
   };
   await fsPromises.writeFile(
     path.join(environment.cwd, ".zita", "reviewers.json"),
@@ -4543,8 +4548,7 @@ it("reviews identical reviewer configurations once per revision", async () => {
     checks: ["DAT-2"],
     model: "current",
     prompt: "Correctness review",
-    include: ["**/*.ts"],
-    exclude: [],
+    roles: ["domain"],
   };
   await fsPromises.writeFile(
     path.join(environment.cwd, ".zita", "reviewers.json"),

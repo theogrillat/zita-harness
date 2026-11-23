@@ -1,0 +1,42 @@
+{
+  "projects": [
+    {
+      "name": "server",
+      "root": "apps/server/src",
+      "roles": {
+        "feature": { "include": ["features/<feature>/**"] },
+        "registry": { "include": ["app/**"] },
+        "core": { "include": ["**"], "exclude": ["features/**", "app/**", "common/**"] },
+        "platform": { "include": ["common/**"] },
+        "action": { "include": ["features/*/actions/**"] },
+        "adapter": { "include": ["**/adapters/**"] },
+        "domain": { "include": ["**/domain/**"] },
+        "edge": { "include": ["features/*/routes.ts"] },
+        "test": { "include": ["**/*.test.ts"] }
+      }
+    },
+    {
+      "name": "web",
+      "root": "apps/web/src",
+      "roles": {
+        "feature": { "include": ["features/<feature>/**"] },
+        "registry": { "include": ["app/**"] },
+        "core": { "include": ["**"], "exclude": ["features/**", "app/**", "common/**"] },
+        "platform": { "include": ["common/**"] },
+        "adapter": { "include": ["**/adapters/**"] },
+        "domain": { "include": ["**/domain/**"] },
+        "test": { "include": ["**/*.test.{ts,tsx}"] }
+      }
+    },
+    {
+      "name": "packages",
+      "root": "packages",
+      "roles": {
+        "platform": { "include": ["**"] },
+        "wire-types": { "include": ["protocol/src/<feature>.ts"], "exclude": ["**/*.test.ts"] },
+        "ui-kit": { "include": ["ui/src/**"] },
+        "test": { "include": ["**/*.test.{ts,tsx}"] }
+      }
+    }
+  ]
+}
