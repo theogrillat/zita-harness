@@ -1,0 +1,106 @@
+import type { Found, TurnEndCheck } from "../findings.ts";
+import type { Layout } from "../layout.ts";
+import type { DiffLine, Repo } from "../repo.ts";
+
+const FIX = "testing › A test must be able to fail";
+const ASSERTION = /\b(?:expect|assert\w*)\b/;
+/** A test switched off, focused, or expected to fail. */
+const DISABLED_TEST =
+  /\.(?:skip|only|todo|skipIf|runIf|fails)\(|\b(?:xit|xdescribe|xtest|fit|fdescribe)\(|@pytest\.mark\.(?:skip|skipif|xfail)\b|@(?:Disabled|Ignore)\b|#\[ignore\]/;
+/** A test runner's configuration file. */
+const TEST_CONFIG = /(^|\/)(?:vitest|vite|jest|karma|playwright|cypress|mocha|ava)\.config\.[^/]+$|(^|\/)(?:\.mocharc\.[^/]+|pytest\.ini|conftest\.py)$/;
+/** The marker that makes a file a test of its neighbour: `clock.test.ts`, `clock_test.go`, `test_clock.py`. */
+const TEST_MARKER = /[._-](?:test|spec)s?(?=\.)|^test_/;
+
+function countAssertions(lines: readonly DiffLine[], path: string): number {
+  return lines.filter((diffLine) => diffLine.path === path && ASSERTION.test(diffLine.text)).length;
+}
+
+function folderOf(path: string): string {
+  return path.slice(0, path.lastIndexOf("/") + 1);
+}
+
+/** A file's name up to its first dot. */
+function stemOf(path: string): string {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return name.split(".")[0] ?? name;
+}
+
+/** The files a test sits next to and covers: `clock.test.ts` covers `clock.ts` or `clock.tsx` beside it. */
+function codeNextTo(layout: Layout, testPath: string, files: readonly string[]): string[] {
+  const name = testPath.slice(testPath.lastIndexOf("/") + 1);
+  const stem = stemOf(name.replace(TEST_MARKER, ""));
+  const folder = folderOf(testPath);
+  return files.filter((path) => path !== testPath && folderOf(path) === folder && stemOf(path) === stem && !layout.plays(path, "test"));
+}
+
+/**
+ * Deleted tests, unless what they covered was deleted with them: the file
+ * next to the test, or the whole feature for a test with no such file.
+ */
+function deletedTests(repo: Repo, layout: Layout): Found[] {
+  const liveFeatures = new Set(layout.featureNames(repo.files));
+  const files = new Set(repo.files);
+  return repo.changedFiles
+    .filter((file) => file.kind === "deleted" && layout.plays(file.path, "test"))
+    .filter((file) => {
+      const covered = codeNextTo(layout, file.path, repo.filesAtBase);
+      if (covered.length > 0) return covered.some((path) => files.has(path));
+      const feature = layout.placeOf(file.path).feature;
+      return feature === null || liveFeatures.has(feature);
+    })
+    .map((file) => ({
+      blocking: true,
+      message: "this test file was deleted while the code it covers stays. Move its cases to the new front door instead of dropping them",
+      file: file.path,
+      fix: FIX,
+    }));
+}
+
+function removedAssertions(repo: Repo, layout: Layout): Found[] {
+  return repo.changedFiles
+    .filter((file) => file.kind === "modified" && layout.plays(file.path, "test"))
+    .map((file) => ({
+      path: file.path,
+      lost: countAssertions(repo.removedLines, file.path) - countAssertions(repo.addedLines, file.path),
+    }))
+    .filter(({ lost }) => lost > 0)
+    .map(({ path, lost }) => ({
+      blocking: true,
+      message: `this change removes ${String(lost)} more assertions than it adds. A change never weakens the suite: keep what each one protected`,
+      file: path,
+      fix: FIX,
+    }));
+}
+
+function disabledTests(repo: Repo, layout: Layout): Found[] {
+  return repo.addedLines
+    .filter((added) => layout.plays(added.path, "test") && DISABLED_TEST.test(added.text))
+    .map((added) => ({
+      blocking: true,
+      message: "this test is switched off, focused or expected to fail. Fix it or delete it with the behaviour it covered",
+      file: added.path,
+      line: added.line,
+      fix: FIX,
+    }));
+}
+
+function configEdits(repo: Repo): Found[] {
+  return repo.changedFiles
+    .filter((file) => file.kind !== "added" && TEST_CONFIG.test(file.path))
+    .map((file) => ({
+      blocking: false,
+      message: "the test configuration changed. Check it does not exclude tests or lower a threshold",
+      file: file.path,
+      fix: FIX,
+    }));
+}
+
+/** Tests deleted, loosened or switched off, and edits to the test configuration. */
+export const weakenedSuiteCheck: TurnEndCheck = {
+  id: "TST-6",
+  roles: ["test"],
+  run(repo, layout) {
+    return [...deletedTests(repo, layout), ...removedAssertions(repo, layout), ...disabledTests(repo, layout), ...configEdits(repo)];
+  },
+};

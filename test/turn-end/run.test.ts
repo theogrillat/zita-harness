@@ -1,0 +1,121 @@
+import { execFileSync } from "node:child_process";
+import { describe, expect, test } from "vitest";
+import { baseCommit, defaultBranch, gitRepo } from "../../src/turn-end/git-repo.ts";
+import { fingerprintOf, isRepeat } from "../../src/turn-end/repeat.ts";
+import { runChecks, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
+import { makeRepo, write } from "../helpers.ts";
+import { fakeRepo, mapOf, pigenMap } from "./fake-repo.ts";
+
+const ALL = new Set(TURN_END_CHECKS.map((check) => check.id));
+
+describe("running the checks", () => {
+  test("runs only the checks whose ID is applied, and stamps each finding with its ID", () => {
+    const repo = fakeRepo({ head: { "apps/web/src/common/utils.ts": "x" } });
+
+    const run = runChecks(repo, pigenMap(), new Set(["DES-20", "FEA-3"]));
+
+    expect(run.ran).toEqual(["DES-20", "FEA-3"]);
+    expect(run.findings).toMatchObject([{ check: "DES-20", blocking: true, file: "apps/web/src/common/utils.ts" }]);
+  });
+
+  test("leaves off a check that needs a role no project maps", () => {
+    const repo = fakeRepo({ head: { "src/a.ts": "export function a() {}" } });
+    const map = mapOf([{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }]);
+
+    const run = runChecks(repo, map, ALL);
+
+    expect(run.roleNotMapped).toEqual(["FEA-10", "FEA-2", "FEA-3", "FEA-9", "TST-10", "TST-6", "TST-9"]);
+    expect(run.ran).toEqual(["CTX-1", "DES-20", "FEA-8", "PRD-18", "SIM-4"]);
+  });
+
+  test("a check that crashes is a blocking finding that says it did not run", () => {
+    const repo = fakeRepo({ head: { "a.ts": "x" } });
+    const crashing = { id: "SIM-4", roles: [], run: () => { throw new Error("boom"); } };
+
+    const run = runChecks(repo, pigenMap(), ALL, [crashing]);
+
+    expect(run.findings).toEqual([{ check: "SIM-4", blocking: true, message: "the check itself failed, so it did not run: boom" }]);
+  });
+});
+
+describe("a turn-end run that repeats the one before", () => {
+  const CLOCK = "apps/web/src/common/clock.ts";
+  const runOn = (content: string, blocking: string[]) => ({
+    change: fingerprintOf(fakeRepo({ base: { [CLOCK]: "export const a = 1;" }, head: { [CLOCK]: content } })),
+    blocking,
+  });
+
+  test("is a repeat when nothing was changed and no blocking finding is new", () => {
+    const last = runOn("export const a = 2;", ["TST-9 · x", "DES-20 · y"]);
+
+    expect(isRepeat(last, runOn("export const a = 2;", ["TST-9 · x"]))).toBe(true);
+    expect(isRepeat(last, runOn("export const a = 2;", ["DES-20 · y", "TST-9 · x"]))).toBe(true);
+  });
+
+  test("is not a repeat once a file was edited, even with the same findings", () => {
+    expect(isRepeat(runOn("export const a = 2;", ["TST-9 · x"]), runOn("export const a = 3;", ["TST-9 · x"]))).toBe(false);
+  });
+
+  test("is not a repeat when a blocking finding was not raised before", () => {
+    expect(isRepeat(runOn("export const a = 2;", ["TST-9 · x"]), runOn("export const a = 2;", ["TST-9 · x", "FEA-8 · z"]))).toBe(false);
+  });
+
+  test("is not a repeat on the first run", () => {
+    expect(isRepeat(null, runOn("export const a = 2;", ["TST-9 · x"]))).toBe(false);
+  });
+});
+
+describe("the change read from git", () => {
+  const gitIn = (root: string, ...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
+  const commitAll = (root: string, message: string) => {
+    gitIn(root, "add", "-A");
+    gitIn(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message);
+  };
+
+  test("is the working tree against where the branch left the default branch the remote names", () => {
+    const root = makeRepo();
+    write(root, "app/src/kept.ts", "a\nb\n");
+    write(root, "app/src/gone.ts", "x\n");
+    write(root, "outside.ts", "o\n");
+    commitAll(root, "base");
+    // The remote's default branch is called trunk: the name comes from the repo.
+    gitIn(root, "update-ref", "refs/remotes/origin/trunk", "HEAD");
+    gitIn(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+    gitIn(root, "remote", "add", "origin", "https://example.invalid/repo.git");
+    const base = gitIn(root, "rev-parse", "HEAD");
+    gitIn(root, "checkout", "-q", "-b", "work");
+    write(root, "app/src/kept.ts", "a\nc\n");
+    commitAll(root, "committed on the branch");
+    gitIn(root, "rm", "-q", "app/src/gone.ts");
+    write(root, "app/src/new.ts", "n1\nn2\n");
+    write(root, "app/.zita/zita.json", "{}");
+    write(root, "outside.ts", "changed\n");
+
+    expect(defaultBranch(root)).toBe("origin/trunk");
+    expect(baseCommit(root)).toBe(base);
+    const repo = gitRepo(root, `${root}/app`);
+    expect(repo.changedFiles).toEqual([
+      { path: "src/gone.ts", kind: "deleted", added: 0, deleted: 1 },
+      { path: "src/kept.ts", kind: "modified", added: 1, deleted: 1 },
+      { path: "src/new.ts", kind: "added", added: 2, deleted: 0 },
+    ]);
+    expect(repo.files.toSorted()).toEqual(["src/kept.ts", "src/new.ts"]);
+    expect(repo.filesAtBase.toSorted()).toEqual(["src/gone.ts", "src/kept.ts"]);
+    expect(repo.addedLines).toContainEqual({ path: "src/kept.ts", line: 2, text: "c" });
+    expect(repo.removedLines).toEqual([
+      { path: "src/gone.ts", line: 1, text: "x" },
+      { path: "src/kept.ts", line: 2, text: "b" },
+    ]);
+    expect(repo.readAtBase("src/kept.ts")).toBe("a\nb\n");
+    expect(repo.read("src/new.ts")).toBe("n1\nn2\n");
+  });
+
+  test("with no remote, is the working tree against HEAD on the default branch; with no commit, every file is new", () => {
+    const root = makeRepo();
+    write(root, "a.ts", "1\n");
+    expect(gitRepo(root, root).changedFiles).toEqual([{ path: "a.ts", kind: "added", added: 1, deleted: 0 }]);
+    commitAll(root, "first");
+    write(root, "a.ts", "2\n");
+    expect(gitRepo(root, root).changedFiles).toEqual([{ path: "a.ts", kind: "modified", added: 1, deleted: 1 }]);
+  });
+});
