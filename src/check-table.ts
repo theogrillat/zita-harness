@@ -5,8 +5,9 @@ import type { Finding } from "./reviews/review-store.ts";
 import { REVIEWERS_FILE, roleNotMapped, type ReviewerConfig } from "./reviews/reviewers.ts";
 import { lintRoleNotMapped, type LintSet } from "./lint.ts";
 import { describeRoleMap } from "./role-table.ts";
-import { unmappedRoles, type RoleMap } from "./roles.ts";
+import { unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 import { describeRefusal, ruleRoleNotMapped, type RuleSet } from "./rules.ts";
+import { CODE_SCANS } from "./code-scans/run.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
 import { describeOrigin, TYPE_CHECK, type ProjectInfo, type TypeScriptOrigin } from "./type-check.ts";
 
@@ -17,6 +18,12 @@ export interface CheckReport {
 }
 
 const NONE = "-";
+const ROLE_NOT_MAPPED = "role not mapped";
+
+/** Why a check is off here: a role it needs is not mapped, else `other` when given, else null. */
+function offReason(roles: RoleMap, needed: readonly Role[], other: string | null): string | null {
+  return unmappedRoles(roles, needed).length > 0 ? ROLE_NOT_MAPPED : other;
+}
 
 function reviewerName(reviewer: ReviewerConfig, index: number): string {
   return `reviewer ${reviewer.name ?? `#${String(index + 1)}`}`;
@@ -34,14 +41,15 @@ function enforcement(
   rules: RuleSet,
   lint: LintSet,
   unavailable: ReadonlyMap<string, string>,
+  notTypeScript: readonly string[],
 ): string {
   if (!manifest.applied.has(id)) return "off";
   /** `blocking` is undefined when each finding says for itself, as the turn-end checks' do with no override. */
-  const tagged = (name: string, unmapped: boolean, blocking: boolean | undefined, off: string | null = null) => {
-    if (unmapped) return `${name} (off: role not mapped)`;
+  /** `off` is why the enforcer does not run here, or null; `note` follows the blocking tag. */
+  const tagged = (name: string, off: string | null, blocking: boolean | undefined, note = "") => {
     if (off !== null) return `${name} (off: ${off})`;
-    if (blocking === undefined) return `${name} (blocking set per finding)`;
-    return `${name} (${blocking ? "blocks" : "does not block"})`;
+    if (blocking === undefined) return `${name} (blocking set per finding${note})`;
+    return `${name} (${blocking ? "blocks" : "does not block"}${note})`;
   };
   const names =
     reviewers instanceof Error
@@ -51,29 +59,35 @@ function enforcement(
             ? [
                 tagged(
                   reviewerName(reviewer, index),
-                  roleNotMapped(reviewer, roles),
+                  roleNotMapped(reviewer, roles) ? ROLE_NOT_MAPPED : null,
                   blocks("reviewer", reviewer.checks.filter((check) => manifest.applied.has(check)), manifest.overrides),
                 ),
               ]
             : [],
         );
   for (const rule of rules.rules) {
-    if (rule.check.id === id) names.push(tagged(`rule ${rule.id}`, ruleRoleNotMapped(rule, roles), blocks("rule", [id], manifest.overrides)));
+    if (rule.check.id === id) names.push(tagged(`rule ${rule.id}`, ruleRoleNotMapped(rule, roles) ? ROLE_NOT_MAPPED : null, blocks("rule", [id], manifest.overrides)));
   }
   for (const rule of lint.rules) {
-    if (rule.check.id === id) names.push(tagged(`lint ${rule.name}`, lintRoleNotMapped(rule, roles), blocks("lint", [id], manifest.overrides)));
+    if (rule.check.id === id) names.push(tagged(`lint ${rule.name}`, lintRoleNotMapped(rule, roles) ? ROLE_NOT_MAPPED : null, blocks("lint", [id], manifest.overrides)));
   }
-  if (id === TYPE_CHECK.id) names.push(tagged("type check", false, blocks("types", [id], manifest.overrides)));
+  if (id === TYPE_CHECK.id) names.push(tagged("type check", null, blocks("types", [id], manifest.overrides)));
   const turnEnd = TURN_END_CHECKS.find((check) => check.id === id);
   if (turnEnd !== undefined)
     names.unshift(
       tagged(
         turnEnd.stages?.length === 1 ? `${turnEnd.stages[0]!} check` : "turn-end check",
-        unmappedRoles(roles, turnEnd.roles).length > 0,
+        offReason(roles, turnEnd.roles, unavailable.has(id) ? "tool missing" : null),
         manifest.overrides.get(id),
-        unavailable.has(id) ? "tool missing" : null,
       ),
     );
+  const scan = CODE_SCANS.find((codeScan) => codeScan.id === id);
+  if (scan !== undefined) {
+    const noTypeScript = roles.projects.length > 0 && notTypeScript.length === roles.projects.length;
+    const off = offReason(roles, scan.roles, noTypeScript ? "no TypeScript project" : null);
+    const skipped = notTypeScript.length > 0 ? `; off in ${notTypeScript.join(", ")}: not TypeScript` : "";
+    names.unshift(tagged("code scan", off, manifest.overrides.get(id) ?? scan.blocking, skipped));
+  }
   return names.length > 0 ? names.join(", ") : "nothing yet";
 }
 
@@ -134,6 +148,7 @@ export function describeChecks(
   disputes: readonly { finding: Finding; reason: string }[] = [],
   types: TypeCheckState | null = null,
   unavailable: ReadonlyMap<string, string> = new Map(),
+  notTypeScript: readonly string[] = [],
 ): CheckReport {
   const lines: string[] = [];
   if (manifest.problem === "missing") lines.push(`No ${manifest.file}: no check ID has a status.`);
@@ -148,7 +163,7 @@ export function describeChecks(
     row.status ?? "NO STATUS",
     blockingCell(row.blocking),
     row.reason ?? NONE,
-    enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable),
+    enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable, notTypeScript),
   ]);
   lines.push(...table([["ID", "Check", "Status", "Blocks", "Reason", "Enforced by"], ...rows]));
   lines.push(
@@ -157,6 +172,13 @@ export function describeChecks(
   );
   const overridden = manifest.rows.filter((row) => row.blocking !== null).length;
   if (overridden > 0) lines.push(`${String(overridden)} check ID${overridden === 1 ? "" : "s"} override${overridden === 1 ? "s" : ""} zita's blocking default.`);
+  if (notTypeScript.length > 0) {
+    const off = CODE_SCANS.filter((scan) => manifest.applied.has(scan.id)).map((scan) => scan.id);
+    lines.push(
+      "",
+      `Not TypeScript (no tsconfig.json from the project's root up to the folder holding .zita/): ${notTypeScript.join(", ")}. The code scans skip ${notTypeScript.length === 1 ? "it" : "them"}, so these applied checks are off there: ${off.length > 0 ? off.join(", ") : "none"}.`,
+    );
+  }
 
   if (manifest.flags.length > 0) {
     lines.push("", `Flagged (${String(manifest.flags.length)}):`);

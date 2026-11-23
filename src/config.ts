@@ -5,12 +5,39 @@ import { z } from "zod";
 /** The one file zita reads from a repo's `.zita/` directory. */
 export const CONFIG_FILE = "zita.json";
 
+const Names = z.array(z.string().min(1)).default([]);
+
+/**
+ * What the code scans need to know about the repo's libraries. zita names no
+ * library: the repo does, here. A list left out turns off the part of a scan
+ * that reads it.
+ */
+const CodeSchema = z.strictObject({
+  /** The outside packages whose types the scans read, because the repo's own types flow through them. */
+  typedPackages: Names,
+  /** Functions whose call holds a piece of state, typed by its type argument or its first argument. */
+  stateCalls: Names,
+  /** Functions that only build a class name: a string inside their call is styling, not data. */
+  classNameCalls: Names,
+  /** Functions that start a pattern-matching chain, `m(value).with(pattern, handler)`: each `.with` or `.when` is a branch. */
+  matchCalls: Names,
+});
+
 /** Strict schema for `.zita/zita.json`. Unknown keys are rejected. */
 export const ConfigSchema = z.strictObject({
   version: z.literal(1),
+  code: CodeSchema.optional(),
 });
 
 export type ZitaConfig = z.infer<typeof ConfigSchema>;
+
+/** The repo's library names for the code scans, every list present. */
+export type CodeSettings = Readonly<z.infer<typeof CodeSchema>>;
+
+/** The code settings of a config, an absent list read as empty. */
+export function codeSettings(config: ZitaConfig | null): CodeSettings {
+  return config?.code ?? CodeSchema.parse({});
+}
 
 export type ConfigResult =
   | { ok: true; file: string; config: ZitaConfig }
