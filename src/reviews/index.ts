@@ -50,6 +50,11 @@ import {
   type ProposedFinding,
 } from "./review-runner.js";
 import { ReviewStore, type Finding } from "./review-store.js";
+import {
+  blocks,
+  refusedDecision,
+  type BlockingOverrides,
+} from "../blocking.ts";
 import type { RoleMap } from "../roles.ts";
 import {
   findMatches,
@@ -78,7 +83,11 @@ const ContinuingRunSchema = z.object({ willContinue: z.literal(true) });
 
 const DecisionParameters = Type.Object({
   findingId: Type.String({ minLength: 1 }),
-  decision: Type.Union([Type.Literal("accept"), Type.Literal("reject")]),
+  decision: Type.Union([
+    Type.Literal("accept"),
+    Type.Literal("reject"),
+    Type.Literal("dispute"),
+  ]),
   reason: Type.String({ minLength: 1 }),
 });
 
@@ -213,7 +222,7 @@ const TURN_END_GUIDANCE = [
   "The turn-end checks found these when you stopped. How to fix them:",
   "- Each one ends with `→ skill › Section`. Load that skill, read that section, and change the code that way.",
   "- Don't look at how a finding was produced. The skill section is the answer.",
-  "- If one looks wrong, reject it with the reason, and leave the code. The developer decides.",
+  "- If one looks wrong, leave the code and say why: dispute it if it is blocking, reject it if not. The developer decides.",
 ].join("\n");
 
 /** Where a finding sits: `file:line`, the file alone with no line, or the change as a whole with no file. */
@@ -225,10 +234,10 @@ export function findingPlace(file: string, line: number): string {
 function describe(findings: readonly Finding[]): string {
   const lines = findings.map(
     (finding) =>
-      `- ${finding.id} ${findingPlace(finding.file, finding.line)} ${finding.title}\n  ${finding.evidence}`,
+      `- ${finding.id} ${findingPlace(finding.file, finding.line)} ${finding.title}\n  ${finding.evidence}${finding.blocking === true ? "\n  Blocking: fix it and accept it, or dispute it." : ""}`,
   );
   const guidance = findings.some((finding) => finding.reviewer === TURN_END_REVIEWER) ? `\n${TURN_END_GUIDANCE}` : "";
-  return `Review findings:\n${lines.join("\n")}${guidance}\nAccept or reject every finding with zita_decide(findingId, decision, reason) before using another tool. Give a concrete reason for each decision.`;
+  return `Review findings:\n${lines.join("\n")}${guidance}\nDecide every finding with zita_decide(findingId, decision, reason) before using another tool. A finding marked blocking cannot be rejected: accept it and fix it, or dispute it if you believe the check is wrong; a dispute is recorded for a person to settle and clears nothing. Accept or reject every other finding. Give a concrete reason for each decision.`;
 }
 
 function optionalReviewer(name: string | undefined): { reviewer?: string } {
@@ -258,6 +267,14 @@ export interface ReviewSetup {
   roleMap(cwd: string): Promise<RoleMap>;
   /** The repo's rules, through zita's one rule reader. A rule runs on the files that play its roles while its ID is applied. */
   rules(cwd: string): Promise<RuleSet>;
+  /** The repo's blocking overrides per check ID, from its manifest. */
+  blockingOverrides(cwd: string): Promise<BlockingOverrides>;
+}
+
+/** What the reviewers tell the rest of zita about the current session. */
+export interface ReviewHandle {
+  /** Findings the agent disputed in this session's branch, with its reason: still open. */
+  disputes(): readonly { finding: Finding; reason: string }[];
 }
 
 /** A finding raised outside the per-edit reviews, to go through the same decision step. */
@@ -269,6 +286,8 @@ export interface OutsideFinding {
   evidence: string;
   /** What the change looked like when it was raised. */
   revision: string;
+  /** From a blocking check, after the repo's override: fixed or disputed, never rejected. */
+  blocking: boolean;
 }
 
 /** How the turn-end checks hand their findings to the reviewers' decision step. */
@@ -284,7 +303,7 @@ export interface DecisionDesk {
 export default function pairProgrammer(
   pi: ExtensionAPI,
   setup: ReviewSetup,
-): DecisionDesk {
+): DecisionDesk & ReviewHandle {
   const appendReviewEntry = (data: unknown): void => {
     pi.appendEntry("zita-review", data);
   };
@@ -322,6 +341,7 @@ export default function pairProgrammer(
   /** The rules loaded at session start whose roles are mapped; `applied` says which IDs may run. */
   let rules: readonly Rule[] = [];
   let applied: ReadonlySet<string> = new Set();
+  let overrides: BlockingOverrides = new Map();
   /** The role map read at session start; reviews wait for it. */
   let roles: RoleMap | undefined;
   let root = process.cwd();
@@ -724,6 +744,14 @@ export default function pairProgrammer(
     if (signal.aborted || !(await current(job))) return "obsolete";
     const result = await admission.admit({
       ...scope,
+      blocking:
+        job.checker.kind === "rule"
+          ? blocks("rule", [job.checker.rule.check.id], overrides)
+          : blocks(
+              "reviewer",
+              job.checker.reviewer.checks.filter((id) => applied.has(id)),
+              overrides,
+            ),
       findings: judged.flatMap(({ finding, inherited }) =>
         inherited ? [] : [finding],
       ),
@@ -989,9 +1017,11 @@ export default function pairProgrammer(
     const appliedNow = await setup.appliedChecks(ctx.cwd);
     const map = await setup.roleMap(ctx.cwd);
     const ruleSet = await setup.rules(ctx.cwd);
+    const overridesNow = await setup.blockingOverrides(ctx.cwd);
     if (session !== generation) return;
     roles = map;
     applied = appliedNow;
+    overrides = overridesNow;
     // matchingRules decides, per file, whether a rule's ID is applied.
     rules = ruleSet.rules.filter((rule) => !ruleRoleNotMapped(rule, map));
     try {
@@ -1154,7 +1184,7 @@ export default function pairProgrammer(
     name: DECISION_TOOL,
     label: "Decide review finding",
     description:
-      "Accept or reject one delivered review finding and explain why before coding continues",
+      "Decide one delivered review finding and explain why before coding continues. A blocking finding is accepted (you fix it) or disputed (you believe the check is wrong; it stays open for a person). Any other finding is accepted or rejected.",
     parameters: DecisionParameters,
     execute(_toolCallId, params) {
       checkReset?.();
@@ -1165,6 +1195,25 @@ export default function pairProgrammer(
         });
       }
       const finding = store.deliveredFinding(params.findingId);
+      const refusal =
+        finding === undefined
+          ? null
+          : refusedDecision(finding.blocking === true, params.decision);
+      if (refusal !== null) {
+        logger?.log("finding.verdict", {
+          sessionId: accounting.stats.sessionId,
+          outcome: "refused",
+        });
+        return Promise.resolve({
+          content: [
+            {
+              type: "text" as const,
+              text: `Refused ${params.decision} for ${params.findingId}. ${refusal}`,
+            },
+          ],
+          details: { saved: false },
+        });
+      }
       const saved = store.decide(
         params.findingId,
         params.decision,
@@ -1293,8 +1342,12 @@ export default function pairProgrammer(
     admitTurnEnd(findings) {
       checkReset?.();
       if (!store.enabled) return null;
-      for (const finding of findings)
-        store.add({ ...finding, reviewer: TURN_END_REVIEWER });
+      for (const { blocking, ...finding } of findings)
+        store.add({
+          ...finding,
+          reviewer: TURN_END_REVIEWER,
+          ...(blocking ? { blocking: true } : {}),
+        });
       const ids = new Set(findings.map((finding) => finding.id));
       markDelivered([...ids], "turn_end");
       const awaiting = store
@@ -1303,6 +1356,10 @@ export default function pairProgrammer(
       // The turn-end message presents them; a wake must not send them again.
       for (const finding of awaiting) presented.add(finding.id);
       return awaiting.length === 0 ? null : describe(awaiting);
+    },
+    disputes: () => {
+      checkReset?.();
+      return store.disputed();
     },
   };
 }

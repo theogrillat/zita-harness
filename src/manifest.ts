@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import type { BlockingOverrides } from "./blocking.ts";
 import { CHECKS, isCheckId, type CheckDefinition } from "./checks.ts";
 
 /** The manifest's file name inside a repo's `.zita/`: one status per check ID. */
@@ -13,6 +14,8 @@ export type CheckStatus = (typeof STATUSES)[number];
 const EntrySchema = z.strictObject({
   status: z.enum(STATUSES),
   reason: z.string().optional(),
+  /** Overrides zita's default for whether this ID's findings block. */
+  blocking: z.boolean().optional(),
 });
 
 /** Strict schema for `.zita/checks.json`. Unknown keys are rejected; check IDs are judged after parsing. */
@@ -27,6 +30,8 @@ export interface CheckRow {
   status: CheckStatus | null;
   /** The reason the repo gives, trimmed; `null` when there is none. */
   reason: string | null;
+  /** The repo's override of whether this ID blocks; `null` keeps zita's default. */
+  blocking: boolean | null;
 }
 
 /** Something wrong with the manifest. None of them turns zita off. */
@@ -48,6 +53,8 @@ export interface Manifest {
   flags: ManifestFlag[];
   /** The IDs whose status is `applied`: the only ones whose checks run. */
   applied: ReadonlySet<string>;
+  /** The repo's blocking overrides, for the IDs zita defines. */
+  overrides: BlockingOverrides;
 }
 
 function judge(file: string, problem: string | null, entries: Record<string, z.infer<typeof EntrySchema>>): Manifest {
@@ -56,17 +63,18 @@ function judge(file: string, problem: string | null, entries: Record<string, z.i
     const entry = Object.hasOwn(entries, check.id) ? entries[check.id] : undefined;
     if (entry === undefined) {
       flags.push({ kind: "no-status", id: check.id });
-      return { check, status: null, reason: null };
+      return { check, status: null, reason: null, blocking: null };
     }
     const reason = entry.reason?.trim() || null;
     if (entry.status !== "applied" && reason === null) flags.push({ kind: "no-reason", id: check.id, status: entry.status });
-    return { check, status: entry.status, reason };
+    return { check, status: entry.status, reason, blocking: entry.blocking ?? null };
   });
   for (const id of Object.keys(entries)) {
     if (!isCheckId(id)) flags.push({ kind: "unknown-id", id });
   }
   const applied = new Set(rows.filter((row) => row.status === "applied").map((row) => row.check.id));
-  return { file, problem, rows, flags, applied };
+  const overrides = new Map(rows.flatMap((row) => (row.blocking === null ? [] : [[row.check.id, row.blocking] as const])));
+  return { file, problem, rows, flags, applied, overrides };
 }
 
 /** Reads `<zitaDir>/checks.json` and judges it. Never throws: a bad file counts as no statuses. */

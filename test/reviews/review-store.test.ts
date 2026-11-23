@@ -155,6 +155,7 @@ describe("ReviewStore", () => {
       outstanding: 1,
       accepted: 1,
       rejected: 1,
+      disputed: 0,
       discarded: 1,
     });
     const branched = new ReviewStore(append, branchPoint);
@@ -163,6 +164,7 @@ describe("ReviewStore", () => {
       outstanding: 3,
       accepted: 0,
       rejected: 0,
+      disputed: 0,
       discarded: 0,
     });
     branched.setEnabled(false);
@@ -171,6 +173,7 @@ describe("ReviewStore", () => {
       outstanding: 3,
       accepted: 0,
       rejected: 0,
+      disputed: 0,
       discarded: 2,
     });
   });

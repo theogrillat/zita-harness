@@ -44,6 +44,7 @@ export function statsLines(
     "Findings: selected branch only (authoritative review state)",
     `Pending ${String(findings.pending)} | awaiting decision ${String(findings.outstanding)}`,
     `Accepted ${String(findings.accepted)} | rejected ${String(findings.rejected)} | discarded ${String(findings.discarded)}`,
+    `Disputed ${String(findings.disputed)} (still open)`,
     "",
     "Extension model usage: separate from main-agent host totals",
     ...(stats.incompleteJobs === 0
@@ -107,6 +108,7 @@ export function statsSummary(
     "FINDINGS  /  selected branch",
     `${String(findings.accepted)} accepted   ·   ${String(findings.rejected)} rejected`,
     `${String(findings.outstanding)} awaiting decision   ·   ${String(findings.pending)} queued`,
+    `${String(findings.disputed)} disputed, still open`,
     "",
     "USAGE  /  extension only",
     `Estimated cost  ${measured(cost, calls, true, stats.incompleteJobs === 0)}`,

@@ -140,7 +140,7 @@ describe("finding card", () => {
   it.each([
     ["accept", "<warning>◆", "<warning>accepted"],
     ["reject", "<muted>✗", "<muted>rejected"],
-    ["dispute", "<accent>◆", "<accent>dispute"],
+    ["dispute", "<error>⚑", "<error>disputed"],
   ])(
     "draws a %s decision with the same card, its decision and reason",
     (decision, icon, label) => {

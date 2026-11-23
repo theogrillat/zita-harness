@@ -345,6 +345,7 @@ async function setup(
     zitaDir: (sessionCwd) => path.join(sessionCwd, ".zita"),
     stateDir: () => state,
     appliedChecks: () => Promise.resolve(new Set(["DAT-2"])),
+    blockingOverrides: () => Promise.resolve(new Map()),
     rules: (sessionCwd) => loadRules(path.join(sessionCwd, ".zita")),
     // Every file is platform code; TypeScript files are also domain code.
     roleMap: async (sessionCwd) =>
