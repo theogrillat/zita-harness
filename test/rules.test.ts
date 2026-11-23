@@ -1,0 +1,132 @@
+import { spawnSync } from "node:child_process";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, test } from "vitest";
+import { findMatches, loadRules } from "../src/rules.ts";
+import { makeRepo, write } from "./helpers.ts";
+
+const CLI = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "dist/cli.js");
+
+const rule = (id: string, extra = "") => `id: ${id}
+check: DES-20
+roles: [domain]
+language: TypeScript
+message: A name with "And" in it admits two jobs.
+rule:
+  kind: function_declaration
+  has:
+    field: name
+    regex: "[a-z0-9]And[A-Z]"
+fixtures:
+  invalid:
+    - function validateAndSave() {}
+  valid:
+    - function saveSession() {}
+${extra}`;
+
+/** A repo with zita on and `files` under `.zita/rules/`. */
+function repoWithRules(files: Record<string, string>): string {
+  const root = makeRepo();
+  write(root, ".zita/zita.json", '{"version":1}');
+  for (const [name, text] of Object.entries(files)) write(root, `.zita/rules/${name}`, text);
+  return root;
+}
+
+/** Command seam: zita's built command run in `cwd`. */
+function run(cwd: string, ...args: string[]) {
+  const result = spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: "utf8" });
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+describe("zita test-rules", () => {
+  test("passes when every rule flags its invalid examples and accepts its valid ones", () => {
+    const root = repoWithRules({ "names.yml": rule("name-with-and") });
+    const { code, stdout } = run(root, "test-rules");
+    expect(stdout).toBe(
+      [`Testing the rules in ${join(root, ".zita/rules")}`, "ok      name-with-and (DES-20)", "1 rule: 1 pass, 0 fail, 0 refused.", ""].join("\n"),
+    );
+    expect(code).toBe(0);
+  });
+
+  test("fails on a rule that no longer matches its examples, and names each example", () => {
+    // The pattern changed to method names only: the function examples no longer fit.
+    const broken = rule("name-with-and").replace("kind: function_declaration", "kind: method_definition").replace(
+      "    - function saveSession() {}",
+      "    - function saveSession() {}\n    - class A { saveAndQuit() {} }",
+    );
+    const root = repoWithRules({ "names.yml": broken, "other.yml": rule("other-name") });
+    const { code, stdout } = run(root, "test-rules");
+    expect(code).toBe(1);
+    expect(stdout).toContain("ok      other-name (DES-20)");
+    expect(stdout).toContain(
+      [
+        "FAIL    name-with-and (DES-20): it no longer matches its examples",
+        "  invalid example 1 is not flagged:",
+        "    function validateAndSave() {}",
+        "  valid example 2 is flagged:",
+        "    class A { saveAndQuit() {} }",
+      ].join("\n"),
+    );
+    expect(stdout).toContain("2 rules: 1 pass, 1 fail, 0 refused.");
+  });
+
+  test("fails on a refused rule", () => {
+    const root = repoWithRules({ "names.yml": rule("name-with-and").replace("check: DES-20\n", "") });
+    const { code, stdout } = run(root, "test-rules");
+    expect(code).toBe(1);
+    expect(stdout).toContain("REFUSED name-with-and (names.yml): check: the rule names no zita check ID");
+  });
+
+  test("says why and tests nothing when zita is off", () => {
+    const root = makeRepo();
+    const { code, stderr } = run(root, "test-rules");
+    expect(code).toBe(0);
+    expect(stderr).toContain("zita is off: no .zita/ directory");
+  });
+
+  test("an unknown command prints the usage", () => {
+    const { code, stderr } = run(makeRepo(), "nope");
+    expect(code).toBe(2);
+    expect(stderr).toBe("Usage: zita test-rules\n");
+  });
+});
+
+describe("the rule reader", () => {
+  test("refuses a rule with a bad role, a missing example, an unknown key, a duplicate name or a pattern that does not compile", async () => {
+    const root = repoWithRules({
+      "a.yml": [
+        rule("bad-role").replace("roles: [domain]", "roles: [services]"),
+        rule("no-valid").replace("  valid:\n    - function saveSession() {}\n", ""),
+        rule("extra-key", "severity: error\n"),
+        rule("bad-kind").replace("kind: function_declaration", "kind: nope"),
+        rule("twice"),
+        rule("twice"),
+      ].join("---\n"),
+      "b.yaml": "id: [unclosed\n",
+    });
+    const set = await loadRules(join(root, ".zita"));
+    expect(set.rules.map((loaded) => loaded.id)).toEqual(["twice"]);
+    expect(set.refused.map(({ rule: name, problem }) => [name, problem])).toEqual([
+      ["bad-role", "roles.0: services is not a zita role"],
+      ["no-valid", "fixtures.valid: Invalid input: expected array, received undefined"],
+      ["extra-key", "severity: Unrecognized key: \"severity\""],
+      ["bad-kind", expect.stringContaining("the pattern does not compile: `rule` is not configured correctly. Rule contains invalid kind matcher.")],
+      ["twice", "another rule is already named twice"],
+      [null, expect.stringMatching(/^not valid YAML: /)],
+    ]);
+  });
+
+  test("with no rules folder there are no rules and nothing is refused", async () => {
+    const root = repoWithRules({});
+    expect(await loadRules(join(root, ".zita"))).toEqual({ dir: join(root, ".zita/rules"), rules: [], refused: [] });
+  });
+
+  test("a TypeScript rule reads .ts and .tsx files and nothing else", async () => {
+    const root = repoWithRules({ "names.yml": rule("name-with-and") });
+    const [loaded] = (await loadRules(join(root, ".zita"))).rules;
+    const source = "function loadAndShow() { return <div />; }\n";
+    expect(findMatches(loaded!, "src/view.tsx", source)).toEqual([{ line: 1, quote: "function loadAndShow() { return <div />; }" }]);
+    expect(findMatches(loaded!, "src/a.ts", "function loadAndShow() {}\n")).toHaveLength(1);
+    expect(findMatches(loaded!, "src/a.js", "function loadAndShow() {}\n")).toEqual([]);
+  });
+});
