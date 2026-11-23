@@ -16,6 +16,7 @@ import { manifestWarning, readManifest } from "./manifest.ts";
 import { loadReviewers } from "./reviews/reviewers.ts";
 import { REVIEWER_CORES, type ReviewerCore } from "./reviewer-cores.ts";
 import { repoHome } from "./home.ts";
+import { summarizeFindings } from "./findings-summary.ts";
 import { listRepoFiles, readRoleMap, roleMapWarning } from "./roles.ts";
 import reviews, { type ReviewHandle } from "./reviews/index.ts";
 import { loadLint, lintWarning } from "./lint.ts";
@@ -30,7 +31,7 @@ import { describeShadow, describeSkill, describeStatus, resolveStatus, type Zita
 export { ALIGN_SKILL } from "./align.ts";
 
 /** What `/zita` takes after its name for `.zita/` itself. The reviewers add their own commands. */
-const SUBCOMMANDS = ["status", "unlock", "lock", ALIGN_SKILL, "onboarding"] as const;
+const SUBCOMMANDS = ["status", "unlock", "lock", ALIGN_SKILL, "onboarding", "findings"] as const;
 
 export const OPENED_MESSAGE = [
   ".zita/ is open to the agent for this session.",
@@ -243,6 +244,13 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
           open.delete(sessionOf(ctx));
           say(ctx, CLOSED_MESSAGE, "info");
           return;
+        case "findings": {
+          // Reads the checkout's findings log on the machine; works whether or not zita is on here.
+          const summary = await summarizeFindings(ctx.cwd, rest.filter((arg) => arg !== ""));
+          if ("error" in summary) say(ctx, summary.error, "error");
+          else say(ctx, summary.text, "info");
+          return;
+        }
         case ALIGN_SKILL:
           await startAlignment(rest.join(" "), ctx);
           return;

@@ -7,6 +7,7 @@
  *   zita hooks uninstall         removes them and puts back the hooks that were there
  *   zita check <commit|push> [dir]  runs a stage's checks; the hooks call it
  *   zita roles <file>            shows what a role map (proposed, or `.zita/roles.json`) does to this repo
+ *   zita findings [--since=YYYY-MM-DD]  summarises this checkout's findings log, by skill and check
  *
  * Each finds `.zita/` from the working directory (or `dir`) the same way the
  * extension does. Exit codes:
@@ -19,11 +20,14 @@
  *   otherwise, also when zita is off.
  * - roles: 1 when there is no `.zita/` here or the map is missing or
  *   invalid; 0 otherwise.
+ * - findings: 1 when the start date is not a day or the folder is in no
+ *   git repo; 0 otherwise, also when the log is empty. It never writes.
  * - anything else prints the usage and exits 2.
  */
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { FINDINGS_USAGE, summarizeFindings } from "./findings-summary.ts";
 import { checkStage, type HookStage } from "./gate.ts";
 import { installHooks, uninstallHooks } from "./hooks.ts";
 import { loadLint } from "./lint.ts";
@@ -39,6 +43,7 @@ const USAGE = [
   "       zita hooks install | uninstall",
   "       zita check commit | push [dir]",
   "       zita roles <file>",
+  `       zita ${FINDINGS_USAGE}`,
 ].join("\n");
 const isHookStage = (value: string | undefined): value is HookStage => value === "commit" || value === "push";
 
@@ -114,6 +119,17 @@ export async function previewRoles(cwd: string, file: string, { out, err }: Outp
   return map.problem === null ? 0 : 1;
 }
 
+/** `zita findings [--since=YYYY-MM-DD]`: the summary of this checkout's findings log. Reads it, never writes. Returns the exit code. */
+export async function showFindings(cwd: string, args: readonly string[], { out, err }: Output): Promise<number> {
+  const summary = await summarizeFindings(cwd, args);
+  if ("error" in summary) {
+    err(summary.error);
+    return 1;
+  }
+  out(summary.text);
+  return 0;
+}
+
 /** Runs one command line. Returns the exit code. */
 export async function main(args: readonly string[], cwd: string, output: Output): Promise<number> {
   const [command, ...rest] = args;
@@ -122,6 +138,8 @@ export async function main(args: readonly string[], cwd: string, output: Output)
     return installHooks(cwd, { node: process.execPath, cli: realpathSync(fileURLToPath(import.meta.url)) }, output);
   if (command === "hooks" && rest.length === 1 && rest[0] === "uninstall") return uninstallHooks(cwd, output);
   if (command === "roles" && rest.length === 1) return previewRoles(cwd, rest[0]!, output);
+  if (command === "findings" && rest.length <= 1 && rest.every((arg) => arg.startsWith("--since=")))
+    return showFindings(cwd, rest, output);
   const [stage, dir, ...extra] = rest;
   if (command === "check" && isHookStage(stage) && extra.length === 0)
     return checkStage(stage, resolve(cwd, dir ?? "."), output);
