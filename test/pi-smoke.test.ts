@@ -4,7 +4,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, expect, test } from "vitest";
 import { SKILLS } from "../src/skills.ts";
-import { listFiles, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
+import { REVIEWER_CORES } from "../src/reviewer-cores.ts";
+import { allApplied, listFiles, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
 
 /**
  * Smoke test against a real pi: the built package is installed with `pi install`
@@ -257,7 +258,12 @@ test("in a real pi session, the agent is refused .zita/ until the developer unlo
 test("in a real pi session, a turn that ends with a blocking finding is sent back once, and an unchanged second stop ends it", async () => {
   const root = makeRepo();
   write(root, ".zita/zita.json", '{"version":1}\n');
-  writeAllApplied(root);
+  // Every ID applied but the reviewers', so no real reviewer model is called.
+  const reviewed = new Set(REVIEWER_CORES.flatMap((core) => core.checks.map((check) => check.id)));
+  const checks = Object.fromEntries(
+    Object.entries(allApplied()).map(([id, status]) => [id, reviewed.has(id) ? { status: "pending", reason: "no model in the smoke test" } : status]),
+  );
+  write(root, ".zita/checks.json", JSON.stringify({ checks }));
   writeRoles(root);
   // The model writes an untested domain function, says "done"; sent back, it tries the same write again.
   const calls = [{ name: "write", arguments: { path: "src/clock.ts", content: "export function tick() {}\n" } }];

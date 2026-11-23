@@ -84,8 +84,9 @@ import {
   type ProjectInfo,
 } from "../type-check.ts";
 import {
-  loadReviewers,
+  alreadyReported,
   matchingReviewers,
+  reviewerPrompt,
   reviewerKey,
   roleNotMapped,
   reviewerLabel,
@@ -324,8 +325,6 @@ function decidedReview(
 
 /** Where a session's reviewers come from and where its files go. Read at each session start. */
 export interface ReviewSetup {
-  /** The `.zita/` directory whose `reviewers.json` applies to `cwd`. */
-  zitaDir(cwd: string): string;
   /** zita's folder for the repo holding `cwd`: logs and task-start copies go under it. */
   stateDir(cwd: string): string;
   /** The check IDs the repo marks `applied`. A reviewer none of whose IDs is applied is off. */
@@ -338,6 +337,8 @@ export interface ReviewSetup {
   blockingOverrides(cwd: string): Promise<BlockingOverrides>;
   /** The repo's lint mapping, through zita's one lint reader. A lint rule runs on the files that play its roles while its ID is applied. */
   lint(cwd: string): Promise<LintSet>;
+  /** zita's reviewers with the repo's overrides; throws when the repo's reviewer file is invalid. */
+  reviewers(cwd: string): Promise<readonly ReviewerConfig[]>;
 }
 
 /** What the reviewers tell the rest of zita about the current session. */
@@ -1229,13 +1230,17 @@ export default function pairProgrammer(
       lintRules.length > 0 ? new LintEngine(map.base, lintRules) : undefined,
     );
     try {
-      const loaded = await loadReviewers(setup.zitaDir(ctx.cwd));
+      const loaded = await setup.reviewers(ctx.cwd);
       if (session === generation) {
-        reviewers = loaded.filter(
-          (reviewer) =>
-            reviewer.checks.some((id) => appliedNow.has(id)) &&
-            !roleNotMapped(reviewer, map),
-        );
+        // The prompt is the core, the repo's note, then what its rules and lint already report.
+        const reported = alreadyReported(rules, lintRules, appliedNow);
+        reviewers = loaded
+          .filter(
+            (reviewer) =>
+              reviewer.checks.some((id) => appliedNow.has(id)) &&
+              !roleNotMapped(reviewer, map),
+          )
+          .map((reviewer) => ({ ...reviewer, prompt: reviewerPrompt(reviewer, reported) }));
       }
     } catch (error) {
       if (session !== generation) return;
