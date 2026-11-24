@@ -13,7 +13,7 @@ import type { Court } from "../judged/judge.ts";
 import { JUDGED_CHECKS, runJudgedChecks } from "../judged/run.ts";
 import { codeSettings, readConfig, type CodeSettings } from "../config.ts";
 import { readManifest } from "../manifest.ts";
-import { readRoleMap } from "../roles.ts";
+import { isUnread, readRoleMap, type RoleMap } from "../roles.ts";
 import { readThresholds } from "../thresholds.ts";
 import type { TypeCheck } from "../type-check.ts";
 
@@ -51,6 +51,42 @@ function withOverrides(run: CheckRun, overrides: BlockingOverrides): CheckRun {
     findings: run.findings.map((finding) =>
       finding.message.startsWith(CHECK_FAILED) ? finding : { ...finding, blocking: overrides.get(finding.check) ?? finding.blocking },
     ),
+  };
+}
+
+/**
+ * The change without the files no check reads: no check sees them changed,
+ * counts their lines or reads their diff. The tree itself stays whole, so a
+ * tool still resolves an import to a generated file.
+ */
+export function withoutUnread(repo: Repo, roles: RoleMap): Repo {
+  if (roles.unread.length === 0) return repo;
+  const read = (file: { path: string }) => !isUnread(roles, file.path);
+  return {
+    files: repo.files,
+    filesAtBase: repo.filesAtBase,
+    changedFiles: repo.changedFiles.filter(read),
+    addedLines: repo.addedLines.filter(read),
+    removedLines: repo.removedLines.filter(read),
+    read: (path) => repo.read(path),
+    readAtBase: (path) => repo.readAtBase(path),
+  };
+}
+
+/**
+ * The checks that still read the paths no check reads. A secret leaks from a
+ * generated or vendored file as much as from any other: the secrets scan is a
+ * production risk, not a judgement of code someone wrote, so it keeps those
+ * files in its change and its findings on them.
+ */
+const READS_UNREAD: ReadonlySet<string> = new Set(["PRD-13"]);
+
+/** The run without the findings on a file no check reads, but those of a check that still reads them. */
+export function withoutUnreadFindings(run: CheckRun, roles: RoleMap): CheckRun {
+  if (roles.unread.length === 0) return run;
+  return {
+    ...run,
+    findings: run.findings.filter((finding) => finding.file === undefined || READS_UNREAD.has(finding.check) || !isUnread(roles, finding.file)),
   };
 }
 
@@ -124,7 +160,9 @@ function merge(first: CheckRun, ...others: CheckRun[]): CheckRun {
  * then the rules, lint and type check again on what the change touched, with
  * the repo's thresholds and blocking overrides. Each finding carries the agent's dispute of
  * it, when it made one. Null when no such check exists or the change is
- * empty: nothing ran.
+ * empty: nothing ran. A change to paths no check reads is empty to every
+ * check but those that still read them (`READS_UNREAD`), which get the whole
+ * change.
  */
 export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage, context: StageContext): Promise<CheckedChange | null> {
   const { stateDir, types } = context;
@@ -146,23 +184,33 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   ];
   if (ids.length === 0) return null;
 
-  const change = readChange(gitRoot, roles.base, ids);
-  if (!("read" in change)) return { run: change, size: { files: 0, lines: 0 }, fingerprint: "unread" };
-  if (change.changedFiles.length === 0) return null;
+  const whole = readChange(gitRoot, roles.base, ids);
+  if (!("read" in whole)) return { run: whole, size: { files: 0, lines: 0 }, fingerprint: "unread" };
+  if (whole.changedFiles.length === 0) return null;
+  const change = withoutUnread(whole, roles);
+  const onlyUnread = change.changedFiles.length === 0;
+  const readsUnread = checks.filter((check) => READS_UNREAD.has(check.id));
+  if (onlyUnread && !readsUnread.some((check) => manifest.applied.has(check.id))) return null;
   const limits = thresholds.values;
-  const tools = await withToolbox({ base: roles.base, gitRoot, roles, applied: manifest.applied, stateDir, settings, thresholds: limits }, (toolbox) =>
-    runChecks(change, toolbox, checks),
-  );
-  const scans = runCodeScans(change, roles, manifest.applied, settings, failedFinding, loadCode, limits);
-  const judging = court === undefined ? [] : [await runJudgedChecks(change, roles, manifest.applied, settings, court, failedFinding, loadCode, limits)];
-  const run = merge(
-    tools,
-    { ran: scans.ran, roleNotMapped: scans.roleNotMapped, unavailable: [], findings: scans.findings, notTypeScript: scans.notTypeScript },
-    ...judging,
-    await runCodeChecks(change, roles, code, types),
-  );
+  const where = { base: roles.base, gitRoot, roles, applied: manifest.applied, stateDir, settings, thresholds: limits };
+  // A change to unread files alone runs only the checks that still read them.
+  const others = onlyUnread ? [] : checks.filter((check) => !READS_UNREAD.has(check.id));
+  const tools = await withToolbox(where, async (toolbox) => merge(await runChecks(change, toolbox, others), await runChecks(whole, toolbox, readsUnread)));
+  // The code scans, the judged checks and the code checks read no unread file:
+  // a change to unread files alone gives them nothing to read.
+  let run = tools;
+  if (!onlyUnread) {
+    const scans = runCodeScans(change, roles, manifest.applied, settings, failedFinding, loadCode, limits);
+    const judging = court === undefined ? [] : [await runJudgedChecks(change, roles, manifest.applied, settings, court, failedFinding, loadCode, limits)];
+    run = merge(
+      tools,
+      { ran: scans.ran, roleNotMapped: scans.roleNotMapped, unavailable: [], findings: scans.findings, notTypeScript: scans.notTypeScript },
+      ...judging,
+      await runCodeChecks(change, roles, code, types),
+    );
+  }
   return {
-    run: await withDisputes(stateDir, withOverrides(run, manifest.overrides)),
+    run: await withDisputes(stateDir, withOverrides(withoutUnreadFindings(run, roles), manifest.overrides)),
     size: changeSize(change),
     fingerprint: fingerprintOf(change),
   };

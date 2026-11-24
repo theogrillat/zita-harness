@@ -181,6 +181,21 @@ describe("/zita status", () => {
     ]);
   });
 
+  test("lists the paths no check reads and how many files they match", async () => {
+    const root = repoWith(null);
+    writeAllApplied(root);
+    write(
+      root,
+      ".zita/roles.json",
+      JSON.stringify({ unread: ["**/*.gen.ts", "src/vendor/**"], projects: [{ name: "app", root: "src", roles: { core: { include: ["**"] } } }] }),
+    );
+    for (const file of ["src/a.ts", "src/routes.gen.ts", "src/vendor/button.tsx", "README.md"]) write(root, file, "");
+    const lines = (await status(root)).message.split("\n");
+    expect(lines).toContain("project app (src): 1 file, 0 play no role");
+    expect(lines).toContain("Read by no check: **/*.gen.ts, src/vendor/** (2 files). These play no role and no check reports on them.");
+    expect(lines).toContain("4 files: 3 play no role (1 in no project, 2 read by no check).");
+  });
+
   test("says when roles.json is missing or invalid", async () => {
     const root = repoWith(null);
     writeAllApplied(root);

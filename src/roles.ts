@@ -5,7 +5,8 @@
  * `.zita/roles.json` lists its projects and, for each, the path patterns that
  * play each role. A file can play several roles. A file that plays none is
  * skipped by every role-based check, and a check that needs a role no project
- * maps is off.
+ * maps is off. The map can also list paths no check reads at all, such as
+ * generated or vendored files: those play no role and sit in no project.
  */
 import { execFile } from "node:child_process";
 import { readFile, realpath } from "node:fs/promises";
@@ -86,9 +87,13 @@ const ProjectSchema = z.strictObject({
   roles: z.partialRecord(z.enum(ROLE_IDS), ScopeSchema),
 });
 
+const UnreadSchema = z.string().refine(validRelativeGlob, {
+  message: "must be a nonempty POSIX glob relative to the folder holding .zita/, with balanced syntax",
+});
+
 /** Strict schema for `.zita/roles.json`. Unknown keys and unknown roles are rejected. */
 export const RoleMapSchema = z
-  .strictObject({ projects: z.array(ProjectSchema) })
+  .strictObject({ projects: z.array(ProjectSchema), unread: z.array(UnreadSchema).optional() })
   .superRefine((data, ctx) => {
     const seen = { names: new Set<string>(), roots: new Set<string>() };
     data.projects.forEach((project, index) => {
@@ -122,6 +127,12 @@ export interface RoleMap {
   projects: readonly Project[];
   /** The roles at least one project maps. */
   mapped: ReadonlySet<Role>;
+  /**
+   * Paths no check reads, relative to the base: generated or vendored files.
+   * A file one of them matches plays no role, sits in no project, and no
+   * check reports on it.
+   */
+  unread: readonly string[];
 }
 
 /** Where one file sits in the map. */
@@ -134,10 +145,16 @@ export interface Placement {
 }
 
 /** A role map from projects already checked, for `base`. */
-export function roleMap(base: string, projects: readonly Project[], file = join(base, ".zita", ROLES_FILE), problem: string | null = null): RoleMap {
+export function roleMap(
+  base: string,
+  projects: readonly Project[],
+  file = join(base, ".zita", ROLES_FILE),
+  problem: string | null = null,
+  unread: readonly string[] = [],
+): RoleMap {
   const mapped = new Set<Role>();
   for (const project of projects) for (const role of ROLE_IDS) if (project.roles[role] !== undefined) mapped.add(role);
-  return { file, base, problem, projects, mapped };
+  return { file, base, problem, projects, mapped, unread };
 }
 
 /** Reads `<zitaDir>/roles.json`. Never throws: a missing or bad file maps no role. */
@@ -185,7 +202,7 @@ export async function readRoleMapFile(file: string, zitaDir: string): Promise<Ro
     }
     return { name: project.name, root: project.root, roles };
   });
-  return roleMap(base, projects, file);
+  return roleMap(base, projects, file, null, parsed.data.unread ?? []);
 }
 
 /** The one warning shown at session start when `roles.json` exists but is invalid, or `null`. */
@@ -230,10 +247,20 @@ function inside(file: string, root: string): string | null {
 
 const NOWHERE: Placement = { project: null, roles: new Set(), feature: null };
 
-/** Where `file`, relative to the map's base, sits: its project, the roles it plays and its feature. */
+/** Whether `file`, relative to the map's base, is on the map's list of paths no check reads. */
+export function isUnread(map: RoleMap, file: string): boolean {
+  if (map.unread.length === 0) return false;
+  const normalized = normalizeRelative(file);
+  return normalized !== null && map.unread.some((pattern) => matchesGlob(normalized, pattern));
+}
+
+/**
+ * Where `file`, relative to the map's base, sits: its project, the roles it
+ * plays and its feature. A file no check reads sits nowhere.
+ */
 export function placeOf(map: RoleMap, file: string): Placement {
   const normalized = normalizeRelative(file);
-  if (normalized === null) return NOWHERE;
+  if (normalized === null || isUnread(map, normalized)) return NOWHERE;
   const depth = (root: string) => (root === "." ? 0 : root.split("/").length);
   let holder: { project: Project; path: string } | null = null;
   for (const project of map.projects) {

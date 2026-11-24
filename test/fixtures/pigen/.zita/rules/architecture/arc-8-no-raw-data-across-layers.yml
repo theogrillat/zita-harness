@@ -1,7 +1,7 @@
 id: arc-8-agent-sdks-only-in-adapters
 check: ARC-8
 roles: [feature, registry, core, platform]
-exceptRoles: [adapter]
+exceptPaths: ["apps/server/src/**/adapters/**"]
 language: TypeScript
 message: "ARC-8: the pi SDK and the A2UI agent SDK are imported only in adapters/, which return pigen's own types. Add what you need to the adapter. → outside-services › Adapters are the seam"
 rule:
@@ -27,8 +27,8 @@ fixtures:
 ---
 id: arc-8-a2ui-renderer-only-in-catalog
 check: ARC-8
-roles: [feature, registry, core, ui-kit, wire-types]
-exceptRoles: [adapter]
+roles: [feature, registry, core, platform, ui-kit, wire-types]
+exceptPaths: ["packages/catalog/**", "apps/web/src/**/adapters/**"]
 language: TypeScript
 message: "ARC-8: the A2UI renderer packages are imported only in packages/catalog and in web adapters/. Everything else uses the catalog's own exports. → outside-services › Adapters are the seam"
 rule:

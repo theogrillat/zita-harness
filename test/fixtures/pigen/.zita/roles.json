@@ -1,4 +1,5 @@
 {
+  "unread": ["**/*.gen.ts", "packages/ui/src/components/ui/**"],
   "projects": [
     {
       "name": "server",

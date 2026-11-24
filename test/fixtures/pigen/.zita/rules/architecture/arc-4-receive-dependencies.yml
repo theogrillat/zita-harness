@@ -1,7 +1,10 @@
 id: arc-4-receive-dependencies
 check: ARC-4
 roles: [action, feature]
-exceptRoles: [adapter, test]
+exceptRoles: [test]
+exceptPaths:
+  - apps/server/src/features/*/*
+  - apps/server/src/features/*/!(actions)/**
 language: TypeScript
 message: "ARC-4: an action or a feature receives its clients and adapters, it does not build them. Take it as a dependency; the registry in app/ builds it once. → server-use-case › One action per use case"
 rule:

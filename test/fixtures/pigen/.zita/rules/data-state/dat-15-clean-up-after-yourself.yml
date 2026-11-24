@@ -2,6 +2,7 @@ id: dat-15-effect-without-cleanup
 check: DAT-15
 roles: [feature, registry, core, platform]
 exceptRoles: [ui-kit, wire-types]
+exceptPaths: ["apps/server/**"]
 language: TypeScript
 message: "DAT-15: this effect starts a listener, timer or subscription and never stops it. Return a function that removes it, so it ends with the component. → choose-the-right-state › Effects end with their owner"
 rule:

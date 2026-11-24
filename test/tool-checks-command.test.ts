@@ -104,6 +104,21 @@ describe("staged secrets", () => {
     expect(git(root, "log", "--oneline").stdout.trim().split("\n")).toHaveLength(1);
   });
 
+  test.skipIf(GITLEAKS === null)("stop a real commit for a secret in a file the role map says no check reads", () => {
+    const root = zitaRepo(["PRD-13"]);
+    write(root, ".zita/roles.json", JSON.stringify({ unread: ["src/vendor/**"], projects: [{ name: "app", root: ".", roles: { domain: { include: ["src/**/*.ts"] } } }] }));
+    git(root, "add", ".zita");
+    expect(git(root, "commit", "-qm", "unread", "--no-verify").code).toBe(0);
+    expect(zita(root, ["hooks", "install"]).code).toBe(0);
+    write(root, "src/vendor/token.ts", SECRET);
+    git(root, "add", "src/vendor/token.ts");
+
+    const commit = git(root, "commit", "-qm", "vendor a token");
+
+    expect(commit.code).not.toBe(0);
+    expect(commit.stderr).toMatch(/PRD-13 · a secret is about to be committed \(aws-access-token: .*\(src\/vendor\/token\.ts:1\)/);
+  });
+
   test("with no gitleaks on the machine, the check is off and the commit says so", () => {
     const root = zitaRepo(["PRD-13", "DES-20"]);
     write(root, "src/token.ts", SECRET);

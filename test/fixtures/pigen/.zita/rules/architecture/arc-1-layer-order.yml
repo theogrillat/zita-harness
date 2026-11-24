@@ -79,6 +79,7 @@ id: arc-1-only-registries-know-the-app
 check: ARC-1
 roles: [feature, core, platform]
 exceptRoles: [registry, test]
+exceptPaths: ["packages/**"]
 language: TypeScript
 message: "ARC-1: app/ is the registry and sits on top. Nothing below imports it; a feature receives what it needs as arguments. → feature-slices › Wired in one place"
 rule:

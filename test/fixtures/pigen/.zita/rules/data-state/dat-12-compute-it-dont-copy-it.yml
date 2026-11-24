@@ -2,6 +2,7 @@ id: dat-12-effect-that-only-sets-state
 check: DAT-12
 roles: [feature, registry, core, platform]
 exceptRoles: [ui-kit, wire-types]
+exceptPaths: ["apps/server/**"]
 language: TypeScript
 message: "DAT-12: an effect that only sets state stores a value that could be computed. Compute it during render, or with useMemo if it is costly. → choose-the-right-state › Derive, don't sync"
 rule:

@@ -65,7 +65,7 @@ import {
   type LintRule,
   type LintSet,
 } from "../lint.ts";
-import type { RoleMap } from "../roles.ts";
+import { isUnread, type RoleMap } from "../roles.ts";
 import { isCheckId } from "../checks.ts";
 import { recordDispute, type DisputeKey } from "../turn-end/disputes.ts";
 import { logDecision, type LoggedDecision } from "../turn-end/log.ts";
@@ -1027,6 +1027,8 @@ export default function pairProgrammer(
     const keys = new Set<string>();
     if (roles === undefined) return;
     const inMap = path.relative(roles.base, base.fullPath);
+    // A file no check reads gets no reviewer, rule, lint rule or type check.
+    if (isUnread(roles, inMap.split(path.sep).join("/"))) return;
     const checkers: { checker: Checker; model: string }[] = [];
     for (const reviewer of matchingReviewers(inMap, reviewers, roles)) {
       let model = reviewer.model;

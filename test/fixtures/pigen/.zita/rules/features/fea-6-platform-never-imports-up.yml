@@ -2,6 +2,7 @@ id: fea-6-platform-never-imports-up
 check: FEA-6
 roles: [platform]
 exceptRoles: [ui-kit, wire-types]
+exceptPaths: ["packages/**"]
 language: TypeScript
 message: "FEA-6: common/ is platform and imports only common/ and packages. Pass what it needs in as an argument, or move this code up to where the knowledge lives. → feature-slices › Shared on the third use"
 rule:

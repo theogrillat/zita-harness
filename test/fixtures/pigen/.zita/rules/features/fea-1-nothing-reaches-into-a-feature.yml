@@ -1,6 +1,7 @@
 id: fea-1-nothing-reaches-into-a-feature
 check: FEA-1
 roles: [core, platform]
+exceptPaths: ["packages/**"]
 language: TypeScript
 message: "FEA-1: only the registries in app/ may import a feature. Move the shared part to common/, or wire the feature in through its registry line. → feature-slices › Nothing reaches in"
 rule:
