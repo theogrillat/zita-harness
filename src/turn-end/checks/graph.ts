@@ -14,7 +14,7 @@ import { readReport } from "../report.ts";
 import type { Repo } from "../repo.ts";
 import { inScanScope, type Toolbox } from "../toolbox.ts";
 import { DEPENDENCY_CRUISER, findUp, isReadable, locateBundled } from "../../tools.ts";
-import type { Role } from "../../roles.ts";
+import { isUnread, type Role, type RoleMap } from "../../roles.ts";
 
 const CruiseSchema = z.looseObject({
   modules: z.array(
@@ -64,10 +64,21 @@ function graphs(tools: Toolbox): Promise<Graph[]> {
         tools.base,
       );
       if (run.error !== undefined) throw new Error(`dependency-cruiser did not start: ${run.error}`);
-      read.push(readGraph(run.stdout.trim() === "" ? run.stderr : run.stdout));
+      read.push(withoutUnread(readGraph(run.stdout.trim() === "" ? run.stderr : run.stdout), tools.roles));
     }
     return read;
   });
+}
+
+/** The graph without the files no check reads: no wall is judged from them, to them or through them. */
+export function withoutUnread(graph: Graph, roles: RoleMap): Graph {
+  if (roles.unread.length === 0) return graph;
+  return {
+    ...graph,
+    modules: graph.modules
+      .filter((module) => !isUnread(roles, module.source))
+      .map((module) => ({ ...module, dependencies: module.dependencies.filter((dependency) => !isUnread(roles, dependency.resolved)) })),
+  };
 }
 
 const not = (layout: Layout, path: string, ...roles: Role[]) => roles.every((role) => !layout.plays(path, role));

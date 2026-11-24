@@ -2,6 +2,7 @@ id: dat-11-writes-in-a-row
 check: DAT-11
 roles: [feature, registry, core, platform]
 exceptRoles: [ui-kit, wire-types]
+exceptPaths: ["apps/server/**"]
 language: TypeScript
 message: "DAT-11: two setters in a row are one fact split in two, and a reader can see the state between them. Hold the values in one object or one union and write it once. → choose-the-right-state › One owner per fact"
 rule:

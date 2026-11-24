@@ -13,7 +13,7 @@ import { JUDGED_CHECKS } from "./judged/run.ts";
 import { lintRoleNotMapped, type LintSet } from "./lint.ts";
 import type { ReviewerConfig } from "./reviews/reviewers.ts";
 import { roleNotMapped } from "./reviews/reviewers.ts";
-import { placeOf, ROLE_IDS, unmappedRoles, type Placement, type Role, type RoleMap, type RoleScope } from "./roles.ts";
+import { isUnread, placeOf, ROLE_IDS, unmappedRoles, type Placement, type Role, type RoleMap, type RoleScope } from "./roles.ts";
 import { ruleRoleNotMapped, type RuleSet } from "./rules.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
 
@@ -153,7 +153,13 @@ export function previewRoleMap(map: RoleMap, files: readonly string[], enforcers
     }
   }
 
-  const outside = placed.filter(({ placement }) => placement.project === null).map(({ file }) => file);
+  if (map.unread.length > 0) {
+    const unread = placed.filter(({ file }) => isUnread(map, file)).map(({ file }) => file);
+    lines.push("", `Read by no check: ${map.unread.join(", ")} (${plural(unread.length, "file")}). They play no role, and no check reads or reports on them.`);
+    lines.push(...limited(unread, UNPLACED_SHOWN, "  "));
+  }
+
+  const outside = placed.filter(({ file, placement }) => placement.project === null && !isUnread(map, file)).map(({ file }) => file);
   lines.push("", `In no project (${String(outside.length)}): no role-based check reads these.`);
   lines.push(...limited(outsideGroups(outside, map.projects.map((project) => `${project.root}/`)), UNPLACED_SHOWN, "  "));
 

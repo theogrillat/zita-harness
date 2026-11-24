@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { findMatches, loadRules } from "../src/rules.ts";
+import { readRoleMap } from "../src/roles.ts";
+import { findMatches, loadRules, matchingRules } from "../src/rules.ts";
 import { makeRepo, write } from "./helpers.ts";
 
 const CLI = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "dist/cli.js");
@@ -91,6 +92,37 @@ describe("zita test-rules", () => {
   });
 });
 
+describe("a rule's skip list", () => {
+  /** A repo whose role map gives `src/` the domain role, with `unread` read by no check. */
+  async function setUp(extra: string, unread: readonly string[] = []) {
+    const root = repoWithRules({ "names.yml": rule("name-with-and", extra) });
+    write(root, ".zita/roles.json", JSON.stringify({ unread, projects: [{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }] }));
+    const [set, roles] = await Promise.all([loadRules(join(root, ".zita")), readRoleMap(join(root, ".zita"))]);
+    const runs = (file: string) => matchingRules(file, set.rules, roles, new Set(["DES-20"])).map((loaded) => loaded.id);
+    return { set, runs };
+  }
+
+  test("a rule does not run on a path it skips that its roles include", async () => {
+    const { set, runs } = await setUp("exceptPaths: [src/legacy/**, src/one.ts]\n");
+    expect(set.rules[0]!.exceptPaths).toEqual(["src/legacy/**", "src/one.ts"]);
+    expect(runs("src/legacy/a.ts")).toEqual([]);
+    expect(runs("src/one.ts")).toEqual([]);
+    expect(runs("src/two.ts")).toEqual(["name-with-and"]);
+  });
+
+  test("never widens the roles: a listed path the roles leave out stays out", async () => {
+    const { runs } = await setUp("exceptPaths: [lib/**]\n");
+    expect(runs("lib/a.ts")).toEqual([]);
+    expect(runs("src/a.ts")).toEqual(["name-with-and"]);
+  });
+
+  test("no rule runs on a path the role map says no check reads", async () => {
+    const { runs } = await setUp("", ["src/**/*.gen.ts"]);
+    expect(runs("src/routes.gen.ts")).toEqual([]);
+    expect(runs("src/routes.ts")).toEqual(["name-with-and"]);
+  });
+});
+
 describe("the rule reader", () => {
   test("refuses a rule with a bad role, a missing example, an unknown key, a duplicate name or a pattern that does not compile", async () => {
     const root = repoWithRules({
@@ -99,6 +131,7 @@ describe("the rule reader", () => {
         rule("no-valid").replace("  valid:\n    - function saveSession() {}\n", ""),
         rule("extra-key", "severity: error\n"),
         rule("bad-kind").replace("kind: function_declaration", "kind: nope"),
+        rule("bad-path", "exceptPaths: [../outside/**]\n"),
         rule("twice"),
         rule("twice"),
       ].join("---\n"),
@@ -111,6 +144,7 @@ describe("the rule reader", () => {
       ["no-valid", "fixtures.valid: Invalid input: expected array, received undefined"],
       ["extra-key", "severity: Unrecognized key: \"severity\""],
       ["bad-kind", expect.stringContaining("the pattern does not compile: `rule` is not configured correctly. Rule contains invalid kind matcher.")],
+      ["bad-path", expect.stringMatching(/^exceptPaths\.0: must be a nonempty POSIX glob/)],
       ["twice", "another rule is already named twice"],
       [null, expect.stringMatching(/^not valid YAML: /)],
     ]);

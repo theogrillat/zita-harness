@@ -2,6 +2,7 @@ id: dat-7-state-seeded-from-another-owner
 check: DAT-7
 roles: [feature, registry, core, platform]
 exceptRoles: [ui-kit, wire-types]
+exceptPaths: ["apps/server/**"]
 language: TypeScript
 message: "DAT-7: this state is a copy of a fact that already has an owner (a prop, a query atom, the URL), and the two will drift. Read the owner directly, or compute from it during render. → choose-the-right-state › One owner per fact"
 rule:

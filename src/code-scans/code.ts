@@ -45,16 +45,12 @@ export interface CodeScan {
 }
 
 /**
- * A generated file, which no one edits by hand: `*.gen.ts` and the like.
- * Stopgap: TECH-192 replaces it with the role map's list of paths no check reads.
+ * Whether the scans judge `path`: TypeScript source that plays a role. A file
+ * on the role map's list of paths no check reads, such as a generated one,
+ * plays no role.
  */
-function isGenerated(path: string): boolean {
-  return /\.gen\.[mc]?tsx?$/.test(path);
-}
-
-/** Whether the scans judge `path`: TypeScript source that plays a role, not generated. */
 export function isJudged(layout: Layout, path: string): boolean {
-  return isTypeScriptSource(path) && !isGenerated(path) && layout.playsAnyRole(path);
+  return isTypeScriptSource(path) && layout.playsAnyRole(path);
 }
 
 /** The declaration a symbol stands for, as one value that holds across programs. */
