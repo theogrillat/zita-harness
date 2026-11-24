@@ -8,6 +8,7 @@
  *   zita check <commit|push> [dir]  runs a stage's checks; the hooks call it
  *   zita roles <file>            shows what a role map (proposed, or `.zita/roles.json`) does to this repo
  *   zita statuses <file>         shows a manifest (proposed, or `.zita/checks.json`) beside the evidence, by skill
+ *   zita applied <skill> [dir]   shows a skill's applied part (proposed in a copy of `.zita/`, or `.zita/`) beside the evidence
  *   zita findings [--since=YYYY-MM-DD]  summarises this checkout's findings log, by skill and check
  *
  * Each finds `.zita/` from the working directory (or `dir`) the same way the
@@ -23,14 +24,19 @@
  *   invalid; 0 otherwise.
  * - statuses: 1 when there is no `.zita/` here, the manifest is missing or
  *   invalid, or `/zita status` would flag it; 0 otherwise.
+ * - applied: 1 when the skill is unknown, there is no `.zita/` here, `dir`
+ *   is not a folder, or something in it would be refused, fail its fixtures
+ *   or be flagged; 0 otherwise.
  * - findings: 1 when the start date is not a day or the folder is in no
  *   git repo; 0 otherwise, also when the log is empty. It never writes.
  * - anything else prints the usage and exits 2.
  */
 import { realpathSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { gatherEvidence } from "./check-evidence.ts";
+import { flagLint, flagRules, previewApplied, skillChecks } from "./applied-preview.ts";
+import { gatherEvidence, type Evidence } from "./check-evidence.ts";
 import { CHECKS } from "./checks.ts";
 import { projectsNotTypeScript } from "./code-scans/typescript.ts";
 import { FINDINGS_USAGE, summarizeFindings } from "./findings-summary.ts";
@@ -39,11 +45,12 @@ import { installHooks, uninstallHooks } from "./hooks.ts";
 import { loadLint } from "./lint.ts";
 import { findGitRoot, findZitaDir } from "./locate.ts";
 import { previewManifest } from "./manifest-preview.ts";
-import { readManifestFile } from "./manifest.ts";
+import { readManifest, readManifestFile } from "./manifest.ts";
 import { loadReviewers } from "./reviews/reviewers.ts";
 import { previewRoleMap, type RepoEnforcers } from "./role-preview.ts";
-import { listRepoFiles, readRoleMap, readRoleMapFile } from "./roles.ts";
+import { listRepoFiles, readRoleMap, readRoleMapFile, type RoleMap } from "./roles.ts";
 import { describeRefusal, loadRules, testRule, type FixtureFailure } from "./rules.ts";
+import { findSkill, readApplied, SKILLS } from "./skills.ts";
 import { describeStatus, resolveStatus } from "./status.ts";
 import { PACKAGE_ROOT } from "./tools.ts";
 import { unavailableChecks } from "./turn-end/run.ts";
@@ -54,6 +61,7 @@ const USAGE = [
   "       zita check commit | push [dir]",
   "       zita roles <file>",
   "       zita statuses <file>",
+  "       zita applied <skill> [dir]",
   `       zita ${FINDINGS_USAGE}`,
 ].join("\n");
 const isHookStage = (value: string | undefined): value is HookStage => value === "commit" || value === "push";
@@ -171,6 +179,14 @@ export async function previewStatuses(cwd: string, file: string, { out, err }: O
   const manifest = await readManifestFile(resolve(cwd, file));
   const roles = await readRoleMap(zitaDir);
   const files = await listRepoFiles(roles.base);
+  const evidence = await evidenceHere(gitRoot, roles, files, await loadEnforcers(zitaDir));
+  const preview = previewManifest(manifest, evidence);
+  for (const line of preview.lines) out(line);
+  return preview.flagged ? 1 : 0;
+}
+
+/** The evidence for every check ID in this repo, with `enforcers` as the repo's reviewers, rules and lint. */
+async function evidenceHere(gitRoot: string, roles: RoleMap, files: readonly string[], enforcers: RepoEnforcers): Promise<Evidence[]> {
   const unavailable = await unavailableChecks({
     base: roles.base,
     gitRoot,
@@ -179,14 +195,59 @@ export async function previewStatuses(cwd: string, file: string, { out, err }: O
     env: process.env,
     packageRoot: PACKAGE_ROOT,
   });
-  const evidence = gatherEvidence({
+  return gatherEvidence({
     roles,
-    ...(await loadEnforcers(zitaDir)),
+    ...enforcers,
     unavailable,
     notTypeScript: projectsNotTypeScript(roles),
     hasTsConfig: files.some((path) => basename(path) === "tsconfig.json"),
   });
-  const preview = previewManifest(manifest, evidence);
+}
+
+/**
+ * `zita applied <skill> [dir]`: one skill's applied part (its applied text,
+ * the rules, lint rules and reviewer notes on its check IDs, and their
+ * statuses) read from `dir`, a folder shaped like `.zita/` (a copy holding a
+ * proposal; `.zita/` itself by default), beside the evidence. Runs each
+ * rule's fixtures, and each rule and lint rule on the repo's code, to show
+ * where the repo goes against the paradigm today. Reads the role map from
+ * the repo's `.zita/`. Writes nothing. Returns the exit code.
+ */
+export async function previewAppliedPart(cwd: string, name: string, dirArg: string | undefined, { out, err }: Output): Promise<number> {
+  const skill = findSkill(name);
+  if (skill === undefined) {
+    err(`${name} is not a zita skill. The skills: ${SKILLS.map((known) => known.name).join(", ")}.`);
+    return 1;
+  }
+  const target = await previewTarget(cwd, "applied part", err);
+  if (target === null) return 1;
+  const { gitRoot, zitaDir } = target;
+  const dir = dirArg === undefined ? zitaDir : resolve(cwd, dirArg);
+  if (!(await stat(dir).then((info) => info.isDirectory(), () => false))) {
+    err(`${dir} is not a folder: give a copy of .zita/ holding the proposal, or leave it out to read .zita/.`);
+    return 1;
+  }
+  const roles = await readRoleMap(zitaDir);
+  const files = await listRepoFiles(roles.base);
+  const rules = await loadRules(dir);
+  const lint = await loadLint(dir);
+  const reviewers = await loadReviewers(dir).catch((error: unknown) => ({ problem: error instanceof Error ? error.message : String(error) }));
+  const ids = new Set(skillChecks(skill).map((check) => check.id));
+  const preview = previewApplied({
+    skill,
+    dir,
+    roles,
+    applied: await readApplied(dir, skill),
+    manifest: await readManifest(dir),
+    reviewers,
+    rules,
+    lint,
+    evidence: await evidenceHere(gitRoot, roles, files, { reviewers: "problem" in reviewers ? null : reviewers, rules, lint }),
+    flags: {
+      rules: await flagRules(rules.rules.filter((rule) => ids.has(rule.check.id)), roles, files),
+      lint: await flagLint(lint.rules.filter((rule) => ids.has(rule.check.id)), roles, files),
+    },
+  });
   for (const line of preview.lines) out(line);
   return preview.flagged ? 1 : 0;
 }
@@ -200,6 +261,7 @@ export async function main(args: readonly string[], cwd: string, output: Output)
   if (command === "hooks" && rest.length === 1 && rest[0] === "uninstall") return uninstallHooks(cwd, output);
   if (command === "roles" && rest.length === 1) return previewRoles(cwd, rest[0]!, output);
   if (command === "statuses" && rest.length === 1) return previewStatuses(cwd, rest[0]!, output);
+  if (command === "applied" && (rest.length === 1 || rest.length === 2)) return previewAppliedPart(cwd, rest[0]!, rest[1], output);
   if (command === "findings" && rest.length <= 1 && rest.every((arg) => arg.startsWith("--since=")))
     return showFindings(cwd, rest, output);
   const [stage, dir, ...extra] = rest;
