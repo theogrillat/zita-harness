@@ -320,7 +320,10 @@ async function pruneRetiredFiles(directory: string): Promise<void> {
   }
 }
 
-async function fileLogger(directory: string): Promise<PairLogger> {
+async function fileLogger(
+  directory: string,
+  fileBytesLimit: number,
+): Promise<PairLogger> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
 
   await chmod(directory, 0o700);
@@ -360,7 +363,7 @@ async function fileLogger(directory: string): Promise<PairLogger> {
             if (state.failed) {
               return;
             }
-            if (bytes + length > maxFileBytes) {
+            if (bytes + length > fileBytesLimit) {
               await destination.close();
               generation++;
               filename = `${prefix}-${String(generation)}.jsonl`;
@@ -407,7 +410,11 @@ async function fileLogger(directory: string): Promise<PairLogger> {
 
 export async function createPairLogger(
   host: unknown,
-  options: { directory?: string } = {},
+  options: {
+    directory?: string;
+    /** Size limit of one log file. Tests pass a smaller one to reach rotation fast. */
+    maxFileBytes?: number;
+  } = {},
 ): Promise<PairLogger> {
   Reflect.set(globalThis, activeFilesKey, activeFiles);
   try {
@@ -417,6 +424,7 @@ export async function createPairLogger(
     }
     return await fileLogger(
       options.directory ?? path.join(zitaHome(), "logs"),
+      options.maxFileBytes ?? maxFileBytes,
     );
   } catch {
     return guardedLogger(
