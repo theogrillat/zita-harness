@@ -113,6 +113,12 @@ const MAX_DESCRIPTION = 1024;
 
 const PARADIGMS_DIR = fileURLToPath(new URL("../paradigms/", import.meta.url));
 
+/** A skill's paradigm, shipped in the package. The repo never changes it. */
+export const paradigmFile = (name: string) => join(PARADIGMS_DIR, `${name}.md`);
+
+/** The skill zita serves under `name`, or `undefined`. */
+export const findSkill = (name: string) => SKILLS.find((skill) => skill.name === name);
+
 /** The optional frontmatter of an applied file. Unknown keys are rejected. */
 const AppliedFrontmatter = z.strictObject({
   triggers: z.string().trim().min(1).optional(),
@@ -209,7 +215,7 @@ async function writeIfChanged(file: string, content: string): Promise<void> {
 export async function buildSkills(gitRoot: string, zitaDir: string): Promise<ServedSkill[]> {
   const served: ServedSkill[] = [];
   for (const skill of SKILLS) {
-    const paradigm = await readFile(join(PARADIGMS_DIR, `${skill.name}.md`), "utf8");
+    const paradigm = await readFile(paradigmFile(skill.name), "utf8");
     const applied = await readApplied(zitaDir, skill);
     const file = servedFile(gitRoot, skill.name);
     await mkdir(dirname(file), { recursive: true });

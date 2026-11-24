@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { ALIGN_SKILL_FILE, CLI_FILE, ROLES_COMMAND, STATUSES_COMMAND } from "../src/align.ts";
+import { ALIGN_SKILL_FILE, APPLIED_COMMAND, CLI_FILE, ROLES_COMMAND, STATUSES_COMMAND, TEST_RULES_COMMAND } from "../src/align.ts";
 import { CHECKS } from "../src/checks.ts";
 import zita, { OPENED_MESSAGE } from "../src/index.ts";
 import { checkTestRunner, checkTools, describeTools, type Machine } from "../src/machine.ts";
@@ -118,6 +118,34 @@ describe("/zita align-harness", () => {
     expect(STATUSES_COMMAND).toBe(`${JSON.stringify(process.execPath)} ${JSON.stringify(CLI_FILE)} statuses`);
     expect(prompt).toContain("## The check-status preview\n\n");
     expect(prompt).toContain("```sh\n" + `${STATUSES_COMMAND} <checks.json>` + "\n```");
+  });
+
+  test("gives the skill the command that previews a skill's applied part, and the fixture command, pointing at the built zita", async () => {
+    const root = activeRepo();
+    const { sent } = await runZita(root, "align-harness");
+    const prompt = sent[0]!.content as string;
+    expect(APPLIED_COMMAND).toBe(`${JSON.stringify(process.execPath)} ${JSON.stringify(CLI_FILE)} applied`);
+    expect(TEST_RULES_COMMAND).toBe(`${JSON.stringify(process.execPath)} ${JSON.stringify(CLI_FILE)} test-rules`);
+    expect(prompt).toContain("## The applied-part preview\n\n");
+    expect(prompt).toContain("```sh\n" + `${APPLIED_COMMAND} <skill> <proposal-dir>` + "\n```");
+    expect(prompt).toContain("## The fixture command\n\n");
+    expect(prompt).toContain("```sh\n" + TEST_RULES_COMMAND + "\n```");
+    expect(prompt).toContain("## Stage 3: applied text and rules");
+  });
+
+  test("the applied-text stage shows each skill whose applied file is written, at the end of the turn", async () => {
+    const root = activeRepo();
+    const { commands, emit } = loadExtension(zita);
+    const ctx = makeContext(root);
+    await commands.get("zita")!("align-harness", ctx);
+    expect(onboardingOf(root)).toContain(`- Applied text: not started: 0 of ${String(SKILLS.length)} skills have an applied file`);
+
+    write(root, ".zita/skills/functional-core.md", "Rules live in the domain folders.\n");
+    await emit("turn_end", { type: "turn_end" }, ctx);
+    const text = onboardingOf(root);
+    expect(text).toContain(`- Applied text: in progress: 1 of ${String(SKILLS.length)} skills have an applied file`);
+    expect(text).toContain("With an applied file (1): functional-core");
+    expect(text).toContain(`Without one (${String(SKILLS.length - 1)}): `);
   });
 
   test("the role-map stage shows done once the agreed map is written, at the end of the turn", async () => {

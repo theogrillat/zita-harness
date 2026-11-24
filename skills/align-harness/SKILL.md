@@ -33,11 +33,11 @@ The alignment runs in stages, in this order. Each stage can be run alone, and ru
 2. **The check statuses**: a status and a reason for every check ID in `.zita/checks.json`.
 3. **Applied text and rules**: one skill at a time, how its paradigm is carried out in this repo.
 
-The role map and the check statuses ship in this version of zita. Do not improvise the third stage. Record what you learned about the repo that it will need, and list it under Next steps.
-
 Run the role map when it is not done, when the developer asks for it, or when the notes or the repo show the layout has changed since it was written (a project added, folders moved). Otherwise say it is done and go to the next step. The check statuses need the role map: when it is not done, map the roles first.
 
 Run the check statuses when the generated part does not show them done (no `checks.json`, IDs with no status, IDs not decided yet, flags), when the developer asks, or after the role map changed. Otherwise say they are done and go to the next step.
+
+Run the applied text and rules once the check statuses are done, one skill at a time, for the skills the developer picks. A skill with an applied file is done; run it again when the developer asks, or when the notes say its code was fixed. The applied text needs the statuses of the skill's IDs: when one of them is undecided or not decided yet, run that skill's status batch first.
 
 ## Stage 1: the role map
 
@@ -205,6 +205,98 @@ zita updates the stage in the generated part when your turn ends.
 ### Run again
 
 A zita update can add check IDs. They have no status, so the preview shows them `UNDECIDED` and the generated part counts them under "no status". Propose for them, and for the IDs not decided yet, the same way, batch by batch, and leave the decided IDs alone unless the evidence for them changed.
+
+## Stage 3: applied text and rules
+
+One skill at a time, the skill's applied part is written: how its paradigm is carried out in this repo, and what enforces its check IDs here. It is four things, all in `.zita/`:
+
+- **The applied text**, `skills/<skill>.md`: served after the paradigm, under "In this codebase".
+- **Rules** under `rules/` and **lint rules** in `lint.json`, each naming one of the skill's check IDs.
+- **Reviewer notes** in `reviewers.json`, for the reviewers zita ships on the skill's IDs.
+- **The statuses** of the skill's IDs in `checks.json`.
+
+The paradigm is zita's. This stage never changes it, and the applied text never softens it, makes an exception to it, or contradicts it. Where the repo goes against the paradigm, you say so and the ID stays pending.
+
+### Pick the skill
+
+Run the check-status preview on `.zita/checks.json` and show the developer, per skill: whether it has an applied file (the generated part lists them), and how many of its IDs are applied and pending. Suggest an order (the skills whose pending IDs a rule or a lint rule could enforce here first, say) and ask which skill to start with. Follow the order the developer gives. When the message that started you names a skill, start with it.
+
+### Read
+
+1. **The paradigm**, whole: the applied-part preview prints its path. Its sections are what the applied text and the rules' messages point at.
+2. **The skill as it is here**: run the applied-part preview on `.zita/` (no folder). It shows the applied text, each of the skill's IDs with its status, reason and evidence, the reviewers on those IDs with their notes, and the rules and lint rules already there.
+3. **The repo**: how it does what the paradigm is about. Its libraries and constructs for it, the roles and folders where it happens, its naming, and its own docs (`AGENTS.md`, README, architecture notes). Open real files and keep a few short examples, with their paths.
+4. **Where it goes against the paradigm**: code that does what the paradigm warns against, or a practice the repo's docs describe that the paradigm rejects. Keep each with its files.
+
+### Draft in a copy of `.zita/`
+
+Copy `.zita/` to a new folder in the system's temporary folder (`cp -R`), named after the skill, and draft everything there, never in `.zita/`. `checks.json`, `lint.json` and `reviewers.json` are shared by every skill: change only the entries of this skill's IDs and reviewers, and keep the rest as it is.
+
+**The applied text** (`skills/<skill>.md`) is free-form Markdown, drafted from the repo's own code:
+
+- It says how the paradigm is carried out here: the libraries and constructs, which roles (and, as examples, which folders) the work happens in, short examples shortened from the repo's code, and the gotchas of this stack. It follows the paradigm's sections where that helps the reader, and does not repeat the paradigm's principles.
+- It describes what the repo does where the repo follows the paradigm. Where the repo goes against it, it never describes that practice as the way things are done here: it says what the paradigm asks for in this stack, and names the gap as a gap ("today `<file>` does X: that goes against <section>").
+- Its only frontmatter key is `triggers`, optional: words of this repo (libraries, constructs, product terms) that should load the skill.
+
+**Rules and lint rules**, for each of the skill's IDs that a code pattern can catch in this stack, and that zita's own checks do not already cover (the evidence says which):
+
+- A rule (see zita's README, "Rules") names its check ID, the roles it reads (never paths), its language and a message, and has fixtures: code it must flag (`invalid`) and code it must accept (`valid`), at least one of each. Write the invalid examples in the forms the repo really uses, and the valid ones in the right form, with the near-misses the rule must leave alone. Its `id` starts with the check ID in lowercase (`dat-6-no-blind-casts`), and its message says what is wrong, what to do instead, and ends with `→ <skill> › <section>`. Put a skill's rules in `rules/<skill>/`, one file per check ID.
+- A lint rule maps a Biome rule to a check ID in `lint.json`, with roles and options when they are needed.
+- A rule that flags correct code is wrong: fix it, and add that code as a valid fixture. A rule that flags code going against the paradigm is right: never narrow it until the repo passes.
+
+**Reviewer notes**, for each reviewer the preview lists on the skill's IDs: a short note on how its principle shows up here (the libraries, constructs, product terms and examples), and what it should leave to rules of other IDs. Set its `roles` or `exceptRoles` only where the default reads files the principle cannot apply to. A repo cannot add a reviewer: an ID no rule, lint rule or reviewer can catch here stays pending.
+
+**The statuses** of the skill's IDs, in the copy's `checks.json`:
+
+- `applied` when something enforces the ID here and can run, and the repo does not go against it today. The reason names what enforces it.
+- `pending` otherwise, with the reason: what is missing, or `the repo goes against the paradigm: <what, where>`. A rule written for such an ID waits, and runs once the code is fixed and the ID applied.
+- An ID that was already applied and that the repo now shows it goes against: say what applying it means (every change to those files must fix them first) and ask the developer.
+- Leave `not-applicable` as stage 2 decided, unless the evidence changed. Never move an ID to `applied` because the text describes it: only what runs enforces.
+
+Run the applied-part preview on the copy until it exits 0 (no file invalid, no rule refused, every fixture behaves) and every `!` line is fixed or a question for the developer.
+
+### Report where the repo goes against the paradigm
+
+The preview lists, per ID, the places each rule and lint rule flags in the repo's code today. With what you found by reading, that is where the repo goes against the paradigm. Report it plainly, per ID: what the code does, where (files, counts), and the paradigm's section it goes against. Do not fix the code in this run, and do not write an applied text, a rule or a note that excuses it.
+
+### Propose
+
+Show the developer, in this order, with the preview's facts:
+
+1. Where the repo goes against the paradigm, as above.
+2. The applied text, whole.
+3. Each rule: its ID, roles, message, fixtures, and what it flags in the repo today. Then each lint rule.
+4. Each reviewer note.
+5. The statuses of the skill's IDs: those that move to applied and what enforces them, those that stay pending and why.
+6. What you were unsure of, as questions.
+
+Then stop and wait for the developer.
+
+### Correct and write, file by file
+
+The developer corrects the proposal. Change the copy, run the preview again, and show what changed. When the developer agrees to a file, copy it to `.zita/` unchanged. Write `checks.json` last, once the rules, lint rules and notes it names are written. Do not count silence, or a question answered, as agreement.
+
+Once every file of the skill is written:
+
+- run the applied-part preview on `.zita/`: it must exit 0 and read the same as the agreed proposal;
+- run the fixture command: it must exit 0;
+- run the check-status preview on `.zita/checks.json`: it must exit 0.
+
+If one does not, say so and fix it with the developer.
+
+### Finish the skill
+
+Update the notes in `onboarding.md`:
+
+- Under Decisions: the skill's applied file is written; its IDs applied, and what enforces each; its IDs left pending, and why.
+- Under Next steps: for each place the repo goes against the paradigm, "fix <what> (<ID>, <count> places), then apply <ID>"; the next skill, in the order the developer picked, and the skills left.
+- Remove the open questions the skill answered.
+
+Then ask the developer whether to go on to the next skill or stop. They can stop after any skill: what is written holds, and the next run starts from the next step.
+
+### Run again
+
+For a skill that has an applied file, start from it: run the applied-part preview on `.zita/` and show what no longer fits (an ID that now flags nothing in the repo and can be applied, a rule that fails, a note that names code that is gone). Propose the changes in a new copy of `.zita/`, as above, and write only once the developer has agreed.
 
 ## How you work
 
