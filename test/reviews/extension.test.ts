@@ -14,8 +14,6 @@ import {
   beforeEach,
   expect,
   it,
-  onTestFailed,
-  onTestFinished,
   vi,
   type Mock,
 } from "vitest";
@@ -34,6 +32,7 @@ import * as reviewerModule from "../../src/reviews/reviewers.js";
 import { roleMap, type RoleMap } from "../../src/roles.js";
 import { loadLint } from "../../src/lint.js";
 import { loadRules } from "../../src/rules.js";
+import { nextTurn, until } from "../helpers.js";
 
 const lifecycleLog = vi.hoisted(() => vi.fn());
 vi.mock("../../src/reviews/logger.js", () => ({
@@ -158,54 +157,15 @@ function findings(entries: JournalEntry[]): Finding[] {
   );
 }
 
-async function advanceReviews(assertion: () => void): Promise<void> {
-  await vi.waitFor(async () => {
-    await vi.advanceTimersByTimeAsync(150);
-    assertion();
-  });
-}
-
-/** The real timer, kept before each test fakes the clock. */
-const realSetTimeout = globalThis.setTimeout;
-
-/** Lets the real event loop turn once: pending file system work and every queued promise go first. */
-function nextTurn(): Promise<void> {
-  return new Promise((done) => {
-    realSetTimeout(done, 5);
-  });
-}
-
 /**
- * Waits until `assertion` passes, turning the real event loop and never the fake clock. It waits
- * for an event, not for a length of time: `vi.waitFor` gives up after one real second and moves
- * the fake clock on each poll, so on a loaded machine it fails, or lets a debounce fire, at random.
- * The test's own timeout bounds it; if the test fails while it waits, the last assertion error is
- * printed, and the wait ends with the test.
+ * Moves the fake clock 150 ms per real event-loop turn until `assertion` passes, so debounced
+ * reviews run and finish. Bounded by the test's timeout, not by `vi.waitFor`'s one real second,
+ * which a review with real git and file work can outlast on a loaded machine.
  */
-async function until(assertion: () => void): Promise<void> {
-  let waiting = true;
-  let ended = false;
-  let lastError: unknown;
-  onTestFailed(() => {
-    if (waiting) console.error("Still waiting on:", lastError);
-  });
-  onTestFinished(() => {
-    ended = true;
-  });
-  try {
-    for (;;) {
-      try {
-        assertion();
-        return;
-      } catch (error) {
-        if (ended) throw error;
-        lastError = error;
-        await nextTurn();
-      }
-    }
-  } finally {
-    waiting = false;
-  }
+async function advanceReviews(assertion: () => void): Promise<void> {
+  const advance = () => vi.advanceTimersByTimeAsync(150);
+  await advance();
+  await until(assertion, advance);
 }
 
 /** Waits until a write to `file` is scheduled: its path resolution number `resolutions` is done. */
@@ -992,7 +952,7 @@ it("keeps late usage on the originating session after cancellation and session s
     incompleteJobs: 1,
   });
   pending.resolve([]);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(vi.mocked(reviewFile).mock.settledResults[0]?.type).toBe(
       "fulfilled",
     );
@@ -1008,7 +968,7 @@ it("keeps late usage on the originating session after cancellation and session s
   );
   environment.activateStatsJournal(testSession);
   await environment.emit("session_switch", { reason: "resume" });
-  await vi.waitFor(() => {
+  await until(() => {
     expect(persistedStats(environment.statsEntries).incompleteJobs).toBe(0);
   });
   expect(
@@ -1057,7 +1017,7 @@ it("rebinds late origin usage after Pi replaces and reloads extension factories"
     return Promise.resolve();
   });
   pending.resolve([]);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(vi.mocked(reviewFile).mock.settledResults[0]?.type).toBe(
       "fulfilled",
     );
@@ -1164,7 +1124,7 @@ it.each(["changed", "invalid", "unavailable"] as const)(
     });
     managerState = mode;
     pending.resolve([]);
-    await vi.waitFor(() => {
+    await until(() => {
       expect(vi.mocked(reviewFile).mock.settledResults[0]?.type).toBe(
         "fulfilled",
       );
@@ -1176,7 +1136,7 @@ it.each(["changed", "invalid", "unavailable"] as const)(
       });
     managerState = "valid";
     await environment.emit("session_start", { reason: "resume" });
-    await vi.waitFor(() => {
+    await until(() => {
       expect(persistedStats(environment.statsEntries)).toMatchObject({
         incompleteJobs: 0,
         usage: [{ inputTokens: { value: 19, measured: 1 } }],
@@ -1212,7 +1172,7 @@ it("keeps the original journal writable when a pre-switch event is followed by a
   });
   await environment.emit("session_before_switch");
   pending.resolve([]);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(persistedStats(environment.statsEntries).incompleteJobs).toBe(0);
   });
   expect(
@@ -1376,20 +1336,20 @@ it("starts every reviewer at once and separates attribution and deduplication wi
     expect(reviewFile).toHaveBeenCalledTimes(3);
   });
   reviews[0]?.resolve([inheritedProposal]);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(isInherited).toHaveBeenCalledTimes(1);
   });
   reviews[1]?.resolve([inheritedProposal]);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(isInherited).toHaveBeenCalledTimes(2);
   });
   attributions[0]?.resolve(false);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(findings(environment.entries)).toHaveLength(1);
   });
   attributions[1]?.resolve(false);
   reviews[2]?.resolve([]);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(findings(environment.entries)).toHaveLength(2);
   });
   expect(environment.sendMessage).not.toHaveBeenCalled();
@@ -1471,7 +1431,7 @@ it.each(["pi", "omp"] as const)(
           evidence: "Concrete consequence",
         },
       ]);
-    await vi.waitFor(() => {
+    await until(() => {
       expect(findings(environment.entries)).toHaveLength(4);
     });
     expect(environment.sendMessage).not.toHaveBeenCalled();
@@ -1555,19 +1515,20 @@ it("does not wake an idle agent for findings superseded before the wake", async 
     input: { path: file },
     isError: false,
   });
-  await vi.advanceTimersByTimeAsync(150);
-  await vi.waitFor(() => {
+  await fireDebounce(file, 1);
+  await until(() => {
     expect(findings(environment.entries)).toHaveLength(2);
   });
   vi.mocked(reviewFile).mockResolvedValue([]);
   await fsPromises.writeFile(file, "export const fixed = true;\n");
+  const resolutions = realpathFinished.get(file) ?? 0;
   await environment.emit("tool_result", {
     toolName: "edit",
     input: { path: file },
     isError: false,
   });
-  await vi.advanceTimersByTimeAsync(130);
-  await vi.waitFor(() => {
+  await fireDebounce(file, resolutions + 1);
+  await until(() => {
     expect(reviewFile).toHaveBeenCalledTimes(4);
   });
   await vi.advanceTimersByTimeAsync(1000);
@@ -1736,7 +1697,7 @@ it("aborts baseline acquisition on shutdown and ignores its late completion", as
     getEntries: () => [],
   });
   const starting = environment.emit("session_start", { reason: "new" });
-  await vi.waitFor(() => {
+  await until(() => {
     expect(capture).toHaveBeenCalledOnce();
   });
   await environment.emit("session_shutdown");
@@ -1920,7 +1881,7 @@ it.each(["revision", "off", "shutdown"] as const)(
     else if (change === "off") await environment.command("toggle");
     else await environment.emit("session_shutdown");
     judgment.resolve(false);
-    await vi.waitFor(() => {
+    await until(() => {
       expect(vi.mocked(isInherited).mock.settledResults[0]?.type).toBe(
         "fulfilled",
       );
@@ -2239,7 +2200,7 @@ it.each(["resolve", "reject"] as const)(
       getHeader: () => ({ id: sessionId }),
     });
     const earlier = environment.emit("session_switch", { reason: "new" });
-    await vi.waitFor(() => {
+    await until(() => {
       expect(capture).toHaveBeenCalledOnce();
     });
     sessionId = "current-session";
@@ -2575,7 +2536,7 @@ it("coalesces bursts, skips completed unchanged revisions, and drops stale revie
   });
   await environment.emit("turn_end");
   expect(environment.sendMessage).not.toHaveBeenCalled();
-  await vi.waitFor(() => {
+  await until(() => {
     expect(vi.getTimerCount()).toBeGreaterThan(0);
   });
   await environment.emit("turn_end");
@@ -2712,16 +2673,15 @@ it("rejects symlink escapes and shares one review key across in-workspace aliase
   await advanceReviews(() => {
     expect(findings(environment.entries)).toHaveLength(2);
   });
+  // The timer count cannot tell the edit is scheduled: the findings' wake timer is pending too.
+  const resolutions = realpathFinished.get(file) ?? 0;
   await environment.emit("tool_result", {
     toolName: "edit",
     input: { path: file },
     isError: false,
   });
-  await vi.waitFor(() => {
-    expect(vi.getTimerCount()).toBeGreaterThan(0);
-  });
-  await vi.advanceTimersByTimeAsync(150);
-  await vi.waitFor(() => {
+  await fireDebounce(file, resolutions + 1);
+  await until(() => {
     expect(matchingCalls.get("change.ts")).toBe(2);
   });
   expect(reviewFile).toHaveBeenCalledTimes(2);
@@ -2792,7 +2752,7 @@ it.each(["pi", "omp"] as const)(
       input: { path: queued },
       isError: false,
     });
-    await vi.waitFor(() => {
+    await until(() => {
       expect(realpathFinished.get(queued)).toBe(1);
     });
     await environment.command("clear");
@@ -2813,7 +2773,7 @@ it.each(["pi", "omp"] as const)(
     abandoned.resolve([
       { line: 1, title: "Old finding", quote: "value", evidence: "Obsolete" },
     ]);
-    await vi.waitFor(() => {
+    await until(() => {
       expect(persistedStats(environment.statsEntries).incompleteJobs).toBe(0);
     });
     await vi.advanceTimersByTimeAsync(1000);
@@ -2949,7 +2909,7 @@ it("OMP /clear cancels idle reviews and their late results without a session eve
   abandoned.resolve([
     { line: 1, title: "Old finding", quote: "value", evidence: "Obsolete" },
   ]);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(persistedStats(environment.statsEntries).incompleteJobs).toBe(0);
   });
   await environment.emit("agent_end", { willContinue: false });
@@ -3782,11 +3742,11 @@ it("does not dispatch current-model reviewers without a model", async () => {
     input: { path: file },
     isError: false,
   });
-  await vi.waitFor(() => {
+  await until(() => {
     expect(vi.getTimerCount()).toBeGreaterThan(0);
   });
   await vi.advanceTimersByTimeAsync(150);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(matchingCalls.get("change.ts")).toBe(1);
   });
   expect(reviewFile).not.toHaveBeenCalled();
@@ -4066,7 +4026,7 @@ it("discards a reviewer result when its source disappears before completion", as
       evidence: "No longer present",
     },
   ]);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(realpathFinished.get(canonicalFile)).toBeGreaterThan(previousChecks);
   });
   await fsPromises.writeFile(file, "export const next = true;\n");
@@ -4140,7 +4100,7 @@ it("aborts a running reviewer when the same file is written again", async () => 
     input: { path: file },
     isError: false,
   });
-  await vi.waitFor(() => {
+  await until(() => {
     expect(originalSignal?.aborted).toBe(true);
   });
   oldReview.resolve([
@@ -4176,7 +4136,7 @@ it("does not send a directory to reviewers after a write result", async () => {
     input: { path: directory },
     isError: false,
   });
-  await vi.waitFor(() => {
+  await until(() => {
     expect(vi.getTimerCount()).toBeGreaterThan(0);
   });
   await vi.advanceTimersByTimeAsync(150);
@@ -4215,7 +4175,7 @@ it("keeps only the newest revision when path resolution finishes out of order", 
     input: { path: file },
     isError: false,
   });
-  await vi.waitFor(() => {
+  await until(() => {
     expect(vi.getTimerCount()).toBeGreaterThan(0);
   });
   oldResolution.resolve(null);
@@ -4273,7 +4233,7 @@ it("stops a pending debounce immediately when review is turned off", async () =>
     input: { path: file },
     isError: false,
   });
-  await vi.waitFor(() => {
+  await until(() => {
     expect(vi.getTimerCount()).toBeGreaterThan(0);
   });
   await environment.command("toggle");
@@ -4307,7 +4267,7 @@ it("rejects absolute paths returned by cross-volume relative resolution", async 
     input: { path: file },
     isError: false,
   });
-  await vi.waitFor(() => {
+  await until(() => {
     expect(canonicalRelative).toHaveBeenCalledTimes(2);
   });
   canonicalRelative.mockRestore();
@@ -4329,7 +4289,7 @@ it("stops before dispatch when review is disabled during a source read", async (
   const reading = await pauseSourceRead(file, previousResolutions);
   await environment.command("toggle");
   reading.resolve(null);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(sourceReadFinished.get(reading.canonical)).toBe(1);
   });
   await Promise.resolve();
@@ -4396,7 +4356,7 @@ it("does not discard a replacement directory after review is switched off", asyn
   await fsPromises.rm(file);
   await fsPromises.mkdir(file);
   read.resolve(null);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(statCalls.get(read.canonical)).toBe(1);
   });
   expect(reviewFile).not.toHaveBeenCalled();
@@ -4435,10 +4395,10 @@ it("discards findings if a reviewed file vanishes after the debounce fires", asy
   const read = await pausePreparation(file, previousResolutions);
   await fsPromises.rm(file);
   read.resolve(null);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(realpathCompletions.get(read.canonical)).toBe(1);
   });
-  await vi.waitFor(() => {
+  await until(() => {
     expect(
       environment.entries.some((entry) => entry.data.action === "discard"),
     ).toBe(true);
@@ -4462,7 +4422,7 @@ it("ignores a read failure from a session stopped during preparation", async () 
   await environment.command("toggle");
   await fsPromises.rm(file);
   read.resolve(null);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(realpathCompletions.get(read.canonical)).toBe(1);
   });
   await Promise.resolve();
@@ -4487,7 +4447,7 @@ it("does not persist a failed read into a newly restored session", async () => {
   await environment.emit("session_start");
   await fsPromises.rm(file);
   read.resolve(null);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(realpathCompletions.get(read.canonical)).toBe(1);
   });
   await Promise.resolve();
@@ -4516,12 +4476,12 @@ it("does not discard a replaced revision after a superseding write", async () =>
     input: { path: file },
     isError: false,
   });
-  await vi.waitFor(() => {
+  await until(() => {
     expect(vi.getTimerCount()).toBeGreaterThan(0);
   });
   await fsPromises.rm(file);
   read.resolve(null);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(realpathCompletions.get(read.canonical)).toBe(1);
   });
   await Promise.resolve();
@@ -4541,12 +4501,12 @@ it("ignores failed path resolution after the extension is switched off", async (
     input: { path: missing },
     isError: false,
   });
-  await vi.waitFor(() => {
+  await until(() => {
     expect(realpathPauses.get(missing)).toHaveLength(0);
   });
   await environment.command("toggle");
   lookup.resolve(null);
-  await vi.waitFor(() => {
+  await until(() => {
     expect(realpathCompletions.get(missing)).toBe(1);
   });
   expect(

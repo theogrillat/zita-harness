@@ -2,7 +2,52 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { onTestFailed, onTestFinished } from "vitest";
 import { CHECKS } from "../src/checks.ts";
+
+/** The real timer, kept before any test fakes the clock. */
+const realSetTimeout = globalThis.setTimeout;
+
+/** Lets the real event loop turn once: pending file system work and every queued promise go first. */
+export function nextTurn(): Promise<void> {
+  return new Promise((done) => {
+    realSetTimeout(done, 5);
+  });
+}
+
+/**
+ * Waits until `assertion` passes, turning the real event loop and never a fake clock. It waits
+ * for an event, not for a length of time: `vi.waitFor` gives up after one real second and moves
+ * a fake clock on each poll, so on a loaded machine it fails, or lets a debounce fire, at random.
+ * The test's own timeout bounds it; if the test fails while it waits, the last assertion error is
+ * printed, and the wait ends with the test. `onEachTurn` runs before each new try.
+ */
+export async function until(assertion: () => void, onEachTurn?: () => Promise<unknown>): Promise<void> {
+  let waiting = true;
+  let ended = false;
+  let lastError: unknown;
+  onTestFailed(() => {
+    if (waiting) console.error("Still waiting on:", lastError);
+  });
+  onTestFinished(() => {
+    ended = true;
+  });
+  try {
+    for (;;) {
+      try {
+        assertion();
+        return;
+      } catch (error) {
+        if (ended) throw error;
+        lastError = error;
+        await nextTurn();
+        await onEachTurn?.();
+      }
+    }
+  } finally {
+    waiting = false;
+  }
+}
 
 /** A throwaway directory, resolved through symlinks (macOS /var → /private/var). */
 export function makeDir(prefix = "zita-"): string {
