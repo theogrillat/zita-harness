@@ -621,8 +621,10 @@ it("rotates bounded files and continues retaining recent diagnostics", async () 
     });
     return handle;
   });
-  const logger = await createPairLogger({}, { directory });
-  for (let batch = 0; batch < 200; batch++) {
+  // A small file limit reaches rotation after a few hundred records instead of 20,000.
+  const maxFileBytes = 16 * 1024;
+  const logger = await createPairLogger({}, { directory, maxFileBytes });
+  for (let batch = 0; batch < 20; batch++) {
     let remaining = 100;
     const drained = new Promise<void>((resolve) => {
       written = () => {
@@ -649,7 +651,7 @@ it("rotates bounded files and continues retaining recent diagnostics", async () 
   expect(names).toHaveLength(5);
   for (const name of names) {
     const details = await stat(path.join(directory, name));
-    expect(details.size).toBeLessThanOrEqual(1024 * 1024);
+    expect(details.size).toBeLessThanOrEqual(maxFileBytes);
     expect(details.mode & 0o777).toBe(0o600);
   }
   const records = await logRecords(directory);
