@@ -24,11 +24,20 @@ export const ALIGN_SKILL_FILE = fileURLToPath(new URL(`../skills/${ALIGN_SKILL}/
  */
 export const CLI_FILE = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 
+/** The shell command that runs zita's command line: this node, the built CLI, then `command`. */
+const cliCommand = (command: string) => `${JSON.stringify(process.execPath)} ${JSON.stringify(CLI_FILE)} ${command}`;
+
 /** The shell command the skill runs to preview a role map, ready to take the map's path. */
-export const ROLES_COMMAND = `${JSON.stringify(process.execPath)} ${JSON.stringify(CLI_FILE)} roles`;
+export const ROLES_COMMAND = cliCommand("roles");
 
 /** The shell command the skill runs to preview check statuses, ready to take the manifest's path. */
-export const STATUSES_COMMAND = `${JSON.stringify(process.execPath)} ${JSON.stringify(CLI_FILE)} statuses`;
+export const STATUSES_COMMAND = cliCommand("statuses");
+
+/** The shell command the skill runs to preview one skill's applied part, ready to take the skill's name and the proposal's folder. */
+export const APPLIED_COMMAND = cliCommand("applied");
+
+/** The shell command that runs every rule in `.zita/rules/` on its own fixtures. */
+export const TEST_RULES_COMMAND = cliCommand("test-rules");
 
 /** Rewrites the generated part of `<zitaDir>/onboarding.md` from `.zita/`, keeping the notes. */
 export async function refreshOnboarding(zitaDir: string) {
@@ -84,6 +93,22 @@ async function composePrompt(args: string, tools: string, onboarding: { file: st
     "",
     "```sh",
     `${STATUSES_COMMAND} <checks.json>`,
+    "```",
+    "",
+    "## The applied-part preview",
+    "",
+    "Run it from the repo, with a skill's name and a folder shaped like `.zita/` that holds the proposal (leave the folder out to read `.zita/` itself): it shows the skill's paradigm, applied text, check IDs with their statuses and evidence, the reviewers, rules and lint rules on those IDs, runs each rule's fixtures, and shows where each rule and lint rule flags the repo's code today. It reads the role map from `.zita/`, writes nothing, and exits 1 while something in the folder would be refused, fail or be flagged.",
+    "",
+    "```sh",
+    `${APPLIED_COMMAND} <skill> <proposal-dir>`,
+    "```",
+    "",
+    "## The fixture command",
+    "",
+    "Run it from the repo once rules are written: it runs every rule in `.zita/rules/` on its own fixtures, and exits 1 when one fails or is refused.",
+    "",
+    "```sh",
+    TEST_RULES_COMMAND,
     "```",
     "",
     `## ${onboarding.file}, as it is now`,
