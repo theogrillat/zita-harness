@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { zitaWith } from "../src/index.ts";
 import { coreText, REVIEWER_CORES, type ReviewerCore } from "../src/reviewer-cores.ts";
 import { repoHome } from "../src/home.ts";
-import { allApplied, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
+import { allApplied, makeDir, makeRepo, until, write, writeAllApplied, writeRoles } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
 const service = vi.hoisted(() => vi.fn(() => Promise.reject(new Error("outside model service is offline in tests"))));
@@ -64,6 +64,31 @@ process.stdin.on("end", () => {
           .map((line) => JSON.parse(line) as string[])
       : [];
   return { script, calls };
+}
+
+/**
+ * Emits a write of `path` and runs its per-edit checks with the clock held, so their `count`
+ * findings are sent in one message. zita sends what is ready 250 ms after a finding lands; a
+ * reviewer is a real process, and on a busy machine it can miss that window, which sends its
+ * findings at the next turn instead. Only `setTimeout` is faked: the write's debounce and that wake.
+ */
+async function writeChecked(pi: ReturnType<typeof session>, path: string, count: number): Promise<void> {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await pi.emit("tool_result", { toolName: "write", input: { path }, isError: false });
+    // The write's 120 ms debounce, once its path is resolved.
+    await until(() => expect(vi.getTimerCount()).toBe(1));
+    await vi.advanceTimersByTimeAsync(120);
+    const added = () =>
+      pi.entries.filter((entry) => {
+        const { customType, data } = entry as { customType?: string; data?: { action?: string } };
+        return customType === "zita-review" && data?.action === "add";
+      });
+    await until(() => expect(added()).toHaveLength(count));
+    await vi.advanceTimersByTimeAsync(250);
+  } finally {
+    vi.useRealTimers();
+  }
 }
 
 /** How to shut down each session a test started. */
@@ -204,7 +229,7 @@ describe("reviewers from .zita/", () => {
     await pi.emit("tool_result", { toolName: "write", input: { path: "README.md" }, isError: false });
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
 
-    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    await until(() => expect(pi.sent).toHaveLength(1));
 
     // One review, of the matching file, by zita's reviewer only.
     const calls = model.calls();
@@ -253,7 +278,7 @@ describe("reviewers from .zita/", () => {
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(root, "src/user.ts", "const user = null;\nconsole.log(user.name);\n");
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
-    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    await until(() => expect(pi.sent).toHaveLength(1));
     const ids = [...pi.sent[0]!.content.matchAll(/- ([0-9a-f]+) src\/user\.ts:(\d)/g)];
     const idAt = (line: number) => ids.find((match) => match[2] === String(line))![1]!;
 
@@ -314,7 +339,7 @@ describe("reviewers from .zita/", () => {
     write(root, "src/user.ts", "const user = null;\n");
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
 
-    await vi.waitFor(() => expect(model.calls()).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    await until(() => expect(model.calls()).toHaveLength(1));
     await new Promise((done) => setTimeout(done, 600));
     const calls = model.calls();
     expect(calls).toHaveLength(1);
@@ -347,7 +372,7 @@ describe("reviewers from .zita/", () => {
     write(root, "web/src/mutations/pay.ts", "export const pay = 1;\n");
     await pi.emit("tool_result", { toolName: "write", input: { path: "web/src/mutations/pay.ts" }, isError: false });
 
-    await vi.waitFor(() => expect(model.calls()).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    await until(() => expect(model.calls()).toHaveLength(1));
     await new Promise((done) => setTimeout(done, 600));
     const calls = model.calls();
     // Only the web action was reviewed: the server file is domain code, not an action.
@@ -403,7 +428,7 @@ describe("reviewers from .zita/", () => {
     const shipped = session(root, [], [nulls]);
     await shipped.emit("session_start", { type: "session_start", reason: "startup" });
     await edit(shipped, "src/user.ts");
-    await vi.waitFor(() => expect(model.calls()).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    await until(() => expect(model.calls()).toHaveLength(1));
     const [first] = model.calls();
     expect(first![first!.indexOf("--model") + 1]).toBe("fake/reviewer");
     expect(first![first!.indexOf("--system-prompt") + 1]).not.toContain("## In this codebase");
@@ -420,7 +445,7 @@ describe("reviewers from .zita/", () => {
     expect(overridden.notifications).toEqual([]);
     await edit(overridden, "src/user.ts");
     await edit(overridden, "src/user.test.ts");
-    await vi.waitFor(() => expect(model.calls()).toHaveLength(2), { timeout: 15_000, interval: 50 });
+    await until(() => expect(model.calls()).toHaveLength(2));
     await new Promise((done) => setTimeout(done, 600));
     const calls = model.calls();
     expect(calls).toHaveLength(2);
@@ -433,7 +458,7 @@ describe("reviewers from .zita/", () => {
     write(root, ".zita/reviewers.json", JSON.stringify({ reviewers: { mine: { note: "x" } } }));
     const refused = session(root, [], [nulls]);
     await refused.emit("session_start", { type: "session_start", reason: "startup" });
-    await vi.waitFor(() => expect(refused.notifications).toHaveLength(1));
+    await until(() => expect(refused.notifications).toHaveLength(1));
     expect(refused.notifications[0]!.message).toContain(`${join(root, ".zita/reviewers.json")}: reviewers`);
   });
 
@@ -467,7 +492,7 @@ describe("reviewers from .zita/", () => {
 
     const pi = session(root);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
-    await vi.waitFor(() => expect(pi.notifications).toHaveLength(1));
+    await until(() => expect(pi.notifications).toHaveLength(1));
     expect(pi.notifications[0]!.level).toBe("warning");
     expect(pi.notifications[0]!.message).toContain(join(root, problem.split(":")[0]!.split(" ")[0]!));
     expect(pi.notifications[0]!.message).toContain(problem);
@@ -563,13 +588,10 @@ describe("zita's reviewers in pigen", () => {
       const args = model.calls().find((call) => call[call.indexOf("--system-prompt") + 1]!.includes(coreText(core)));
       return args?.[args.indexOf("--system-prompt") + 1];
     };
-    await vi.waitFor(
-      () => {
-        expect(promptOf("illegal-states")).toBeDefined();
-        expect(promptOf("code-entropy")).toBeDefined();
-      },
-      { timeout: 30_000, interval: 50 },
-    );
+    await until(() => {
+      expect(promptOf("illegal-states")).toBeDefined();
+      expect(promptOf("code-entropy")).toBeDefined();
+    });
 
     const states = promptOf("illegal-states")!;
     const core = coreText(REVIEWER_CORES.find((each) => each.name === "illegal-states")!);
@@ -612,7 +634,7 @@ describe("rules from .zita/rules/", () => {
     for (const path of ["scripts/load.ts", "src/user.test.ts", "src/user.ts"])
       await pi.emit("tool_result", { toolName: "edit", input: { path }, isError: false });
 
-    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    await until(() => expect(pi.sent).toHaveLength(1));
     const [message] = pi.sent;
     expect(message!.customType).toBe("zita-findings");
     const lines = findingLines(message!);
@@ -662,7 +684,7 @@ describe("rules from .zita/rules/", () => {
 
     write(root, "src/user.ts", "export const user = input as User;\n");
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
-    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    await until(() => expect(pi.sent).toHaveLength(1));
     expect(findingLines(pi.sent[0]!)).toHaveLength(1);
 
     await pi.command("status");
@@ -691,7 +713,7 @@ describe("lint from .zita/lint.json", () => {
     for (const path of ["scripts/load.ts", "src/user.test.ts", "src/user.ts"])
       await pi.emit("tool_result", { toolName: "edit", input: { path }, isError: false });
 
-    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    await until(() => expect(pi.sent).toHaveLength(1));
     const [message] = pi.sent;
     expect(message!.customType).toBe("zita-findings");
     const lines = findingLines(message!);
@@ -742,7 +764,7 @@ describe("lint from .zita/lint.json", () => {
     // Badly formatted, a debugger statement, an any, and one console call.
     write(root, "src/user.ts", "export   function show( name:any ){\ndebugger;\n    console.log(name)\n}\n");
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
-    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    await until(() => expect(pi.sent).toHaveLength(1));
     const lines = findingLines(pi.sent[0]!);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/src\/user\.ts:3 PRD-14 Structured logs$/);
@@ -755,7 +777,7 @@ describe("lint from .zita/lint.json", () => {
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(root, "src/a.ts", 'import { b } from "./b.ts";\nexport const a = () => b();\n');
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/a.ts" }, isError: false });
-    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    await until(() => expect(pi.sent).toHaveLength(1));
     expect(findingLines(pi.sent[0]!)[0]).toMatch(/src\/a\.ts:1 ARC-2 No dependency cycles$/);
   });
 
@@ -785,7 +807,7 @@ describe("lint from .zita/lint.json", () => {
     ]);
     write(root, "src/user.ts", "console.log(1);\n");
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
-    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    await until(() => expect(pi.sent).toHaveLength(1));
     expect(findingLines(pi.sent[0]!)).toHaveLength(1);
 
     await pi.command("status");
@@ -805,7 +827,7 @@ describe("blocking checks: fix or dispute", () => {
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(root, "src/user.ts", "export const user = input as User;\n");
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
-    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    await until(() => expect(pi.sent).toHaveLength(1));
     const id = /- ([0-9a-f]+) src\/user\.ts:1/.exec(pi.sent[0]!.content)![1]!;
     return { pi, id, decide: pi.tools[0]!, read: () => pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } }) };
   };
@@ -895,9 +917,10 @@ describe("blocking checks: fix or dispute", () => {
     const pi = session(root, [], [nulls]);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(root, "src/user.ts", "const user = input as User;\nconsole.log(user.name);\n");
-    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    await writeChecked(pi, "src/user.ts", 3);
     const ids = () => [...pi.sent.map((message) => message.content).join("\n").matchAll(/- ([0-9a-f]+) src\/user\.ts:\d+ (\S+)/g)];
-    await vi.waitFor(() => expect(ids()).toHaveLength(3), { timeout: 15_000, interval: 50 });
+    expect(pi.sent).toHaveLength(1);
+    expect(ids()).toHaveLength(3);
     const idOf = (title: string) => ids().find((match) => match[2] === title)![1]!;
     const decide = pi.tools[0]!;
     await decide.execute("c1", { findingId: idOf("DAT-5"), decision: "reject", reason: "user is never null here" });
@@ -925,7 +948,7 @@ describe("blocking checks: fix or dispute", () => {
       // No cast in this file: only the reviewer finds something.
       write(root, "src/user.ts", "const user = null;\nconsole.log(user.name);\n");
       await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
-      await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+      await until(() => expect(pi.sent).toHaveLength(1));
       return { decide: pi.tools[0]!, id: /- ([0-9a-f]+) src\/user\.ts:2/.exec(pi.sent[0]!.content)![1]! };
     };
 
@@ -956,8 +979,9 @@ describe("the per-edit checks run again at turn end", () => {
     const pi = session(root, [], REVIEWER_CORES.filter((core) => core.name === "illegal-states"));
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(root, "src/user.ts", "export const user = input as User;\nconsole.log(user.name);\n");
-    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
-    await vi.waitFor(() => expect(idOn(pi, 1) && idOn(pi, 2)).toBeTruthy(), { timeout: 15_000, interval: 50 });
+    await writeChecked(pi, "src/user.ts", 2);
+    expect(pi.sent).toHaveLength(1);
+    expect(idOn(pi, 1) && idOn(pi, 2)).toBeTruthy();
     const decide = pi.tools[0]!;
     expect((await decide.execute("c1", { findingId: idOn(pi, 1), decision: "dispute", reason: "input is already parsed by the caller" })).details.saved).toBe(true);
     expect((await decide.execute("c2", { findingId: idOn(pi, 2), decision: "reject", reason: "user is never null" })).details.saved).toBe(true);
@@ -1141,7 +1165,7 @@ describe("type errors on each edit", () => {
     // scripts/ plays no role: the type check reads every TypeScript file all the same.
     write(root, "scripts/report.ts", 'import { age } from "../src/age";\n\nexport const years: string = age(1990);\n');
     await edit(pi, "scripts/report.ts");
-    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    await until(() => expect(pi.sent).toHaveLength(1));
     const message = pi.sent[0]!.content;
     const lines = message.split("\n").filter((line) => line.startsWith("- "));
     expect(lines).toHaveLength(1);
@@ -1192,7 +1216,7 @@ describe("type errors on each edit", () => {
     // A new file joins the loaded program.
     write(root, "src/b.ts", 'import { a } from "./a";\n\nexport const b: string = a;\n');
     await edit(pi, "src/b.ts");
-    await vi.waitFor(() => expect(pi.sent).toHaveLength(1), { timeout: 15_000, interval: 50 });
+    await until(() => expect(pi.sent).toHaveLength(1));
     expect(pi.sent[0]!.content).toMatch(/src\/b\.ts:3 BLD-1 No type errors/);
 
     const text = await status(pi);

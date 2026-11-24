@@ -246,12 +246,25 @@ test("in a real pi session, the agent is refused .zita/ until the developer unlo
     ],
     scripted(calls),
   );
-  const results = records
-    .filter((r) => r.type === "tool_execution_end")
-    .map((r) => [r.toolName, r.isError ?? false, r.result?.content?.[0]?.text ?? ""]);
-  const refused = (tool: string) => [tool, true, expect.stringMatching(/^Refused: ".zita\/zita.json" is inside \.zita\//)];
-  const opened = (tool: string) => [tool, false, expect.stringContaining('{"version":1}')];
-  expect(results).toEqual([refused("read"), refused("bash"), opened("read"), opened("bash"), refused("read"), refused("bash")]);
+  // pi runs the read and the bash call in parallel, so their results come back in either order.
+  // Group them by the prompt that ran them (each prompt settles before the next is sent) and by tool.
+  const results: Record<string, Record<string, [boolean, string]>> = {};
+  let prompt = "";
+  for (const r of records) {
+    if (r.type === "response" && r.id) prompt = r.id;
+    if (r.type !== "tool_execution_end" || !r.toolName) continue;
+    const byTool = results[prompt] ?? {};
+    results[prompt] = byTool;
+    expect(byTool[r.toolName], `${r.toolName} ran twice in "${prompt}"`).toBeUndefined();
+    byTool[r.toolName] = [r.isError ?? false, r.result?.content?.[0]?.text ?? ""];
+  }
+  const refused = [true, expect.stringMatching(/^Refused: ".zita\/zita.json" is inside \.zita\//)];
+  const opened = [false, expect.stringContaining('{"version":1}')];
+  expect(results).toEqual({
+    locked: { read: refused, bash: refused },
+    open: { read: opened, bash: opened },
+    closed: { read: refused, bash: refused },
+  });
   expect(notifications(records).map(([level]) => level)).toEqual(["warning", "info"]);
 });
 
