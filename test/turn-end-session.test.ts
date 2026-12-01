@@ -13,7 +13,7 @@ import { CODE_SCANS } from "../src/code-scans/run.ts";
 import { JUDGED_CHECKS } from "../src/judged/run.ts";
 import { checkChange } from "../src/turn-end/check-change.ts";
 import { checksOf, GIT_CHECKS } from "../src/turn-end/run.ts";
-import { allApplied, makeDir, makeRepo, write, writeAllApplied, writeRoles, writeVitestTests } from "./helpers.ts";
+import { allApplied, makeDir, makeRepo, noModel, write, writeAllApplied, writeRoles, writeVitestTests } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
 vi.mock("@typesafe-ai/sdk", async (importOriginal) => ({
@@ -169,6 +169,7 @@ beforeEach(() => {
   vi.stubEnv("TYPESAFE_API_KEY", "");
   crash.on = false;
   argv1 = process.argv[1];
+  process.argv[1] = noModel();
 });
 afterEach(async () => {
   for (const pi of open.splice(0)) await pi.emit("session_shutdown", { type: "session_shutdown" });
