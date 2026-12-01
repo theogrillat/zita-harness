@@ -1271,3 +1271,178 @@ describe("type errors on each edit", () => {
     expect(text.split("\n").find((line) => line.startsWith("BLD-1 "))).toMatch(/ off$/);
   });
 });
+
+describe("zones on and off", () => {
+  /** A reviewer whose IDs sit in two zones: data and state, and production. */
+  const twoZones: ReviewerCore = { ...nulls, name: "two-zones", checks: [{ id: "DAT-5", section: "Only legal states" }, { id: "PRD-16", section: "Only legal states" }] };
+  /**
+   * A repo with zita on, every ID applied, the cast rule (DAT-6), lint on console calls (PRD-14),
+   * a strict TypeScript project (BLD-1) and `zones` as the repo default.
+   */
+  const zonedRepo = (zones?: unknown) => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/checks.json", JSON.stringify({ checks: allApplied(), ...(zones === undefined ? {} : { zones }) }));
+    writeRoles(root);
+    write(root, ".zita/rules/casts.yml", castRule);
+    write(root, ".zita/lint.json", JSON.stringify({ rules: { noConsole: { check: "PRD-14" } } }));
+    write(root, "tsconfig.json", JSON.stringify({ compilerOptions: { strict: true, noEmit: true, types: [] }, include: ["src"] }));
+    return root;
+  };
+  /** A cast, a console call and a type error: one finding each from the rule, lint and the type check. */
+  const broken = (n: number) =>
+    `declare const input: unknown;\ntype User = { name: string };\nexport const user = input as User;\nconsole.log(user.name);\nexport const n: number = "${String(n)}";\n`;
+  const titles = (pi: ReturnType<typeof session>) =>
+    pi.sent.flatMap((message) => [...message.content.matchAll(/^- [0-9a-f]+ src\/user\.ts:\d+ ([A-Z]+-\d+)/gm)].map((match) => match[1]!));
+  const ids = (pi: ReturnType<typeof session>) => [...pi.sent.map((message) => message.content).join("\n").matchAll(/^- ([0-9a-f]+) /gm)].map((match) => match[1]!);
+  const zonesShown = async (pi: ReturnType<typeof session>) => {
+    await pi.command("zones");
+    return pi.notifications.at(-1)!.message;
+  };
+  const read = (pi: ReturnType<typeof session>) => pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } });
+
+  test("a zone turned off stops its rule, lint, type and reviewer findings on the next edit; turned back on, they return", async () => {
+    const model = fakeModel(makeDir("zita-model-"), [
+      { ...finding, line: 4, title: "DAT-5 Null read" },
+      { ...finding, line: 3, quote: "const user", title: "PRD-16 Swallowed error" },
+    ]);
+    process.argv[1] = model.script;
+    const root = zonedRepo();
+    const pi = session(root, [], [twoZones]);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    await pi.command("zone off DAT");
+    await pi.command("zone off bld");
+    expect(pi.notifications.at(-1)!.message).toContain("BLD is off for this session.");
+
+    // The rule (DAT-6) and the type check (BLD-1) stay silent; lint (PRD-14) runs. The reviewer runs for
+    // PRD-16, and its DAT-5 finding is dropped.
+    write(root, "src/user.ts", broken(1));
+    await writeChecked(pi, "src/user.ts", 2);
+    expect(titles(pi).toSorted()).toEqual(["PRD-14", "PRD-16"]);
+    expect(model.calls()).toHaveLength(1);
+    const decide = pi.tools[0]!;
+    for (const id of ids(pi)) expect((await decide.execute("c", { findingId: id, decision: "accept", reason: "fixing it" })).details.saved).toBe(true);
+
+    await pi.command("zone on DAT");
+    await pi.command("zone on BLD");
+    // The agent goes on after deciding: the next findings are sent at the next wake.
+    await pi.emit("agent_start");
+    write(root, "src/user.ts", broken(2));
+    // The PRD findings were decided on the last revision: the same ones are not raised again.
+    await writeChecked(pi, "src/user.ts", 5);
+    expect(titles(pi).slice(2).toSorted()).toEqual(["BLD-1", "DAT-5", "DAT-6"]);
+  });
+
+  test("a reviewer none of whose IDs is in a zone that is on does not run", async () => {
+    const model = fakeModel(makeDir("zita-model-"), [{ ...finding, title: "DAT-5 Null read" }]);
+    process.argv[1] = model.script;
+    const root = zonedRepo({ PRD: "off" });
+    const pi = session(root, [], [twoZones]);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    await pi.command("zone off DAT");
+    await pi.command("zone off BLD");
+    write(root, "src/user.ts", "const user = null;\nconsole.log(user.name);\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    await new Promise((done) => setTimeout(done, 1000));
+    expect(model.calls()).toEqual([]);
+    expect(pi.sent).toEqual([]);
+  });
+
+  test("a zone off by repo default runs none of its checks in a session; the session can turn it on", async () => {
+    const root = zonedRepo({ DAT: "off", BLD: "off" });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([]);
+    write(root, "src/user.ts", broken(1));
+    await writeChecked(pi, "src/user.ts", 1);
+    expect(titles(pi)).toEqual(["PRD-14"]);
+    await pi.tools[0]!.execute("c", { findingId: ids(pi)[0]!, decision: "accept", reason: "fixing it" });
+
+    await pi.command("zone on DAT");
+    await pi.emit("agent_start");
+    write(root, "src/user.ts", broken(2));
+    await writeChecked(pi, "src/user.ts", 2);
+    expect(titles(pi).slice(1)).toEqual(["DAT-6"]);
+  });
+
+  test("open findings in a zone turned off stop holding the agent and are not shown; they return when it is turned on", async () => {
+    const root = zitaRepo({ "rules/casts.yml": castRule });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "export const user = input as User;\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    await until(() => expect(pi.sent).toHaveLength(1));
+    expect(await read(pi)).toMatchObject({ block: true });
+
+    await pi.command("zone off DAT");
+    expect(await read(pi)).toBeUndefined();
+    // The message that presented it drops it from the agent's context.
+    const context = (await pi.emit("context", { messages: [{ role: "custom", ...pi.sent[0]! }] })) as { messages: unknown[] };
+    expect(context.messages).toEqual([]);
+
+    await pi.command("zone on DAT");
+    const held = await read(pi);
+    expect(held).toMatchObject({ block: true });
+    expect((held as { reason: string }).reason).toContain("DAT-6 No blind casts");
+  });
+
+  test("/zita zones lists each zone with its state and source, /zita status shows the zones off and why, and /reload clears the override", async () => {
+    const root = zonedRepo({ PRD: "off" });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    let shown = await zonesShown(pi);
+    expect(shown).toMatch(/^PRD production +off {2}repo default$/m);
+    expect(shown).toMatch(/^DAT data and state +on {3}repo default$/m);
+
+    await pi.command("zone on PRD");
+    await pi.command("zone off TST");
+    expect(pi.notifications.at(-1)!.message).toContain("The commit and push hooks in this checkout follow this override while this session lasts.");
+    shown = await zonesShown(pi);
+    expect(shown).toMatch(/^PRD production +on {3}session override \(this session\)$/m);
+    expect(shown).toMatch(/^TST tests +off {2}session override \(this session\)$/m);
+
+    await pi.command("status");
+    const status = pi.notifications.at(-1)!.message;
+    expect(status).toContain("Zones off (1); their applied checks do not run:\n- TST (tests): session override (this session)");
+    expect(status.split("\n").find((line) => line.startsWith("TST-7 "))).toMatch(/off: zone TST off$/);
+    expect(status.split("\n").find((line) => line.startsWith("PRD-14 "))).toMatch(/lint noConsole \(blocks\)$/);
+
+    await pi.command("zone off XYZ");
+    expect(pi.notifications.at(-1)).toMatchObject({ level: "error", message: expect.stringContaining("XYZ is not a zita zone.") });
+
+    // A reload loads zita afresh: the repo default again.
+    await pi.emit("session_shutdown", { type: "session_shutdown", reason: "reload" });
+    const reloaded = session(root, pi.entries);
+    await reloaded.emit("session_start", { type: "session_start", reason: "reload" });
+    shown = await zonesShown(reloaded);
+    expect(shown).toMatch(/^PRD production +off {2}repo default$/m);
+    expect(shown).toMatch(/^TST tests +on {3}repo default$/m);
+  });
+
+  test("the turn-end run follows the session's zones", async () => {
+    const root = zitaRepo({ "rules/casts.yml": castRule });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    await pi.command("zone off DAT");
+    write(root, "src/user.ts", "export const user = input as User;\n");
+    const stop = () =>
+      pi.emit("agent_before_settle", { type: "agent_before_settle", outcome: "completed", entries: [], continue: false, context: {} }) as Promise<
+        { entries: Message[]; continue: boolean } | undefined
+      >;
+    expect(await stop()).toBeUndefined();
+    await pi.command("zone on DAT");
+    const sentBack = await stop();
+    expect(sentBack?.continue).toBe(true);
+    expect(sentBack!.entries[0]!.content).toContain("src/user.ts:1 DAT-6 · No blind casts");
+  });
+
+  test("/zita zone reset goes back to the repo default", async () => {
+    const root = zonedRepo({ PRD: "off" });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    await pi.command("zone on PRD");
+    await pi.command("zone reset");
+    expect(pi.notifications.at(-1)!.message).toContain("Every zone is back to the repo default.");
+    expect(await zonesShown(pi)).toMatch(/^PRD production +off {2}repo default$/m);
+  });
+});
