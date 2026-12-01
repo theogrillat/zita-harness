@@ -15,7 +15,7 @@ import { HOOK_STAGES, type Output } from "./gate.ts";
 import { describeStatus, resolveStatus } from "./status.ts";
 
 /** The line that marks a hook as zita's. A hook without it is never touched. */
-const MARKER = "# zita-hook";
+export const HOOK_MARKER = "# zita-hook";
 /** Where a hook that was there before zita's waits while zita's is installed. */
 const KEPT_SUFFIX = ".before-zita";
 
@@ -43,7 +43,7 @@ export function hookScript(name: HookName, command: ZitaCommand, dir: string): s
   const input = name === "pre-push";
   return [
     "#!/bin/sh",
-    `${MARKER}: ${name}`,
+    `${HOOK_MARKER}: ${name}`,
     "# Installed by `zita hooks install`. `zita hooks uninstall` removes it and puts back the hook it kept.",
     `kept="$(dirname "$0")/${name}${KEPT_SUFFIX}"`,
     ...(input
@@ -99,14 +99,21 @@ function hooksDir(cwd: string): { dir: string } | { problem: string } {
   };
 }
 
-async function kind(path: string): Promise<"none" | "zita" | "other"> {
+/** Whose a hook file is: none there, zita's, or another's. */
+type HookKind = "none" | "zita" | "other";
+
+/** Why a hook cannot be installed: another's hook is there, and a kept one already sits beside it. */
+const keptConflict = (path: string, kept: string) =>
+  `${path} is not zita's, and ${kept} already holds a kept hook. Move one of them away, then install again.`;
+
+async function kind(path: string): Promise<HookKind> {
   try {
     await lstat(path);
   } catch {
     return "none";
   }
   try {
-    return (await readFile(path, "utf8")).split("\n").some((line) => line.startsWith(MARKER)) ? "zita" : "other";
+    return (await readFile(path, "utf8")).split("\n").some((line) => line.startsWith(HOOK_MARKER)) ? "zita" : "other";
   } catch {
     return "other";
   }
@@ -114,6 +121,76 @@ async function kind(path: string): Promise<"none" | "zita" | "other"> {
 
 async function exists(path: string): Promise<boolean> {
   return (await kind(path)) !== "none";
+}
+
+/** One of zita's hooks as it is in the hooks folder: whose it is, and whether a kept `.before-zita` hook sits beside it. */
+export interface HookFound {
+  name: HookName;
+  path: string;
+  kind: HookKind;
+  /** The kept hook beside it, or `null` when there is none. */
+  kept: string | null;
+}
+
+/** zita's hooks in a checkout, or why zita does not use its hooks folder. */
+export type HooksFound = { state: "read"; dir: string; hooks: HookFound[] } | { state: "unusable"; problem: string };
+
+/** What is in the hooks folder git reads for `cwd`. Reads only; never writes. */
+export async function readHooks(cwd: string): Promise<HooksFound> {
+  const found = hooksDir(cwd);
+  if ("problem" in found) return { state: "unusable", problem: found.problem };
+  const hooks = await Promise.all(
+    HOOK_NAMES.map(async (name): Promise<HookFound> => {
+      const path = join(found.dir, name);
+      const kept = `${path}${KEPT_SUFFIX}`;
+      return { name, path, kind: await kind(path), kept: (await exists(kept)) ? kept : null };
+    }),
+  );
+  return { state: "read", dir: found.dir, hooks };
+}
+
+/** The command a developer runs, inside the repo, to install the hooks of the zita at `cli`. */
+export function installCommand(cli: string): string {
+  return `node ${/^[\w./@+-]+$/.test(cli) ? cli : quote(cli)} hooks install`;
+}
+
+function describeHook(hook: HookFound): string {
+  switch (hook.kind) {
+    case "zita":
+      return `${hook.name}: installed, runs \`zita check ${HOOK_STAGES[hook.name]}\``;
+    case "none":
+      return hook.kept === null
+        ? `${hook.name}: missing`
+        : `${hook.name}: missing; ${hook.kept} is left from an earlier install and git does not run it`;
+    case "other":
+      return hook.kept === null
+        ? `${hook.name}: ${hook.path} is not zita's`
+        : `${hook.name}: ${keptConflict(hook.path, hook.kept)}`;
+  }
+}
+
+const NOT_CHECKED = "git does not run zita's checks at commit and push";
+
+/**
+ * What `/zita status` shows about the hooks: each one's state, and, when one
+ * is not zita's, the command that installs them. `ok` is true when both are.
+ */
+export function describeHooks(found: HooksFound, cli: string): { text: string; ok: boolean } {
+  if (found.state === "unusable")
+    return { text: `Git hooks: ${found.problem} Until then, ${NOT_CHECKED}. Then run: ${installCommand(cli)}`, ok: false };
+  const ok = found.hooks.every((hook) => hook.kind === "zita");
+  const lines = [
+    ok ? `Git hooks in ${found.dir}:` : `Git hooks in ${found.dir}: not all zita's, so ${NOT_CHECKED}.`,
+    ...found.hooks.map((hook) => `  ${describeHook(hook)}`),
+  ];
+  if (!ok) lines.push(`  Install them, from inside the repo: ${installCommand(cli)}`);
+  return { text: lines.join("\n"), ok };
+}
+
+/** The notice at session start when zita's hooks are not both installed, or `null` when they are. */
+export function hooksWarning(found: HooksFound, cli: string): string | null {
+  const { text, ok } = describeHooks(found, cli);
+  return ok ? null : `zita: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
 }
 
 /** `zita hooks install`, run inside the repo. Returns the exit code. */
@@ -136,7 +213,7 @@ export async function installHooks(cwd: string, command: ZitaCommand, { out, err
     const kept = `${path}${KEPT_SUFFIX}`;
     const current = await kind(path);
     if (current === "other" && (await exists(kept))) {
-      err(`${name}: not installed. ${path} is not zita's, and ${kept} already holds a kept hook. Move one of them away, then install again.`);
+      err(`${name}: not installed. ${keptConflict(path, kept)}`);
       failed = true;
       continue;
     }

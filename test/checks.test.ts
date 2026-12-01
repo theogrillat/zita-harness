@@ -4,7 +4,7 @@ import { CHECKS } from "../src/checks.ts";
 import { zitaWith } from "../src/index.ts";
 import type { ReviewerCore } from "../src/reviewer-cores.ts";
 import type { Role } from "../src/roles.ts";
-import { loadExtension, makeContext, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
+import { loadExtension, makeContext, makeDir, makeRepo, write, writeAllApplied, writeRoles, writeZitaHooks } from "./helpers.ts";
 
 beforeEach(() => {
   vi.stubEnv("ZITA_HOME", makeDir("zita-home-"));
@@ -30,13 +30,20 @@ const core = (name: string, checks: string[], roles: Role[]): ReviewerCore => ({
   exceptRoles: [],
 });
 
-/** `/zita status` in `root`, with `reviewers` standing for the ones zita ships. */
+/**
+ * `/zita status` in `root`, with `reviewers` standing for the ones zita ships, and
+ * zita's hooks in place. The hooks block that ends it when zita is on is left out
+ * (`hooks-notice.test.ts`).
+ */
 async function status(root: string, reviewers: readonly ReviewerCore[] = []) {
+  writeZitaHooks(root);
   const { commands } = loadExtension(zitaWith({ reviewers }));
   const ctx = makeContext(root);
   await commands.get("zita")!("status", ctx);
   expect(ctx.notifications).toHaveLength(1);
-  return ctx.notifications[0]!;
+  const { message, level } = ctx.notifications[0]!;
+  const hooks = message.lastIndexOf("\n\nGit hooks");
+  return { message: hooks < 0 ? message : message.slice(0, hooks), level };
 }
 
 /** The table line for one ID, split on runs of two or more spaces. */
