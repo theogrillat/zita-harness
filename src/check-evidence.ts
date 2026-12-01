@@ -11,7 +11,7 @@
  * mapped.
  */
 import { CHECKS, type CheckDefinition } from "./checks.ts";
-import { reachOf } from "./code-scans/python.ts";
+import { reachOf, skipNotes } from "./code-scans/python.ts";
 import { CODE_SCANS } from "./code-scans/run.ts";
 import { lintOff, lintRoleNotMapped, type LintSet } from "./lint.ts";
 import { roleNotMapped, type ReviewerConfig } from "./reviews/reviewers.ts";
@@ -89,10 +89,7 @@ export function gatherEvidence(where: Surroundings): Evidence[] {
       const missing = unmappedRoles(roles, scan.roles);
       const reach = reachOf(check.id, roles.projects.length, where.notTypeScript, where.python);
       zita("code scan", missing.length > 0 ? roleOff(missing) : reach.off);
-      const skips = [
-        ...(reach.notTypeScript.length > 0 ? [`${reach.notTypeScript.join(", ")}: not TypeScript`] : []),
-        ...(reach.notReadInPython.length > 0 ? [`${reach.notReadInPython.join(", ")}: not read in Python yet`] : []),
-      ];
+      const skips = skipNotes(reach);
       if (reach.off === null && skips.length > 0) partly = `the code scan skips ${skips.join("; ")}`;
     }
     if (check.id === TYPE_CHECK.id) zita("type check", where.hasTsConfig ? null : "no tsconfig.json in the repo");

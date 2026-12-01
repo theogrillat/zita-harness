@@ -4,10 +4,11 @@
  *
  * - A test is a function whose name starts with `test`, at the top level or in a class.
  * - An assertion is an `assert` statement, a `self.assert…(…)` call, a mock's
- *   `assert_called…`-like call, or a `with pytest.raises(…)`.
+ *   `assert_called…`-like call, or a `with pytest.raises(…)`, as in
+ *   TypeScript's `expect(() => …).toThrow()` a check on a value.
  * - A branch is an `if`, `elif`, `for`, `while`, `except`, a `case` other than
- *   `case _`, `x if c else y`, each `and` and `or`, and each `for` and `if` of
- *   a comprehension.
+ *   `case _` (its guard is part of it), `x if c else y`, each `and` and `or`,
+ *   and each `for` and `if` of a comprehension.
  */
 import { parse, registerDynamicLanguage, type SgNode } from "@ast-grep/napi";
 import python from "@ast-grep/lang-python";
@@ -42,7 +43,7 @@ const MOCK_ASSERTION = /^assert_(called|any_call|has_calls|not_called|awaited|an
 const UNITTEST_ASSERTION = /^assert[A-Z]/;
 /** What a mock records about the calls made to it. */
 const CALL_RECORDS = new Set(["called", "call_count", "call_args", "call_args_list", "await_count", "await_args", "await_args_list", "mock_calls", "method_calls"]);
-/** Assertions that the code under them raises: they check what a call gave. */
+/** Assertions that the code under them raises. */
 const RAISES = /^(pytest\.raises|raises|self\.assertRaises\w*)$/;
 
 const lineOf = (node: SgNode): number => node.range().start.line + 1;
@@ -52,19 +53,28 @@ const named = (node: SgNode): SgNode[] => node.children().filter((child) => chil
 /** A `case _:` with no guard: the default, not counted, like TypeScript's `default`. */
 function isWildcardCase(node: SgNode): boolean {
   const patterns = node.children().filter((child) => child.kind() === "case_pattern");
-  return patterns.length === 1 && patterns[0]!.text() === "_" && !node.children().some((child) => child.kind() === "if_clause");
+  return patterns.length === 1 && patterns[0]?.text() === "_" && node.field("guard") === null;
+}
+
+/** Whether a node adds a branch. A `case` guard is part of its `case`; the default `case _` adds none. */
+function isBranch(node: SgNode): boolean {
+  if (node.kind() === "case_clause") return !isWildcardCase(node);
+  return node.kind() !== "if_clause" || node.parent()?.kind() !== "case_clause";
 }
 
 function complexityOf(node: SgNode): number {
-  const branches = node
-    .findAll({ rule: { any: [...BRANCHES, "case_clause"].map((kind) => ({ kind })) } })
-    .filter((found) => found.kind() !== "case_clause" || !isWildcardCase(found));
-  return 1 + branches.length;
+  return 1 + node.findAll({ rule: { any: [...BRANCHES, "case_clause"].map((kind) => ({ kind })) } }).filter(isBranch).length;
 }
 
-/** Whether `node` sits under `if TYPE_CHECKING:`, so it is there for the type checker only. */
+const contains = (outer: SgNode, inner: SgNode): boolean =>
+  outer.range().start.index <= inner.range().start.index && inner.range().end.index <= outer.range().end.index;
+
+/** Whether `node` sits in the body of `if TYPE_CHECKING:`, so it is there for the type checker only. */
 function isTypeOnly(node: SgNode): boolean {
-  return node.ancestors().some((ancestor) => ancestor.kind() === "if_statement" && /^(typing\.)?TYPE_CHECKING$/.test(ancestor.field("condition")?.text() ?? ""));
+  return node.ancestors().some((ancestor) => {
+    const body = ancestor.kind() === "if_statement" && /^(typing\.)?TYPE_CHECKING$/.test(ancestor.field("condition")?.text() ?? "") ? ancestor.field("consequence") : null;
+    return body !== null && contains(body, node);
+  });
 }
 
 function importsOf(root: SgNode): Import[] {
@@ -144,9 +154,9 @@ function assertionsOf(root: SgNode): { node: SgNode; assertion: Assertion }[] {
     const callee = call.field("function");
     const name = calleeName(call);
     if (callee?.kind() === "attribute" && MOCK_ASSERTION.test(name)) return [{ node: call, assertion: { line: lineOf(call), on: "calls made" as const } }];
-    if (RAISES.test(callee?.text() ?? "") && call.parent()?.kind() === "with_item") {
-      return [{ node: call, assertion: { line: lineOf(call), on: "result of a call" as const } }];
-    }
+    // `with pytest.raises(E):`, or `with pytest.raises(E) as caught:`.
+    const item = call.parent()?.kind() === "as_pattern" ? call.parent()?.parent() : call.parent();
+    if (RAISES.test(callee?.text() ?? "") && item?.kind() === "with_item") return [{ node: call, assertion: { line: lineOf(call), on: "value" as const } }];
     if (callee?.kind() === "attribute" && UNITTEST_ASSERTION.test(name)) {
       const args = call.field("arguments");
       return [{ node: call, assertion: { line: lineOf(call), on: onOf(args === null ? null : (named(args)[0] ?? null), args ?? call) } }];
@@ -156,13 +166,16 @@ function assertionsOf(root: SgNode): { node: SgNode; assertion: Assertion }[] {
   return [...statements, ...calls].toSorted((first, second) => first.node.range().start.index - second.node.range().start.index);
 }
 
-const contains = (outer: SgNode, inner: SgNode): boolean =>
-  outer.range().start.index <= inner.range().start.index && inner.range().end.index <= outer.range().end.index;
+/** Whether a definition sits at the top level of the file, or directly in a class. */
+function isTopLevelOrMethod(definition: SgNode): boolean {
+  const holder = written(definition).parent();
+  return holder?.kind() === "module" || (holder?.kind() === "block" && holder.parent()?.kind() === "class_definition");
+}
 
 function testsOf(root: SgNode, asserting: readonly SgNode[]): TestCase[] {
   return root
     .findAll({ rule: { kind: "function_definition" } })
-    .filter((fn) => (fn.field("name")?.text() ?? "").startsWith("test"))
+    .filter((fn) => (fn.field("name")?.text() ?? "").startsWith("test") && isTopLevelOrMethod(fn))
     .map((fn) => {
       const body = fn.field("body");
       const statements = body === null ? [] : named(body);
@@ -175,9 +188,11 @@ function testsOf(root: SgNode, asserting: readonly SgNode[]): TestCase[] {
 export function readPython(path: string, source: string): ModelFile {
   const root = parsePython(source);
   const assertions = assertionsOf(root);
+  const first = named(root)[0];
   return {
     path,
     language: "python",
+    line: first === undefined ? 1 : lineOf(first),
     complexity: complexityOf(root),
     imports: importsOf(root),
     functions: root.findAll({ rule: { any: [{ kind: "function_definition" }, { kind: "lambda" }] } }).map(functionOf),

@@ -64,6 +64,14 @@ export function reachOf(id: string, projects: number, notTypeScript: readonly st
   return { off, notTypeScript: neither, notReadInPython };
 }
 
+/** Each group of projects a check skips, with why: `api: not read in Python yet`. */
+export function skipNotes(reach: Reach): string[] {
+  return [
+    ...(reach.notTypeScript.length > 0 ? [`${reach.notTypeScript.join(", ")}: not TypeScript`] : []),
+    ...(reach.notReadInPython.length > 0 ? [`${reach.notReadInPython.join(", ")}: not read in Python yet`] : []),
+  ];
+}
+
 /** The role-map projects that are Python. A project can be TypeScript as well. */
 export function pythonProjects(map: RoleMap): string[] {
   return map.projects.filter((project) => underPythonProject(map.base, resolve(map.base, project.root))).map((project) => project.name);
