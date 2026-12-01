@@ -257,7 +257,7 @@ describe("a finding the agent disputed", () => {
 
     const id = idOf(root);
     // The agent's shell cannot settle it.
-    const refused = zita(root, "disputes", "waive", id, "fine");
+    const refused = run(process.execPath, [CLI, "disputes", "waive", id, "fine"], root, { ...env, PI_CODING_AGENT: "true" });
     expect(refused.code).toBe(1);
     expect(refused.stderr).toContain("Refused: only a person settles a dispute");
     expect(zita(root, "check", "push").code).toBe(1);
@@ -276,6 +276,8 @@ describe("a finding the agent disputed", () => {
     expect(JSON.parse(person(root, "disputes", "--json").stdout)).toEqual([
       expect.objectContaining({ id, state: "waived", check: "DAT-6", file: "src/user.ts", reason: "input is already parsed by the caller", settledBy: "person", settledReason: "the caller parses it" }),
     ]);
+    // The summary counts it per check.
+    expect(person(root, "findings").stdout).toMatch(/ +1 +0 +DAT-6 No blind casts/);
     expect(logged(root, "settlement")).toEqual([expect.objectContaining({ id, check: "DAT-6", state: "waived", settledBy: "person", reason: "the caller parses it" })]);
   });
 

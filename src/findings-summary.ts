@@ -12,6 +12,7 @@ import { z } from "zod";
 import { findCheck } from "./checks.ts";
 import { repoHome } from "./home.ts";
 import { findGitRoot } from "./locate.ts";
+import { VERDICTS } from "./turn-end/disputes.ts";
 import { FINDINGS_LOG } from "./turn-end/log.ts";
 
 const RunSchema = z.object({ type: z.literal("run"), time: z.string(), stage: z.string() });
@@ -34,7 +35,7 @@ const SettlementSchema = z.object({
   type: z.literal("settlement"),
   time: z.string(),
   check: z.string(),
-  state: z.enum(["upheld", "waived"]),
+  state: z.enum(VERDICTS),
 });
 /** One line of the findings log: a run, a finding of that run, the agent's decision on a finding, or a dispute's settlement. */
 const LogRecordSchema = z.discriminatedUnion("type", [RunSchema, FindingSchema, DecisionSchema, SettlementSchema]);

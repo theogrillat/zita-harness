@@ -3,6 +3,7 @@ import type { Repo } from "./repo.ts";
 import type { Stage } from "./run.ts";
 import type { Toolbox, Where } from "./toolbox.ts";
 import type { Role } from "../roles.ts";
+import type { Settler, Verdict } from "./disputes.ts";
 
 /**
  * What runs again at a gate, besides the turn-end checks: the repo's rules,
@@ -23,8 +24,8 @@ interface AgentDispute {
 export type ShownDispute =
   | (AgentDispute & { state: "open" })
   | (AgentDispute & {
-      state: "upheld" | "waived";
-      settledBy: "person" | "judge";
+      state: Verdict;
+      settledBy: Settler;
       settledAt: string;
       settledReason: string;
     });
@@ -110,10 +111,6 @@ export function describeDispute(dispute: ShownDispute): string {
   }
 }
 
-/** Whether a finding's dispute keeps it from the agent: open or waived. An upheld one goes back to it. */
-export function heldForPerson(finding: CheckFinding): boolean {
-  return finding.dispute !== undefined && finding.dispute.state !== "upheld";
-}
 
 /** A finding as shown to a person: its line, then its dispute on the next line when it has one. */
 export function showFinding(finding: CheckFinding): string {

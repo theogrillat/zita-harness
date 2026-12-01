@@ -69,6 +69,7 @@ import { isUnread, type RoleMap } from "../roles.ts";
 import { isCheckId } from "../checks.ts";
 import {
   disputeOf,
+  putToAgent,
   readDisputes,
   recordDispute,
   type DisputeKey,
@@ -683,7 +684,8 @@ export default function pairProgrammer(
     const disputes = await readDisputes(stateDir);
     return raised.filter((finding) => {
       const key = keyOfJob(job, finding.quote);
-      return key === null || disputeOf(disputes, key)?.state !== "waived";
+      const dispute = key === null ? undefined : disputeOf(disputes, key);
+      return dispute === undefined || putToAgent(dispute.state, "edit");
     });
   }
 

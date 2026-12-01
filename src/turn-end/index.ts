@@ -12,8 +12,8 @@
 import { createHash } from "node:crypto";
 import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { checkChange } from "./check-change.ts";
-import { keyOf } from "./disputes.ts";
-import { describeDispute, formatFinding, heldForPerson, showFinding, type CheckFinding } from "./findings.ts";
+import { keyOf, putToAgent } from "./disputes.ts";
+import { describeDispute, formatFinding, showFinding, type CheckFinding } from "./findings.ts";
 import { logRun, type RunOutcome } from "./log.ts";
 import { isRepeat, type TurnEndRun } from "./repeat.ts";
 import { FINDINGS_MESSAGE, type DecisionDesk, type OutsideFinding } from "../reviews/index.ts";
@@ -60,6 +60,19 @@ function toDecision(change: string, finding: CheckFinding): OutsideFinding {
   };
 }
 
+/** The findings held from the agent by their dispute, as the developer is shown them: the open ones wait for a person, the waived ones are notes. */
+function describeHeld(held: readonly CheckFinding[]): string {
+  const list = (findings: readonly CheckFinding[]) => findings.map((finding) => `- ${showFinding(finding)}`);
+  const open = held.filter((finding) => finding.dispute?.state === "open");
+  const waived = held.filter((finding) => finding.dispute?.state === "waived");
+  return [
+    ...(open.length > 0
+      ? [`zita: open disputes wait for a person (${String(open.length)}). The agent is not sent back with them; each stops the push until it is settled with \`zita disputes\`:`, ...list(open)]
+      : []),
+    ...(waived.length > 0 ? [`zita: waived disputes, notes only (${String(waived.length)}):`, ...list(waived)] : []),
+  ].join("\n");
+}
+
 function show(ctx: ExtensionContext, message: string, level: "info" | "warning"): void {
   if (ctx.hasUI) ctx.ui.notify(message, level);
   else process.stdout.write(`${message}\n`);
@@ -89,14 +102,9 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
       show(ctx, `zita: some judged checks wait for a later run:\n${describeUnjudged(run.unjudged)}`, "warning");
 
     // A finding with an open or waived dispute is not put to the agent again: it waits for a person, or a person waived it.
-    const forAgent = run.findings.filter((finding) => !heldForPerson(finding));
-    const open = run.findings.filter((finding) => finding.dispute?.state === "open");
-    if (open.length > 0)
-      show(
-        ctx,
-        `zita: open disputes wait for a person (${String(open.length)}). The agent is not sent back with them; each stops the push until it is settled with \`zita disputes\`:\n${open.map((finding) => `- ${showFinding(finding)}`).join("\n")}`,
-        "info",
-      );
+    const forAgent = run.findings.filter((finding) => finding.dispute === undefined || putToAgent(finding.dispute.state, "turn-end"));
+    const held = run.findings.filter((finding) => !forAgent.includes(finding));
+    if (held.length > 0) show(ctx, describeHeld(held), "info");
     const blocking = forAgent.filter((finding) => finding.blocking);
     // A verdict the judge gave in this run is put to the agent once, though it does not block.
     const judged = forAgent.filter((finding) => !finding.blocking && finding.judged === "new");
