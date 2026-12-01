@@ -7,9 +7,9 @@ import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { relative, sep } from "node:path";
 import type { Code } from "../code-scans/code.ts";
-import { isJudged } from "../code-scans/code.ts";
 import type { Found, TurnEndCheck } from "../turn-end/findings.ts";
 import type { Layout } from "../turn-end/layout.ts";
+import { isSourceFile } from "../turn-end/report.ts";
 import { baseCommit } from "../turn-end/git-repo.ts";
 import type { Repo } from "../turn-end/repo.ts";
 import type { Toolbox } from "../turn-end/toolbox.ts";
@@ -47,9 +47,9 @@ export function commitsTouching(history: History, path: string): Commit[] {
   return history.commits.filter((commit) => commit.files.includes(path));
 }
 
-/** Shared code that runs in production: TypeScript that plays core or platform, not a test. */
+/** Shared code that runs in production: a source file, in any language, that plays core or platform, not a test. */
 export function isSharedProductionCode(layout: Layout, path: string): boolean {
-  return isJudged(layout, path) && !layout.plays(path, "test") && (layout.plays(path, "core") || layout.plays(path, "platform"));
+  return isSourceFile(path) && !layout.plays(path, "test") && (layout.plays(path, "core") || layout.plays(path, "platform"));
 }
 
 function tryGit(cwd: string, args: readonly string[]): string | null {

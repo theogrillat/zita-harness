@@ -409,6 +409,12 @@ describe("SIM-5 no copy-paste", () => {
     ]);
   });
 
+  test("reads Python too, its stubs left out", () => {
+    expect(copyScope(["apps/server/src/common/clock.py", "apps/server/src/common/clock.pyi", "apps/server/scripts/s.py"], pigen())).toEqual([
+      "apps/server/src/common/clock.py",
+    ]);
+  });
+
   test("an unreadable report is refused", () => {
     expect(() => readCopies(JSON.stringify({ duplicates: [{ firstFile: {} }] }))).toThrow(/^jscpd's report does not have the shape/);
   });
