@@ -256,8 +256,10 @@ describe("the repo's test commands", () => {
   test("TST-21 reruns each project's tests as the push runs them, shuffled with its shuffle arguments, in the runner's order without them", async () => {
     const run = async (pytest: ProjectTests) => {
       const root = stackRepo();
-      // The reruns work on a copy of the tree, which git lists.
+      // The reruns work on a copy of the tree, which git lists. The programs sit in an ignored folder, as a
+      // virtual environment does: the copy has none, and they are found in the working tree.
       execFileSync("git", ["init", "-q"], { cwd: root });
+      write(root, ".gitignore", "bin/\n");
       const tools = fakeTools({
         roles: pigenMap(),
         base: root,

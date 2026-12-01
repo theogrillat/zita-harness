@@ -12,13 +12,13 @@ import { CHANGED_PLACEHOLDER, JUNIT_PLACEHOLDER, LCOV_PLACEHOLDER, notSet, REPOR
 import { isExecutable, which, type ToolRun } from "../tools.ts";
 import { TOOL_MISSING, type Off } from "./findings.ts";
 import type { Layout } from "./layout.ts";
+import { PREVIEW_LENGTH } from "./report.ts";
 import type { Repo } from "./repo.ts";
 import type { RoleMap } from "../roles.ts";
 import type { Stage } from "./run.ts";
 import { readJUnit, readLcov, type LineCoverage, type TestCase } from "./test-reports.ts";
 import type { Toolbox } from "./toolbox.ts";
 
-const PREVIEW_LENGTH = 300;
 
 /** A project whose tests zita can run: its name and root from the role map, its commands from the stack. */
 export interface TestProject {
@@ -140,7 +140,9 @@ export async function runProject(
   if (args === null) return null;
   const changed = changedUnder(project, options.repo, options.layout);
   if (args.includes(CHANGED_PLACEHOLDER) && changed.length === 0) return null;
-  const program = await locateProgram(options.base, project, args, tools.env);
+  // A copy of the tree holds only what git lists: a program in an ignored folder (a virtual environment, say) is found in the working tree.
+  let program = await locateProgram(options.base, project, args, tools.env);
+  if ("missing" in program && options.base !== tools.base) program = await locateProgram(tools.base, project, args, tools.env);
   if ("missing" in program) throw new Error(program.missing);
   const reports = await mkdtemp(join(tools.scratch, "reports-"));
   const junit = join(reports, "junit.xml");

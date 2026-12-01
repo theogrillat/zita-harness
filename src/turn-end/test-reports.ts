@@ -1,12 +1,12 @@
 /**
  * The two standard reports the test checks read, whatever runs the tests:
- * JUnit XML for which tests passed, and LCOV for which lines ran. vitest,
- * pytest with coverage.py, and most other runners write both.
+ * JUnit XML for which tests passed, and LCOV for which lines ran. Most test
+ * runners and coverage tools write both.
  */
 import { realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { extname, isAbsolute, relative, resolve } from "node:path";
+import { PREVIEW_LENGTH } from "./report.ts";
 
-const PREVIEW_LENGTH = 300;
 
 /** One element of an XML document: enough of XML to read a JUnit report. */
 interface XmlElement {
@@ -112,6 +112,8 @@ export type TestCase = {
 /** Finds the repo's file a report names: a path, absolute or relative, or a dotted module name. */
 function fileResolver(files: readonly string[], roots: readonly string[]): (named: string | undefined) => string | null {
   const known = new Set(files);
+  /** The extensions of the repo's files: a name ending in one is a file name, never a module name. */
+  const extensions = new Set(files.map((file) => extname(file)).filter((ext) => ext !== ""));
   const byStem = new Map<string, string>();
   for (const file of files) {
     const stem = file.replace(/\.[^./]+$/, "");
@@ -129,8 +131,8 @@ function fileResolver(files: readonly string[], roots: readonly string[]): (name
     }
     const plain = path.replace(/^\.\//, "");
     if (known.has(plain)) return plain;
-    // A module name, as some runners write the class of a test: `tests.test_clock.TestClock`. A file name is not one.
-    if (!/^[\w.]+$/.test(plain) || /\.(py|[cm]?[jt]sx?)$/.test(plain)) return null;
+    // A dotted module name, as some runners write the class of a test. A file name is not one.
+    if (!/^[\w.]+$/.test(plain) || extensions.has(extname(plain))) return null;
     const parts = plain.split(".");
     for (let count = parts.length; count > 0; count -= 1) {
       const file = byStem.get(parts.slice(0, count).join("/"));
@@ -218,7 +220,8 @@ export function readLcov(tool: string, text: string, root: string): LineCoverage
       const path = isAbsolute(named)
         ? roots.map((base) => relative(base, named).split("\\").join("/")).find((inside) => !inside.startsWith(".."))
         : named.replace(/^\.\//, "");
-      lines = path === undefined ? null : (coverage.get(path) ?? new Map<number, number>());
+      // A file outside the folder the runner ran in is not the project's.
+      lines = path === undefined || path.startsWith("../") ? null : (coverage.get(path) ?? new Map<number, number>());
       if (path !== undefined && lines !== null) coverage.set(path, lines);
     } else if (line.startsWith("DA:") && lines !== null) {
       const [at, hits] = line.slice(3).split(",").map(Number);

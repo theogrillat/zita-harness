@@ -92,7 +92,7 @@ export function withoutUnreadFindings(run: CheckRun, roles: RoleMap): CheckRun {
   };
 }
 
-/** The repo's library names for the code scans and its test command; none when `zita.json` cannot be read. */
+/** The repo's library names for the code scans; none when `zita.json` cannot be read. */
 async function readCodeSettings(zitaDir: string): Promise<CodeSettings> {
   const config = await readConfig(zitaDir);
   return codeSettings(config.ok ? config.config : null);

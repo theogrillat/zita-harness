@@ -88,8 +88,7 @@ export const refactorSurvivalCheck: TurnEndCheck = {
         if (refactor(tree, repo, layout, tools, targets) === 0) return [];
         const after = await runVitestIn(tree, tools, related, "tests-after-refactor", repo.files);
         return after
-          .filter((test) => test.status === "failed" && passing.has(`${test.file} ${test.name}`))
-          .flatMap((test) => (test.status === "failed" ? [test] : []))
+          .flatMap((test) => (test.status === "failed" && passing.has(`${test.file} ${test.name}`) ? [test] : []))
           .map((test) => ({
             blocking: true,
             message: `this test passes, and fails once the private names of the changed files are renamed: ${test.name}. ${test.failure}. It depends on how the code is written, not on what it does`,

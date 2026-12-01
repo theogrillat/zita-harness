@@ -10,7 +10,7 @@
  */
 import type { Found, Off, StagesHere, TurnEndCheck } from "../findings.ts";
 import { layoutOf, type Layout } from "../layout.ts";
-import { isCodeFile } from "../report.ts";
+import { isCodeFile, isSourceFile } from "../report.ts";
 import type { Repo } from "../repo.ts";
 import type { LineCoverage, TestCase } from "../test-reports.ts";
 import { commandsOff, measures, runProject, stagesOf, testProjects, writesCoverage, type ProjectRun } from "../test-runner.ts";
@@ -65,7 +65,7 @@ export function failedTests(cases: readonly TestCase[]): Found[] {
  */
 function mustBeCovered(path: string, layout: Layout, coverage: LineCoverage): boolean {
   return (
-    (isCodeFile(path) || coverage.has(path)) &&
+    (isSourceFile(path) || coverage.has(path)) &&
     !/(^|\/)[^/]+\.config\.[^/]+$/.test(path) &&
     layout.playsAnyRole(path) &&
     !layout.plays(path, "test") &&
@@ -76,7 +76,7 @@ function mustBeCovered(path: string, layout: Layout, coverage: LineCoverage): bo
 
 /** A file of only types has nothing to run, so no test can cover it. */
 function hasRuntimeCode(content: string): boolean {
-  return /\bfunction\b|\bclass\b|\bdef\b|=>|^\s*(export\s+)?(const|let)\s+\w+\s*=/m.test(content);
+  return /\bfunction\b|\bclass\b|=>|^\s*(export\s+)?(const|let)\s+\w+\s*=/m.test(content);
 }
 
 const COVERAGE_FIX = "testing › A test must be able to fail";
