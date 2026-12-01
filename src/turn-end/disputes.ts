@@ -9,8 +9,8 @@
  *
  * A dispute is open until it is settled: upheld (the finding is right, fix it)
  * or waived (the finding is wrong here). A person settles it with
- * `zita disputes`; the judge may settle it too (its own ticket), and a person
- * can reverse the judge's verdict. The gates treat each state as follows:
+ * `zita disputes`; the judge settles the ones it may at turn end
+ * (`judged/dispute-judge.ts`), and a person can reverse its verdict. The gates treat each state as follows:
  *
  * - waived: a note everywhere, never put to the agent again;
  * - upheld: blocks everywhere, and cannot be disputed again;
@@ -200,6 +200,11 @@ function blocksWith(state: DisputeState, stage: Stage, blocking: boolean): boole
   }
 }
 
+/** The finding with its dispute shown under it, blocking at `stage` as the dispute's state says. */
+export function withDispute(finding: CheckFinding, dispute: Dispute, stage: Stage): CheckFinding {
+  return { ...finding, blocking: blocksWith(dispute.state, stage, finding.blocking), dispute: shownDispute(dispute) };
+}
+
 /**
  * Shows each finding of `run` with the dispute of the same problem, and
  * whether it blocks at `stage` given that dispute's state. Drops from `dir`
@@ -211,9 +216,7 @@ export async function withDisputes(dir: string, run: CheckRun, stage: Stage): Pr
   if (disputes.length === 0) return run;
   const findings = run.findings.map((finding) => {
     const dispute = disputeOf(disputes, keyOf(finding));
-    return dispute === undefined
-      ? finding
-      : { ...finding, blocking: blocksWith(dispute.state, stage, finding.blocking), dispute: shownDispute(dispute) };
+    return dispute === undefined ? finding : withDispute(finding, dispute, stage);
   });
   const failed = new Set(run.findings.filter((finding) => finding.message.startsWith(CHECK_FAILED)).map((finding) => finding.check));
   const standing = disputes.filter(

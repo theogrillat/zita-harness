@@ -8,8 +8,13 @@
  * through the reviewers' decision step. When it stops again having changed
  * nothing, and no blocking finding is new, the turn ends and the findings go
  * to the developer.
+ *
+ * Before that, the judge settles each open dispute it may: a waived one blocks
+ * nowhere, an upheld one sends the agent back with the judge's reason. Each
+ * verdict shows as a card.
  */
 import { createHash } from "node:crypto";
+import { dirname } from "node:path";
 import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { checkChange } from "./check-change.ts";
 import { keyOf, putToAgent } from "./disputes.ts";
@@ -17,6 +22,8 @@ import { describeDispute, formatFinding, showFinding, type CheckFinding } from "
 import { logRun, type RunOutcome } from "./log.ts";
 import { isRepeat, type TurnEndRun } from "./repeat.ts";
 import { FINDINGS_MESSAGE, type DecisionDesk, type OutsideFinding } from "../reviews/index.ts";
+import { DECISION_MESSAGE, type CardDetails } from "../reviews/finding-card.ts";
+import { judgeDisputes, type DisputeJudgement } from "../judged/dispute-judge.ts";
 import type { TypeCheck } from "../type-check.ts";
 import { describeUnjudged, type Court } from "../judged/judge.ts";
 import type { ZoneSession } from "../zones.ts";
@@ -31,13 +38,24 @@ export interface TurnEndSetup {
   typeCheck(): TypeCheck | undefined;
   /** The judge the judged checks ask, with the verdicts it gave before. */
   court(ctx: ExtensionContext): Court;
+  /** The judge that settles open disputes, on the repo's judge model, with the verdicts it gave before. */
+  disputeCourt(ctx: ExtensionContext): Promise<Court>;
   /** The sessions whose zone override the turn end follows: none when this session holds no override, else this session alone. */
   zoneSessions(): readonly ZoneSession[];
 }
 
-/** One stable ID per finding and change: an edit makes every finding new, to be decided again. */
+/**
+ * A finding as the agent is asked about it. An upheld dispute counts with its
+ * settlement: a verdict given since the agent disputed it is news, so the
+ * finding is a new question, sent back once more.
+ */
+function askedAs(finding: CheckFinding): string {
+  return finding.dispute?.state === "upheld" ? `${formatFinding(finding)} · upheld ${finding.dispute.settledAt}` : formatFinding(finding);
+}
+
+/** One stable ID per finding and change: an edit, or an upheld verdict, makes a finding new, to be decided again. */
 function idOf(change: string, finding: CheckFinding): string {
-  return createHash("sha256").update(JSON.stringify([change, formatFinding(finding)])).digest("hex").slice(0, 16);
+  return createHash("sha256").update(JSON.stringify([change, askedAs(finding)])).digest("hex").slice(0, 16);
 }
 
 function toDecision(change: string, finding: CheckFinding): OutsideFinding {
@@ -73,6 +91,30 @@ function describeHeld(held: readonly CheckFinding[]): string {
   ].join("\n");
 }
 
+/** The card of a judge's verdict on a dispute: the finding, then the verdict and the judge's reason. */
+function verdictCard(judgement: Extract<DisputeJudgement, { settled: unknown }>): { content: string; details: CardDetails } {
+  const { finding, settled, reason } = judgement;
+  const details = {
+    title: `${finding.check} · ${finding.message}`,
+    file: finding.file ?? "",
+    line: finding.line ?? 0,
+    evidence: `Disputed by the agent: “${finding.dispute?.reason ?? ""}”`,
+    decision: settled === "waived" ? "judge-waived" : "judge-upheld",
+    reason,
+    reviewer: "turn-end judge",
+  } satisfies CardDetails;
+  const verdict = settled === "waived" ? "Waived by the judge: a note, it blocks nowhere." : "Upheld by the judge: it blocks until it is fixed.";
+  return { content: `**${verdict}**\n\n${showFinding(finding)}\n\n**The judge's reason:** ${reason}`, details };
+}
+
+/** The disputes the judge could not settle, as the developer is told: each stays open. */
+function describeUnsettled(failed: readonly Extract<DisputeJudgement, { failed: string }>[]): string {
+  return [
+    `zita: the judge could not settle ${String(failed.length)} dispute${failed.length === 1 ? "" : "s"}; each stays open and waits for a person:`,
+    ...failed.map(({ finding, failed: why }) => `- ${formatFinding(finding)}: ${why}`),
+  ].join("\n");
+}
+
 function show(ctx: ExtensionContext, message: string, level: "info" | "warning"): void {
   if (ctx.hasUI) ctx.ui.notify(message, level);
   else process.stdout.write(`${message}\n`);
@@ -96,7 +138,16 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
       zoneSessions: setup.zoneSessions(),
     });
     if (checked === null) return undefined;
-    const { run, size, fingerprint } = checked;
+    const { size, fingerprint } = checked;
+    // The judge settles the open disputes it may before anything is put to the agent.
+    const settled = await judgeDisputes(checked.run, await setup.disputeCourt(ctx), stateDir, dirname(setup.zitaDir(ctx.cwd)));
+    const run = settled.run;
+    for (const judgement of settled.judgements) {
+      if ("failed" in judgement) continue;
+      pi.sendMessage({ customType: DECISION_MESSAGE, display: true, ...verdictCard(judgement) }, { triggerTurn: false });
+    }
+    const unsettled = settled.judgements.filter((judgement) => "failed" in judgement);
+    if (unsettled.length > 0) show(ctx, describeUnsettled(unsettled), "warning");
     // A judge that cannot answer is reported to the developer, and never blocks.
     if (run.unjudged !== undefined && run.unjudged.length > 0)
       show(ctx, `zita: some judged checks wait for a later run:\n${describeUnjudged(run.unjudged)}`, "warning");
@@ -112,7 +163,7 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
     const toDecide = forAgent.filter((finding) => finding.blocking || finding.judged !== "known");
     // What sends the agent back: the blocking findings and the new verdicts. A run that only repeats them changed nothing.
     const sendsBack = [...blocking, ...judged];
-    const now: TurnEndRun = { change: fingerprint, sendsBack: sendsBack.map(formatFinding) };
+    const now: TurnEndRun = { change: fingerprint, sendsBack: sendsBack.map(askedAs) };
     const repeat = isRepeat(last, now);
     last = now;
 

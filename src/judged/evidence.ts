@@ -7,11 +7,14 @@ import type { Repo } from "../turn-end/repo.ts";
 /** Enough to judge a function or a small file, without paying for a large one. */
 const MAX_CHARACTERS = 6000;
 
+/** `text`, cut off when it is very long. */
+function cutOff(text: string): string {
+  return text.length > MAX_CHARACTERS ? `${text.slice(0, MAX_CHARACTERS)}\n… (cut off)` : text;
+}
+
 /** The text of a piece of code under a heading, cut off when it is very long. */
 export function excerpt(heading: string, code: Node): string {
-  const text = code.getText();
-  const shown = text.length > MAX_CHARACTERS ? `${text.slice(0, MAX_CHARACTERS)}\n… (cut off)` : text;
-  return `${heading}:\n${shown}`;
+  return `${heading}:\n${cutOff(code.getText())}`;
 }
 
 /** The production files the change touched: added or modified, not tests. */
@@ -40,6 +43,34 @@ const CODE_SKILLS = [
 /** Headings every paradigm has that hold no approach of their own. */
 const NOT_AN_APPROACH = /^(Gotchas|Red flags|Quick reference|Provenance)\b/;
 
+/**
+ * What a finding's fix points to, as zita's paradigm says it: the section for
+ * `skill › Section`, the whole paradigm for a skill alone, cut off when very
+ * long. Null when it names no paradigm or section zita has.
+ */
+export function paradigmText(fix: string): string | null {
+  const [skill = "", section] = fix.split(" › ").map((part) => part.trim());
+  if (!/^[a-z-]+$/.test(skill)) return null;
+  let text: string;
+  try {
+    text = readFileSync(`${PARADIGMS_DIR}${skill}.md`, "utf8");
+  } catch {
+    return null;
+  }
+  if (section !== undefined) {
+    const headings = headingsOf(text);
+    const at = headings.findIndex((heading) => heading.title === section);
+    if (at === -1) return null;
+    text = text.slice(headings[at]!.index, headings[at + 1]?.index);
+  }
+  return cutOff(text.trim());
+}
+
+/** A paradigm's `## ` headings, trimmed, with where each starts. */
+function headingsOf(text: string): { title: string; index: number }[] {
+  return [...text.matchAll(/^## (.+)$/gm)].map((match) => ({ title: (match[1] ?? "").trim(), index: match.index }));
+}
+
 let sections: string[] | null = null;
 
 /**
@@ -49,8 +80,8 @@ let sections: string[] | null = null;
  */
 export function codeSections(): readonly string[] {
   sections ??= CODE_SKILLS.flatMap((skill) =>
-    [...readFileSync(`${PARADIGMS_DIR}${skill}.md`, "utf8").matchAll(/^## (.+)$/gm)]
-      .map(([, heading = ""]) => heading.trim())
+    headingsOf(readFileSync(`${PARADIGMS_DIR}${skill}.md`, "utf8"))
+      .map(({ title }) => title)
       .filter((heading) => !NOT_AN_APPROACH.test(heading))
       .map((heading) => `${skill} › ${heading}`),
   );
