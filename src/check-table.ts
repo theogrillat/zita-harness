@@ -7,7 +7,7 @@ import { lintOff, lintRoleNotMapped, type LintSet } from "./lint.ts";
 import { describeRoleMap } from "./role-table.ts";
 import { unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 import { describeRefusal, ruleRoleNotMapped, type RuleSet } from "./rules.ts";
-import { PYTHON_MARKERS, type Reach, READ_IN_PYTHON, reachOf } from "./code-scans/python.ts";
+import { PYTHON_MARKERS, type Reach, READ_IN_PYTHON, reachOf, skipNotes } from "./code-scans/python.ts";
 import { CODE_SCANS } from "./code-scans/run.ts";
 import { describeThresholds, type ThresholdSet } from "./thresholds.ts";
 import { describeStack, stackFlagged, type Stack } from "./stack.ts";
@@ -33,11 +33,9 @@ function offReason(roles: RoleMap, needed: readonly Role[], other: string | null
 
 /** The projects a code scan or judged check skips, and why, after its blocking tag. */
 function skippedNote(reach: Reach): string {
-  const notes = [
-    ...(reach.notTypeScript.length > 0 ? [`off in ${reach.notTypeScript.join(", ")}: not TypeScript`] : []),
-    ...(reach.notReadInPython.length > 0 ? [`off in ${reach.notReadInPython.join(", ")}: not read in Python yet`] : []),
-  ];
-  return notes.map((note) => `; ${note}`).join("");
+  return skipNotes(reach)
+    .map((note) => `; off in ${note}`)
+    .join("");
 }
 
 function reviewerName(reviewer: ReviewerConfig, index: number): string {

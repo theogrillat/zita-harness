@@ -10,7 +10,6 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Code, CodeScan } from "../../src/code-scans/code.ts";
 import { loadCode } from "../../src/code-scans/code.ts";
 import { pythonProjects } from "../../src/code-scans/python.ts";
-import { readPython } from "../../src/code-scans/read-python.ts";
 import { CODE_SCANS, runCodeScans } from "../../src/code-scans/run.ts";
 import { tooComplexToTestScan } from "../../src/code-scans/scans/tst-11-too-complex-to-test.ts";
 import { smallTestsScan } from "../../src/code-scans/scans/tst-13-small-tests.ts";
@@ -52,8 +51,15 @@ function run(scan: CodeScan, files: Files, base: Files = {}) {
   return scan.run(python(files), fakeRepo({ base, head: files }), DEFAULT_THRESHOLDS).map((found) => ({ check: scan.id, ...found }));
 }
 
-describe("the Python reader", () => {
-  test("counts each place a function can branch, but not `case _`", () => {
+describe("what the Python reader reads, through the scans", () => {
+  const FILE = "api/app/pick.py";
+  /** TST-11 with no floor on complexity or imports: every function is reported with its counts. */
+  const counts = (source: string) =>
+    tooComplexToTestScan
+      .run(python({ [FILE]: source }), fakeRepo({ head: { [FILE]: source } }), { ...DEFAULT_THRESHOLDS, "complex-function-complexity-min": 0, "complex-function-imports-min": 0 })
+      .map((found) => found.message.split(". ")[0]);
+
+  test("counts each place a function can branch, a guarded case once, and not `case _`", () => {
     const source = [
       "def pick(a, b):",
       "    if a and b:",
@@ -71,33 +77,30 @@ describe("the Python reader", () => {
       "    match a:",
       "        case 1:",
       "            pass",
+      "        case 2 if b:",
+      "            pass",
       "        case _:",
       "            pass",
       "    return [x for x in a if x] if b else None",
     ].join("\n");
-    // if, and, elif, or, for, while, except, case 1, comprehension for and if, `if … else`.
-    expect(readPython("app/pick.py", source).functions).toMatchObject([{ name: "pick", line: 1, complexity: 12 }]);
+    // if, and, elif, or, for, while, except, case 1, case 2, comprehension for and if, `if … else`.
+    expect(counts(source)).toEqual(["pick has complexity 13 and works with 0 imports ()"]);
   });
 
-  test("reads imports by the name the file uses, and those under TYPE_CHECKING as for types only", () => {
-    const source = "import os\nimport a.b as ab\nfrom m import x, y as z\nfrom typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from t import T\nfrom w import *\n";
-    expect(readPython("app/m.py", source).imports).toEqual([
-      { name: "os", kind: "module", typeOnly: false },
-      { name: "ab", kind: "module", typeOnly: false },
-      { name: "x", kind: "name", typeOnly: false },
-      { name: "z", kind: "name", typeOnly: false },
-      { name: "TYPE_CHECKING", kind: "name", typeOnly: false },
-      { name: "T", kind: "name", typeOnly: true },
-    ]);
-  });
-
-  test("names a top-level function, decorated or assigned a lambda, and nothing nested", () => {
-    const source = "@cache\ndef load(path):\n    def inner():\n        pass\n    return inner\n\nshout = lambda text: text.upper()\n";
-    expect(readPython("app/m.py", source).functions).toEqual([
-      expect.objectContaining({ name: "load", line: 2, topLevel: { line: 1, text: "@cache\ndef load(path):\n    def inner():\n        pass\n    return inner" } }),
-      expect.objectContaining({ name: "inner", topLevel: null }),
-      expect.objectContaining({ name: "shout", topLevel: { line: 7, text: "shout = lambda text: text.upper()" } }),
-    ]);
+  test("counts the names a function uses that the file imports by name, not whole modules or names for types only", () => {
+    const source = [
+      "import os",
+      "import a.b as ab",
+      "from m import x, y as z",
+      "from typing import TYPE_CHECKING",
+      "if TYPE_CHECKING:",
+      "    from t import T",
+      "else:",
+      "    from t import U",
+      "def use(value: T):",
+      "    return os.path.join(ab.c, x, z, U)",
+    ].join("\n");
+    expect(counts(source)).toEqual(["use has complexity 1 and works with 3 imports (x, z, U)"]);
   });
 });
 
@@ -124,10 +127,18 @@ describe("TST-14 on Python", () => {
         blocking: false,
         file: "api/tests/test_run.py",
         line: 1,
-        message: "7 assertions: 3 on outputs, 2 on values read back, 2 on calls",
+        // A `pytest.raises` checks a value, as `expect(() => …).toThrow()` does.
+        message: "7 assertions: 2 on outputs, 3 on values read back, 2 on calls",
         fix: "testing › Fake only what you don't own",
       },
     ]);
+  });
+
+  test("places the finding where the code starts, after leading comments, in both languages", () => {
+    const files = { "api/tests/test_run.py": "# Runs.\n\ndef test_run():\n    assert run(1) == 2\n" };
+    expect(run(outputsNotCallsScan, files)).toMatchObject([{ line: 3 }]);
+    const ts = { "apps/server/src/features/health/health.test.ts": "// Health.\n\nit(\"works\", () => {\n  expect(run(1)).toBe(2);\n});" };
+    expect(outputsNotCallsScan.run(fakeCode(ts), fakeRepo({ head: ts }), DEFAULT_THRESHOLDS)).toMatchObject([{ line: 3 }]);
   });
 
   test("says nothing about an unchanged test file, or one with no assertion", () => {
@@ -146,10 +157,18 @@ describe("TST-13 on Python", () => {
     ]);
   });
 
-  test("says nothing about a short test, and counts a `with pytest.raises` as an assertion", () => {
-    const files = { "api/tests/test_health.py": "def test_works():\n    value = 1\n    with pytest.raises(ValueError):\n        run(value)\n" };
+  test("says nothing about a short test, and counts a `with pytest.raises`, with or without `as`, as an assertion", () => {
+    const after = Array.from({ length: 8 }, (_, index) => `    after${String(index)} = ${String(index)}`).join("\n");
+    const raises = (clause: string) => ({ "api/tests/test_health.py": `def test_works():\n    value = 1\n    with pytest.raises(ValueError)${clause}:\n        run(value)\n${after}\n` });
+    expect(run(smallTestsScan, { "api/tests/test_health.py": "def test_works():\n    value = 1\n    assert value == 1\n" })).toEqual([]);
+    expect(run(smallTestsScan, raises(""))).toEqual([]);
+    expect(run(smallTestsScan, raises(" as caught"))).toEqual([]);
+  });
+
+  test("does not read a function nested in a test as a test of its own", () => {
+    const files = { "api/tests/test_health.py": `def test_works():\n    def test_helper():\n${SETUP.replaceAll("\n", "\n    ").replace(/^/, "    ")}\n    assert test_helper() is None\n` };
+    // The helper alone would be flagged: nine statements and no assertion.
     expect(run(smallTestsScan, files)).toEqual([]);
-    expect(python(files).model[0]?.tests).toEqual([{ line: 1, endLine: 4, statements: 2, firstAssertion: 1 }]);
   });
 });
 
@@ -189,6 +208,16 @@ describe("SIM-6 on Python", () => {
   const EXISTING = "api/lib/elapsed.py";
   const CHANGED = "api/app/chat.py";
   const OLD = "def elapsed_label(seconds):\n    return seconds * 1000\n";
+
+  test("reads a decorated function and a lambda assigned at the top level, as they are written", () => {
+    const old = "elapsed_label = lambda seconds: seconds * 1000\n";
+    const files = { [EXISTING]: old, [CHANGED]: "@cache\ndef format_elapsed(seconds):\n    def inner():\n        pass\n    return seconds * 1e3\n" };
+    const found = reuseWhatExistsCheck.candidates(python(files), fakeRepo({ base: { [EXISTING]: old }, head: files }), DEFAULT_THRESHOLDS);
+    expect(found).toMatchObject([{ file: CHANGED, line: 1, summary: "format_elapsed is new, and elapsed_label in api/lib/elapsed.py has a similar name" }]);
+    expect(found[0]?.evidence).toBe(
+      "New function, in api/app/chat.py:\n@cache\ndef format_elapsed(seconds):\n    def inner():\n        pass\n    return seconds * 1e3\n\nExisting function, in api/lib/elapsed.py:\nelapsed_label = lambda seconds: seconds * 1000",
+    );
+  });
 
   test("pairs a new function with the existing one whose name is closest, and shows both", () => {
     const files = { [EXISTING]: OLD, [CHANGED]: "TITLE = 1\n\ndef format_elapsed(seconds):\n    return seconds * 1e3\n" };

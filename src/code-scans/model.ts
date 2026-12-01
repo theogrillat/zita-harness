@@ -16,6 +16,8 @@ export interface ModelFile {
   /** Relative to the role map's base. */
   path: string;
   language: Language;
+  /** The line its code starts on, after any leading comments: where a finding on the whole file is placed. */
+  line: number;
   /** One path through the whole file, plus one for each place it can branch. */
   complexity: number;
   imports: readonly Import[];

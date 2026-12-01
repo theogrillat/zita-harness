@@ -83,13 +83,13 @@ export function readingOf(roles: RoleMap, ids: readonly string[]): Reading {
   const notTypeScript = projectsNotTypeScript(roles);
   const python = pythonProjects(roles);
   const reaches = ids.map((id) => ({ id, reach: reachOf(id, roles.projects.length, notTypeScript, python) }));
-  const neither = notTypeScript.filter((project) => !python.includes(project));
-  const pythonOnly = notTypeScript.filter((project) => python.includes(project));
-  const notPorted = reaches.filter(({ reach }) => reach.notReadInPython.length > 0).map(({ id }) => id);
+  // A project that is neither is skipped by every check, as before Python was read.
+  const neither = reaches[0]?.reach.notTypeScript ?? [];
+  const notPorted = reaches.filter(({ reach }) => reach.notReadInPython.length > 0);
+  const [firstNotPorted] = notPorted;
   return {
-    // A project that is neither is skipped by every check, as before Python was read.
     notTypeScript: neither.length > 0 ? { projects: neither, checks: [...ids] } : { projects: [], checks: [] },
-    ...(notPorted.length > 0 ? { notReadInPython: { projects: pythonOnly, checks: notPorted } } : {}),
+    ...(firstNotPorted === undefined ? {} : { notReadInPython: { projects: firstNotPorted.reach.notReadInPython, checks: notPorted.map(({ id }) => id) } }),
     reads: reaches.filter(({ reach }) => reach.off === null).map(({ id }) => id),
   };
 }
