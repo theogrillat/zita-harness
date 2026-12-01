@@ -1,5 +1,5 @@
-import { type Code, productionFiles } from "../code-scans/code.ts";
-import { complexity } from "../code-scans/functions.ts";
+import type { Code } from "../code-scans/code.ts";
+import { productionModel } from "../code-scans/model.ts";
 import type { Found } from "../turn-end/findings.ts";
 import type { Repo } from "../turn-end/repo.ts";
 import type { Thresholds } from "../thresholds.ts";
@@ -13,9 +13,8 @@ interface Hotspot {
 
 /** The files that are both complex and often changed, worst first. */
 function hotspots(history: History, code: Code, limits: Thresholds): Hotspot[] {
-  const matchCalls = new Set(code.settings.matchCalls);
-  return productionFiles(code)
-    .map((file) => ({ path: code.pathOf(file), changes: commitsTouching(history, code.pathOf(file)).length, complexity: complexity(file, matchCalls) }))
+  return productionModel(code)
+    .map((file) => ({ path: file.path, changes: commitsTouching(history, file.path).length, complexity: file.complexity }))
     .filter((file) => file.changes >= limits["hotspot-changes-min"])
     .toSorted((first, second) => second.changes * second.complexity - first.changes * first.complexity)
     .slice(0, limits["hotspots-ranked"]);

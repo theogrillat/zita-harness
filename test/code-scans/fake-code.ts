@@ -6,6 +6,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Project, ts } from "ts-morph";
 import { type Code, codeOf, isJudged } from "../../src/code-scans/code.ts";
+import { isPythonSource } from "../../src/code-scans/python.ts";
+import { readPython } from "../../src/code-scans/read-python.ts";
 import { ConfigSchema, codeSettings, type CodeSettings } from "../../src/config.ts";
 import type { Layout } from "../../src/turn-end/layout.ts";
 import { pigen } from "../turn-end/fake-repo.ts";
@@ -59,11 +61,16 @@ function project(): Project {
   return shared.project;
 }
 
-/** Code for tests: the given files, by base-relative path, parsed in memory and read through `layout`. */
+/**
+ * Code for tests: the given files, by base-relative path, parsed in memory and
+ * read through `layout`. A `.py` file that plays a role is read as Python.
+ */
 export function fakeCode(files: Readonly<Record<string, string>>, settings: CodeSettings = pigenSettings(), layout: Layout = pigen()): Code {
   const program = project();
   for (const previous of program.getSourceFiles()) program.removeSourceFile(previous);
-  for (const [path, content] of Object.entries(files)) program.createSourceFile(`${REPO_ROOT}/${path}`, content);
+  const entries = Object.entries(files);
+  for (const [path, content] of entries.filter(([path]) => !isPythonSource(path))) program.createSourceFile(`${REPO_ROOT}/${path}`, content);
   const judged = program.getSourceFiles().filter((file) => isJudged(layout, file.getFilePath().slice(REPO_ROOT.length + 1)));
-  return codeOf(judged, REPO_ROOT, layout, settings);
+  const python = entries.filter(([path]) => isPythonSource(path) && layout.playsAnyRole(path)).map(([path, content]) => readPython(path, content));
+  return codeOf(judged, REPO_ROOT, layout, settings, python);
 }

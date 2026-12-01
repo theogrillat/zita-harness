@@ -1,14 +1,17 @@
 /**
- * The repo's code, parsed into typed programs the code scans read.
+ * The repo's code, parsed into typed programs the code scans read, and into
+ * the language-neutral model (`model.ts`) the ported scans read.
  *
- * The scans judge the TypeScript files that play a role in the role map. Each
+ * The scans judge the TypeScript files that play a role in the role map, and
+ * the Python files that do, under a Python project. Python is read into the
+ * model only: it has no typed program. Each TypeScript
  * file is typed with the settings of its own TypeScript project. Projects that
  * type code the same way share one program, so a scan follows a call or a type
  * from any of their files to any other. A name is matched across programs by
  * where it is declared.
  */
-import { realpathSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { Node, Project, type SourceFile, type Symbol as MorphSymbol, SyntaxKind, ts } from "ts-morph";
 import type { CodeSettings } from "../config.ts";
 import type { Found } from "../turn-end/findings.ts";
@@ -16,12 +19,18 @@ import type { Layout } from "../turn-end/layout.ts";
 import type { Repo } from "../turn-end/repo.ts";
 import type { Role } from "../roles.ts";
 import type { Thresholds } from "../thresholds.ts";
+import type { ModelFile } from "./model.ts";
+import { isPythonSource, underPythonProject } from "./python.ts";
+import { readPython } from "./read-python.ts";
+import { readTypeScript } from "./read-typescript.ts";
 import { isTypeScriptSource, TypeScriptProjects, typingKey } from "./typescript.ts";
 
 /** The parsed code a scan reads. Paths are relative to the role map's base. */
 export interface Code {
-  /** Every file the scans judge, tests included, each once. */
+  /** Every TypeScript file the scans judge, tests included, each once. */
   readonly files: readonly SourceFile[];
+  /** Every file the scans judge, TypeScript and Python, in the language-neutral model. */
+  readonly model: readonly ModelFile[];
   readonly layout: Layout;
   readonly settings: CodeSettings;
   /** The base-relative path of the file a node sits in. */
@@ -45,12 +54,21 @@ export interface CodeScan {
 }
 
 /**
- * Whether the scans judge `path`: TypeScript source that plays a role. A file
- * on the role map's list of paths no check reads, such as a generated one,
- * plays no role.
+ * Whether the scans judge `path` as TypeScript: TypeScript source that plays a
+ * role. A file on the role map's list of paths no check reads, such as a
+ * generated one, plays no role.
  */
 export function isJudged(layout: Layout, path: string): boolean {
   return isTypeScriptSource(path) && layout.playsAnyRole(path);
+}
+
+/**
+ * Whether the scans judge `path` as Python: Python source that plays a role,
+ * under a Python project file (`python.ts`). `base` is the absolute folder the
+ * path is relative to.
+ */
+export function isJudgedPython(base: string, layout: Layout, path: string): boolean {
+  return isPythonSource(path) && layout.playsAnyRole(path) && underPythonProject(base, dirname(join(base, path)));
 }
 
 /** The declaration a symbol stands for, as one value that holds across programs. */
@@ -72,8 +90,11 @@ function sameSymbol(first: MorphSymbol | undefined, second: MorphSymbol | undefi
   return key !== undefined && key === keyOf(second);
 }
 
-/** Wraps the judged files of one or more programs whose paths sit under `base`. */
-export function codeOf(files: readonly SourceFile[], base: string, layout: Layout, settings: CodeSettings): Code {
+/**
+ * Wraps the judged files of one or more programs whose paths sit under `base`,
+ * and the judged Python files, already read into the model.
+ */
+export function codeOf(files: readonly SourceFile[], base: string, layout: Layout, settings: CodeSettings, python: readonly ModelFile[] = []): Code {
   const pathOf = (node: Node): string => relative(base, node.getSourceFile().getFilePath()).split(sep).join("/");
   // Names are looked up by text first, which is cheap, and only the matches
   // are resolved by the type checker.
@@ -86,8 +107,15 @@ export function codeOf(files: readonly SourceFile[], base: string, layout: Layou
     }
     return byText.get(text) ?? [];
   };
+  // Read into the model once, the first time a scan asks for it.
+  let model: readonly ModelFile[] | null = null;
+  const matchCalls = new Set(settings.matchCalls);
   return {
     files,
+    get model() {
+      model ??= [...files.map((file) => readTypeScript(file, pathOf(file), matchCalls)), ...python];
+      return model;
+    },
     layout,
     settings,
     pathOf,
@@ -177,7 +205,10 @@ export function loadCode(base: string, paths: readonly string[], layout: Layout,
     // would report what the compiler checks. Better to stop and say why.
     throw new Error(`${missing.join(", ")} cannot be found: the dependencies of this checkout are not installed or out of date. Install them`);
   }
-  return codeOf(files, root, layout, settings);
+  const python = paths
+    .filter((path) => isJudgedPython(root, layout, path))
+    .map((path) => readPython(path, readFileSync(join(root, path), "utf8")));
+  return codeOf(files, root, layout, settings, python);
 }
 
 /** A throwaway in-memory program, for code that is not on disk, such as a file at the base commit. */
