@@ -19,7 +19,8 @@ import { ruleGroup, type EnabledRule, type LintDiagnostic, type LintGroup } from
 import { findCheck, isCheckId, type CheckDefinition } from "./checks.ts";
 import { normalizeRelative } from "./globs.ts";
 import type { LintReply, LintRequest, LintWorkerData } from "./lint-worker.ts";
-import { isRole, placeOf, unmappedRoles, type Role, type RoleMap } from "./roles.ts";
+import { isRole, placeOf, readRoleMap, unmappedRoles, type Role, type RoleMap } from "./roles.ts";
+import { projectsIn, readStack, type LanguageScope } from "./stack.ts";
 import {
   findRuff,
   lintPython,
@@ -70,6 +71,8 @@ export interface BiomeLintRule extends LintScope {
 export interface RuffLintRule extends LintScope {
   linter: "ruff";
   settings: readonly RuffSetting[];
+  /** The role-map projects whose files it reads: the Python ones in `.zita/stack.json`; `null` for every project, with no stack file. */
+  projects: ReadonlySet<string> | null;
 }
 
 /** One lint rule the repo maps to a zita check ID. */
@@ -98,6 +101,8 @@ export interface LintSet {
   rules: readonly LintRule[];
   refused: readonly RefusedLint[];
   ruff: RuffLookup;
+  /** Which projects ruff reads, from `.zita/stack.json`; every project when no mapping names ruff. */
+  python: LanguageScope;
 }
 
 const RoleSchema = z.custom<Role>((value) => typeof value === "string" && isRole(value), {
@@ -151,7 +156,14 @@ type RuffCatalog = { ruff: Ruff; rules: ReadonlyMap<string, RuffRuleStatus> } | 
  * ruff, so a setting another loaded rule already gives a different value is
  * refused.
  */
-async function readRuff(name: string, entry: Entry, catalog: RuffCatalog, taken: ReadonlyMap<string, { value: string; by: string }>, root: string): Promise<RuffLintRule | RefusedLint> {
+async function readRuff(
+  name: string,
+  entry: Entry,
+  catalog: RuffCatalog,
+  taken: ReadonlyMap<string, { value: string; by: string }>,
+  root: string,
+  projects: ReadonlySet<string> | null,
+): Promise<RuffLintRule | RefusedLint> {
   if (!RUFF_CODE.test(name)) return { rule: name, problem: "not a ruff rule code: write the rule's code, such as S113" };
   const read = ruffSettings(entry.options);
   if ("problem" in read) return { rule: name, problem: read.problem };
@@ -166,7 +178,7 @@ async function readRuff(name: string, entry: Entry, catalog: RuffCatalog, taken:
     const refused = await ruffSettingsProblem(catalog.ruff, name, read.settings, root);
     if (refused !== null) return { rule: name, problem: `ruff does not take these options for ${name}: ${JSON.stringify(entry.options)}: ${refused}` };
   }
-  return { linter: "ruff", name, settings: read.settings, ...scope(entry) };
+  return { linter: "ruff", name, settings: read.settings, projects, ...scope(entry) };
 }
 
 /** Finds the ruff at the command `config` names, and reads its rules, for a mapping that names ruff. */
@@ -193,7 +205,7 @@ async function lookUpRuff(config: unknown, root: string, env: NodeJS.ProcessEnv)
  */
 export async function loadLint(zitaDir: string, where: { root?: string; env?: NodeJS.ProcessEnv } = {}): Promise<LintSet> {
   const file = join(zitaDir, LINT_FILE);
-  const empty = (problem: string): LintSet => ({ file, problem, rules: [], refused: [], ruff: { kind: "not needed" } });
+  const empty = (problem: string): LintSet => ({ file, problem, rules: [], refused: [], ruff: { kind: "not needed" }, python: { kind: "every project" } });
   let text: string;
   try {
     text = await readFile(file, "utf8");
@@ -211,9 +223,12 @@ export async function loadLint(zitaDir: string, where: { root?: string; env?: No
   if (!parsed.success) return empty(describeIssues(parsed.error));
   const entries = Object.entries(parsed.data.rules).map(([name, raw]) => ({ name, entry: EntrySchema.safeParse(raw) }));
   const root = where.root ?? dirname(zitaDir);
-  const { lookup, catalog } = entries.some(({ entry }) => entry.success && entry.data.linter === "ruff")
+  const namesRuff = entries.some(({ entry }) => entry.success && entry.data.linter === "ruff");
+  const { lookup, catalog } = namesRuff
     ? await lookUpRuff(parsed.data.ruff, root, where.env ?? process.env)
     : { lookup: { kind: "not needed" } as const, catalog: null };
+  const python: LanguageScope = namesRuff ? projectsIn(await readStack(zitaDir, await readRoleMap(zitaDir)), "python") : { kind: "every project" };
+  const projects = python.kind === "projects" ? python.names : null;
   const rules: LintRule[] = [];
   const refused: RefusedLint[] = [];
   const taken = new Map<string, { value: string; by: string }>();
@@ -222,19 +237,21 @@ export async function loadLint(zitaDir: string, where: { root?: string; env?: No
       refused.push({ rule: name, problem: describeIssues(entry.error) });
       continue;
     }
-    const result = entry.data.linter === "ruff" ? await readRuff(name, entry.data, catalog, taken, root) : readBiome(name, entry.data);
+    const result = entry.data.linter === "ruff" ? await readRuff(name, entry.data, catalog, taken, root, projects) : readBiome(name, entry.data);
     if ("problem" in result) refused.push(result);
     else {
       rules.push(result);
       if (result.linter === "ruff") for (const setting of result.settings) if (!taken.has(setting.key)) taken.set(setting.key, { value: setting.value, by: result.name });
     }
   }
-  return { file, problem: null, rules, refused, ruff: lookup };
+  return { file, problem: null, rules, refused, ruff: lookup, python };
 }
 
-/** Why `rule` cannot run here though it loaded: its linter is missing. `null` when it can. */
+/** Why `rule` cannot run here though it loaded: its linter is missing, or no project is in its language. `null` when it can. */
 export function lintOff(rule: LintRule, set: LintSet): string | null {
-  return rule.linter === "ruff" && set.ruff.kind === "unavailable" ? set.ruff.reason : null;
+  if (rule.linter !== "ruff") return null;
+  if (set.ruff.kind === "unavailable") return set.ruff.reason;
+  return set.python.kind === "off" ? set.python.reason : null;
 }
 
 /** The ruff the set's ruff rules run on, or `null` when none was found or none is needed. */
@@ -254,8 +271,12 @@ export function lintWarning(set: LintSet): string | null {
     );
   }
   const off = set.rules.filter((rule) => lintOff(rule, set) !== null);
-  if (off.length > 0 && set.ruff.kind === "unavailable")
-    parts.push(`zita: ruff ${set.ruff.reason === RUFF_NOT_SET ? "is not set" : "cannot run"} (${set.ruff.reason}): ${off.map((rule) => rule.name).join(", ")} ${off.length === 1 ? "is" : "are"} off.`);
+  const first = off[0];
+  if (first !== undefined) {
+    const reason = lintOff(first, set) ?? "";
+    const what = set.ruff.kind === "unavailable" ? (reason === RUFF_NOT_SET ? "is not set" : "cannot run") : "reads no project";
+    parts.push(`zita: ruff ${what} (${reason}): ${off.map((rule) => rule.name).join(", ")} ${off.length === 1 ? "is" : "are"} off.`);
+  }
   return parts.length === 0 ? null : parts.join("\n");
 }
 
@@ -268,18 +289,20 @@ export function lintRoleNotMapped(rule: LintRule, roles: RoleMap): boolean {
 /**
  * The lint rules that run on `file`, a path relative to the role map's base:
  * the file is one the rule's linter reads (TypeScript for Biome, Python for
- * ruff), the rule's ID is applied, and the file plays one of its roles (any
+ * ruff, in a project `.zita/stack.json` says is Python when there is one), the rule's ID is applied, and the file plays one of its roles (any
  * role, when it names none) and none of its `exceptRoles`.
  */
 export function matchingLint(file: string, rules: readonly LintRule[], roles: RoleMap, applied: ReadonlySet<string>): LintRule[] {
   const normalized = normalizeRelative(file);
   if (normalized === null) return [];
   const extension = extname(normalized).toLowerCase();
-  const plays = placeOf(roles, normalized).roles;
+  const place = placeOf(roles, normalized);
+  const plays = place.roles;
   if (plays.size === 0) return [];
   return rules.filter(
     (rule) =>
       LINTED_EXTENSIONS[rule.linter].has(extension) &&
+      (rule.linter === "biome" || rule.projects === null || (place.project !== null && rule.projects.has(place.project))) &&
       applied.has(rule.check.id) &&
       (rule.roles === null || rule.roles.some((role) => plays.has(role))) &&
       rule.exceptRoles.every((role) => !plays.has(role)),
