@@ -67,7 +67,13 @@ import {
 } from "../lint.ts";
 import { isUnread, type RoleMap } from "../roles.ts";
 import { isCheckId } from "../checks.ts";
-import { recordDispute, type DisputeKey } from "../turn-end/disputes.ts";
+import {
+  disputeOf,
+  readDisputes,
+  recordDispute,
+  type DisputeKey,
+  type DisputeState,
+} from "../turn-end/disputes.ts";
 import { logDecision, type LoggedDecision } from "../turn-end/log.ts";
 import {
   findMatches,
@@ -339,7 +345,7 @@ function describe(findings: readonly Finding[]): string {
       `- ${finding.id} ${findingPlace(finding.file, finding.line)} ${finding.title}\n  ${finding.evidence}${finding.blocking === true ? "\n  Blocking: fix it and accept it, or dispute it." : ""}`,
   );
   const guidance = findings.some((finding) => finding.reviewer === TURN_END_REVIEWER) ? `\n${TURN_END_GUIDANCE}` : "";
-  return `Review findings:\n${lines.join("\n")}${guidance}\nDecide every finding with zita_decide(findingId, decision, reason) before using another tool. A finding marked blocking cannot be rejected: accept it and fix it, or dispute it if you believe the check is wrong; a dispute is recorded for a person to settle and clears nothing. Accept or reject every other finding. Give a concrete reason for each decision.`;
+  return `Review findings:\n${lines.join("\n")}${guidance}\nDecide every finding with zita_decide(findingId, decision, reason) before using another tool. A finding marked blocking cannot be rejected: accept it and fix it, or dispute it if you believe the check is wrong; a dispute stays open for a person to settle: you are not sent back with it again, and it stops the push until a person settles it. A finding whose dispute was upheld can only be fixed. Accept or reject every other finding. Give a concrete reason for each decision.`;
 }
 
 function optionalReviewer(name: string | undefined): { reviewer?: string } {
@@ -657,6 +663,37 @@ export default function pairProgrammer(
     }
   }
 
+  /** What makes a job's finding the same problem at a gate; null for a reviewer, whose findings are never disputed at a gate. */
+  function keyOfJob(job: ReviewJob, quote: string): DisputeKey | null {
+    const origin = originOf(job.checker);
+    if (origin === null || roles === undefined) return null;
+    return {
+      ...origin,
+      file: path.relative(roles.base, job.fullPath).split(path.sep).join("/"),
+      text: quote.trim(),
+    };
+  }
+
+  /** The findings of a job less those whose dispute is waived in the checkout's disputes file. */
+  async function withoutWaived<Raised extends { quote: string }>(
+    job: ReviewJob,
+    raised: readonly Raised[],
+  ): Promise<Raised[]> {
+    if (stateDir === undefined || originOf(job.checker) === null) return [...raised];
+    const disputes = await readDisputes(stateDir);
+    return raised.filter((finding) => {
+      const key = keyOfJob(job, finding.quote);
+      return key === null || disputeOf(disputes, key)?.state !== "waived";
+    });
+  }
+
+  /** The state of the dispute standing on a finding's problem, read from the checkout's disputes file; none when there is none. */
+  async function disputeState(id: string): Promise<DisputeState | null> {
+    const key = disputeKeys.get(id);
+    if (key === undefined || stateDir === undefined) return null;
+    return disputeOf(await readDisputes(stateDir), key)?.state ?? null;
+  }
+
   /**
    * Where a finding came from, for the findings log. A turn-end finding knows
    * it from the run; a per-edit one from the checker its reviewer key names.
@@ -947,7 +984,8 @@ export default function pairProgrammer(
       return "obsolete";
     }
     // A finding for an ID in a zone that is off is dropped; the others stand.
-    const proposed = raised.filter(shown);
+    // So is one whose problem a person waived: it blocks nowhere.
+    const proposed = await withoutWaived(job, raised.filter(shown));
     const reviewer = checkerKey(job.checker);
     if (proposed.length === 0) {
       reviewed.set(`${job.key}:${reviewer}:${job.model}`, job.revision);
@@ -1002,15 +1040,11 @@ export default function pairProgrammer(
       outcome: result.outcome,
     });
     if (result.outcome === "obsolete") return "obsolete";
-    const origin = originOf(job.checker);
     const admitted = new Set(result.ids);
-    if (origin !== null && roles !== undefined)
-      for (const { finding } of judged.filter(({ finding }) => admitted.has(findingId(scope, finding))))
-        disputeKeys.set(findingId(scope, finding), {
-          ...origin,
-          file: path.relative(roles.base, job.fullPath).split(path.sep).join("/"),
-          text: finding.quote.trim(),
-        });
+    for (const { finding } of judged.filter(({ finding }) => admitted.has(findingId(scope, finding)))) {
+      const key = keyOfJob(job, finding.quote);
+      if (key !== null) disputeKeys.set(findingId(scope, finding), key);
+    }
     if (result.outcome === "added") {
       feed.attach(job.id, result.ids);
       scheduleWake(job.ctx);
@@ -1487,25 +1521,29 @@ export default function pairProgrammer(
     description:
       "Decide one delivered review finding and explain why before coding continues. A blocking finding is accepted (you fix it) or disputed (you believe the check is wrong; it stays open for a person). Any other finding is accepted or rejected.",
     parameters: DecisionParameters,
-    execute(_toolCallId, params) {
+    async execute(_toolCallId, params) {
       checkReset?.();
       if (!store.enabled) {
-        return Promise.resolve({
+        return {
           content: [{ type: "text" as const, text: "zita reviews are off." }],
           details: { saved: false },
-        });
+        };
       }
       const finding = store.deliveredFinding(params.findingId);
       const refusal =
         finding === undefined
           ? null
-          : refusedDecision(finding.blocking === true, params.decision);
+          : refusedDecision(
+              finding.blocking === true,
+              params.decision,
+              await disputeState(params.findingId),
+            );
       if (refusal !== null) {
         logger?.log("finding.verdict", {
           sessionId: accounting.stats.sessionId,
           outcome: "refused",
         });
-        return Promise.resolve({
+        return {
           content: [
             {
               type: "text" as const,
@@ -1513,7 +1551,7 @@ export default function pairProgrammer(
             },
           ],
           details: { saved: false },
-        });
+        };
       }
       const saved = store.decide(
         params.findingId,

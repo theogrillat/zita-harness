@@ -52,6 +52,26 @@ export async function logDecision(dir: string, entry: LoggedDecision, time = new
   await appendFile(join(dir, FINDINGS_LOG), `${JSON.stringify(record)}\n`);
 }
 
+/** A person's or the judge's settlement of one dispute, as the findings log keeps it. */
+export interface LoggedSettlement {
+  /** The dispute's ID. */
+  id: string;
+  check: string;
+  state: "upheld" | "waived";
+  settledBy: "person" | "judge";
+  /** The settler's reason. */
+  reason: string;
+  title: string;
+  /** Absent for a finding with no file. */
+  file?: string | undefined;
+}
+
+/** Appends a dispute's settlement to the findings log in `dir`, so the summary can count waived and upheld per check. */
+export async function logSettlement(dir: string, entry: LoggedSettlement, time = new Date()): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  await appendFile(join(dir, FINDINGS_LOG), `${JSON.stringify({ type: "settlement", time: time.toISOString(), ...entry })}\n`);
+}
+
 /**
  * Appends one run to the findings log in `dir`: a line for the run, so rates
  * can be computed, then a line per finding. Lives on the machine, never in the
