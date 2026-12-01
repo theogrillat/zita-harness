@@ -208,7 +208,7 @@ describe("on pigen's hand-written applied parts", () => {
     const rules = await loadRules(dir);
     const lint = await loadLint(dir);
     const reviewers = await loadReviewers(dir);
-    const evidence = gatherEvidence({ roles, reviewers, rules, lint, unavailable: new Map(), notTypeScript: [], hasTsConfig: true });
+    const evidence = gatherEvidence({ roles, reviewers, rules, lint, unavailable: new Map(), notTypeScript: [], python: [], hasTsConfig: true });
     for (const skill of SKILLS) {
       const { lines, flagged } = previewApplied({
         skill,
@@ -242,7 +242,7 @@ describe("on pigen's hand-written applied parts", () => {
       reviewers,
       rules,
       lint,
-      evidence: gatherEvidence({ roles, reviewers, rules, lint, unavailable: new Map(), notTypeScript: [], hasTsConfig: true }),
+      evidence: gatherEvidence({ roles, reviewers, rules, lint, unavailable: new Map(), notTypeScript: [], python: [], hasTsConfig: true }),
       flags: { rules: new Map(), lint: new Map() },
     });
     expect(lines.filter((line) => /^ {2}(ok {2}|FAIL) {2}/.test(line)).map((line) => line.split(" ").filter(Boolean)[1])).toEqual([

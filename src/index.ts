@@ -8,6 +8,7 @@ import type {
 import { join } from "node:path";
 import { ALIGN_SKILL, CLI_FILE, prepareAlignment, refreshOnboarding } from "./align.ts";
 import { describeChecks } from "./check-table.ts";
+import { pythonProjects } from "./code-scans/python.ts";
 import { projectsNotTypeScript } from "./code-scans/typescript.ts";
 import { CONFIG_FILE, readConfig } from "./config.ts";
 import { DISPUTE_BRIEF, disputeJudgeModel } from "./judged/dispute-judge.ts";
@@ -262,6 +263,7 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       zoneViews,
       await narrowedChecks(where),
       stack,
+      pythonProjects(roles),
     );
     const hooks = describeHooks(await readHooks(ctx.cwd), CLI_FILE);
     say(ctx, `${report.text}\n\n${hooks.text}`, report.flagged || hooks.flagged ? "warning" : "info");

@@ -43,6 +43,7 @@ import { flagLint, flagRules, previewApplied, skillChecks } from "./applied-prev
 import { gatherEvidence, type Evidence } from "./check-evidence.ts";
 import { CHECKS } from "./checks.ts";
 import { readStack } from "./stack.ts";
+import { pythonProjects } from "./code-scans/python.ts";
 import { projectsNotTypeScript } from "./code-scans/typescript.ts";
 import { readDisputesArgs, runDisputes, type DisputesRequest } from "./disputes-command.ts";
 import { FINDINGS_USAGE, summarizeFindings } from "./findings-summary.ts";
@@ -234,6 +235,7 @@ async function evidenceHere(gitRoot: string, zitaDir: string, roles: RoleMap, fi
     unavailable: await unavailableChecks(where),
     narrowed: await narrowedChecks(where),
     notTypeScript: projectsNotTypeScript(roles),
+    python: pythonProjects(roles),
     hasTsConfig: files.some((path) => basename(path) === "tsconfig.json"),
   });
 }

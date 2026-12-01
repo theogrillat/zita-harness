@@ -46,7 +46,7 @@ function everyId(changes: Record<string, Entry | null> = {}): Record<string, Ent
 }
 
 function surroundings(roles: RoleMap, overrides: Partial<Surroundings> = {}): Surroundings {
-  return { roles, reviewers: null, rules: null, lint: null, unavailable: new Map(), notTypeScript: [], hasTsConfig: true, ...overrides };
+  return { roles, reviewers: null, rules: null, lint: null, unavailable: new Map(), notTypeScript: [], python: [], hasTsConfig: true, ...overrides };
 }
 
 /** pigen as zita sees it: its role map, rules and lint, every tool present, every project TypeScript. */
