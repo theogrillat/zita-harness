@@ -186,21 +186,18 @@ export function parseStack(text: string, roles: RoleMap, file: string = STACK_FI
   return { file, problem: null, projects, code, flags };
 }
 
-/** Which projects a language's tools read: every one (no stack file), the named ones, or none, with why. */
-export type LanguageScope = { kind: "every project" } | { kind: "projects"; names: ReadonlySet<string> } | { kind: "off"; reason: string };
+/** Which projects a language's tools read: the ones the stack names, or none, with why. */
+export type LanguageScope = { kind: "projects"; names: ReadonlySet<string> } | { kind: "off"; reason: string };
 
 /**
- * The projects `stack` says are in `language`. With no stack file, every
- * project is read; with an invalid one, or none in `language`, none is, and
+ * The projects `stack` says are in `language`. Nothing is guessed: with no
+ * stack file, an invalid one, or no project in `language`, none is read, and
  * the reason says why.
  */
 export function projectsIn(stack: Stack, language: Language): LanguageScope {
-  if (stack.problem === "missing") return { kind: "every project" };
-  if (stack.problem !== null) return { kind: "off", reason: `${STACK_FILE} is invalid: ${stack.problem}` };
+  if (stack.problem !== null && stack.problem !== "missing") return { kind: "off", reason: `${STACK_FILE} is invalid: ${stack.problem}` };
   const names = projectsNamed(stack, language);
-  return names.length > 0
-    ? { kind: "projects", names: new Set(names) }
-    : { kind: "off", reason: `not set in .zita/${STACK_FILE}: no project's language is ${language} (${STACK_STAGE})` };
+  return names.length > 0 ? { kind: "projects", names: new Set(names) } : { kind: "off", reason: notSet("projects.<p>.language").reason };
 }
 
 /** The projects the stack names as `language`, and only those: none without a stack file. */

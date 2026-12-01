@@ -191,7 +191,7 @@ describe("the lint reader with ruff entries", () => {
     ]);
   });
 
-  test("ruff reads the projects .zita/stack.json says are Python; every project with no stack file; none, with why, otherwise", async () => {
+  test("ruff reads the projects .zita/stack.json says are Python, and none, with why, without it", async () => {
     const root = makeRepo();
     const domain = { domain: { include: ["**"] } };
     writeRoles(root, [
@@ -208,8 +208,10 @@ describe("the lint reader with ruff entries", () => {
       const set = await loadLint(zita, { env: { PATH: "" } });
       return { set, files: ["api/a.py", "web/a.py"].filter((file) => matchingLint(file, set.rules, roles, new Set(["PRD-1"])).length > 0) };
     };
-    // No stack file: every project.
-    expect((await reads()).files).toEqual(["api/a.py", "web/a.py"]);
+    // No stack file: nothing is guessed, so no project, and the rules say what is not set.
+    const unset = await reads();
+    expect(unset.files).toEqual([]);
+    expect(lintOff(unset.set.rules[0]!, unset.set)).toBe("not set in .zita/stack.json: projects.<p>.language (run the stack stage of /zita align-harness)");
     // Only the Python project; a project roles.json does not name, and a language zita does not read, are flagged and ignored.
     write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { api: { language: "python" }, web: { language: "go" }, ghost: { language: "python" } } }));
     expect((await reads()).files).toEqual(["api/a.py"]);
@@ -217,7 +219,7 @@ describe("the lint reader with ruff entries", () => {
     write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { api: { language: "typescript" } } }));
     const none = (await reads()).set;
     expect(lintOff(none.rules[0]!, none)).toBe(
-      "not set in .zita/stack.json: no project's language is python (run the stack stage of /zita align-harness)",
+      "not set in .zita/stack.json: projects.<p>.language (run the stack stage of /zita align-harness)",
     );
     write(root, ".zita/stack.json", JSON.stringify({ version: 2 }));
     const invalid = (await reads()).set;
@@ -228,6 +230,7 @@ describe("the lint reader with ruff entries", () => {
     const root = makeRepo();
     writeRoles(root, [{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }]);
     write(root, ".zita/lint.json", ruffMapping({ S113: { linter: "ruff", check: "PRD-1" }, noConsole: { check: "PRD-14" } }));
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { language: "python" } } }));
     const set = await loadLint(join(root, ".zita"), { env: { PATH: "" } });
     const roles = await readRoleMap(join(root, ".zita"));
     const names = (file: string) => matchingLint(file, set.rules, roles, new Set(["PRD-1", "PRD-14"])).map((rule) => rule.name);
