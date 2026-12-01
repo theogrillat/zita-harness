@@ -1,17 +1,18 @@
 /**
- * The repo's lint mapping: which of the linter's rules enforce which zita
+ * The repo's lint mapping: which of the linters' rules enforce which zita
  * check ID, read from `.zita/lint.json`.
  *
- * zita brings the linter (Biome) and runs it with exactly the rules mapped
- * here, each at `error`, with the options given here, and nothing from the
- * repo's own lint configuration. Formatting is not a zita check: the
- * formatter never runs. `loadLint` is the one reader; a mapping Biome cannot
+ * Two linters read the code: Biome on TypeScript, which zita brings, and
+ * ruff on Python, the repo's own, found in its environment. Each runs with
+ * exactly the rules mapped here, with the options given here, and nothing
+ * from the repo's own lint configuration. Formatting is not a zita check: no
+ * formatter runs. `loadLint` is the one reader; a mapping its linter cannot
  * run, or that names no zita ID, is refused and reported, and the others
- * still load. `LintEngine` runs the mapped rules on an edited file in a
- * worker thread.
+ * still load. `LintEngine` runs the mapped rules on an edited file: Biome in
+ * a worker thread, ruff as a process.
  */
 import { readFile } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { z } from "zod";
 import { ruleGroup, type EnabledRule, type LintDiagnostic, type LintGroup } from "./biome.ts";
@@ -19,20 +20,39 @@ import { findCheck, isCheckId, type CheckDefinition } from "./checks.ts";
 import { normalizeRelative } from "./globs.ts";
 import type { LintReply, LintRequest, LintWorkerData } from "./lint-worker.ts";
 import { isRole, placeOf, unmappedRoles, type Role, type RoleMap } from "./roles.ts";
+import {
+  findRuff,
+  lintPython,
+  RUFF_LOOKUP,
+  ruffCodeProblem,
+  ruffRules,
+  ruffSettings,
+  ruffSettingsProblem,
+  type Ruff,
+  type RuffRuleStatus,
+  type RuffSetting,
+} from "./ruff.ts";
 
 export type { LintDiagnostic } from "./biome.ts";
+export type { Ruff } from "./ruff.ts";
 
 /** The lint mapping's file name inside a repo's `.zita/`. */
 export const LINT_FILE = "lint.json";
 
-/** The files lint reads: TypeScript only. */
-const LINTED_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
+/** The linters a mapping can name. */
+const LINTERS = ["biome", "ruff"] as const;
+type Linter = (typeof LINTERS)[number];
 
-/** One lint rule the repo maps to a zita check ID. */
-export interface LintRule {
-  /** Biome's name for the rule, as the repo wrote it: `noConsole`. */
+/** The files each linter reads: Biome TypeScript, ruff Python. */
+const LINTED_EXTENSIONS: Readonly<Record<Linter, ReadonlySet<string>>> = {
+  biome: new Set([".ts", ".tsx", ".mts", ".cts"]),
+  ruff: new Set([".py"]),
+};
+
+/** What every lint rule has, whatever its linter. */
+interface LintScope {
+  /** The rule's own name, as the repo wrote it: `noConsole`, or ruff's code, `S113`. */
   name: string;
-  group: LintGroup;
   /** The zita check this rule enforces. */
   check: CheckDefinition;
   /** The roles whose files the rule reads; `null` for every file that plays a role. */
@@ -41,6 +61,21 @@ export interface LintRule {
   options: Readonly<Record<string, unknown>> | undefined;
 }
 
+/** A Biome rule, by its group. */
+export interface BiomeLintRule extends LintScope {
+  linter: "biome";
+  group: LintGroup;
+}
+
+/** A ruff rule, by its code, with its options as ruff's own settings. */
+export interface RuffLintRule extends LintScope {
+  linter: "ruff";
+  settings: readonly RuffSetting[];
+}
+
+/** One lint rule the repo maps to a zita check ID. */
+export type LintRule = BiomeLintRule | RuffLintRule;
+
 /** A mapping zita did not load, and why. */
 export interface RefusedLint {
   /** The lint rule's name as the repo wrote it. */
@@ -48,19 +83,27 @@ export interface RefusedLint {
   problem: string;
 }
 
-/** The repo's lint mapping: the rules that load, the ones refused, and why the file gave none. */
+/**
+ * Whether ruff was looked for, and what was found: it is looked for only when
+ * a mapping names it. Missing, its rules still load, unchecked, and are off.
+ */
+export type RuffLookup = { kind: "not needed" } | { kind: "found"; ruff: Ruff } | { kind: "missing"; reason: string };
+
+/** The repo's lint mapping: the rules that load, the ones refused, why the file gave none, and the ruff its ruff rules run on. */
 export interface LintSet {
   file: string;
   /** `missing`, or why the file is invalid; with a problem, no lint rule runs. `null` when it was read. */
   problem: string | null;
   rules: readonly LintRule[];
   refused: readonly RefusedLint[];
+  ruff: RuffLookup;
 }
 
 const RoleSchema = z.custom<Role>((value) => typeof value === "string" && isRole(value), {
   error: (issue) => `${String(issue.input)} is not a zita role`,
 });
 const EntrySchema = z.strictObject({
+  linter: z.enum(LINTERS, { error: () => `must be ${LINTERS.join(" or ")}` }).optional(),
   check: z.string({ error: (issue) => (issue.input === undefined ? "the lint rule names no zita check ID" : "must be a zita check ID") }).refine(isCheckId, {
     error: (issue) => `${String(issue.input)} is not a zita check ID`,
   }),
@@ -68,8 +111,10 @@ const EntrySchema = z.strictObject({
   exceptRoles: z.array(RoleSchema).optional(),
   options: z.record(z.string(), z.unknown()).optional(),
 });
+type Entry = z.infer<typeof EntrySchema>;
 const FileSchema = z.strictObject({ rules: z.record(z.string(), z.unknown()) });
 const RULE_NAME = /^[a-z][A-Za-z0-9]*$/;
+const RUFF_CODE = /^[A-Z]+[0-9]*$/;
 
 function describeIssues(error: z.ZodError): string {
   return error.issues
@@ -80,21 +125,64 @@ function describeIssues(error: z.ZodError): string {
     .join("; ");
 }
 
-/** One entry of `rules` as a lint rule, or why it is refused. */
-function readEntry(name: string, data: unknown): LintRule | RefusedLint {
+/** A Biome entry as a lint rule, or why it is refused. */
+function readBiome(name: string, entry: Entry): BiomeLintRule | RefusedLint {
   if (!RULE_NAME.test(name)) return { rule: name, problem: "not a lint rule name: write the rule's own name, such as noConsole" };
-  const parsed = EntrySchema.safeParse(data);
-  if (!parsed.success) return { rule: name, problem: describeIssues(parsed.error) };
-  const { check, roles, exceptRoles, options } = parsed.data;
-  const group = ruleGroup(name, options);
+  const group = ruleGroup(name, entry.options);
   if ("problem" in group) return { rule: name, problem: group.problem };
-  return { name, group: group.group, check: findCheck(check)!, roles: roles ?? null, exceptRoles: exceptRoles ?? [], options };
+  return { linter: "biome", name, group: group.group, ...scope(entry) };
 }
 
-/** Reads `<zitaDir>/lint.json`. Never throws: a missing or bad file runs no lint, and a bad entry is refused with its reason. */
-export async function loadLint(zitaDir: string): Promise<LintSet> {
+function scope(entry: Entry): Omit<LintScope, "name"> {
+  return { check: findCheck(entry.check)!, roles: entry.roles ?? null, exceptRoles: entry.exceptRoles ?? [], options: entry.options };
+}
+
+/** What the ruff entries are checked against: the ruff found and its rules, or nothing when it was not. */
+type RuffCatalog = { ruff: Ruff; rules: ReadonlyMap<string, RuffRuleStatus> } | null;
+
+/**
+ * A ruff entry as a lint rule, or why it is refused. Its code and options are
+ * checked by ruff itself when ruff was found. Every ruff rule runs in one
+ * ruff, so a setting another loaded rule already gives a different value is
+ * refused.
+ */
+async function readRuff(name: string, entry: Entry, catalog: RuffCatalog, taken: ReadonlyMap<string, { value: string; by: string }>, root: string): Promise<RuffLintRule | RefusedLint> {
+  if (!RUFF_CODE.test(name)) return { rule: name, problem: "not a ruff rule code: write the rule's code, such as S113" };
+  const read = ruffSettings(entry.options);
+  if ("problem" in read) return { rule: name, problem: read.problem };
+  for (const setting of read.settings) {
+    const other = taken.get(setting.key);
+    if (other !== undefined && other.value !== setting.value)
+      return { rule: name, problem: `sets ${setting.key} to ${setting.value}, but ${other.by} sets it to ${other.value}; every ruff rule runs with one value` };
+  }
+  if (catalog !== null) {
+    const problem = ruffCodeProblem(name, catalog.ruff, catalog.rules);
+    if (problem !== null) return { rule: name, problem };
+    const refused = await ruffSettingsProblem(catalog.ruff, name, read.settings, root);
+    if (refused !== null) return { rule: name, problem: `ruff does not take these options for ${name}: ${JSON.stringify(entry.options)}: ${refused}` };
+  }
+  return { linter: "ruff", name, settings: read.settings, ...scope(entry) };
+}
+
+/** Looks for ruff, and reads its rules, for a mapping that names it. */
+async function lookUpRuff(root: string, env: NodeJS.ProcessEnv): Promise<{ lookup: RuffLookup; catalog: RuffCatalog }> {
+  const ruff = await findRuff(root, env);
+  if (ruff === null) return { lookup: { kind: "missing", reason: "ruff not found" }, catalog: null };
+  try {
+    return { lookup: { kind: "found", ruff }, catalog: { ruff, rules: await ruffRules(ruff) } };
+  } catch (error) {
+    return { lookup: { kind: "missing", reason: error instanceof Error ? error.message : String(error) }, catalog: null };
+  }
+}
+
+/**
+ * Reads `<zitaDir>/lint.json`. Never throws: a missing or bad file runs no
+ * lint, and a bad entry is refused with its reason. ruff is looked for in the
+ * environment of the folder holding `.zita/`, with `env`, when an entry names it.
+ */
+export async function loadLint(zitaDir: string, env: NodeJS.ProcessEnv = process.env): Promise<LintSet> {
   const file = join(zitaDir, LINT_FILE);
-  const empty = (problem: string): LintSet => ({ file, problem, rules: [], refused: [] });
+  const empty = (problem: string): LintSet => ({ file, problem, rules: [], refused: [], ruff: { kind: "not needed" } });
   let text: string;
   try {
     text = await readFile(file, "utf8");
@@ -110,25 +198,56 @@ export async function loadLint(zitaDir: string): Promise<LintSet> {
   }
   const parsed = FileSchema.safeParse(data);
   if (!parsed.success) return empty(describeIssues(parsed.error));
+  const entries = Object.entries(parsed.data.rules).map(([name, raw]) => ({ name, entry: EntrySchema.safeParse(raw) }));
+  const root = dirname(zitaDir);
+  const { lookup, catalog } = entries.some(({ entry }) => entry.success && entry.data.linter === "ruff")
+    ? await lookUpRuff(root, env)
+    : { lookup: { kind: "not needed" } as const, catalog: null };
   const rules: LintRule[] = [];
   const refused: RefusedLint[] = [];
-  for (const [name, entry] of Object.entries(parsed.data.rules)) {
-    const result = readEntry(name, entry);
+  const taken = new Map<string, { value: string; by: string }>();
+  for (const { name, entry } of entries) {
+    if (!entry.success) {
+      refused.push({ rule: name, problem: describeIssues(entry.error) });
+      continue;
+    }
+    const result = entry.data.linter === "ruff" ? await readRuff(name, entry.data, catalog, taken, root) : readBiome(name, entry.data);
     if ("problem" in result) refused.push(result);
-    else rules.push(result);
+    else {
+      rules.push(result);
+      if (result.linter === "ruff") for (const setting of result.settings) if (!taken.has(setting.key)) taken.set(setting.key, { value: setting.value, by: result.name });
+    }
   }
-  return { file, problem: null, rules, refused };
+  return { file, problem: null, rules, refused, ruff: lookup };
 }
 
-/** The one warning shown at session start when `lint.json` is invalid or refuses rules, or `null`. */
+/** Why `rule` cannot run here though it loaded: its linter is missing. `null` when it can. */
+export function lintOff(rule: LintRule, set: LintSet): string | null {
+  return rule.linter === "ruff" && set.ruff.kind === "missing" ? set.ruff.reason : null;
+}
+
+/** The ruff the set's ruff rules run on, or `null` when none was found or none is needed. */
+export function ruffOf(set: LintSet): Ruff | null {
+  return set.ruff.kind === "found" ? set.ruff.ruff : null;
+}
+
+/** The one warning shown at session start when `lint.json` is invalid, refuses rules or names a ruff that is missing, or `null`. */
 export function lintWarning(set: LintSet): string | null {
   if (set.problem !== null && set.problem !== "missing") return `zita: ${set.file} is invalid: ${set.problem}. No lint rule runs.`;
-  if (set.refused.length === 0) return null;
-  const count = set.refused.length;
-  return [
-    `zita: ${String(count)} lint rule${count === 1 ? "" : "s"} in ${set.file} refused; ${count === 1 ? "it does" : "they do"} not run:`,
-    ...set.refused.map((refusal) => `- ${refusal.rule}: ${refusal.problem}`),
-  ].join("\n");
+  const parts: string[] = [];
+  if (set.refused.length > 0) {
+    const count = set.refused.length;
+    parts.push(
+      `zita: ${String(count)} lint rule${count === 1 ? "" : "s"} in ${set.file} refused; ${count === 1 ? "it does" : "they do"} not run:`,
+      ...set.refused.map((refusal) => `- ${refusal.rule}: ${refusal.problem}`),
+    );
+  }
+  const off = set.rules.filter((rule) => lintOff(rule, set) !== null);
+  if (off.length > 0 && set.ruff.kind === "missing") {
+    const where = set.ruff.reason === "ruff not found" ? ` (looked in ${RUFF_LOOKUP})` : "";
+    parts.push(`zita: ${set.ruff.reason}${where}: ${off.map((rule) => rule.name).join(", ")} ${off.length === 1 ? "is" : "are"} off.`);
+  }
+  return parts.length === 0 ? null : parts.join("\n");
 }
 
 /** Whether the rule is off, "role not mapped": none of its roles is mapped, or, with no roles named, no role is. */
@@ -139,25 +258,34 @@ export function lintRoleNotMapped(rule: LintRule, roles: RoleMap): boolean {
 
 /**
  * The lint rules that run on `file`, a path relative to the role map's base:
- * the file is TypeScript, the rule's ID is applied, and the file plays one of
- * its roles (any role, when it names none) and none of its `exceptRoles`.
+ * the file is one the rule's linter reads (TypeScript for Biome, Python for
+ * ruff), the rule's ID is applied, and the file plays one of its roles (any
+ * role, when it names none) and none of its `exceptRoles`.
  */
 export function matchingLint(file: string, rules: readonly LintRule[], roles: RoleMap, applied: ReadonlySet<string>): LintRule[] {
   const normalized = normalizeRelative(file);
-  if (normalized === null || !LINTED_EXTENSIONS.has(extname(normalized).toLowerCase())) return [];
+  if (normalized === null) return [];
+  const extension = extname(normalized).toLowerCase();
   const plays = placeOf(roles, normalized).roles;
   if (plays.size === 0) return [];
   return rules.filter(
     (rule) =>
+      LINTED_EXTENSIONS[rule.linter].has(extension) &&
       applied.has(rule.check.id) &&
       (rule.roles === null || rule.roles.some((role) => plays.has(role))) &&
       rule.exceptRoles.every((role) => !plays.has(role)),
   );
 }
 
-/** The key Biome names the rule by in its diagnostics: `group/name`. */
+/** The key the linter names the rule by in its diagnostics: Biome's `group/name`, ruff's code. */
 export function lintKey(rule: LintRule): string {
-  return `${rule.group}/${rule.name}`;
+  return rule.linter === "biome" ? `${rule.group}/${rule.name}` : rule.name;
+}
+
+/** The rule as the reviewers' prompt names it: its linter, Biome's group, and its options. */
+export function lintSource(rule: LintRule): string {
+  const options = rule.options === undefined ? "" : `, options ${JSON.stringify(rule.options)}`;
+  return rule.linter === "biome" ? `Biome, ${rule.group}${options}` : `ruff${options}`;
 }
 
 /** What a lint finding says: its check ID and name, then the linter's message and the skill that teaches the fix. */
@@ -176,10 +304,10 @@ function workerUrl(): URL {
 }
 
 /**
- * The linter for one session's repo, in a worker thread. It runs `rules` (the
- * mapped rules whose ID is applied) and nothing else. The worker reads the
- * repo's source files on the first lint, so nothing runs until a file is
- * edited.
+ * The linters for one session's repo. It runs `rules` (the mapped rules whose
+ * ID is applied) and nothing else: Biome's in a worker thread, which reads
+ * the repo's source files on the first lint, so nothing runs until a file is
+ * edited; ruff's through `ruff`, one process per lint, when it was found.
  */
 export class LintEngine {
   private worker: Worker | undefined;
@@ -187,18 +315,24 @@ export class LintEngine {
   private readonly waiting = new Map<number, { resolve: (value: LintDiagnostic[]) => void; reject: (error: Error) => void }>();
 
   private readonly root: string;
-  private readonly rules: readonly LintRule[];
+  private readonly biome: readonly BiomeLintRule[];
+  private readonly python: { ruff: Ruff; codes: string[]; settings: RuffSetting[] } | null;
 
-  constructor(root: string, rules: readonly LintRule[]) {
+  constructor(root: string, rules: readonly LintRule[], ruff: Ruff | null = null) {
     this.root = root;
-    this.rules = rules;
+    this.biome = rules.filter((rule) => rule.linter === "biome");
+    const ruffRules = rules.filter((rule) => rule.linter === "ruff");
+    // The reader refuses a setting two rules give different values, so each key is passed once.
+    const settings = new Map(ruffRules.flatMap((rule) => rule.settings).map((setting) => [setting.key, setting]));
+    this.python =
+      ruff === null || ruffRules.length === 0 ? null : { ruff, codes: [...new Set(ruffRules.map((rule) => rule.name))], settings: [...settings.values()] };
   }
 
   private start(): Worker {
     if (this.worker !== undefined) return this.worker;
     const data: LintWorkerData = {
       root: this.root,
-      rules: this.rules.map((rule): EnabledRule => ({ group: rule.group, name: rule.name, options: rule.options })),
+      rules: this.biome.map((rule): EnabledRule => ({ group: rule.group, name: rule.name, options: rule.options })),
     };
     const worker = new Worker(workerUrl(), { workerData: data });
     worker.unref();
@@ -220,9 +354,13 @@ export class LintEngine {
     return worker;
   }
 
-  /** The diagnostics of every running rule for `path` (absolute, real), whose content is `source`. */
+  /** The diagnostics of every running rule for `path` (absolute, real), whose content is `source`: ruff's on Python, Biome's on the rest. */
   lint(path: string, source: string): Promise<LintDiagnostic[]> {
-    if (this.rules.length === 0) return Promise.resolve([]);
+    if (LINTED_EXTENSIONS.ruff.has(extname(path).toLowerCase())) {
+      const python = this.python;
+      return python === null ? Promise.resolve([]) : lintPython(python.ruff, python.codes, python.settings, path, source, this.root);
+    }
+    if (this.biome.length === 0) return Promise.resolve([]);
     const worker = this.start();
     const id = this.nextId++;
     return new Promise((resolve, reject) => {

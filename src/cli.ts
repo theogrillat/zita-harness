@@ -47,7 +47,7 @@ import { readDisputesArgs, runDisputes, type DisputesRequest } from "./disputes-
 import { FINDINGS_USAGE, summarizeFindings } from "./findings-summary.ts";
 import { checkStage, type HookStage } from "./gate.ts";
 import { installHooks, uninstallHooks } from "./hooks.ts";
-import { loadLint } from "./lint.ts";
+import { loadLint, ruffOf } from "./lint.ts";
 import { findGitRoot, findZitaDir } from "./locate.ts";
 import { previewManifest } from "./manifest-preview.ts";
 import { readManifest, readManifestFile } from "./manifest.ts";
@@ -276,7 +276,7 @@ export async function previewAppliedPart(cwd: string, name: string, dirArg: stri
     evidence: await evidenceHere(gitRoot, roles, files, { reviewers: "problem" in reviewers ? null : reviewers, rules, lint }),
     flags: {
       rules: await flagRules(rules.rules.filter((rule) => ids.has(rule.check.id)), roles, files),
-      lint: await flagLint(lint.rules.filter((rule) => ids.has(rule.check.id)), roles, files),
+      lint: await flagLint(lint.rules.filter((rule) => ids.has(rule.check.id)), roles, files, ruffOf(lint)),
     },
   });
   for (const line of preview.lines) out(line);

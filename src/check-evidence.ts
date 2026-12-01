@@ -11,7 +11,7 @@
  */
 import { CHECKS, type CheckDefinition } from "./checks.ts";
 import { CODE_SCANS } from "./code-scans/run.ts";
-import { lintRoleNotMapped, type LintSet } from "./lint.ts";
+import { lintOff, lintRoleNotMapped, type LintSet } from "./lint.ts";
 import { roleNotMapped, type ReviewerConfig } from "./reviews/reviewers.ts";
 import { unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 import { ruleRoleNotMapped, type RuleSet } from "./rules.ts";
@@ -90,8 +90,18 @@ export function gatherEvidence(where: Surroundings): Evidence[] {
     for (const rule of where.rules?.rules ?? []) {
       if (rule.check.id === check.id) repo(`rule ${rule.id} [${rule.language}]`, ruleRoleNotMapped(rule, roles) ? anyRoleOff(rule.roles) : null);
     }
-    for (const rule of where.lint?.rules ?? []) {
-      if (rule.check.id === check.id) repo(`lint ${rule.name}`, lintRoleNotMapped(rule, roles) ? anyRoleOff(rule.roles) : noTypeScript ? NO_TYPESCRIPT : null);
+    const lint = where.lint;
+    for (const rule of lint?.rules ?? []) {
+      if (lint === null || rule.check.id !== check.id) continue;
+      // Biome reads TypeScript; ruff reads Python, and is off when the repo's ruff is missing.
+      const off = lintRoleNotMapped(rule, roles)
+        ? anyRoleOff(rule.roles)
+        : rule.linter === "biome"
+          ? noTypeScript
+            ? NO_TYPESCRIPT
+            : null
+          : lintOff(rule, lint);
+      repo(`lint ${rule.name}`, off);
     }
     return { check, enforcers, partly };
   });
