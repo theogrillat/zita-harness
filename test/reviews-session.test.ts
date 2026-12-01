@@ -556,10 +556,6 @@ fixtures:
     - const sizes = [1, 2] as const;
 `;
 
-/**
- * A repo with zita on, the default role map, every ID applied unless `checks`
- * says otherwise, and `files` (paths under `.zita/` to their content).
- */
 const pythonRule = `id: no-typing-cast
 check: DAT-6
 roles: [domain]
@@ -577,6 +573,10 @@ fixtures:
 const ruff = await which("ruff", process.env);
 const git = await which("git", process.env);
 
+/**
+ * A repo with zita on, the default role map, every ID applied unless `checks`
+ * says otherwise, and `files` (paths under `.zita/` to their content).
+ */
 const zitaRepo = (files: Record<string, string>, checks?: Record<string, unknown>) => {
   const root = makeRepo();
   write(root, ".zita/zita.json", '{"version":1}');

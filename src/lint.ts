@@ -85,9 +85,10 @@ export interface RefusedLint {
 
 /**
  * Whether ruff was looked for, and what was found: it is looked for only when
- * a mapping names it. Missing, its rules still load, unchecked, and are off.
+ * a mapping names it. Unavailable (not found, or it cannot list its rules),
+ * its rules still load, unchecked, and are off with the reason.
  */
-export type RuffLookup = { kind: "not needed" } | { kind: "found"; ruff: Ruff } | { kind: "missing"; reason: string };
+export type RuffLookup = { kind: "not needed" } | { kind: "found"; ruff: Ruff } | { kind: "unavailable"; reason: string };
 
 /** The repo's lint mapping: the rules that load, the ones refused, why the file gave none, and the ruff its ruff rules run on. */
 export interface LintSet {
@@ -167,20 +168,21 @@ async function readRuff(name: string, entry: Entry, catalog: RuffCatalog, taken:
 /** Looks for ruff, and reads its rules, for a mapping that names it. */
 async function lookUpRuff(root: string, env: NodeJS.ProcessEnv): Promise<{ lookup: RuffLookup; catalog: RuffCatalog }> {
   const ruff = await findRuff(root, env);
-  if (ruff === null) return { lookup: { kind: "missing", reason: "ruff not found" }, catalog: null };
+  if (ruff === null) return { lookup: { kind: "unavailable", reason: "ruff not found" }, catalog: null };
   try {
     return { lookup: { kind: "found", ruff }, catalog: { ruff, rules: await ruffRules(ruff) } };
   } catch (error) {
-    return { lookup: { kind: "missing", reason: error instanceof Error ? error.message : String(error) }, catalog: null };
+    return { lookup: { kind: "unavailable", reason: error instanceof Error ? error.message : String(error) }, catalog: null };
   }
 }
 
 /**
  * Reads `<zitaDir>/lint.json`. Never throws: a missing or bad file runs no
- * lint, and a bad entry is refused with its reason. ruff is looked for in the
- * environment of the folder holding `.zita/`, with `env`, when an entry names it.
+ * lint, and a bad entry is refused with its reason. When an entry names ruff,
+ * ruff is looked for in the environment of `root`, the repo's folder holding
+ * `.zita/` (by default the folder holding `zitaDir`), with `env`.
  */
-export async function loadLint(zitaDir: string, env: NodeJS.ProcessEnv = process.env): Promise<LintSet> {
+export async function loadLint(zitaDir: string, where: { root?: string; env?: NodeJS.ProcessEnv } = {}): Promise<LintSet> {
   const file = join(zitaDir, LINT_FILE);
   const empty = (problem: string): LintSet => ({ file, problem, rules: [], refused: [], ruff: { kind: "not needed" } });
   let text: string;
@@ -199,9 +201,9 @@ export async function loadLint(zitaDir: string, env: NodeJS.ProcessEnv = process
   const parsed = FileSchema.safeParse(data);
   if (!parsed.success) return empty(describeIssues(parsed.error));
   const entries = Object.entries(parsed.data.rules).map(([name, raw]) => ({ name, entry: EntrySchema.safeParse(raw) }));
-  const root = dirname(zitaDir);
+  const root = where.root ?? dirname(zitaDir);
   const { lookup, catalog } = entries.some(({ entry }) => entry.success && entry.data.linter === "ruff")
-    ? await lookUpRuff(root, env)
+    ? await lookUpRuff(root, where.env ?? process.env)
     : { lookup: { kind: "not needed" } as const, catalog: null };
   const rules: LintRule[] = [];
   const refused: RefusedLint[] = [];
@@ -223,7 +225,7 @@ export async function loadLint(zitaDir: string, env: NodeJS.ProcessEnv = process
 
 /** Why `rule` cannot run here though it loaded: its linter is missing. `null` when it can. */
 export function lintOff(rule: LintRule, set: LintSet): string | null {
-  return rule.linter === "ruff" && set.ruff.kind === "missing" ? set.ruff.reason : null;
+  return rule.linter === "ruff" && set.ruff.kind === "unavailable" ? set.ruff.reason : null;
 }
 
 /** The ruff the set's ruff rules run on, or `null` when none was found or none is needed. */
@@ -243,7 +245,7 @@ export function lintWarning(set: LintSet): string | null {
     );
   }
   const off = set.rules.filter((rule) => lintOff(rule, set) !== null);
-  if (off.length > 0 && set.ruff.kind === "missing") {
+  if (off.length > 0 && set.ruff.kind === "unavailable") {
     const where = set.ruff.reason === "ruff not found" ? ` (looked in ${RUFF_LOOKUP})` : "";
     parts.push(`zita: ${set.ruff.reason}${where}: ${off.map((rule) => rule.name).join(", ")} ${off.length === 1 ? "is" : "are"} off.`);
   }

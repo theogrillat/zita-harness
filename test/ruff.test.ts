@@ -7,7 +7,7 @@ import { chmodSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { LintEngine, lintWarning, loadLint, matchingLint, ruffOf, type LintSet } from "../src/lint.ts";
-import { findRuff, readSarif, ruffArguments, ruffSettings } from "../src/ruff.ts";
+import { findRuff, readSarif, ruffArguments, ruffRules, ruffSettings, type Ruff } from "../src/ruff.ts";
 import { readRoleMap } from "../src/roles.ts";
 import { which } from "../src/tools.ts";
 import { makeDir, makeRepo, write, writeRoles } from "./helpers.ts";
@@ -122,8 +122,8 @@ describe("the lint reader with ruff entries", () => {
   test("with no ruff, the entries load unchecked and are off, and the session's warning says where zita looked", async () => {
     const root = makeRepo();
     write(root, ".zita/lint.json", ruffMapping({ S113: { linter: "ruff", check: "PRD-1" }, noConsole: { check: "PRD-14" }, s113: { linter: "ruff", check: "PRD-1" } }));
-    const set = await loadLint(join(root, ".zita"), { PATH: "" });
-    expect(set.ruff).toEqual({ kind: "missing", reason: "ruff not found" });
+    const set = await loadLint(join(root, ".zita"), { env: { PATH: "" } });
+    expect(set.ruff).toEqual({ kind: "unavailable", reason: "ruff not found" });
     expect(set.rules.map((rule) => `${rule.linter} ${rule.name}`)).toEqual(["ruff S113", "biome noConsole"]);
     expect(set.refused).toEqual([{ rule: "s113", problem: "not a ruff rule code: write the rule's code, such as S113" }]);
     expect(lintWarning(set)).toBe(
@@ -138,7 +138,7 @@ describe("the lint reader with ruff entries", () => {
   test("looks for no ruff when nothing names it, and refuses a linter it does not know", async () => {
     const root = makeRepo();
     write(root, ".zita/lint.json", ruffMapping({ noConsole: { check: "PRD-14" }, S113: { linter: "pylint", check: "PRD-1" } }));
-    const set = await loadLint(join(root, ".zita"), { PATH: "" });
+    const set = await loadLint(join(root, ".zita"), { env: { PATH: "" } });
     expect(set.ruff).toEqual({ kind: "not needed" });
     expect(set.refused).toEqual([{ rule: "S113", problem: "linter: must be biome or ruff" }]);
   });
@@ -153,9 +153,29 @@ describe("the lint reader with ruff entries", () => {
         PLR0912: { linter: "ruff", check: "DES-11", options: { mccabe: { "max-complexity": 15 } } },
       }),
     );
-    const set = await loadLint(join(root, ".zita"), { PATH: "" });
+    const set = await loadLint(join(root, ".zita"), { env: { PATH: "" } });
     expect(set.refused).toEqual([
       { rule: "PLR0912", problem: "sets lint.mccabe.max-complexity to 15, but C901 sets it to 12; every ruff rule runs with one value" },
+    ]);
+  });
+
+  test("refuses a preview or removed rule, from the statuses ruff lists, and keeps stable and deprecated ones", async () => {
+    const root = makeRepo();
+    // A ruff that says its version and lists four rules, one per status.
+    const rules = [
+      { code: "S113", status: { Stable: { since: "0.0.1" } } },
+      { code: "RUF900", status: { Preview: { since: "0.1.0" } } },
+      { code: "PLR1701", status: { Removed: { since: "0.2.0" } } },
+      { code: "UP038", status: { Deprecated: { since: "0.3.0" } } },
+    ];
+    const script = `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "ruff 9.9.9"; else echo '${JSON.stringify(rules)}'; fi\n`;
+    chmodSync(write(root, ".venv/bin/ruff", script), 0o755);
+    write(root, ".zita/lint.json", ruffMapping(Object.fromEntries(rules.map(({ code }) => [code, { linter: "ruff", check: "PRD-1" }]))));
+    const set = await loadLint(join(root, ".zita"), { env: { PATH: "" } });
+    expect(set.rules.map((rule) => rule.name)).toEqual(["S113", "UP038"]);
+    expect(set.refused).toEqual([
+      { rule: "RUF900", problem: "RUF900 is a preview rule in ruff 9.9.9; zita runs stable rules only" },
+      { rule: "PLR1701", problem: "ruff 9.9.9 removed PLR1701" },
     ]);
   });
 
@@ -163,7 +183,7 @@ describe("the lint reader with ruff entries", () => {
     const root = makeRepo();
     writeRoles(root, [{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }]);
     write(root, ".zita/lint.json", ruffMapping({ S113: { linter: "ruff", check: "PRD-1" }, noConsole: { check: "PRD-14" } }));
-    const set = await loadLint(join(root, ".zita"), { PATH: "" });
+    const set = await loadLint(join(root, ".zita"), { env: { PATH: "" } });
     const roles = await readRoleMap(join(root, ".zita"));
     const names = (file: string) => matchingLint(file, set.rules, roles, new Set(["PRD-1", "PRD-14"])).map((rule) => rule.name);
     expect(names("src/fetch.py")).toEqual(["S113"]);
@@ -179,7 +199,7 @@ withRuff("the lint reader and engine on the machine's ruff", () => {
     write(root, ".zita/lint.json", ruffMapping(rules));
     write(root, ".venv/bin/.keep", "");
     symlinkSync(RUFF!, join(root, ".venv/bin/ruff"));
-    return { root, set: await loadLint(join(root, ".zita"), { PATH: "" }) };
+    return { root, set: await loadLint(join(root, ".zita"), { env: { PATH: "" } }) };
   }
 
   test("refuses a code ruff does not have, a prefix and options ruff does not take, as a bad Biome name is", async () => {
@@ -197,6 +217,20 @@ withRuff("the lint reader and engine on the machine's ruff", () => {
     expect(problems["S"]).toBe("S is a prefix of ruff's codes, not one rule: map each rule by its own code, such as S113");
     expect(problems["PLR0913"]).toMatch(/^ruff does not take these options for PLR0913: \{"pylint":\{"max-args":"four"\}\}: invalid type/);
     expect(problems["C901"]).toContain("unknown field `most-complexity`");
+  });
+
+  test("reads the statuses this ruff lists, and refuses one of its preview and removed rules", async () => {
+    const ruff: Ruff = { command: RUFF!, version: "machine" };
+    const statuses = [...(await ruffRules(ruff))];
+    const preview = statuses.find(([, status]) => status === "preview")?.[0];
+    const removed = statuses.find(([, status]) => status === "removed")?.[0];
+    expect(statuses.find(([code]) => code === "S113")?.[1]).toBe("stable");
+    const { set } = await repoWith(Object.fromEntries([preview, removed].flatMap((code) => (code === undefined ? [] : [[code, { linter: "ruff", check: "PRD-1" }]]))));
+    expect(set.rules).toEqual([]);
+    expect(set.refused.map((refusal) => refusal.problem)).toEqual([
+      ...(preview === undefined ? [] : [expect.stringContaining("is a preview rule")]),
+      ...(removed === undefined ? [] : [expect.stringContaining(`removed ${removed}`)]),
+    ]);
   });
 
   test("runs only the mapped codes with their options, whatever the repo's own ruff config says", async () => {

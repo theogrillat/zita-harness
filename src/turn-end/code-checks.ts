@@ -24,25 +24,38 @@ import { TYPE_CHECK, TypeCheck } from "../type-check.ts";
 export interface CodeChecks {
   rules: readonly Rule[];
   lint: readonly LintRule[];
-  /** The repo's ruff, for the ruff rules in `lint`; `null` when there are none. */
+  /** The repo's ruff, for the ruff rules in `lint`; `null` when no mapping names ruff or it is unavailable. */
   ruff: Ruff | null;
+  /** The applied lint rules whose roles are mapped but whose linter is unavailable, with why. */
+  lintOff: readonly { rule: LintRule; reason: string }[];
   types: boolean;
 }
 
 /** Reads the repo's rules and lint mapping through the per-edit readers, keeping what may run. */
 export async function loadCodeChecks(zitaDir: string, roles: RoleMap, applied: ReadonlySet<string>): Promise<CodeChecks> {
   const [ruleSet, lintSet] = await Promise.all([loadRules(zitaDir), loadLint(zitaDir)]);
+  // One pass: each eligible lint rule either runs or is off with its linter's reason.
+  const lint: LintRule[] = [];
+  const off: { rule: LintRule; reason: string }[] = [];
+  for (const rule of lintSet.rules) {
+    if (!applied.has(rule.check.id) || lintRoleNotMapped(rule, roles)) continue;
+    const reason = lintOff(rule, lintSet);
+    if (reason === null) lint.push(rule);
+    else off.push({ rule, reason });
+  }
   return {
     rules: ruleSet.rules.filter((rule) => applied.has(rule.check.id) && !ruleRoleNotMapped(rule, roles)),
-    lint: lintSet.rules.filter((rule) => applied.has(rule.check.id) && !lintRoleNotMapped(rule, roles) && lintOff(rule, lintSet) === null),
+    lint,
     ruff: ruffOf(lintSet),
+    lintOff: off,
     types: applied.has(TYPE_CHECK.id),
   };
 }
 
-/** The check IDs the rules, lint and type check may report under. */
+/** The check IDs the rules, lint and type check may report under, a lint rule whose linter is unavailable included: it reports that it did not run. */
 export function codeCheckIds(checks: CodeChecks): string[] {
-  return [...new Set([...checks.rules, ...checks.lint].map((rule) => rule.check.id)), ...(checks.types ? [TYPE_CHECK.id] : [])];
+  const lint = [...checks.lint, ...checks.lintOff.map(({ rule }) => rule)];
+  return [...new Set([...checks.rules, ...lint].map((rule) => rule.check.id)), ...(checks.types ? [TYPE_CHECK.id] : [])];
 }
 
 /** A hit before it is a finding: where, and the flagged code. */
@@ -87,7 +100,7 @@ function ruleFindings(repo: Repo, roles: RoleMap, rules: readonly Rule[], ran: S
   );
 }
 
-async function lintFindings(repo: Repo, roles: RoleMap, rules: readonly LintRule[], ruff: Ruff | null, ran: Set<string>): Promise<CheckFinding[]> {
+async function lintFindings(repo: Repo, roles: RoleMap, { lint: rules, ruff }: CodeChecks, ran: Set<string>): Promise<CheckFinding[]> {
   const applied = new Set(rules.map((rule) => rule.check.id));
   const files = touchedFiles(repo)
     .map((file) => ({ ...file, rules: matchingLint(file.path, rules, roles, applied) }))
@@ -204,7 +217,15 @@ export async function runCodeChecks(repo: Repo, roles: RoleMap, checks: CodeChec
     }
   };
   if (checks.rules.length > 0) await guard("rule", checks.rules.map((rule) => rule.check.id), () => ruleFindings(repo, roles, checks.rules, ran));
-  if (checks.lint.length > 0) await guard("lint", checks.lint.map((rule) => rule.check.id), () => lintFindings(repo, roles, checks.lint, checks.ruff, ran));
+  if (checks.lint.length > 0) await guard("lint", checks.lint.map((rule) => rule.check.id), () => lintFindings(repo, roles, checks, ran));
   if (checks.types) await guard("types", [TYPE_CHECK.id], () => typeFindings(repo, roles.base, types, ran));
-  return { ran: [...ran], roleNotMapped: [], unavailable: [], findings };
+  return { ran: [...ran], roleNotMapped: [], unavailable: unavailableLint(repo, roles, checks.lintOff), findings };
+}
+
+/** The lint rules that would have read a file the change touched but whose linter is unavailable: said, never silently skipped. */
+function unavailableLint(repo: Repo, roles: RoleMap, off: CodeChecks["lintOff"]): { check: string; reason: string }[] {
+  const touched = repo.changedFiles.filter((file) => file.kind !== "deleted").map((file) => file.path);
+  return off
+    .filter(({ rule }) => touched.some((path) => matchingLint(path, [rule], roles, new Set([rule.check.id])).length > 0))
+    .map(({ rule, reason }) => ({ check: rule.check.id, reason: `lint ${rule.name}: ${reason}` }));
 }
