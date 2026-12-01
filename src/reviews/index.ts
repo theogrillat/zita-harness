@@ -373,6 +373,12 @@ export interface ReviewSetup {
   lint(cwd: string): Promise<LintSet>;
   /** zita's reviewers with the repo's overrides; throws when the repo's reviewer file is invalid. */
   reviewers(cwd: string): Promise<readonly ReviewerConfig[]>;
+  /**
+   * Whether a check ID's zone is on in this session now. Asked at each edit
+   * and each delivery, so a zone the developer turns off or on takes effect
+   * at once. Absent: every zone is on.
+   */
+  zoneOn?(checkId: string): boolean;
 }
 
 /** What the reviewers tell the rest of zita about the current session. */
@@ -485,11 +491,27 @@ export default function pairProgrammer(
       case "reviewer":
         return blocks(
           "reviewer",
-          checker.reviewer.checks.filter((id) => applied.has(id)),
+          checker.reviewer.checks.filter((id) => runs(id)),
           overrides,
         );
     }
   }
+
+  /** Whether a check ID's zone is on in this session now. */
+  const zoneOn = (id: string): boolean => setup.zoneOn?.(id) ?? true;
+  /** Whether a check ID runs now: applied in the repo, and its zone on. */
+  const runs = (id: string): boolean => applied.has(id) && zoneOn(id);
+  /**
+   * Whether a finding is shown and holds the agent: not when the check ID its
+   * title starts with is in a zone that is off. It stays in the store, and
+   * comes back when the zone is turned on again.
+   */
+  const shown = (finding: { title: string }): boolean => {
+    const id = leadingCheck(finding.title, isCheckId);
+    return id === null || zoneOn(id);
+  };
+  /** The delivered findings awaiting a decision that hold the agent now. */
+  const holding = (): readonly Finding[] => store.outstanding().filter(shown);
 
   /** A lint rule's findings in a job's file revision, changed lines first. */
   async function proposeLintFindings(
@@ -552,9 +574,9 @@ export default function pairProgrammer(
     if (!store.enabled) {
       tone = "dim";
       state = "paused";
-    } else if (findings.outstanding > 0) {
+    } else if (holding().length > 0) {
       tone = "warning";
-      state = `${String(findings.outstanding)} awaiting decision`;
+      state = `${String(holding().length)} awaiting decision`;
     } else if (running > 0) {
       tone = "accent";
       state = `reviewing · ${String(running)}`;
@@ -660,11 +682,11 @@ export default function pairProgrammer(
 
   function deliverable(): readonly Finding[] {
     checkReset?.();
-    return !store.enabled || unresolved > 0 || store.outstanding().length > 0
+    return !store.enabled || unresolved > 0 || holding().length > 0
       ? []
       : store
           .ready()
-          .filter((finding) => !timers.has(finding.file))
+          .filter((finding) => shown(finding) && !timers.has(finding.file))
           .slice(0, MAX_DELIVERY);
   }
 
@@ -726,7 +748,7 @@ export default function pairProgrammer(
       });
       return;
     }
-    const outstanding = store.outstanding();
+    const outstanding = holding();
     if (outstanding.length === 0) {
       const batch = deliverable();
       logger?.log("delivery.wake", {
@@ -897,7 +919,7 @@ export default function pairProgrammer(
   ): Promise<ReviewOutcome> {
     const changes = await lineChanges(baseline, job.file, job.source, signal);
     const { checker } = job;
-    const proposed =
+    const raised =
       checker.kind === "types"
         ? await proposeTypeFindings(job, changes)
         : checker.kind === "reviewer"
@@ -924,6 +946,8 @@ export default function pairProgrammer(
       });
       return "obsolete";
     }
+    // A finding for an ID in a zone that is off is dropped; the others stand.
+    const proposed = raised.filter(shown);
     const reviewer = checkerKey(job.checker);
     if (proposed.length === 0) {
       reviewed.set(`${job.key}:${reviewer}:${job.model}`, job.revision);
@@ -1030,7 +1054,8 @@ export default function pairProgrammer(
     // A file no check reads gets no reviewer, rule, lint rule or type check.
     if (isUnread(roles, inMap.split(path.sep).join("/"))) return;
     const checkers: { checker: Checker; model: string }[] = [];
-    for (const reviewer of matchingReviewers(inMap, reviewers, roles)) {
+    // A reviewer runs while any of its IDs runs: applied, and its zone on.
+    for (const reviewer of matchingReviewers(inMap, reviewers, roles).filter((each) => each.checks.some(runs))) {
       let model = reviewer.model;
       if (model === "current") {
         if (ctx.model === undefined) {
@@ -1044,14 +1069,16 @@ export default function pairProgrammer(
       }
       checkers.push({ checker: { kind: "reviewer", reviewer }, model });
     }
-    for (const rule of matchingRules(inMap, rules, roles, applied))
+    // What runs now: the applied IDs whose zone is on in this session.
+    const running = new Set([...applied].filter(runs));
+    for (const rule of matchingRules(inMap, rules, roles, running))
       checkers.push({ checker: { kind: "rule", rule }, model: RULE_MODEL });
-    for (const lint of matchingLint(inMap, lintRules, roles, applied))
+    for (const lint of matchingLint(inMap, lintRules, roles, running))
       checkers.push({ checker: { kind: "lint", lint }, model: LINT_MODEL });
     // Every TypeScript file under the base, whatever role it plays.
     if (
       types !== undefined &&
-      applied.has(TYPE_CHECK.id) &&
+      running.has(TYPE_CHECK.id) &&
       isTypeScriptFile(inMap) &&
       !inMap.startsWith("..") &&
       !path.isAbsolute(inMap)
@@ -1401,7 +1428,7 @@ export default function pairProgrammer(
       )
     )
       return;
-    const outstanding = store.enabled ? store.outstanding() : [];
+    const outstanding = store.enabled ? holding() : [];
     return {
       messages: event.messages.flatMap((message) => {
         if (
@@ -1448,7 +1475,7 @@ export default function pairProgrammer(
     if (!store.enabled || decisionInteraction(event.toolName, event.input))
       return;
     deliver();
-    const outstanding = store.outstanding();
+    const outstanding = holding();
     if (outstanding.length === 0) return;
     for (const finding of outstanding) presented.add(finding.id);
     return { block: true, reason: describe(outstanding) };
@@ -1650,9 +1677,7 @@ export default function pairProgrammer(
       }
       const ids = new Set(findings.map((finding) => finding.id));
       markDelivered([...ids], "turn_end");
-      const awaiting = store
-        .outstanding()
-        .filter((finding) => ids.has(finding.id));
+      const awaiting = holding().filter((finding) => ids.has(finding.id));
       // The turn-end message presents them; a wake must not send them again.
       for (const finding of awaiting) presented.add(finding.id);
       return awaiting.length === 0 ? null : describe(awaiting);

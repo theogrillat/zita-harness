@@ -19,6 +19,7 @@ import { isRepeat, type TurnEndRun } from "./repeat.ts";
 import { FINDINGS_MESSAGE, type DecisionDesk, type OutsideFinding } from "../reviews/index.ts";
 import type { TypeCheck } from "../type-check.ts";
 import { describeUnjudged, type Court } from "../judged/judge.ts";
+import type { ZoneSession } from "../zones.ts";
 
 /** Where a session's repo and its `.zita/` are, and where zita keeps its files for that checkout. */
 export interface TurnEndSetup {
@@ -30,6 +31,8 @@ export interface TurnEndSetup {
   typeCheck(): TypeCheck | undefined;
   /** The judge the judged checks ask, with the verdicts it gave before. */
   court(ctx: ExtensionContext): Court;
+  /** The sessions whose zone override the turn end follows: none when this session holds no override, else this session alone. */
+  zoneSessions(): readonly ZoneSession[];
 }
 
 /** One stable ID per finding and change: an edit makes every finding new, to be decided again. */
@@ -77,6 +80,7 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
       stateDir,
       types: setup.typeCheck(),
       court: setup.court(ctx),
+      zoneSessions: setup.zoneSessions(),
     });
     if (checked === null) return undefined;
     const { run, size, fingerprint } = checked;

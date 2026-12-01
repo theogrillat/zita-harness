@@ -12,6 +12,7 @@ import { describeThresholds, type ThresholdSet } from "./thresholds.ts";
 import { JUDGED_CHECKS } from "./judged/run.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
 import { describeOrigin, TYPE_CHECK, type ProjectInfo, type TypeScriptOrigin } from "./type-check.ts";
+import { describeZonesOff, zoneIsOn, zoneOf, type ZoneView } from "./zones.ts";
 
 /** What `/zita status` shows, and whether anything in it is flagged. */
 export interface CheckReport {
@@ -44,8 +45,11 @@ function enforcement(
   lint: LintSet,
   unavailable: ReadonlyMap<string, string>,
   notTypeScript: readonly string[],
+  zones: readonly ZoneView[],
 ): string {
   if (!manifest.applied.has(id)) return "off";
+  const zone = zoneOf(id);
+  if (zone !== null && !zoneIsOn(zones, id)) return `off: zone ${zone} off`;
   /** `blocking` is undefined when each finding says for itself, as the turn-end checks' do with no override. */
   /** `off` is why the enforcer does not run here, or null; `note` follows the blocking tag. */
   const tagged = (name: string, off: string | null, blocking: boolean | undefined, note = "") => {
@@ -146,7 +150,8 @@ function describeTypes(types: TypeCheckState, root: string): string[] {
  * mapping, its refusals listed likewise; `disputes` the findings
  * the agent disputed in this session, still open; `unavailable` the applied
  * checks that cannot run here, such as for a missing tool, with the reason;
- * `thresholds` the repo's threshold overrides, each shown beside zita's default.
+ * `thresholds` the repo's threshold overrides, each shown beside zita's default;
+ * `zones` each zone's state in this session and why.
  */
 export function describeChecks(
   manifest: Manifest,
@@ -160,6 +165,7 @@ export function describeChecks(
   unavailable: ReadonlyMap<string, string> = new Map(),
   notTypeScript: readonly string[] = [],
   thresholds: ThresholdSet | null = null,
+  zones: readonly ZoneView[] = [],
 ): CheckReport {
   const lines: string[] = [];
   if (manifest.problem === "missing") lines.push(`No ${manifest.file}: no check ID has a status.`);
@@ -174,7 +180,7 @@ export function describeChecks(
     row.status ?? "NO STATUS",
     blockingCell(row.blocking),
     row.reason ?? NONE,
-    enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable, notTypeScript),
+    enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable, notTypeScript, zones),
   ]);
   lines.push(...table([["ID", "Check", "Status", "Blocks", "Reason", "Enforced by"], ...rows]));
   lines.push(
@@ -184,12 +190,15 @@ export function describeChecks(
   const overridden = manifest.rows.filter((row) => row.blocking !== null).length;
   if (overridden > 0) lines.push(`${String(overridden)} check ID${overridden === 1 ? "" : "s"} override${overridden === 1 ? "s" : ""} zita's blocking default.`);
   if (notTypeScript.length > 0) {
-    const off = [...CODE_SCANS, ...JUDGED_CHECKS].filter((scan) => manifest.applied.has(scan.id)).map((scan) => scan.id);
+    const off = [...CODE_SCANS, ...JUDGED_CHECKS].filter((scan) => manifest.applied.has(scan.id) && zoneIsOn(zones, scan.id)).map((scan) => scan.id);
     lines.push(
       "",
       `Not TypeScript (no tsconfig.json from the project's root up to the folder holding .zita/): ${notTypeScript.join(", ")}. The code scans skip ${notTypeScript.length === 1 ? "it" : "them"}, so these applied checks are off there: ${off.length > 0 ? off.join(", ") : "none"}.`,
     );
   }
+
+  const zonesOff = describeZonesOff(zones);
+  lines.push("", zonesOff.length === 0 ? "Every zone is on." : `Zones off (${String(zonesOff.length)}); their applied checks do not run:`, ...zonesOff);
 
   if (manifest.flags.length > 0) {
     lines.push("", `Flagged (${String(manifest.flags.length)}):`);

@@ -16,6 +16,7 @@ import { readManifest } from "../manifest.ts";
 import { isUnread, readRoleMap, type RoleMap } from "../roles.ts";
 import { readThresholds } from "../thresholds.ts";
 import type { TypeCheck } from "../type-check.ts";
+import { effectiveZones, runnable, type ZoneSession } from "../zones.ts";
 
 /** What the checks of one stage found on the change. */
 export interface CheckedChange {
@@ -106,6 +107,11 @@ export interface StageContext {
   loadCode?: CodeLoader | undefined;
   /** The judge and its verdicts. The judged checks run at turn end only, and only with one. */
   court?: Court | undefined;
+  /**
+   * The live sessions' zone overrides over the repo default: the session's
+   * own at turn end, every live session's at a hook. None: the repo default.
+   */
+  zoneSessions?: readonly ZoneSession[] | undefined;
 }
 
 /**
@@ -177,10 +183,12 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
     readThresholds(zitaDir),
   ]);
   const checks = checksOf(stage);
-  const code = await loadCodeChecks(zitaDir, roles, manifest.applied);
+  // Only the applied IDs whose zone is on run, whatever kind of check they are.
+  const applied = runnable(manifest.applied, effectiveZones(manifest.zonesOff, context.zoneSessions ?? []));
+  const code = await loadCodeChecks(zitaDir, roles, applied);
   // Every ID that would run here: the stage's checks, the code scans, and the rules, lint and type check.
   const ids = [
-    ...new Set([...[...checks, ...CODE_SCANS, ...judged].map((check) => check.id).filter((id) => manifest.applied.has(id)), ...codeCheckIds(code)]),
+    ...new Set([...[...checks, ...CODE_SCANS, ...judged].map((check) => check.id).filter((id) => applied.has(id)), ...codeCheckIds(code)]),
   ];
   if (ids.length === 0) return null;
 
@@ -190,9 +198,9 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const change = withoutUnread(whole, roles);
   const onlyUnread = change.changedFiles.length === 0;
   const readsUnread = checks.filter((check) => READS_UNREAD.has(check.id));
-  if (onlyUnread && !readsUnread.some((check) => manifest.applied.has(check.id))) return null;
+  if (onlyUnread && !readsUnread.some((check) => applied.has(check.id))) return null;
   const limits = thresholds.values;
-  const where = { base: roles.base, gitRoot, roles, applied: manifest.applied, stateDir, settings, thresholds: limits };
+  const where = { base: roles.base, gitRoot, roles, applied, stateDir, settings, thresholds: limits };
   // A change to unread files alone runs only the checks that still read them.
   const others = onlyUnread ? [] : checks.filter((check) => !READS_UNREAD.has(check.id));
   const tools = await withToolbox(where, async (toolbox) => merge(await runChecks(change, toolbox, others), await runChecks(whole, toolbox, readsUnread)));
@@ -200,8 +208,8 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   // a change to unread files alone gives them nothing to read.
   let run = tools;
   if (!onlyUnread) {
-    const scans = runCodeScans(change, roles, manifest.applied, settings, failedFinding, loadCode, limits);
-    const judging = court === undefined ? [] : [await runJudgedChecks(change, roles, manifest.applied, settings, court, failedFinding, loadCode, limits)];
+    const scans = runCodeScans(change, roles, applied, settings, failedFinding, loadCode, limits);
+    const judging = court === undefined ? [] : [await runJudgedChecks(change, roles, applied, settings, court, failedFinding, loadCode, limits)];
     run = merge(
       tools,
       { ran: scans.ran, roleNotMapped: scans.roleNotMapped, unavailable: [], findings: scans.findings, notTypeScript: scans.notTypeScript },
