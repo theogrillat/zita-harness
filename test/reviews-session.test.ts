@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { zitaWith } from "../src/index.ts";
 import { coreText, REVIEWER_CORES, type ReviewerCore } from "../src/reviewer-cores.ts";
 import { repoHome } from "../src/home.ts";
-import { allApplied, makeDir, makeRepo, until, write, writeAllApplied, writeRoles } from "./helpers.ts";
+import { allApplied, makeDir, makeRepo, until, write, writeAllApplied, writeRoles, writeZitaHooks } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
 const service = vi.hoisted(() => vi.fn(() => Promise.reject(new Error("outside model service is offline in tests"))));
@@ -101,6 +101,8 @@ const started: (() => Promise<unknown>)[] = [];
  * a test says so. Every session is shut down after the test.
  */
 function session(cwd: string, entries: unknown[] = [], reviewers: readonly ReviewerCore[] = []) {
+  // zita's hooks are in place, so the notice about missing hooks stays out of these tests (`hooks-notice.test.ts`).
+  writeZitaHooks(cwd);
   const handlers = new Map<string, Handler[]>();
   const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
   const tools: Tool[] = [];

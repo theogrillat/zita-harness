@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { CHECKS } from "../src/checks.ts";
 import zita from "../src/index.ts";
 import { DEFAULT_THRESHOLDS, readThresholds, THRESHOLDS, thresholdsWarning } from "../src/thresholds.ts";
-import { allApplied, loadExtension, makeContext, makeDir, makeRepo, write, writeRoles } from "./helpers.ts";
+import { allApplied, loadExtension, makeContext, makeDir, makeRepo, write, writeRoles, writeZitaHooks } from "./helpers.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -141,6 +141,7 @@ function activeRepo(thresholds: unknown): string {
 }
 
 async function status(root: string) {
+  writeZitaHooks(root);
   const { commands } = loadExtension(zita);
   const ctx = makeContext(root);
   await commands.get("zita")!("status", ctx);
