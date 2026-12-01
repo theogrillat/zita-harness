@@ -23,8 +23,23 @@ import { isRole, placeOf, unmappedRoles, type Role, type RoleMap } from "./roles
 /** The rule folder's name inside a repo's `.zita/`. */
 export const RULES_DIR = "rules";
 
-// Python is not built into the engine: its grammar is registered once, when this module is first loaded.
-registerDynamicLanguage({ python });
+/** The name the engine knows ast-grep's Python grammar by. */
+const PYTHON = "python";
+
+/**
+ * Python is not built into the engine: its grammar is registered once, when
+ * this module is first loaded. Why it could not load on this machine (no
+ * prebuilt parser for it), or `null`. A Python rule is then refused with this
+ * reason; zita and the other rules still load.
+ */
+const pythonProblem: string | null = (() => {
+  try {
+    registerDynamicLanguage({ [PYTHON]: python });
+    return null;
+  } catch (error) {
+    return `the Python grammar cannot load on this machine: ${error instanceof Error ? error.message : String(error)}`;
+  }
+})();
 
 /** The languages a rule can be written for, and the files each one reads. */
 const LANGUAGES = {
@@ -33,7 +48,7 @@ const LANGUAGES = {
   JavaScript: { lang: Lang.JavaScript, extensions: [".js", ".mjs", ".cjs", ".jsx"] },
   Html: { lang: Lang.Html, extensions: [".html", ".htm"] },
   Css: { lang: Lang.Css, extensions: [".css"] },
-  Python: { lang: "python", extensions: [".py", ".pyi"] },
+  Python: { lang: PYTHON, extensions: [".py", ".pyi"] },
 } as const;
 export type RuleLanguage = keyof typeof LANGUAGES;
 /** The grammar the engine parses a file with. */
@@ -119,6 +134,7 @@ function describeIssues(error: z.ZodError): string {
 
 /** Checks that the engine can run `matcher`; returns why not, or `null`. */
 function compileProblem(language: RuleLanguage, matcher: NapiConfig): string | null {
+  if (language === "Python" && pythonProblem !== null) return pythonProblem;
   try {
     parse(LANGUAGES[language].lang, "").root().findAll(matcher);
     return null;

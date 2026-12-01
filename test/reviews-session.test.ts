@@ -553,6 +553,20 @@ fixtures:
  * A repo with zita on, the default role map, every ID applied unless `checks`
  * says otherwise, and `files` (paths under `.zita/` to their content).
  */
+const pythonRule = `id: no-typing-cast
+check: DAT-6
+roles: [domain]
+language: Python
+message: A cast tells the type checker to stop checking. Parse or narrow the value instead.
+rule:
+  pattern: cast($TYPE, $VALUE)
+fixtures:
+  invalid:
+    - user = cast(User, data)
+  valid:
+    - user = User.model_validate(data)
+`;
+
 const zitaRepo = (files: Record<string, string>, checks?: Record<string, unknown>) => {
   const root = makeRepo();
   write(root, ".zita/zita.json", '{"version":1}');
@@ -696,19 +710,6 @@ describe("rules from .zita/rules/", () => {
   });
 
   test("an edit to a Python file gets the finding of a rule written for Python", async () => {
-    const pythonRule = `id: no-typing-cast
-check: DAT-6
-roles: [domain]
-language: Python
-message: A cast tells the type checker to stop checking. Parse or narrow the value instead.
-rule:
-  pattern: cast($TYPE, $VALUE)
-fixtures:
-  invalid:
-    - user = cast(User, data)
-  valid:
-    - user = User.model_validate(data)
-`;
     const roles = { projects: [{ name: "api", root: ".", roles: { domain: { include: ["app/**/*.py"] } } }] };
     const root = zitaRepo({ "rules/casts.yml": pythonRule, "roles.json": JSON.stringify(roles) });
     const pi = session(root);
