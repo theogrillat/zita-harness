@@ -54,13 +54,13 @@ export async function runVitestIn(tree: ScratchTree, tools: Toolbox, args: reado
 
 /**
  * Why a gate that runs the tests with vitest cannot run here, or null. These
- * gates do not read `.zita/tests.json` yet: they run the repo's
+ * gates do not read `.zita/stack.json` yet: they run the repo's
  * `node_modules/.bin/vitest`, and are off, not missing a tool, without one.
  */
 export async function noRunner(where: Where): Promise<Off | null> {
   if ((await locateInRepo("vitest", where.base, where.gitRoot)) !== null) return null;
   return {
     tag: "vitest only for now",
-    reason: "this check runs the repo's node_modules/.bin/vitest, the only runner it reads for now, and finds none: it does not read .zita/tests.json yet",
+    reason: "this check runs the repo's node_modules/.bin/vitest, the only runner it reads for now, and finds none: it does not read .zita/stack.json yet",
   };
 }
