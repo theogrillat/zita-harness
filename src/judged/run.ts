@@ -52,6 +52,7 @@ export async function runJudgedChecks(
   const where = readingOf(
     roles,
     toRun.map((check) => check.id),
+    settings,
   );
   if (where.notTypeScript.projects.length > 0) run.notTypeScript = where.notTypeScript;
   if (where.notReadInPython !== undefined) run.notReadInPython = where.notReadInPython;

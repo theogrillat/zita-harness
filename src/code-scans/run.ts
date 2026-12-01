@@ -79,9 +79,9 @@ export interface Reading {
 }
 
 /** Where the code scans or judged checks `ids` read the role-map projects. */
-export function readingOf(roles: RoleMap, ids: readonly string[]): Reading {
+export function readingOf(roles: RoleMap, ids: readonly string[], settings: CodeSettings): Reading {
   const notTypeScript = projectsNotTypeScript(roles);
-  const python = pythonProjects(roles);
+  const python = pythonProjects(settings);
   const reaches = ids.map((id) => ({ id, reach: reachOf(id, roles.projects.length, notTypeScript, python) }));
   // A project that is neither is skipped by every check, as before Python was read.
   const neither = reaches[0]?.reach.notTypeScript ?? [];
@@ -116,7 +116,11 @@ export function runCodeScans(
     return !off;
   });
   if (scans.length === 0) return run;
-  const where = readingOf(roles, scans.map((scan) => scan.id));
+  const where = readingOf(
+    roles,
+    scans.map((scan) => scan.id),
+    settings,
+  );
   run.notTypeScript = where.notTypeScript;
   if (where.notReadInPython !== undefined) run.notReadInPython = where.notReadInPython;
   // A scan that reads no project runs on nothing.
