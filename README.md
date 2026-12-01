@@ -668,7 +668,7 @@ Four checks need a model's judgement after a script has narrowed the cases. They
 | SIM-6 | a function the change adds, and the existing function whose name is closest, a third of their words in common or more | does the new one do the same job? | |
 | DES-13 | a file the change adds half or more of whose exported functions call into a module other files still import | is it a second path to the same job? | |
 | FEA-11 | a changed feature file (not domain code), and up to two files that play the same roles in other features, of the same kind and project, those with the same shape of name first | does it do a recurring job a different way? | feature |
-| DES-19 | a core or platform file (not a feature, registry or wire types) whose own names or texts contain a feature's name | does it know that feature? | feature |
+| DES-19 | a core or platform file the change touched (not a feature, registry or wire types) whose own names or texts contain a feature's name | does it know that feature? | feature |
 
 - **Non-blocking.** A judged finding does not block by default; `blocking` in `.zita/checks.json` overrides it like any ID. The agent accepts it (and fixes it) or rejects it with its reason, through `zita_decide`, and the decision shows as the same card, labelled `turn-end check`. A rejection stands.
 - **Asked once.** A verdict is kept on the machine, in `judgements.json` in zita's folder, by question: the check, the criterion and the code shown. The same question is never asked twice, in any session or checkout of the machine; it is asked again only when that code changes.

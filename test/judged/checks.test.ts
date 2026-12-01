@@ -181,6 +181,19 @@ describe("DES-19 general stays general", () => {
     ]);
   });
 
+  test("asks only about the shared files the change touched", () => {
+    const untouched = "apps/web/src/common/titles.ts";
+    const touched = "apps/web/src/common/labels.ts";
+    const deleted = "apps/web/src/common/gone.ts";
+    const old = "export const sessionListTitle = 1;";
+    const head = { ...FEATURE, [untouched]: old, [touched]: "export const sessionListLabel = 2;" };
+    const base = { ...FEATURE, [untouched]: old, [touched]: "export const label = 2;", [deleted]: old };
+
+    expect(featureInSharedCodeCheck.candidates(fakeCode(head), fakeRepo({ base, head }), DEFAULT_THRESHOLDS)).toMatchObject([
+      { file: touched, summary: 'shared code names the feature "session-list" (sessionListLabel)' },
+    ]);
+  });
+
   test("asks once per file, however many times the word appears", () => {
     expect(
       candidatesIn({
