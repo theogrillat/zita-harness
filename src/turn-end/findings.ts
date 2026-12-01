@@ -81,12 +81,13 @@ export function subjectKey(subject: Subject): string {
 export interface Identity {
   check: string;
   file: string;
-  subject: string;
+  /** The subject's hash (`subjectKey`). */
+  subjectHash: string;
 }
 
-/** The identity disputes match by, and a baseline will. */
+/** The identity disputes match by: the one ADR decision 19 has `.zita/baseline.json` match by too. */
 export function identityOf(finding: Pick<CheckFinding, "check" | "file" | "subject">): Identity {
-  return { check: finding.check, file: finding.file ?? "", subject: subjectKey(finding.subject) };
+  return { check: finding.check, file: finding.file ?? "", subjectHash: subjectKey(finding.subject) };
 }
 
 /** What a turn-end check reports. A blocking finding sends the agent back; a non-blocking one is recorded. */

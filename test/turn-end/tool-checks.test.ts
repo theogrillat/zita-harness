@@ -16,7 +16,7 @@ import { copyPaste, copyScope, readCopies } from "../../src/turn-end/checks/sim-
 import { changedCode, failedTests, testTimings, uncoveredNewLines } from "../../src/turn-end/checks/tests.ts";
 import { readJUnit, readLcov } from "../../src/turn-end/test-reports.ts";
 import type { ProjectTests, Stack } from "../../src/stack.ts";
-import { measured, named, type Found } from "../../src/turn-end/findings.ts";
+import { flaggedCode, measured, named, subjectKey, type Found } from "../../src/turn-end/findings.ts";
 import { runChecks, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
 import { inScanScope } from "../../src/turn-end/toolbox.ts";
 import { linesUnreachableByDesign } from "../../src/turn-end/unreachable.ts";
@@ -209,9 +209,9 @@ describe("the repo's test commands", () => {
 
     const push = make("push");
     expect((await runChecks(repo, push, checks)).findings).toEqual([
-      { check: "BLD-2", blocking: true, message: "test failed: test_ticks. AssertionError: assert 1 == 2", file: PY_TEST, fix: "quality-check › Fixing, not passing" },
-      { check: "TST-8", blocking: true, message: expect.stringMatching(/^1 new statements are not run by any test \(lines 6\)/), file: PY, fix: "testing › A test must be able to fail" },
-      { check: "TST-19", blocking: false, message: "1 tests ran in 1 ms; slowest: test_ticks (1 ms)" },
+      { check: "BLD-2", blocking: true, subject: named("test_ticks"), message: "test failed: test_ticks. AssertionError: assert 1 == 2", file: PY_TEST, fix: "quality-check › Fixing, not passing" },
+      { check: "TST-8", blocking: true, subject: measured("new statements not run", 1), message: expect.stringMatching(/^1 new statements are not run by any test \(lines 6\)/), file: PY, fix: "testing › A test must be able to fail" },
+      { check: "TST-19", blocking: false, subject: named("test timings"), message: "1 tests ran in 1 ms; slowest: test_ticks (1 ms)" },
     ]);
     const reports = reportsOf(push.calls[0]!.args);
     expect(push.calls).toEqual([
@@ -226,7 +226,7 @@ describe("the repo's test commands", () => {
 
     const crashed = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, stack, applied: ["BLD-2"], exec: () => ({ status: 1, stderr: "Startup Error: no config" }) }), checksOf("BLD-2"));
     expect(crashed.findings).toEqual([
-      { check: "BLD-2", blocking: true, message: "the check itself failed, so it did not run: the tests of web wrote no JUnit XML report: Startup Error: no config" },
+      { check: "BLD-2", blocking: true, subject: named("the check itself failed, so it did not run"), message: "the check itself failed, so it did not run: the tests of web wrote no JUnit XML report: Startup Error: no config" },
     ]);
 
     const unreadable = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, stack, applied: ["BLD-2"], exec: (call) => void write(reportsOf(call.args), "junit.xml", "{}") }), checksOf("BLD-2"));
@@ -585,7 +585,7 @@ describe("PRD-13 no secrets in a commit", () => {
     expect(stagedSecrets(report, "/repo", "/repo/app")).toEqual([
       {
         blocking: true,
-        subject: named("generic-api-key", ""),
+        subject: named("generic-api-key"),
         file: "src/common/adapters/pi-runtime.ts",
         line: 4,
         message:
@@ -635,9 +635,10 @@ describe("PRD-17 security findings", () => {
       }),
     );
 
-    expect(securityFindings(report)).toEqual([
-      { blocking: false, subject: named("javascript.express.security.x-powered-by", ""), message: "Leaks the server [x-powered-by]", file: "apps/server/src/app/main.ts", line: 3, fix: "server-use-case › Who can reach the server" },
-      { blocking: true, subject: named("generic.secrets.aws-key", ""), message: "AWS key [aws-key]", file: "apps/server/src/common/keys.ts", line: 1, fix: "server-use-case › Who can reach the server" },
+    const files: Record<string, string> = { "apps/server/src/app/main.ts": "a\nb\napp.disable('etag');" };
+    expect(securityFindings(report, (path) => files[path] ?? null)).toEqual([
+      { blocking: false, subject: named("javascript.express.security.x-powered-by", subjectKey(flaggedCode("app.disable('etag');"))), message: "Leaks the server [x-powered-by]", file: "apps/server/src/app/main.ts", line: 3, fix: "server-use-case › Who can reach the server" },
+      { blocking: true, subject: named("generic.secrets.aws-key", subjectKey(flaggedCode("AWS key\n"))), message: "AWS key [aws-key]", file: "apps/server/src/common/keys.ts", line: 1, fix: "server-use-case › Who can reach the server" },
     ]);
   });
 

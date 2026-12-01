@@ -230,12 +230,17 @@ export function isShared(code: Code, path: string): boolean {
 }
 
 /**
- * The code a finding on `node` flags: the node's first line, from where it
- * starts. Its first line, not all of it, so an edit inside a large class or
- * function does not make the old finding new.
+ * The code a finding on `node` flags: the whole line it starts on. The line,
+ * not the node, so a parameter is told apart by the function it is in, and an
+ * edit inside a large class or function does not make the old finding new.
  */
 export function flaggedCodeOf(node: Node): Subject {
-  return flaggedCode(node.getText().split("\n", 1)[0] ?? "");
+  return flaggedCode(lineOf(node));
+}
+
+/** The whole line a node starts on. */
+export function lineOf(node: Node): string {
+  return node.getSourceFile().getFullText().split("\n")[node.getStartLineNumber() - 1] ?? "";
 }
 
 /** A finding placed on a node. Its subject is the node's flagged code unless the finding gives its own, such as a measure. */

@@ -247,7 +247,7 @@ describe("a finding the agent disputed", () => {
       source: "rule",
       check: "DAT-6",
       file: "src/user.ts",
-      subject: subjectKey(flaggedCode("input as User")),
+      subjectHash: subjectKey(flaggedCode("input as User")),
       text: "input as User",
       title: "DAT-6 No blind casts",
       reason: "input is already parsed by the caller",

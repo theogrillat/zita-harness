@@ -11,7 +11,7 @@ import { FINDINGS_LOG } from "../../src/turn-end/log.ts";
 import type { CheckRun, Stage } from "../../src/turn-end/run.ts";
 import { makeDir } from "../helpers.ts";
 
-const cast = { source: "rule", check: "DAT-6", file: "src/user.ts", subject: subjectKey(flaggedCode("input as User")), text: "input as User" } as const;
+const cast = { source: "rule", check: "DAT-6", file: "src/user.ts", subjectHash: subjectKey(flaggedCode("input as User")), text: "input as User" } as const;
 const finding: CheckFinding = { check: "DAT-6", blocking: true, message: "No blind casts", file: "src/user.ts", line: 3, source: "rule", subject: flaggedCode("input as User") };
 const runOf = (findings: CheckFinding[]): CheckRun => ({ ran: ["DAT-6"], roleNotMapped: [], unavailable: [], findings });
 
@@ -39,14 +39,14 @@ describe("the disputes file", () => {
 
   test("the ID comes from the problem, not the line or the reason", async () => {
     const dir = await disputed();
-    expect(disputeId((await readDisputes(dir))[0]!)).toBe(disputeId({ ...cast, subject: subjectKey(flaggedCode("  input  as User ")) }));
+    expect(disputeId((await readDisputes(dir))[0]!)).toBe(disputeId({ ...cast, subjectHash: subjectKey(flaggedCode("  input  as User ")) }));
     expect(disputeId(cast)).not.toBe(disputeId({ ...cast, file: "src/other.ts" }));
   });
 
   test("a line written before findings had a subject is read with its text as the flagged code", async () => {
     const dir = makeDir("zita-disputes-");
     mkdirSync(dir, { recursive: true });
-    const { subject: _subject, ...old } = cast;
+    const { subjectHash: _hash, ...old } = cast;
     appendFileSync(join(dir, DISPUTES_FILE), `${JSON.stringify({ time: "2026-01-05T10:00:00.000Z", ...old, title: "t", reason: "old", state: "open" })}\n`);
     expect((await withDisputes(dir, runOf([{ ...finding, line: 40 }]), "commit")).findings[0]!.dispute).toMatchObject({ state: "open", reason: "old" });
   });
