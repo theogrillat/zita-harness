@@ -59,8 +59,10 @@ import {
   lintFinding,
   LintEngine,
   lintKey,
+  lintOff,
   lintRoleNotMapped,
   matchingLint,
+  ruffOf,
   type LintDiagnostic,
   type LintRule,
   type LintSet,
@@ -1348,13 +1350,18 @@ export default function pairProgrammer(
     rules = ruleSet.rules.filter((rule) => !ruleRoleNotMapped(rule, map));
     types?.dispose();
     types = new TypeCheck(map.base);
-    // Biome is configured with only the mapped rules whose ID is applied, so nothing else is
-    // turned on in the engine; matchingLint still decides per file, as matchingRules does.
+    // The linters run only the mapped rules whose ID is applied and whose linter is there, so
+    // nothing else is turned on in the engine; matchingLint still decides per file, as matchingRules does.
     lintRules = lintSet.rules.filter(
-      (rule) => appliedNow.has(rule.check.id) && !lintRoleNotMapped(rule, map),
+      (rule) =>
+        appliedNow.has(rule.check.id) &&
+        !lintRoleNotMapped(rule, map) &&
+        lintOff(rule, lintSet) === null,
     );
     replaceLinter(
-      lintRules.length > 0 ? new LintEngine(map.base, lintRules) : undefined,
+      lintRules.length > 0
+        ? new LintEngine(map.base, lintRules, ruffOf(lintSet))
+        : undefined,
     );
     try {
       const loaded = await setup.reviewers(ctx.cwd);

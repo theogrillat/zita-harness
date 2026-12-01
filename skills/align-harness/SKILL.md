@@ -146,6 +146,15 @@ zita updates the stage in the generated part when your turn ends.
 
 When the map already exists, start from it: run the preview on `.zita/roles.json` and show what no longer fits (new folders with no role, patterns that match nothing). Propose the changes in a file outside the repo, as above, and write only once the developer has agreed.
 
+## The stack
+
+What zita cannot guess about each project goes in `.zita/stack.json`, keyed by the role map's project names, after the role map is written. A setting left out turns the checks that need it off, and `/zita status` says "not set in .zita/stack.json"; never write a guess.
+
+### Python lint
+
+- For each project, read what marks its language (its manifest and compiler or tool configs) and write `"projects": { "<project>": { "language": "python" } }` (or `typescript`), with `"version": 1` at the top. ruff's rules read only the Python projects.
+- Find where the repo's ruff is: read how the Python project installs its tools (its virtual environment folder, the lockfile or requirements that pin ruff, the task runner or CI step that calls it). Write that command to `lint.json`, with the ruff rules, as `"ruff": { "command": "..." }`: a path from the repo's folder (`.venv/bin/ruff`), an absolute path, or a program's name on `PATH`. When the repo has no ruff, say so and leave the ruff rules out. The applied-part preview shows each ruff rule `off` with the reason when the command is not set or does not run.
+
 ## Stage 2: the check statuses
 
 The statuses live in `.zita/checks.json`. Every check ID zita defines gets one, with a reason:
@@ -244,7 +253,8 @@ Copy `.zita/` to a new folder in the system's temporary folder (`cp -R`), named 
 **Rules and lint rules**, for each of the skill's IDs that a code pattern can catch in this stack, and that zita's own checks do not already cover (the evidence says which):
 
 - A rule (see zita's README, "Rules") names its check ID, the roles it reads (never paths), its language and a message, and has fixtures: code it must flag (`invalid`) and code it must accept (`valid`), at least one of each. Write the invalid examples in the forms the repo really uses, and the valid ones in the right form, with the near-misses the rule must leave alone. Its `id` starts with the check ID in lowercase (`dat-6-no-blind-casts`), and its message says what is wrong, what to do instead, and ends with `→ <skill> › <section>`. Put a skill's rules in `rules/<skill>/`, one file per check ID.
-- A lint rule maps a Biome rule to a check ID in `lint.json`, with roles and options when they are needed.
+- A lint rule maps a Biome rule (TypeScript) or a ruff rule (Python, `"linter": "ruff"`, keyed by one rule's code such as `S113`, never a prefix) to a check ID in `lint.json`, with roles and options when they are needed. A ruff rule's options are ruff's own `[lint]` settings, sections as objects (`{ "mccabe": { "max-complexity": 12 } }`); two ruff rules cannot give one setting different values.
+- A ruff rule needs the stack written first (see [The stack](#the-stack)): which projects are Python, and where the repo's ruff is.
 - A rule that flags correct code is wrong: fix it, and add that code as a valid fixture. A rule that flags code going against the paradigm is right: never narrow it until the repo passes.
 
 **Reviewer notes**, for each reviewer the preview lists on the skill's IDs: a short note on how its principle shows up here (the libraries, constructs, product terms and examples), and what it should leave to rules of other IDs. Set its `roles` or `exceptRoles` only where the default reads files the principle cannot apply to. A repo cannot add a reviewer: an ID no rule, lint rule or reviewer can catch here stays pending.

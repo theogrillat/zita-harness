@@ -148,6 +148,34 @@ describe("lint broken outside pi", () => {
     expect(stderr).toContain("zita stopped the push: the checks found 1 blocking problem.");
     expect(stderr).toContain("- PRD-14 · Structured logs: Don't use console. (lint noConsole: `console.log`) (src/user.ts:2) → server-use-case");
   });
+
+  const ruff = spawnSync("sh", ["-c", "command -v ruff"], { encoding: "utf8" }).stdout.trim();
+  test.skipIf(ruff === "")("a mapped ruff rule on a Python file stops the commit and the push", () => {
+    const lint = { rules: { S113: { linter: "ruff", check: "PRD-1" } }, ruff: { command: ruff } };
+    const root = zitaRepo(["PRD-1"], { "lint.json": JSON.stringify(lint) }, {}, [{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }]);
+    zita(root, "hooks", "install");
+    const load = { "src/load.py": "import requests\n\n\ndef load(url):\n    return requests.get(url)\n" };
+    const committed = commit(root, load);
+    expect(committed.code).not.toBe(0);
+    const finding = "- PRD-1 · Every call has a timeout: Probable use of `requests` call without timeout (lint S113: `requests.get`) (src/load.py:5) → outside-services";
+    expect(committed.stderr).toContain(finding);
+
+    git(root, "switch", "-qc", "work");
+    git(root, "commit", "-qm", "skip the commit check", "--no-verify");
+    const pushed = zita(root, "check", "push");
+    expect(pushed.code).toBe(1);
+    expect(pushed.stderr).toContain(finding);
+  });
+
+  test("with ruff not where lint.json says, a commit touching Python says the ruff rule did not run, and goes on", () => {
+    const lint = { rules: { S113: { linter: "ruff", check: "PRD-1" } }, ruff: { command: ".venv/bin/ruff" } };
+    const root = zitaRepo(["PRD-1"], { "lint.json": JSON.stringify(lint) }, {}, [{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }]);
+    write(root, "src/load.py", "import requests\n\n\ndef load(url):\n    return requests.get(url)\n");
+    git(root, "add", ".");
+    const { code, stdout, stderr } = zita(root, "check", "commit");
+    expect(code).toBe(0);
+    expect(stdout + stderr).toContain("zita: 1 check did not run at this commit:\n- PRD-1: lint S113: ruff not found at .venv/bin/ruff");
+  });
 });
 
 /** Two projects, `packages/shared` and `apps/web`, the web app using the shared package's `total`. */
