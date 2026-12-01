@@ -47,7 +47,7 @@ import { readDisputesArgs, runDisputes, type DisputesRequest } from "./disputes-
 import { FINDINGS_USAGE, summarizeFindings } from "./findings-summary.ts";
 import { checkStage, type HookStage } from "./gate.ts";
 import { installHooks, uninstallHooks } from "./hooks.ts";
-import { loadLint } from "./lint.ts";
+import { loadLint, ruffOf } from "./lint.ts";
 import { findGitRoot, findZitaDir } from "./locate.ts";
 import { previewManifest } from "./manifest-preview.ts";
 import { readManifest, readManifestFile } from "./manifest.ts";
@@ -261,7 +261,8 @@ export async function previewAppliedPart(cwd: string, name: string, dirArg: stri
   const roles = await readRoleMap(zitaDir);
   const files = await listRepoFiles(roles.base);
   const rules = await loadRules(dir);
-  const lint = await loadLint(dir);
+  // A proposal copied elsewhere still runs the repo's own ruff.
+  const lint = await loadLint(dir, { root: roles.base });
   const reviewers = await loadReviewers(dir).catch((error: unknown) => ({ problem: error instanceof Error ? error.message : String(error) }));
   const ids = new Set(skillChecks(skill).map((check) => check.id));
   const preview = previewApplied({
@@ -276,7 +277,7 @@ export async function previewAppliedPart(cwd: string, name: string, dirArg: stri
     evidence: await evidenceHere(gitRoot, roles, files, { reviewers: "problem" in reviewers ? null : reviewers, rules, lint }),
     flags: {
       rules: await flagRules(rules.rules.filter((rule) => ids.has(rule.check.id)), roles, files),
-      lint: await flagLint(lint.rules.filter((rule) => ids.has(rule.check.id)), roles, files),
+      lint: await flagLint(lint.rules.filter((rule) => ids.has(rule.check.id)), roles, files, ruffOf(lint)),
     },
   });
   for (const line of preview.lines) out(line);

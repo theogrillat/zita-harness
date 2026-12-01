@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { normalizeRelative } from "../globs.ts";
-import type { LintRule } from "../lint.ts";
+import { lintSource, type LintRule } from "../lint.ts";
 import type { Rule } from "../rules.ts";
 import { coreText, REVIEWER_CORES, type ReviewerCore } from "../reviewer-cores.ts";
 import { isRole, placeOf, unmappedRoles, type Role, type RoleMap } from "../roles.ts";
@@ -147,7 +147,7 @@ export function alreadyReported(
       .filter((rule) => applied.has(rule.check.id))
       .map((rule) => ({
         check: rule.check.id,
-        by: `lint rule ${rule.name} (Biome, ${rule.group}${rule.options === undefined ? "" : `, options ${JSON.stringify(rule.options)}`})`,
+        by: `lint rule ${rule.name} (${lintSource(rule)})`,
       })),
   ];
 }
