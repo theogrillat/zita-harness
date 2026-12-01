@@ -48,21 +48,32 @@ export interface BaselineRun {
   notRecorded: readonly NotRecorded[];
 }
 
-/**
- * Runs, over the whole repo, every check whose ID is `applied` and in `ids`,
- * and that a baseline records. Every finding is kept: no cap per file.
- */
-export async function runBaselineChecks(gitRoot: string, zitaDir: string, stateDir: string, ids: ReadonlySet<string>): Promise<BaselineRun> {
-  const [manifest, roles, config, thresholds, rules, lint] = await Promise.all([
-    readManifest(zitaDir),
+/** What the checks' findings depend on in the repo's `.zita/`, as the checks read it: what a fingerprint is made of. */
+export async function readDefinitions(zitaDir: string): Promise<Definitions> {
+  const [roles, config, thresholds, rules, lint] = await Promise.all([
     readRoleMap(zitaDir),
     readConfig(zitaDir),
     readThresholds(zitaDir),
     loadRules(zitaDir),
     loadLint(zitaDir),
   ]);
-  const settings = codeSettings(config.ok ? config.config : null);
-  const definitions: Definitions = { roles, rules: rules.rules, lint: lint.rules, thresholds: thresholds.values };
+  return { roles, rules: rules.rules, lint: lint.rules, thresholds: thresholds.values, settings: codeSettings(config.ok ? config.config : null) };
+}
+
+/** Where a baseline run reads and writes: the git root, the `.zita/` folder, and zita's folder for the checkout. */
+export interface BaselinePlace {
+  gitRoot: string;
+  zitaDir: string;
+  stateDir: string;
+}
+
+/**
+ * Runs, over the whole repo, every check whose ID is `applied` and in `ids`,
+ * and that a baseline records. Every finding is kept: no cap per file.
+ */
+export async function runBaselineChecks({ gitRoot, zitaDir, stateDir }: BaselinePlace, ids: ReadonlySet<string>): Promise<BaselineRun> {
+  const [manifest, definitions] = await Promise.all([readManifest(zitaDir), readDefinitions(zitaDir)]);
+  const { roles, settings, thresholds } = definitions;
   const applied = new Set([...manifest.applied].filter((id) => ids.has(id)));
   const code = await loadCodeChecks(zitaDir, roles, applied);
   const recordable = new Set([...[...RECORDED_CHECKS, ...CODE_SCANS].map((check) => check.id), ...codeCheckIds(code)]);
@@ -74,9 +85,9 @@ export async function runBaselineChecks(gitRoot: string, zitaDir: string, stateD
 
   const repo = withoutUnread(gitRepo(gitRoot, roles.base, emptyTree(gitRoot)), roles);
   // As at push: there, every project that runs its tests runs them, the full suite where it names no related tests.
-  const where = { base: roles.base, gitRoot, roles, applied, stack: await readStack(zitaDir, roles), stage: "push" as const, stateDir, settings, thresholds: thresholds.values };
+  const where = { base: roles.base, gitRoot, roles, applied, stack: await readStack(zitaDir, roles), stage: "push" as const, stateDir, settings, thresholds };
   const tools = await withToolbox(where, (toolbox) => runChecks(repo, toolbox, RECORDED_CHECKS));
-  const scans = runCodeScans(repo, roles, applied, settings, failedFinding, undefined, thresholds.values);
+  const scans = runCodeScans(repo, roles, applied, settings, failedFinding, undefined, thresholds);
   const own = await runCodeChecks(repo, roles, code, undefined, Number.POSITIVE_INFINITY);
   const findings = withoutUnreadFindings({ ...tools, findings: [...tools.findings, ...scans.findings, ...own.findings] }, roles).findings;
   notRecorded.push(
@@ -84,8 +95,9 @@ export async function runBaselineChecks(gitRoot: string, zitaDir: string, stateD
     ...[...tools.roleNotMapped, ...scans.roleNotMapped].map((check) => ({ check, reason: "role not mapped" })),
   );
   const failed = findings.filter((finding) => finding.message.startsWith(CHECK_FAILED));
-  for (const finding of failed) notRecorded.push({ check: finding.check, reason: finding.message });
   const failing = new Set(failed.map((finding) => finding.check));
+  // One line per check, though its rules and its lint rules may both have failed.
+  for (const check of failing) notRecorded.push({ check, reason: failed.filter((finding) => finding.check === check).map((finding) => finding.message).join("; ") });
   // The rules, lint and type check read every file: one that matched no file is clean, not off.
   for (const id of [...tools.ran, ...scans.ran, ...codeCheckIds(code)]) if (!failing.has(id)) recorded.set(id, []);
   for (const finding of findings) recorded.get(finding.check)?.push(finding);

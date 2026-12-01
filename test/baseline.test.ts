@@ -3,6 +3,7 @@
  * shows in a session (session seam): the warning at session start, `/zita
  * status` and `/zita baseline`.
  */
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -133,6 +134,9 @@ function activeRepo(): string {
   writeRoles(root);
   write(root, "src/orders.ts", "export const a = input as Order;\n");
   writeZitaHooks(root);
+  // A check is recorded at a commit: the code must be committed.
+  execFileSync("git", ["-C", root, "add", "."]);
+  execFileSync("git", ["-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "start", "--no-verify"]);
   return root;
 }
 

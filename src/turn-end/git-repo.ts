@@ -59,6 +59,14 @@ export function headCommit(gitRoot: string): string | null {
   return tryGit(gitRoot, ["rev-parse", "-q", "--verify", "HEAD^{commit}"])?.trim() ?? null;
 }
 
+/**
+ * The files under `base` whose working copy differs from HEAD, untracked ones
+ * included, `.zita/` left out: as `git status --short` lists them.
+ */
+export function uncommittedFiles(base: string): string[] {
+  return lines(git(base, ["status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude).zita"]));
+}
+
 const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
 /** Reads a zero-context unified diff into the lines it adds and removes. */

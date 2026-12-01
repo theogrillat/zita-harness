@@ -9,9 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { fingerprintOf, readBaseline, type Baseline } from "../src/baseline.ts";
-import { loadRules } from "../src/rules.ts";
-import { readRoleMap } from "../src/roles.ts";
-import { DEFAULT_THRESHOLDS } from "../src/thresholds.ts";
+import { readDefinitions } from "../src/baseline-run.ts";
 import { findingId, flaggedCode, named, subjectKey } from "../src/turn-end/findings.ts";
 import { makeDir, write, writeRoles } from "./helpers.ts";
 
@@ -67,8 +65,7 @@ const castHash = (code: string) => subjectKey(flaggedCode(code));
 
 /** The fingerprint `zita baseline` gives `check` in `root`, read through the same readers. */
 async function fingerprintIn(root: string, check: string): Promise<string> {
-  const zitaDir = join(root, ".zita");
-  return fingerprintOf(check, { roles: await readRoleMap(zitaDir), rules: (await loadRules(zitaDir)).rules, lint: [], thresholds: DEFAULT_THRESHOLDS });
+  return fingerprintOf(check, await readDefinitions(join(root, ".zita")));
 }
 
 describe("zita baseline", () => {
@@ -131,12 +128,19 @@ describe("zita baseline", () => {
     const before = baselineOf(root);
     write(root, "src/orders.ts", "export const a = input as Order;\nexport const b = input as Item;\n");
     write(root, "src/helpers.ts", "export const e = 1;\n");
+    // A check is recorded at a commit: uncommitted code outside .zita/ is refused.
+    const dirty = zita(root, "baseline", "--check", "DAT-6");
+    expect(dirty.code).toBe(1);
+    expect(dirty.stderr).toContain("Not recorded: 2 files outside .zita/ differ from the last commit, and a check is recorded at a commit. Commit or stash them first:");
+    expect(zita(root, "baseline").code).toBe(1);
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "more");
 
     const again = zita(root, "baseline", "--check", "dat-6");
 
     expect(again.code).toBe(0);
     expect(again.stdout).toContain("Recorded DAT-6 No blind casts again in");
-    expect(baselineOf(root).checks["DAT-6"]!.entries).toHaveLength(2);
+    expect(baselineOf(root).checks["DAT-6"]).toMatchObject({ commit: head(root), entries: [expect.anything(), expect.anything()] });
     expect(baselineOf(root).checks["DES-20"]).toEqual(before.checks["DES-20"]);
 
     expect(zita(root, "baseline", "--check", "TST-1")).toMatchObject({ code: 1, stderr: expect.stringContaining("TST-1 A refactor breaks no test was not recorded") });
@@ -162,6 +166,21 @@ describe("zita baseline", () => {
     const again = zita(root, "baseline", "--shrink");
     expect(again.stdout).toContain("every entry still holds");
     expect(baselineOf(root).checks["DAT-6"]!.entries).toHaveLength(1);
+  });
+
+  test("--shrink leaves a stale check as it was", () => {
+    const root = zitaRepo(["DAT-6"], { "src/orders.ts": "export const a = input as Order;\nexport const c = other as Item;\n" });
+    expect(zita(root, "baseline").code).toBe(0);
+    const before = baselineOf(root);
+    // The rule changed: its findings now come from another definition.
+    write(root, ".zita/rules/casts.yml", castRule.replace("roles: [domain]", "roles: [domain, test]"));
+    write(root, "src/orders.ts", "export const a = input as Order;\n");
+
+    const shrunk = zita(root, "baseline", "--shrink");
+
+    expect(shrunk.code).toBe(0);
+    expect(shrunk.stdout).toContain("- DAT-6 No blind casts: stale: its definition changed since it was recorded; `zita baseline --check DAT-6` records it again");
+    expect(baselineOf(root)).toEqual(before);
   });
 
   test("--shrink settles a merge conflict, keeping the entries both sides have", () => {
@@ -207,7 +226,8 @@ describe("zita baseline", () => {
 
     expect(zita(root, "baseline", "--add", id)).toMatchObject({ code: 2, stderr: "--add needs a reason: `--add <id> --reason <text>`.\n" });
     expect(zita(root, "baseline", "--add", id, "--reason")).toMatchObject({ code: 2 });
-    expect(zita(root, "baseline", "--add", "DAT-6", "--reason", "old")).toMatchObject({ code: 1, stderr: expect.stringContaining("No finding today has the ID DAT-6.") });
+    expect(zita(root, "baseline", "--add", "DAT-6", "--reason", "old")).toMatchObject({ code: 1, stderr: expect.stringContaining("--add takes one finding's ID, not a check ID") });
+    expect(zita(root, "baseline", "--add", "0000aaaa", "--reason", "old")).toMatchObject({ code: 1, stderr: expect.stringContaining("No finding today has the ID 0000aaaa.") });
 
     const added = zita(root, "baseline", "--add", id, "--reason", "the", "vendor", "types", "it", "as", "any");
     expect(added.code).toBe(0);
@@ -222,6 +242,7 @@ describe("zita baseline", () => {
     expect(baselineOf(root).checks["DAT-6"]!.entries).toHaveLength(2);
     expect(zita(root, "baseline", "--add", id, "--reason", "again")).toMatchObject({ code: 1, stderr: expect.stringContaining("already holds") });
     // Recording the check again keeps the reason of an entry still there.
+    git(root, "commit", "-qam", "new cast");
     expect(zita(root, "baseline", "--check", "DAT-6").code).toBe(0);
     expect(baselineOf(root).checks["DAT-6"]!.entries.find((entry) => entry.reason !== undefined)?.reason).toBe("the vendor types it as any");
   });
@@ -241,6 +262,7 @@ describe("zita baseline", () => {
     expect(zita(root, "baseline", "--shrink")).toMatchObject({ code: 1, stderr: expect.stringContaining("to shrink. `zita baseline` records one.") });
     write(root, ".zita/baseline.json", "{ nope");
     expect(zita(root, "baseline", "--shrink")).toMatchObject({ code: 1, stderr: expect.stringContaining("is invalid: not valid JSON") });
+    // Only .zita/ differs from the last commit: recording is allowed.
     expect(zita(root, "baseline").code).toBe(0);
     expect(baselineOf(root).checks["DAT-6"]!.entries).toHaveLength(1);
   });
