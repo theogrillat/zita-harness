@@ -7,12 +7,11 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { CLI_FILE as CLI } from "../src/align.ts";
 import { installHooks } from "../src/hooks.ts";
 import { zitaWith } from "../src/index.ts";
-import { PACKAGE_ROOT } from "../src/tools.ts";
 import { makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
 
-const CLI = join(PACKAGE_ROOT, "dist/cli.js");
 const INSTALL = `node ${CLI} hooks install`;
 
 beforeEach(() => {
@@ -140,7 +139,7 @@ describe("at session start", () => {
     expect(notifications).toEqual([
       {
         message: [
-          `zita: git hooks in ${hooksDir(root)}: not all zita's, so git does not run zita's checks at commit and push.`,
+          `zita: Git hooks in ${hooksDir(root)}: not all zita's, so git does not run zita's checks at commit and push.`,
           "  pre-commit: missing",
           "  pre-push: missing",
           `  Install them, from inside the repo: ${INSTALL}`,
@@ -227,6 +226,21 @@ describe("/zita status", () => {
     renameSync(hook, `${hook}.before-zita`);
     const { block } = await statusHooks(root);
     expect(block.split("\n")[2]).toBe(`  pre-push: missing; ${hook}.before-zita is left from an earlier install and git does not run it`);
+  });
+
+  test("in a linked worktree, reads the main checkout's hooks, where git runs them from", async () => {
+    const root = zitaRepo();
+    execFileSync("git", ["-C", root, "add", "."]);
+    execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "start", "--no-verify"]);
+    const worktree = join(makeDir("zita-worktree-"), "linked");
+    execFileSync("git", ["-C", root, "worktree", "add", "-q", worktree]);
+    expect((await statusHooks(worktree)).block.split("\n")[0]).toBe(
+      `Git hooks in ${hooksDir(root)}: not all zita's, so git does not run zita's checks at commit and push.`,
+    );
+
+    await install(worktree);
+    expect((await statusHooks(worktree)).block.split("\n")[0]).toBe(`Git hooks in ${hooksDir(root)}:`);
+    expect((await noticesAtStart(worktree)).notifications).toEqual([]);
   });
 
   test("says when git reads the hooks from outside the git folder", async () => {
