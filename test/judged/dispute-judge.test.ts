@@ -8,7 +8,7 @@ import { paradigmText } from "../../src/judged/evidence.ts";
 import { ConfigSchema } from "../../src/config.ts";
 import { memoryJudgements } from "../../src/judged/judgements.ts";
 import type { Judge, Question } from "../../src/judged/judge.ts";
-import { keyOf, readDisputes, recordDispute, withDisputes } from "../../src/turn-end/disputes.ts";
+import { disputeId, keyOf, readDisputes, recordDispute, settleDispute, withDisputes } from "../../src/turn-end/disputes.ts";
 import type { CheckFinding } from "../../src/turn-end/findings.ts";
 import { failedFinding, type CheckRun } from "../../src/turn-end/run.ts";
 import { makeDir, write } from "../helpers.ts";
@@ -83,7 +83,7 @@ describe("settling the open disputes of a run", () => {
     const [stateDir, code] = [makeDir("state-"), makeDir("code-")];
     write(code, "src/user.ts", "const input = parseUser(raw);\nexport const user = input as User;\n");
     const { judge, asked } = judgeThat(() => Promise.resolve({ violation: false, reason: "parseUser checks it on line 1." }));
-    const court = { judge, judgements: memoryJudgements() };
+    const court = { judge, judgements: memoryJudgements(), model: "fake/judge" };
 
     const judged = await judgeDisputes(await disputedRun(stateDir), court, stateDir, code);
     // Two findings of the same problem are one dispute: one question.
@@ -92,7 +92,9 @@ describe("settling the open disputes of a run", () => {
     expect(asked[0]!.evidence).toContain("Raised by: no-blind-casts");
     expect(asked[0]!.evidence).toContain("    1   const input = parseUser(raw);\n    2 > export const user = input as User;");
     expect(asked[0]!.evidence).toContain("<agent-reason>\nthe caller parses it\n</agent-reason>");
-    expect(judged.judgements).toEqual([expect.objectContaining({ settled: "waived", reason: "parseUser checks it on line 1." })]);
+    expect(judged.judgements).toEqual([
+      { finding: expect.objectContaining({ blocking: false }), dispute: expect.objectContaining({ state: "waived", reason: "the caller parses it", settledReason: "parseUser checks it on line 1." }) },
+    ]);
     expect(judged.run.findings.map((finding) => [finding.blocking, finding.dispute?.state])).toEqual([
       [false, "waived"],
       [false, "waived"],
@@ -104,12 +106,29 @@ describe("settling the open disputes of a run", () => {
     await judgeDisputes(await disputedRun(other), court, other, code);
     expect(asked).toHaveLength(1);
     expect(await readDisputes(other)).toEqual([expect.objectContaining({ state: "waived", settledBy: "judge" })]);
+    // Another model is asked again.
+    const third = makeDir("state-");
+    await judgeDisputes(await disputedRun(third), { ...court, model: "other/judge" }, third, code);
+    expect(asked).toHaveLength(2);
+  });
+
+  test("a person who settles the dispute while the judge is asked keeps their settlement", async () => {
+    const stateDir = makeDir("state-");
+    const run = await disputedRun(stateDir);
+    const { judge } = judgeThat(async () => {
+      const [dispute] = await readDisputes(stateDir);
+      await settleDispute(stateDir, disputeId(dispute!), { verdict: "upheld", by: "person", reason: "parse it" });
+      return { violation: false, reason: "parsed above" };
+    });
+    const judged = await judgeDisputes(run, { judge, judgements: memoryJudgements(), model: null }, stateDir, makeDir("code-"));
+    expect(judged.judgements).toEqual([expect.objectContaining({ failed: expect.stringContaining("a person settled it") })]);
+    expect(await readDisputes(stateDir)).toEqual([expect.objectContaining({ state: "upheld", settledBy: "person", settledReason: "parse it" })]);
   });
 
   test("a judge that cannot answer leaves the dispute open, and says why", async () => {
     const stateDir = makeDir("state-");
     const { judge } = judgeThat(() => Promise.reject(new Error("model unreachable")));
-    const judged = await judgeDisputes(await disputedRun(stateDir), { judge, judgements: memoryJudgements() }, stateDir, makeDir("code-"));
+    const judged = await judgeDisputes(await disputedRun(stateDir), { judge, judgements: memoryJudgements(), model: null }, stateDir, makeDir("code-"));
     expect(judged.judgements).toEqual([expect.objectContaining({ failed: "model unreachable" })]);
     expect(judged.run.findings.every((finding) => finding.dispute?.state === "open")).toBe(true);
     expect(await readDisputes(stateDir)).toEqual([expect.objectContaining({ state: "open" })]);
@@ -118,7 +137,7 @@ describe("settling the open disputes of a run", () => {
   test("a type error's dispute is not put to the judge", async () => {
     const stateDir = makeDir("state-");
     const { judge, asked } = judgeThat(() => Promise.resolve({ violation: false, reason: "no" }));
-    const judged = await judgeDisputes(await disputedRun(stateDir, { ...cast, check: "BLD-1", source: "types" }), { judge, judgements: memoryJudgements() }, stateDir, makeDir("code-"));
+    const judged = await judgeDisputes(await disputedRun(stateDir, { ...cast, check: "BLD-1", source: "types" }), { judge, judgements: memoryJudgements(), model: null }, stateDir, makeDir("code-"));
     expect(asked).toEqual([]);
     expect(judged.judgements).toEqual([]);
   });

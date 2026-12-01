@@ -402,6 +402,9 @@ describe("the judge settles disputes at turn end", () => {
     expect(question!.input).toContain("<agent-reason>\ninput is already parsed by the caller\n</agent-reason>");
     expect(disputesOf(root)).toEqual([expect.objectContaining({ check: "DAT-6", state: "waived", settledBy: "judge" })]);
     expect(decisionCards(pi).at(-1)).toMatchObject({ decision: "judge-waived", file: "src/user.ts", line: 1, reviewer: "turn-end judge", reason: expect.stringContaining("parseUser") });
+    const card = pi.sent.filter((sent) => sent.customType === "zita-decision").at(-1)!.content;
+    expect(card).toContain("Waived by the judge on");
+    expect(card).not.toContain("Open until");
     expect(pi.notifications.at(-1)!.message).toContain("zita: waived disputes, notes only (1)");
     expect(pi.notifications.at(-1)!.message).toContain("Waived by the judge on");
 

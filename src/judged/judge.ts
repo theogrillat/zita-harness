@@ -125,7 +125,8 @@ function findingOf(candidate: CheckedCandidate, verdict: Verdict, fresh: boolean
   };
 }
 
-const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+/** What went wrong, from anything thrown. */
+export const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Counts the candidates left for later, by check and reason. */
 function unjudgedOf(left: readonly { candidate: CheckedCandidate; reason: string }[]): Unjudged[] {
