@@ -246,7 +246,7 @@ describe("TST-1 renaming what a file keeps to itself", () => {
 
 describe("TST-21 no flaky tests", () => {
   const FILE = "apps/server/src/common/clock.test.ts";
-  const outcome = (name: string, status: string) => ({ file: FILE, name, status, failure: "expected 1 to be 2" });
+  const outcome = (name: string, status: "passed" | "failed") => ({ file: FILE, name, status, failure: "expected 1 to be 2" });
 
   test("flags a test that passed in one run and failed in another", () => {
     const runs = [

@@ -1,4 +1,6 @@
 import { codeSettings, type CodeSettings } from "../../src/config.ts";
+import { emptyStack, type Stack } from "../../src/stack.ts";
+import type { Stage } from "../../src/turn-end/run.ts";
 import type { RoleMap } from "../../src/roles.ts";
 import { DEFAULT_THRESHOLDS, type Thresholds } from "../../src/thresholds.ts";
 import type { Toolbox } from "../../src/turn-end/toolbox.ts";
@@ -27,6 +29,8 @@ export function fakeTools(
     env?: NodeJS.ProcessEnv;
     packageRoot?: string;
     settings?: CodeSettings;
+    stack?: Stack;
+    stage?: Stage;
     thresholds?: Thresholds;
     exec?: (call: ToolCall, scratch: string) => Partial<ToolRun> | void;
   },
@@ -39,6 +43,8 @@ export function fakeTools(
     gitRoot: options.gitRoot ?? options.base ?? options.roles.base,
     roles: options.roles,
     applied: new Set(options.applied ?? []),
+    stack: options.stack ?? emptyStack("/no-zita"),
+    stage: options.stage ?? "turn-end",
     env: options.env ?? { PATH: "", HOME: makeDir("zita-no-home-") },
     packageRoot: options.packageRoot ?? makeDir("zita-no-package-"),
     scratch,

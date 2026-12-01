@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { CONFIG_FILE } from "./config.ts";
+import { readStack } from "./stack.ts";
 import { ZITA_DIR } from "./locate.ts";
 import { checkTools, describeTools, type Machine, thisMachine } from "./machine.ts";
 import { readManifest } from "./manifest.ts";
@@ -46,13 +47,6 @@ export async function refreshOnboarding(zitaDir: string) {
   const skills = [];
   for (const skill of SKILLS) skills.push({ name: skill.name, applied: await readApplied(zitaDir, skill) });
   return writeOnboarding(zitaDir, { roles, manifest, skills, thresholds: await readThresholds(zitaDir) });
-}
-
-/** The folders of the repo's projects: from the role map, or the folder holding `.zita/` while no project is mapped. */
-async function projectRoots(zitaDir: string): Promise<string[]> {
-  const map = await readRoleMap(zitaDir);
-  if (map.projects.length === 0) return [map.base];
-  return map.projects.map((project) => (project.root === "." ? map.base : join(map.base, project.root)));
 }
 
 /** What `/zita align-harness` found and did before handing over to the skill. */
@@ -130,7 +124,8 @@ export async function prepareAlignment(status: ZitaStatus, args: string, machine
   if (status.state === "no-repo") return { ok: false, problem: `${status.cwd} is not inside a git repo, so there is nowhere to put .zita/.` };
   const { zitaDir, created } = await ensureZitaDir(status);
   const onboarding = await refreshOnboarding(zitaDir);
-  const tools = describeTools(await checkTools(await projectRoots(zitaDir), machine));
+  const roles = await readRoleMap(zitaDir);
+  const tools = describeTools(await checkTools({ base: dirname(zitaDir), stack: await readStack(zitaDir, roles), roles }, machine));
   const prompt = await composePrompt(args, tools, onboarding);
   return { ok: true, zitaDir, created, onboarding, tools, prompt };
 }

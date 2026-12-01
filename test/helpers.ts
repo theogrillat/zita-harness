@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { onTestFailed, onTestFinished } from "vitest";
@@ -96,6 +96,20 @@ export function allApplied(): Record<string, { status: string; reason?: string }
  * Writes `.zita/roles.json`. By default one project at the repo root, where
  * TypeScript under `src/` is domain code and `*.test.ts` files are tests.
  */
+/**
+ * Writes `.zita/stack.json` with pigen's vitest commands for `project`, a
+ * project at the folder holding `.zita/`: the tests the change affects at turn
+ * end and push, with a JUnit and an LCOV reporter.
+ */
+export function writeVitestTests(root: string, project = "app"): string {
+  const pigen = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "pigen", ".zita", "stack.json"), "utf8")) as {
+    projects: { packages: { tests: { command: string[]; related: string[]; shuffle: string[] } } };
+  };
+  const at = (args: string[]) => ["node_modules/.bin/vitest", ...args.slice(1)];
+  const { command, related, shuffle } = pigen.projects.packages.tests;
+  return write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { [project]: { language: "typescript", tests: { command: at(command), related: at(related), shuffle } } } }));
+}
+
 export function writeRoles(root: string, projects: unknown[] = [DEFAULT_PROJECT]): string {
   return write(root, ".zita/roles.json", JSON.stringify({ projects }));
 }
