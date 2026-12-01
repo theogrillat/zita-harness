@@ -1,6 +1,6 @@
 import { Node, type SourceFile, SyntaxKind } from "ts-morph";
-import { type Code, isShared, productionFiles } from "../../code-scans/code.ts";
-import { excerpt } from "../evidence.ts";
+import { type Code, isShared } from "../../code-scans/code.ts";
+import { changedProductionFiles, excerpt } from "../evidence.ts";
 import type { Candidate, JudgedCheck } from "../judge.ts";
 
 const MAX_WORDS_LISTED = 5;
@@ -72,16 +72,17 @@ const CRITERION = (feature: string): string =>
   `General stays general. The file shown is shared code: any feature may use it. One feature of this app is named "${feature}", and the file uses that word. It is a violation when the file knows about that feature in particular: it has a special case, an option, a name or a text that only makes sense for that one feature, so that changing or deleting the feature would force a change here. It is not a violation when the word is a general term, or the vocabulary of an outside service or library the file wraps (an SDK that has its own "${feature}", a browser API), even though a feature has the same name.`;
 
 /**
- * DES-19: a shared file whose own words contain a feature's name. Whether the
- * word means the feature, or something general that shares its name, is for
- * the judge: a search for the word cannot tell.
+ * DES-19: a shared file the change touched whose own words contain a
+ * feature's name. Whether the word means the feature, or something general
+ * that shares its name, is for the judge: a search for the word cannot tell.
+ * Old shared files are left alone, as judged checks stay out of the baseline.
  */
 export const featureInSharedCodeCheck: JudgedCheck = {
   id: "DES-19",
   roles: ["feature"],
   candidates(code, repo) {
     const features = code.layout.featureNames(repo.files);
-    return productionFiles(code)
+    return changedProductionFiles(code, repo)
       .filter((file) => isSharedCode(code, code.pathOf(file)))
       .toSorted((first, second) => code.pathOf(first).localeCompare(code.pathOf(second)))
       .flatMap((file) => {
