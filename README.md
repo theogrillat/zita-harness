@@ -482,11 +482,11 @@ These checks need only git and the role map. Each runs only when its ID is `appl
 | FEA-3 | core and platform lines changed along with a feature | no | feature |
 | FEA-8 | a file inside a project's root that plays no role | yes | |
 | FEA-9 | files a new feature changed outside itself and the registries | no | feature |
-| PRD-18 | a dependency added to a `package.json` (workspace and file versions left out) | no | |
+| PRD-18 | a dependency added to a `package.json` (workspace and file versions left out), or to a `pyproject.toml` (`[project]` dependencies and optional dependencies, `[dependency-groups]`, Poetry's dependency tables; `python`, local paths and the project itself left out) or a requirements file, `requirements*.txt` or `requirements/*.txt` (options, paths and URLs left out); Python names compare as pip does, so `Foo_Bar` is `foo-bar`. Lockfiles are not read | no | |
 | SIM-4 | a suppression comment added to a file that plays a role | no | |
 | TST-10 | a feature, per project, with no test outside its domain, actions and adapters | yes | feature, test |
 | TST-6 | a test deleted while its code stays, assertions removed, a test switched off or focused; an edit to a test runner's config (non-blocking) | yes | test |
-| TST-9 | an exported domain function no test in its folder names | yes | domain, test |
+| TST-9 | an exported domain function no test in its folder names; in Python, a top-level `def` or `async def` whose name does not start with `_` | yes | domain, test |
 
 ### The checks that run a tool
 
@@ -502,7 +502,7 @@ These run a tool on the code. Each runs only when its ID is `applied`, and is of
 | FEA-6 | platform code that imports code playing another role | yes | dependency-cruiser | all |
 | ARC-1 | an import of a registry from below it; domain code reaching an action, adapter, entry point or registry, an adapter reaching an action, entry point or registry, an action reaching an entry point or registry, directly or through other modules | yes | dependency-cruiser | all |
 | FEA-7 | a platform module only one feature uses | no | dependency-cruiser | all |
-| SIM-5 | copied code (60 tokens or more) among the files that play a role, tests left out; two features may each keep a copy, a third is flagged | yes | jscpd | all |
+| SIM-5 | copied code (60 tokens or more) among the JavaScript, TypeScript and Python files that play a role, tests, type declarations and stubs left out; two features may each keep a copy, a third is flagged | yes | jscpd | all |
 | PRD-13 | a secret in the staged changes | yes | gitleaks, on the machine | commit |
 | PRD-17 | what the security rules match in each project's root; an error-level rule blocks | error level only | opengrep and a rule pack, on the machine | all |
 
@@ -592,9 +592,9 @@ The slow checks, and the ones that read git history, run at push and nowhere els
 | TST-7 | bugs planted in the lines the change added that no test notices; blocks below 80% caught (by default), a note above | below 80% (by default) | the repo's vitest |
 | DES-1 | per changed shared file, the planted bugs tests catch for each unit of interface cost | no | the repo's vitest |
 | FEA-5 | a changed file whose usual partner in past commits (4 or more, 70% of its commits) is left alone, with no import between them | no | |
-| DES-15 | changed core or platform code that past commits changed alongside three or more features | no | feature |
+| DES-15 | changed core or platform code (JavaScript, TypeScript or Python, tests left out) that past commits changed alongside three or more features | no | feature |
 | DES-22 | a change that makes one of the ten most complex, most changed files longer | no | |
-| DES-23 | a change that rewrites five or more lines of core or platform code written less than 14 days ago | no | |
+| DES-23 | a change that rewrites five or more lines of core or platform code (JavaScript, TypeScript or Python, tests left out) written less than 14 days ago | no | |
 
 - **On a copy.** FEA-4, TST-1, TST-21 and the mutation run work on a throwaway copy of the working tree, in the run's folder in zita's folder for the checkout. The copy holds every file git does not ignore; the installed packages are linked, not copied (a link is copied as it is written, so a link to a workspace lands on the copy of that workspace). The copy is removed after the gate, and the working tree is never written. These four run one after the other, so they do not slow each other down.
 - **Roles, not folders.** A feature is the files that play the `feature` role under its `<feature>` name; its registry lines are the imports of those files in the files that play `registry`, and each line that uses them (a list entry, a JSX child, an object property, a chained call or a statement). A use that is not one removable line stays, so the type check says where. Bugs are planted in changed TypeScript that plays `core` or `platform`, not `adapter` or `test`. TST-1 renames in changed TypeScript that plays a role and is not a test, with the tests left out of the program so the rename does not fix them up.

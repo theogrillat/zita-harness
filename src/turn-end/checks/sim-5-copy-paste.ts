@@ -2,7 +2,7 @@ import { join, relative } from "node:path";
 import { z } from "zod";
 import type { Found, TurnEndCheck } from "../findings.ts";
 import type { Layout } from "../layout.ts";
-import { isCodeFile, readReport, readReportFile } from "../report.ts";
+import { isSourceFile, readReport, readReportFile } from "../report.ts";
 import { inScanScope } from "../toolbox.ts";
 import { JSCPD, locateBundled } from "../../tools.ts";
 
@@ -53,7 +53,7 @@ export function copyPaste(duplicates: readonly Duplicate[], layout: Layout): Fou
 
 /** The code the copy check reads: code that plays a role. Tests repeat their setup on purpose, so they are left out. */
 export function copyScope(files: readonly string[], layout: Layout): string[] {
-  return files.filter((path) => isCodeFile(path) && layout.playsAnyRole(path) && !layout.plays(path, "test"));
+  return files.filter((path) => isSourceFile(path) && layout.playsAnyRole(path) && !layout.plays(path, "test"));
 }
 
 /** jscpd over the code that plays a role. */

@@ -35,7 +35,23 @@ export async function readReportFile<Schema extends z.ZodType>(tool: string, fil
   return readReport(tool, text, schema);
 }
 
+const GENERATED = /\.gen\.[^/]+$/;
+
 /** Code files the scans read: JavaScript and TypeScript, generated files and type declarations left out. */
 export function isCodeFile(path: string): boolean {
-  return /\.[cm]?[jt]sx?$/.test(path) && !/\.d\.[cm]?ts$/.test(path) && !/\.gen\.[^/]+$/.test(path);
+  return /\.[cm]?[jt]sx?$/.test(path) && !/\.d\.[cm]?ts$/.test(path) && !GENERATED.test(path);
+}
+
+/**
+ * Source files in any language zita reads without parsing: the code files,
+ * and Python. Stubs (`.pyi`) are left out, like type declarations. The checks
+ * that run the repo's JavaScript tests keep to `isCodeFile`.
+ */
+export function isSourceFile(path: string): boolean {
+  return isCodeFile(path) || isPythonFile(path);
+}
+
+/** Python source, generated files and stubs (`.pyi`) left out. */
+export function isPythonFile(path: string): boolean {
+  return /\.py$/.test(path) && !GENERATED.test(path);
 }
