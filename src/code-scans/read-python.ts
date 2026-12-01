@@ -10,19 +10,14 @@
  *   `case _` (its guard is part of it), `x if c else y`, each `and` and `or`,
  *   and each `for` and `if` of a comprehension.
  */
-import { parse, registerDynamicLanguage, type SgNode } from "@ast-grep/napi";
-import python from "@ast-grep/lang-python";
+import { parse, type SgNode } from "@ast-grep/napi";
+import { PYTHON, pythonProblem } from "../python-grammar.ts";
 import type { Assertion, Import, ModelFile, ModelFunction, TestCase } from "./model.ts";
 
-let registered = false;
-
-/** The grammar, registered with ast-grep the first time a file is read. */
+/** A Python file's syntax tree. Throws when the grammar cannot load here: the code cannot be read. */
 function parsePython(source: string): SgNode {
-  if (!registered) {
-    registerDynamicLanguage({ python });
-    registered = true;
-  }
-  return parse("python", source).root();
+  if (pythonProblem !== null) throw new Error(pythonProblem);
+  return parse(PYTHON, source).root();
 }
 
 const BRANCHES = new Set([
