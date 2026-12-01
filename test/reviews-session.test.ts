@@ -571,7 +571,6 @@ fixtures:
 `;
 
 const ruff = await which("ruff", process.env);
-const git = await which("git", process.env);
 
 /**
  * A repo with zita on, the default role map, every ID applied unless `checks`
@@ -861,12 +860,15 @@ describe("lint from .zita/lint.json", () => {
 describe("ruff lint from .zita/lint.json", () => {
   /** One project whose `src/` is domain code, TypeScript and Python alike. */
   const pythonRoles = [{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }];
-  const mapping = { rules: { S113: { linter: "ruff", check: "PRD-1" }, noConsole: { check: "PRD-14" } } };
+  const rules = { S113: { linter: "ruff", check: "PRD-1" }, noConsole: { check: "PRD-14" } };
   const request = 'import requests\n\n\ndef load(url):\n    return requests.get(url)\n';
 
   test.skipIf(ruff === null)("an edit to a Python file gets the mapped ruff rule's finding, held until decided, and shown as the same card as Biome's", async () => {
-    const root = zitaRepo({ "lint.json": JSON.stringify(mapping) });
+    // The repo says where its ruff is; here, its virtual environment holds the machine's ruff.
+    const root = zitaRepo({ "lint.json": JSON.stringify({ rules, ruff: { command: ".venv/bin/ruff" } }) });
     writeRoles(root, pythonRoles);
+    write(root, ".venv/bin/.keep", "");
+    symlinkSync(ruff!, join(root, ".venv/bin/ruff"));
     const pi = session(root);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     expect(pi.notifications).toEqual([]);
@@ -891,32 +893,28 @@ describe("ruff lint from .zita/lint.json", () => {
     expect(pi.notifications.at(-1)!.message.split("\n").find((line) => line.startsWith("PRD-1 "))).toMatch(/lint S113 \(blocks\)$/);
   });
 
-  test("with no ruff in the repo's environment, its rules are off with the reason, and Biome's still run", async () => {
-    const root = zitaRepo({ "lint.json": JSON.stringify(mapping) });
+  test("with ruff not set in .zita/, its rules are off with the reason, nothing is guessed, and Biome's still run", async () => {
+    const root = zitaRepo({ "lint.json": JSON.stringify({ rules }) });
     writeRoles(root, pythonRoles);
-    // Only git on PATH, and no virtual environment.
-    const bin = makeDir("zita-bin-");
-    symlinkSync(git!, join(bin, "git"));
-    const saved = { PATH: process.env["PATH"], VIRTUAL_ENV: process.env["VIRTUAL_ENV"] };
-    process.env["PATH"] = bin;
-    delete process.env["VIRTUAL_ENV"];
-    try {
-      const pi = session(root);
-      await pi.emit("session_start", { type: "session_start", reason: "startup" });
-      expect(pi.notifications).toEqual([
-        { level: "warning", message: "zita: ruff not found (looked in .venv/bin, venv/bin, $VIRTUAL_ENV/bin and PATH): S113 is off." },
-      ]);
-      write(root, "src/load.py", request);
-      write(root, "src/user.ts", "console.log(1);\n");
-      for (const path of ["src/load.py", "src/user.ts"]) await pi.emit("tool_result", { toolName: "write", input: { path }, isError: false });
-      await until(() => expect(pi.sent).toHaveLength(1));
-      expect(findingLines(pi.sent[0]!)).toEqual([expect.stringMatching(/src\/user\.ts:1 PRD-14 /)]);
-      await pi.command("status");
-      expect(pi.notifications.at(-1)!.message.split("\n").find((line) => line.startsWith("PRD-1 "))).toMatch(/lint S113 \(off: ruff not found\)/);
-    } finally {
-      process.env["PATH"] = saved.PATH;
-      if (saved.VIRTUAL_ENV !== undefined) process.env["VIRTUAL_ENV"] = saved.VIRTUAL_ENV;
+    // A ruff where one is often kept is not looked for.
+    if (ruff !== null) {
+      write(root, ".venv/bin/.keep", "");
+      symlinkSync(ruff, join(root, ".venv/bin/ruff"));
     }
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([
+      { level: "warning", message: "zita: ruff is not set (not set in .zita/: ruff.command in lint.json): S113 is off." },
+    ]);
+    write(root, "src/load.py", request);
+    write(root, "src/user.ts", "console.log(1);\n");
+    for (const path of ["src/load.py", "src/user.ts"]) await pi.emit("tool_result", { toolName: "write", input: { path }, isError: false });
+    await until(() => expect(pi.sent).toHaveLength(1));
+    expect(findingLines(pi.sent[0]!)).toEqual([expect.stringMatching(/src\/user\.ts:1 PRD-14 /)]);
+    await pi.command("status");
+    expect(pi.notifications.at(-1)!.message.split("\n").find((line) => line.startsWith("PRD-1 "))).toMatch(
+      /lint S113 \(off: not set in \.zita\/: ruff\.command in lint\.json\)/,
+    );
   });
 });
 

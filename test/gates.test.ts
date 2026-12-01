@@ -4,7 +4,7 @@
  * `zita check` run the built zita on temporary repos.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
@@ -149,8 +149,9 @@ describe("lint broken outside pi", () => {
     expect(stderr).toContain("- PRD-14 · Structured logs: Don't use console. (lint noConsole: `console.log`) (src/user.ts:2) → server-use-case");
   });
 
-  test.skipIf(spawnSync("ruff", ["--version"]).status !== 0)("a mapped ruff rule on a Python file stops the commit and the push", () => {
-    const lint = { rules: { S113: { linter: "ruff", check: "PRD-1" } } };
+  const ruff = spawnSync("sh", ["-c", "command -v ruff"], { encoding: "utf8" }).stdout.trim();
+  test.skipIf(ruff === "")("a mapped ruff rule on a Python file stops the commit and the push", () => {
+    const lint = { rules: { S113: { linter: "ruff", check: "PRD-1" } }, ruff: { command: ruff } };
     const root = zitaRepo(["PRD-1"], { "lint.json": JSON.stringify(lint) }, {}, [{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }]);
     zita(root, "hooks", "install");
     const load = { "src/load.py": "import requests\n\n\ndef load(url):\n    return requests.get(url)\n" };
@@ -166,18 +167,14 @@ describe("lint broken outside pi", () => {
     expect(pushed.stderr).toContain(finding);
   });
 
-  test("with no ruff, a commit touching Python says the ruff rule did not run, and goes on", () => {
-    const lint = { rules: { S113: { linter: "ruff", check: "PRD-1" } } };
+  test("with ruff not where lint.json says, a commit touching Python says the ruff rule did not run, and goes on", () => {
+    const lint = { rules: { S113: { linter: "ruff", check: "PRD-1" } }, ruff: { command: ".venv/bin/ruff" } };
     const root = zitaRepo(["PRD-1"], { "lint.json": JSON.stringify(lint) }, {}, [{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }]);
-    // Only git on PATH, and no virtual environment.
-    const bin = makeDir("zita-bin-");
-    symlinkSync(spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim(), join(bin, "git"));
-    const bare = { ...env, PATH: bin, VIRTUAL_ENV: "" };
     write(root, "src/load.py", "import requests\n\n\ndef load(url):\n    return requests.get(url)\n");
     git(root, "add", ".");
-    const result = spawnSync(process.execPath, [CLI, "check", "commit"], { cwd: root, encoding: "utf8", env: bare });
-    expect(result.status).toBe(0);
-    expect(result.stdout + result.stderr).toContain("zita: 1 check did not run at this commit:\n- PRD-1: lint S113: ruff not found");
+    const { code, stdout, stderr } = zita(root, "check", "commit");
+    expect(code).toBe(0);
+    expect(stdout + stderr).toContain("zita: 1 check did not run at this commit:\n- PRD-1: lint S113: ruff not found at .venv/bin/ruff");
   });
 });
 

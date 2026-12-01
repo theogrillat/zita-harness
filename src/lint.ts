@@ -3,7 +3,7 @@
  * check ID, read from `.zita/lint.json`.
  *
  * Two linters read the code: Biome on TypeScript, which zita brings, and
- * ruff on Python, the repo's own, found in its environment. Each runs with
+ * ruff on Python, the repo's own, at the command the mapping names. Each runs with
  * exactly the rules mapped here, with the options given here, and nothing
  * from the repo's own lint configuration. Formatting is not a zita check: no
  * formatter runs. `loadLint` is the one reader; a mapping its linter cannot
@@ -23,7 +23,6 @@ import { isRole, placeOf, unmappedRoles, type Role, type RoleMap } from "./roles
 import {
   findRuff,
   lintPython,
-  RUFF_LOOKUP,
   ruffCodeProblem,
   ruffRules,
   ruffSettings,
@@ -85,8 +84,9 @@ export interface RefusedLint {
 
 /**
  * Whether ruff was looked for, and what was found: it is looked for only when
- * a mapping names it. Unavailable (not found, or it cannot list its rules),
- * its rules still load, unchecked, and are off with the reason.
+ * a mapping names it, at the `ruff.command` the file sets. Unavailable (not
+ * set, not there, or it cannot list its rules), its rules still load,
+ * unchecked, and are off with the reason.
  */
 export type RuffLookup = { kind: "not needed" } | { kind: "found"; ruff: Ruff } | { kind: "unavailable"; reason: string };
 
@@ -113,7 +113,11 @@ const EntrySchema = z.strictObject({
   options: z.record(z.string(), z.unknown()).optional(),
 });
 type Entry = z.infer<typeof EntrySchema>;
-const FileSchema = z.strictObject({ rules: z.record(z.string(), z.unknown()) });
+const FileSchema = z.strictObject({ rules: z.record(z.string(), z.unknown()), ruff: z.unknown().optional() });
+/** Where the repo's ruff is: its command, a path from the repo's folder or a program on `PATH`. */
+const RuffConfigSchema = z.strictObject({ command: z.string().min(1, { error: "must name the command" }) });
+/** The reason ruff's rules are off when the file does not say where ruff is. */
+export const RUFF_NOT_SET = "not set in .zita/: ruff.command in lint.json";
 const RULE_NAME = /^[a-z][A-Za-z0-9]*$/;
 const RUFF_CODE = /^[A-Z]+[0-9]*$/;
 
@@ -165,22 +169,27 @@ async function readRuff(name: string, entry: Entry, catalog: RuffCatalog, taken:
   return { linter: "ruff", name, settings: read.settings, ...scope(entry) };
 }
 
-/** Looks for ruff, and reads its rules, for a mapping that names it. */
-async function lookUpRuff(root: string, env: NodeJS.ProcessEnv): Promise<{ lookup: RuffLookup; catalog: RuffCatalog }> {
-  const ruff = await findRuff(root, env);
-  if (ruff === null) return { lookup: { kind: "unavailable", reason: "ruff not found" }, catalog: null };
+/** Finds the ruff at the command `config` names, and reads its rules, for a mapping that names ruff. */
+async function lookUpRuff(config: unknown, root: string, env: NodeJS.ProcessEnv): Promise<{ lookup: RuffLookup; catalog: RuffCatalog }> {
+  const off = (reason: string) => ({ lookup: { kind: "unavailable", reason } as const, catalog: null });
+  if (config === undefined) return off(RUFF_NOT_SET);
+  const parsed = RuffConfigSchema.safeParse(config);
+  if (!parsed.success) return off(`ruff in lint.json is invalid: ${describeIssues(parsed.error)}`);
+  const ruff = await findRuff(root, parsed.data.command, env);
+  if (ruff === null) return off(`ruff not found at ${parsed.data.command}`);
   try {
     return { lookup: { kind: "found", ruff }, catalog: { ruff, rules: await ruffRules(ruff) } };
   } catch (error) {
-    return { lookup: { kind: "unavailable", reason: error instanceof Error ? error.message : String(error) }, catalog: null };
+    return off(error instanceof Error ? error.message : String(error));
   }
 }
 
 /**
  * Reads `<zitaDir>/lint.json`. Never throws: a missing or bad file runs no
  * lint, and a bad entry is refused with its reason. When an entry names ruff,
- * ruff is looked for in the environment of `root`, the repo's folder holding
- * `.zita/` (by default the folder holding `zitaDir`), with `env`.
+ * ruff is the file's `ruff.command`, a path from `root` (the repo's folder
+ * holding `.zita/`, by default the folder holding `zitaDir`) or a program on
+ * `env`'s `PATH`.
  */
 export async function loadLint(zitaDir: string, where: { root?: string; env?: NodeJS.ProcessEnv } = {}): Promise<LintSet> {
   const file = join(zitaDir, LINT_FILE);
@@ -203,7 +212,7 @@ export async function loadLint(zitaDir: string, where: { root?: string; env?: No
   const entries = Object.entries(parsed.data.rules).map(([name, raw]) => ({ name, entry: EntrySchema.safeParse(raw) }));
   const root = where.root ?? dirname(zitaDir);
   const { lookup, catalog } = entries.some(({ entry }) => entry.success && entry.data.linter === "ruff")
-    ? await lookUpRuff(root, where.env ?? process.env)
+    ? await lookUpRuff(parsed.data.ruff, root, where.env ?? process.env)
     : { lookup: { kind: "not needed" } as const, catalog: null };
   const rules: LintRule[] = [];
   const refused: RefusedLint[] = [];
@@ -245,10 +254,8 @@ export function lintWarning(set: LintSet): string | null {
     );
   }
   const off = set.rules.filter((rule) => lintOff(rule, set) !== null);
-  if (off.length > 0 && set.ruff.kind === "unavailable") {
-    const where = set.ruff.reason === "ruff not found" ? ` (looked in ${RUFF_LOOKUP})` : "";
-    parts.push(`zita: ${set.ruff.reason}${where}: ${off.map((rule) => rule.name).join(", ")} ${off.length === 1 ? "is" : "are"} off.`);
-  }
+  if (off.length > 0 && set.ruff.kind === "unavailable")
+    parts.push(`zita: ruff ${set.ruff.reason === RUFF_NOT_SET ? "is not set" : "cannot run"} (${set.ruff.reason}): ${off.map((rule) => rule.name).join(", ")} ${off.length === 1 ? "is" : "are"} off.`);
   return parts.length === 0 ? null : parts.join("\n");
 }
 

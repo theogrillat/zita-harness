@@ -1,9 +1,9 @@
 /**
- * The Python linter: the repo's own ruff, found in its environment.
+ * The Python linter: the repo's own ruff, at the command the repo names.
  *
- * zita does not bring ruff. It looks for it where the repo's Python
- * environment keeps it (`.venv/bin`, `venv/bin`, `$VIRTUAL_ENV/bin`), then on
- * `PATH`. It runs ruff with `--isolated`, so the repo's own ruff configuration
+ * zita does not bring ruff, and does not guess where it is: the repo's
+ * `.zita/lint.json` names the command (a path from the repo's folder, or a
+ * program on `PATH`). It runs ruff with `--isolated`, so the repo's own ruff configuration
  * (`ruff.toml`, `pyproject.toml`) changes nothing, and with exactly the codes
  * zita selects and the settings zita passes. It reads ruff's SARIF report.
  *
@@ -11,7 +11,7 @@
  * the ruff that printed it.
  */
 import { spawn } from "node:child_process";
-import { join } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import type { LintDiagnostic } from "./biome.ts";
 import { execTool, isExecutable, which } from "./tools.ts";
@@ -32,25 +32,17 @@ export interface RuffSetting {
   value: string;
 }
 
-/** Where zita looks for ruff, in order, for the repo whose root is `root`. */
-export function ruffCandidates(root: string, env: NodeJS.ProcessEnv): string[] {
-  const virtual = env["VIRTUAL_ENV"];
-  return [join(root, ".venv", "bin", "ruff"), join(root, "venv", "bin", "ruff"), ...(virtual ? [join(virtual, "bin", "ruff")] : [])];
-}
-
-/** Where zita looked for ruff, in words, for the message when it is not found. */
-export const RUFF_LOOKUP = ".venv/bin, venv/bin, $VIRTUAL_ENV/bin and PATH";
-
-/** The first ruff that runs and says its version: the repo's environment first, then `PATH`. `null` when there is none. */
-export async function findRuff(root: string, env: NodeJS.ProcessEnv = process.env): Promise<Ruff | null> {
-  const onPath = await which("ruff", env);
-  for (const command of [...ruffCandidates(root, env), ...(onPath === null ? [] : [onPath])]) {
-    if (!(await isExecutable(command))) continue;
-    const run = await execTool(command, ["--version"], root, env);
-    const version = /^ruff (?<version>\S+)/.exec(run.stdout.trim())?.groups?.["version"];
-    if (run.status === 0 && version !== undefined) return { command, version };
-  }
-  return null;
+/**
+ * The ruff at `command`, as the repo names it: a path (with a `/`), from
+ * `root` unless absolute, or a program's name, looked up on `PATH`. It must
+ * run and say its version. `null` when it is not there or is not ruff.
+ */
+export async function findRuff(root: string, command: string, env: NodeJS.ProcessEnv = process.env): Promise<Ruff | null> {
+  const file = command.includes("/") ? (isAbsolute(command) ? command : resolve(root, command)) : await which(command, env);
+  if (file === null || !(await isExecutable(file))) return null;
+  const run = await execTool(file, ["--version"], root, env);
+  const version = /^ruff (?<version>\S+)/.exec(run.stdout.trim())?.groups?.["version"];
+  return run.status === 0 && version !== undefined ? { command: file, version } : null;
 }
 
 /** Where a rule stands in a ruff release. */
