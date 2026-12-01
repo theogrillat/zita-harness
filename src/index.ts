@@ -17,6 +17,7 @@ import { manifestWarning, readManifest } from "./manifest.ts";
 import { loadReviewers } from "./reviews/reviewers.ts";
 import { REVIEWER_CORES, type ReviewerCore } from "./reviewer-cores.ts";
 import { repoHome } from "./home.ts";
+import { DISPUTES_USAGE, readDisputesArgs, runDisputes } from "./disputes-command.ts";
 import { summarizeFindings } from "./findings-summary.ts";
 import { listRepoFiles, readRoleMap, roleMapWarning } from "./roles.ts";
 import reviews, { type ReviewHandle } from "./reviews/index.ts";
@@ -38,7 +39,7 @@ import { describeZones, isZone, runnable, ZONES, type Zone } from "./zones.ts";
 export { ALIGN_SKILL } from "./align.ts";
 
 /** What `/zita` takes after its name for `.zita/` itself. The reviewers add their own commands. */
-const SUBCOMMANDS = ["status", "zones", "zone", "unlock", "lock", ALIGN_SKILL, "onboarding", "findings"] as const;
+const SUBCOMMANDS = ["status", "zones", "zone", "unlock", "lock", ALIGN_SKILL, "onboarding", "findings", "disputes"] as const;
 
 const ZONE_USAGE = `Usage: /zita zone on <ZONE> | off <ZONE> | reset. Zones: ${ZONES.map((zone) => zone.id).join(", ")}.`;
 
@@ -299,7 +300,7 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
   };
 
   pi.registerCommand("zita", {
-    description: `Show whether zita is active here and what each skill holds. \`status\` lists every check ID with its status, reason and what enforces it. \`zones\` lists each zone, on or off and why; \`zone on|off <ZONE>\` or \`zone reset\` overrides it for this session. \`unlock\` or \`lock\` opens or closes .zita/ for this session; \`align-harness\` opens it and starts the skill; \`onboarding\` updates the counts in .zita/onboarding.md; ${reviewCommands
+    description: `Show whether zita is active here and what each skill holds. \`status\` lists every check ID with its status, reason and what enforces it. \`zones\` lists each zone, on or off and why; \`zone on|off <ZONE>\` or \`zone reset\` overrides it for this session. \`unlock\` or \`lock\` opens or closes .zita/ for this session; \`align-harness\` opens it and starts the skill; \`onboarding\` updates the counts in .zita/onboarding.md; \`findings\` summarises the findings log; \`disputes\` lists the disputes, \`disputes waive|uphold <id> <reason>\` settles one; ${reviewCommands
       .names()
       .map((name) => `\`${name}\``)
       .join(", ")} drive the reviewers`,
@@ -336,6 +337,14 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
           const summary = await summarizeFindings(ctx.cwd, rest.filter((arg) => arg !== ""));
           if ("error" in summary) say(ctx, summary.error, "error");
           else say(ctx, summary.text, "info");
+          return;
+        }
+        case "disputes": {
+          // A person types it: the agent cannot run a command. Works whether or not zita is on here.
+          const request = readDisputesArgs(rest.filter((arg) => arg !== ""));
+          const result = request === undefined ? { error: `Usage: /zita ${DISPUTES_USAGE}` } : await runDisputes(ctx.cwd, request);
+          if ("error" in result) say(ctx, result.error, "error");
+          else say(ctx, result.text, "info");
           return;
         }
         case ALIGN_SKILL:

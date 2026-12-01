@@ -10,6 +10,8 @@
  *   zita statuses <file>         shows a manifest (proposed, or `.zita/checks.json`) beside the evidence, by skill
  *   zita applied <skill> [dir]   shows a skill's applied part (proposed in a copy of `.zita/`, or `.zita/`) beside the evidence
  *   zita findings [--since=YYYY-MM-DD]  summarises this checkout's findings log, by skill and check
+ *   zita disputes [--json]       lists the disputes standing in this checkout
+ *   zita disputes waive|uphold <id> <reason>  settles one, as a person
  *
  * Each finds `.zita/` from the working directory (or `dir`) the same way the
  * extension does. Exit codes:
@@ -29,6 +31,8 @@
  *   or be flagged; 0 otherwise.
  * - findings: 1 when the start date is not a day or the folder is in no
  *   git repo; 0 otherwise, also when the log is empty. It never writes.
+ * - disputes: 1 when the folder is in no git repo, the dispute is unknown,
+ *   or a settlement is asked in the agent's shell; 0 otherwise.
  * - anything else prints the usage and exits 2.
  */
 import { realpathSync } from "node:fs";
@@ -39,6 +43,7 @@ import { flagLint, flagRules, previewApplied, skillChecks } from "./applied-prev
 import { gatherEvidence, type Evidence } from "./check-evidence.ts";
 import { CHECKS } from "./checks.ts";
 import { projectsNotTypeScript } from "./code-scans/typescript.ts";
+import { readDisputesArgs, runDisputes, type DisputesRequest } from "./disputes-command.ts";
 import { FINDINGS_USAGE, summarizeFindings } from "./findings-summary.ts";
 import { checkStage, type HookStage } from "./gate.ts";
 import { installHooks, uninstallHooks } from "./hooks.ts";
@@ -63,7 +68,12 @@ const USAGE = [
   "       zita statuses <file>",
   "       zita applied <skill> [dir]",
   `       zita ${FINDINGS_USAGE}`,
+  "       zita disputes [--json]",
+  "       zita disputes waive | uphold <id> <reason>",
 ].join("\n");
+
+/** Set by pi in every shell it starts, the agent's included. */
+const AGENT_SHELL = "PI_CODING_AGENT";
 const isHookStage = (value: string | undefined): value is HookStage => value === "commit" || value === "push";
 
 interface Output {
@@ -161,6 +171,27 @@ export async function showFindings(cwd: string, args: readonly string[], { out, 
     return 1;
   }
   out(summary.text);
+  return 0;
+}
+
+/**
+ * `zita disputes`: lists this checkout's disputes, or settles one as a
+ * person. A settlement is refused in the agent's shell: only a person settles
+ * a dispute. Returns the exit code.
+ */
+export async function showDisputes(cwd: string, request: DisputesRequest, env: NodeJS.ProcessEnv, { out, err }: Output): Promise<number> {
+  if (request.kind === "settle" && env[AGENT_SHELL] !== undefined) {
+    err(
+      "Refused: only a person settles a dispute, and this shell runs under pi. Run `/zita disputes waive|uphold <id> <reason>` in pi, or this command in a terminal outside pi.",
+    );
+    return 1;
+  }
+  const result = await runDisputes(cwd, request);
+  if ("error" in result) {
+    err(result.error);
+    return 1;
+  }
+  out(result.text);
   return 0;
 }
 
@@ -264,6 +295,8 @@ export async function main(args: readonly string[], cwd: string, output: Output)
   if (command === "applied" && (rest.length === 1 || rest.length === 2)) return previewAppliedPart(cwd, rest[0]!, rest[1], output);
   if (command === "findings" && rest.length <= 1 && rest.every((arg) => arg.startsWith("--since=")))
     return showFindings(cwd, rest, output);
+  const disputes = command === "disputes" ? readDisputesArgs(rest) : undefined;
+  if (disputes !== undefined) return showDisputes(cwd, disputes, process.env, output);
   const [stage, dir, ...extra] = rest;
   if (command === "check" && isHookStage(stage) && extra.length === 0)
     return checkStage(stage, resolve(cwd, dir ?? "."), output);
