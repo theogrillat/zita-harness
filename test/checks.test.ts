@@ -43,8 +43,9 @@ async function status(root: string, reviewers: readonly ReviewerCore[] = []) {
   await commands.get("zita")!("status", ctx);
   expect(ctx.notifications).toHaveLength(1);
   const { message, level } = ctx.notifications[0]!;
-  const hooks = message.lastIndexOf("\n\nGit hooks");
-  return { message: hooks < 0 ? message : message.slice(0, hooks), level };
+  // The baseline and the hooks come last, each in its own block.
+  const end = message.search(/\n\nBaseline/);
+  return { message: end < 0 ? message : message.slice(0, end), level };
 }
 
 /** The table line for one ID, split on runs of two or more spaces. */
