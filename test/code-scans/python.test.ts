@@ -1,0 +1,301 @@
+/**
+ * Check seam: the scans ported onto the code model, run on fake Python code,
+ * and the runners and `/zita status` on a repo with a Python project. The
+ * same scans on fake TypeScript are in `scans.test.ts` and the judged and
+ * push-gate tests.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import type { Code, CodeScan } from "../../src/code-scans/code.ts";
+import { loadCode } from "../../src/code-scans/code.ts";
+import { pythonProjects } from "../../src/code-scans/python.ts";
+import { readPython } from "../../src/code-scans/read-python.ts";
+import { CODE_SCANS, runCodeScans } from "../../src/code-scans/run.ts";
+import { tooComplexToTestScan } from "../../src/code-scans/scans/tst-11-too-complex-to-test.ts";
+import { smallTestsScan } from "../../src/code-scans/scans/tst-13-small-tests.ts";
+import { outputsNotCallsScan } from "../../src/code-scans/scans/tst-14-outputs-not-calls.ts";
+import { describeEvidence, gatherEvidence } from "../../src/check-evidence.ts";
+import { codeSettings } from "../../src/config.ts";
+import { hotspotsGate } from "../../src/gates/des-22-hotspots.ts";
+import { zitaWith } from "../../src/index.ts";
+import { reuseWhatExistsCheck } from "../../src/judged/checks/sim-6-reuse-what-exists.ts";
+import { runJudgedChecks } from "../../src/judged/run.ts";
+import { readRoleMap, type RoleMap } from "../../src/roles.ts";
+import { DEFAULT_THRESHOLDS } from "../../src/thresholds.ts";
+import { layoutOf } from "../../src/turn-end/layout.ts";
+import type { Repo } from "../../src/turn-end/repo.ts";
+import { failedFinding } from "../../src/turn-end/run.ts";
+import { loadExtension, makeContext, makeDir, makeRepo, write } from "../helpers.ts";
+import { fakeRepo, mapOf } from "../turn-end/fake-repo.ts";
+import { fakeCode } from "./fake-code.ts";
+
+beforeEach(() => {
+  vi.stubEnv("ZITA_HOME", makeDir("zita-home-"));
+  return () => vi.unstubAllEnvs();
+});
+
+type Files = Readonly<Record<string, string>>;
+
+const NO_NAMES = codeSettings(null);
+/** A Python backend: `api/app/**` is core code, `api/tests/**` its tests. */
+const API = layoutOf(
+  mapOf([{ name: "api", root: "api", roles: { core: { include: ["app/**"] }, platform: { include: ["lib/**"] }, test: { include: ["tests/**"] } } }]),
+);
+
+/** Nine statements of setup: one more than a test may run before its first assertion. */
+const SETUP = Array.from({ length: 9 }, (_, index) => `    value${String(index)} = ${String(index)}`).join("\n");
+
+const python = (files: Files): Code => fakeCode(files, NO_NAMES, API);
+
+function run(scan: CodeScan, files: Files, base: Files = {}) {
+  return scan.run(python(files), fakeRepo({ base, head: files }), DEFAULT_THRESHOLDS).map((found) => ({ check: scan.id, ...found }));
+}
+
+describe("the Python reader", () => {
+  test("counts each place a function can branch, but not `case _`", () => {
+    const source = [
+      "def pick(a, b):",
+      "    if a and b:",
+      "        return 1",
+      "    elif a or b:",
+      "        return 2",
+      "    for x in a:",
+      "        pass",
+      "    while b:",
+      "        pass",
+      "    try:",
+      "        pass",
+      "    except ValueError:",
+      "        pass",
+      "    match a:",
+      "        case 1:",
+      "            pass",
+      "        case _:",
+      "            pass",
+      "    return [x for x in a if x] if b else None",
+    ].join("\n");
+    // if, and, elif, or, for, while, except, case 1, comprehension for and if, `if … else`.
+    expect(readPython("app/pick.py", source).functions).toMatchObject([{ name: "pick", line: 1, complexity: 12 }]);
+  });
+
+  test("reads imports by the name the file uses, and those under TYPE_CHECKING as for types only", () => {
+    const source = "import os\nimport a.b as ab\nfrom m import x, y as z\nfrom typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from t import T\nfrom w import *\n";
+    expect(readPython("app/m.py", source).imports).toEqual([
+      { name: "os", kind: "module", typeOnly: false },
+      { name: "ab", kind: "module", typeOnly: false },
+      { name: "x", kind: "name", typeOnly: false },
+      { name: "z", kind: "name", typeOnly: false },
+      { name: "TYPE_CHECKING", kind: "name", typeOnly: false },
+      { name: "T", kind: "name", typeOnly: true },
+    ]);
+  });
+
+  test("names a top-level function, decorated or assigned a lambda, and nothing nested", () => {
+    const source = "@cache\ndef load(path):\n    def inner():\n        pass\n    return inner\n\nshout = lambda text: text.upper()\n";
+    expect(readPython("app/m.py", source).functions).toEqual([
+      expect.objectContaining({ name: "load", line: 2, topLevel: { line: 1, text: "@cache\ndef load(path):\n    def inner():\n        pass\n    return inner" } }),
+      expect.objectContaining({ name: "inner", topLevel: null }),
+      expect.objectContaining({ name: "shout", topLevel: { line: 7, text: "shout = lambda text: text.upper()" } }),
+    ]);
+  });
+});
+
+describe("TST-14 on Python", () => {
+  test("counts what each assertion of a changed test file checks: outputs, values read back and calls", () => {
+    const source = [
+      "def test_run(send):",
+      "    assert run(1) == 2",
+      "    result = load()",
+      "    assert result == []",
+      "    assert not send.called",
+      "    send.assert_called_once_with(1)",
+      "    with pytest.raises(ValueError):",
+      "        run(-1)",
+      "",
+      "class TestRun(unittest.TestCase):",
+      "    def test_more(self):",
+      "        self.assertEqual(run(2), 3)",
+      "        self.assertTrue(self.ok)",
+    ].join("\n");
+    expect(run(outputsNotCallsScan, { "api/tests/test_run.py": source })).toEqual([
+      {
+        check: "TST-14",
+        blocking: false,
+        file: "api/tests/test_run.py",
+        line: 1,
+        message: "7 assertions: 3 on outputs, 2 on values read back, 2 on calls",
+        fix: "testing › Fake only what you don't own",
+      },
+    ]);
+  });
+
+  test("says nothing about an unchanged test file, or one with no assertion", () => {
+    const files = { "api/tests/test_run.py": "def test_run():\n    assert run(1) == 2\n", "api/tests/test_empty.py": "def test_nothing():\n    run(1)\n" };
+    expect(run(outputsNotCallsScan, files, { "api/tests/test_run.py": files["api/tests/test_run.py"] })).toEqual([]);
+  });
+});
+
+describe("TST-13 on Python", () => {
+
+  test("reports a changed test that needs a lot of setup, at the top level or in a class", () => {
+    const files = { "api/tests/test_health.py": `def test_works():\n${SETUP}\n    assert value0 == 0\n\nclass TestHealth:\n    def test_more(self):\n${SETUP.replaceAll("\n", "\n    ").replace(/^/, "    ")}\n        self.assertEqual(value0, 0)\n` };
+    expect(run(smallTestsScan, files)).toMatchObject([
+      { check: "TST-13", blocking: false, file: "api/tests/test_health.py", line: 1, message: /^this test is 11 lines with 9 statements before its first assertion/ },
+      { check: "TST-13", line: 14, message: /^this test is 11 lines with 9 statements before its first assertion/ },
+    ]);
+  });
+
+  test("says nothing about a short test, and counts a `with pytest.raises` as an assertion", () => {
+    const files = { "api/tests/test_health.py": "def test_works():\n    value = 1\n    with pytest.raises(ValueError):\n        run(value)\n" };
+    expect(run(smallTestsScan, files)).toEqual([]);
+    expect(python(files).model[0]?.tests).toEqual([{ line: 1, endLine: 4, statements: 2, firstAssertion: 1 }]);
+  });
+});
+
+describe("TST-11 on Python", () => {
+  const FILE = "api/app/start.py";
+  const IMPORTS = "from app.things import a, b, c\n";
+
+  test("reports a changed function that both decides and coordinates", () => {
+    const tangled = `${IMPORTS}def start(x, y):\n    if x > 1:\n        a()\n    if y > 1:\n        b()\n    for i in [x, y]:\n        if i > 2 and x > y:\n            c()\n    return 1 if x > y else 2\n`;
+    expect(run(tooComplexToTestScan, { [FILE]: tangled })).toMatchObject([
+      { check: "TST-11", blocking: false, file: FILE, line: 2, message: /^start has complexity 7 and works with 3 imports \(a, b, c\)/ },
+    ]);
+  });
+
+  test("leaves out names imported for types only, and functions that only decide or only coordinate", () => {
+    const typed = `from typing import TYPE_CHECKING\nfrom app.things import a, b\nif TYPE_CHECKING:\n    from app.things import C\ndef start(x: C, y):\n    if x > 1:\n        a()\n    if y > 1:\n        b()\n    while x and y:\n        pass\n    return 1 if x > y else 2\n`;
+    const simple = `${IMPORTS}def decide(x, y):\n    if x > 1:\n        return 1\n    if y > 1:\n        return 2\n    if x > y and y > 0:\n        return 3\n    return 4 if x > 5 else 5\n\ndef coordinate():\n    a(); b(); c()\n`;
+    expect(run(tooComplexToTestScan, { [FILE]: typed })).toEqual([]);
+    expect(run(tooComplexToTestScan, { [FILE]: simple })).toEqual([]);
+  });
+});
+
+describe("DES-22 on Python", () => {
+  test("reports a change that makes a complex, often changed Python file longer", () => {
+    const HOT = "api/app/router.py";
+    const branchy = "def route(a):\n    if a > 1:\n        return 1\n    return 3 if a > 3 else 4\n";
+    const files = { [HOT]: `${branchy}extra = 1\n` };
+    const history = { commits: [[HOT], [HOT], [HOT], [HOT], [HOT]].map((touched) => ({ time: new Date(0), files: touched })), now: new Date(0), lineTimes: () => [] };
+    const repo = fakeRepo({ base: { [HOT]: branchy }, head: files });
+    expect(hotspotsGate.run(history, python(files), repo, DEFAULT_THRESHOLDS)).toMatchObject([
+      { file: HOT, message: /^hotspot #1: changed 5 times, complexity 3, and this change makes it 1 lines longer/ },
+    ]);
+  });
+});
+
+describe("SIM-6 on Python", () => {
+  const EXISTING = "api/lib/elapsed.py";
+  const CHANGED = "api/app/chat.py";
+  const OLD = "def elapsed_label(seconds):\n    return seconds * 1000\n";
+
+  test("pairs a new function with the existing one whose name is closest, and shows both", () => {
+    const files = { [EXISTING]: OLD, [CHANGED]: "TITLE = 1\n\ndef format_elapsed(seconds):\n    return seconds * 1e3\n" };
+    const repo: Repo = fakeRepo({ base: { [EXISTING]: OLD, [CHANGED]: "TITLE = 1\n" }, head: files });
+    const found = reuseWhatExistsCheck.candidates(python(files), repo, DEFAULT_THRESHOLDS);
+    expect(found).toMatchObject([{ file: CHANGED, line: 3, summary: "format_elapsed is new, and elapsed_label in api/lib/elapsed.py has a similar name" }]);
+    expect(found[0]?.evidence).toBe(
+      "New function, in api/app/chat.py:\ndef format_elapsed(seconds):\n    return seconds * 1e3\n\nExisting function, in api/lib/elapsed.py:\ndef elapsed_label(seconds):\n    return seconds * 1000",
+    );
+  });
+});
+
+/** A repo with a TypeScript project `web` and a Python project `api` (a pyproject.toml at its root). */
+async function webAndApi(): Promise<{ root: string; roles: RoleMap; files: string[] }> {
+  const root = makeRepo();
+  write(root, ".zita/zita.json", '{"version":1}');
+  write(
+    root,
+    ".zita/roles.json",
+    JSON.stringify({
+      projects: [
+        { name: "web", root: "web", roles: { core: { include: ["src/**"] }, test: { include: ["**/*.test.ts"] } } },
+        { name: "api", root: "api", roles: { core: { include: ["app/**"] }, test: { include: ["tests/**"] } } },
+      ],
+    }),
+  );
+  write(root, "web/tsconfig.json", JSON.stringify({ compilerOptions: { strict: true }, include: ["src"] }));
+  write(root, "web/src/clock.ts", "export const now = 1;\n");
+  write(root, "api/pyproject.toml", "[project]\nname = 'api'\n");
+  write(root, "api/app/clock.py", "def now():\n    return 1\n");
+  write(root, "api/tests/test_clock.py", `def test_now():\n${SETUP}\n    assert now() == 1\n`);
+  return { root, roles: await readRoleMap(join(root, ".zita")), files: ["web/src/clock.ts", "api/pyproject.toml", "api/app/clock.py", "api/tests/test_clock.py"] };
+}
+
+const onDisk = (root: string, files: readonly string[]) => fakeRepo({ head: Object.fromEntries(files.map((path) => [path, readFileSync(join(root, path), "utf8")])) });
+
+describe("running on a repo with a Python project", () => {
+  test("a project is Python when a Python project file sits at its root or above, up to the folder holding .zita/", async () => {
+    const { root, roles } = await webAndApi();
+    expect(pythonProjects(roles)).toEqual(["api"]);
+    write(root, "setup.cfg", "[metadata]\n");
+    expect(pythonProjects(roles)).toEqual(["web", "api"]);
+  });
+
+  test("reads the Python files of a Python project into the model beside the TypeScript", async () => {
+    const { root, roles, files } = await webAndApi();
+    const code = loadCode(root, [...files, "loose.py"], layoutOf(roles), NO_NAMES);
+    expect(code.model.map((file) => `${file.language} ${file.path}`)).toEqual(["typescript web/src/clock.ts", "python api/app/clock.py", "python api/tests/test_clock.py"]);
+  });
+
+  test("runs the scans that read Python on it, and names the ones that skip it", async () => {
+    const { root, roles, files } = await webAndApi();
+    const run = runCodeScans(onDisk(root, files), roles, new Set(["TST-13", "DES-3"]), NO_NAMES, failedFinding);
+
+    expect(run.ran).toEqual(["DES-3", "TST-13"]);
+    expect(run.notTypeScript).toEqual({ projects: [], checks: [] });
+    expect(run.notReadInPython).toEqual({ projects: ["api"], checks: ["DES-3"] });
+    expect(run.findings).toMatchObject([{ check: "TST-13", file: "api/tests/test_clock.py", line: 1 }]);
+  });
+
+  test("with only Python projects, runs only the scans that read Python", async () => {
+    const root = makeRepo();
+    write(root, ".zita/roles.json", JSON.stringify({ projects: [{ name: "api", root: ".", roles: { core: { include: ["app/**"] } } }] }));
+    write(root, "pyproject.toml", "");
+    const roles = await readRoleMap(join(root, ".zita"));
+
+    const run = runCodeScans(fakeRepo({ head: {} }), roles, new Set(CODE_SCANS.map((scan) => scan.id)), NO_NAMES, failedFinding, () => python({}));
+
+    expect(run.ran).toEqual(["TST-11"]);
+    expect(run.notReadInPython?.checks).toEqual(CODE_SCANS.map((scan) => scan.id).filter((id) => !["TST-11", "TST-13", "TST-14"].includes(id)));
+    const judged = await runJudgedChecks(fakeRepo({ head: {} }), roles, new Set(["SIM-6", "DES-13"]), NO_NAMES, { judge: { ask: () => Promise.reject(new Error("no")) }, judgements: { get: () => null, set: () => undefined } }, failedFinding, () => python({}));
+    expect(judged.ran).toEqual(["SIM-6"]);
+    expect(judged.notReadInPython).toEqual({ projects: ["api"], checks: ["DES-13"] });
+  });
+});
+
+describe("/zita status with a Python project", () => {
+  test("says which applied checks are not read in Python yet, per row and in all", async () => {
+    const { root } = await webAndApi();
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "DES-3": { status: "applied" }, "TST-13": { status: "applied" }, "SIM-6": { status: "applied" } } }));
+    const { commands } = loadExtension(zitaWith({ reviewers: [] }));
+    const ctx = makeContext(root);
+    await commands.get("zita")!("status", ctx);
+    const text = ctx.notifications[0]!.message;
+    const row = (id: string) => text.split("\n").find((line) => line.startsWith(`${id} `))!.split(/ {2,}/).at(-1);
+
+    expect(row("DES-3")).toBe("code scan (blocks; off in api: not read in Python yet)");
+    expect(row("TST-13")).toBe("code scan (does not block)");
+    expect(row("SIM-6")).toBe("judged check, turn end (does not block)");
+    expect(text).toContain(
+      "Python (a pyproject.toml, setup.py, setup.cfg, mypy.ini from the project's root up to the folder holding .zita/): api. The checks that read Python are TST-14, TST-13, TST-11, DES-22, SIM-6; these applied checks are not read in Python yet, so they skip its Python files: DES-3.",
+    );
+    expect(text).not.toContain("Not TypeScript");
+  });
+
+  test("the evidence for a code scan says where it is not read in Python yet", async () => {
+    const roles = mapOf([
+      { name: "web", root: "web", roles: { core: { include: ["**"] } } },
+      { name: "api", root: "api", roles: { core: { include: ["**"] } } },
+    ]);
+    const where = { roles, reviewers: null, rules: null, lint: null, unavailable: new Map(), notTypeScript: ["api"], python: ["api"], hasTsConfig: true };
+    const evidence = (id: string) => describeEvidence(gatherEvidence(where).find((entry) => entry.check.id === id)!);
+    expect(evidence("DES-6")).toBe("code scan (can run); the code scan skips api: not read in Python yet");
+    expect(evidence("TST-11")).toBe("code scan (can run)");
+    expect(evidence("TST-13")).toBe("code scan (off: role not mapped (needs test))");
+    expect(describeEvidence(gatherEvidence({ ...where, notTypeScript: ["web", "api"] }).find((entry) => entry.check.id === "DES-6")!)).toBe(
+      "code scan (off: not read in Python yet)",
+    );
+  });
+});

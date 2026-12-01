@@ -2,10 +2,9 @@
  * Runs the judged checks at turn end: each applied check's script finds the
  * candidates in the parsed code, and the judge answers one question about
  * each. They read the same code as the code scans, on the role-map projects
- * that are TypeScript.
+ * that are TypeScript, and SIM-6 on those that are Python too.
  */
-import type { CodeLoader } from "../code-scans/run.ts";
-import { projectsNotTypeScript } from "../code-scans/typescript.ts";
+import { type CodeLoader, readingOf } from "../code-scans/run.ts";
 import type { CodeSettings } from "../config.ts";
 import { unmappedRoles, type RoleMap } from "../roles.ts";
 import type { CheckFinding } from "../turn-end/findings.ts";
@@ -50,20 +49,25 @@ export async function runJudgedChecks(
       return !off;
     });
   if (toRun.length === 0) return run;
-  const skipped = projectsNotTypeScript(roles);
-  if (skipped.length > 0) run.notTypeScript = { projects: skipped, checks: toRun.map((check) => check.id) };
-  if (roles.projects.length > 0 && skipped.length === roles.projects.length) return run;
+  const where = readingOf(
+    roles,
+    toRun.map((check) => check.id),
+  );
+  if (where.notTypeScript.projects.length > 0) run.notTypeScript = where.notTypeScript;
+  if (where.notReadInPython !== undefined) run.notReadInPython = where.notReadInPython;
+  const reading = toRun.filter((check) => where.reads.includes(check.id));
+  if (reading.length === 0) return run;
 
-  run.ran = toRun.map((check) => check.id);
+  run.ran = reading.map((check) => check.id);
   let code: ReturnType<CodeLoader>;
   try {
     code = load(roles.base, repo.files, layoutOf(roles), settings);
   } catch (error) {
-    run.findings = toRun.map((check) => failed(check.id, `the code could not be read (${reasonOf(error)})`));
+    run.findings = reading.map((check) => failed(check.id, `the code could not be read (${reasonOf(error)})`));
     return run;
   }
   const candidates: CheckedCandidate[] = [];
-  for (const check of toRun) {
+  for (const check of reading) {
     try {
       candidates.push(...check.candidates(code, repo, limits).map((candidate) => ({ ...candidate, check: check.id })));
     } catch (error) {

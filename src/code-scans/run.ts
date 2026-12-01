@@ -27,6 +27,7 @@ import { tooComplexToTestScan } from "./scans/tst-11-too-complex-to-test.ts";
 import { smallTestsScan } from "./scans/tst-13-small-tests.ts";
 import { outputsNotCallsScan } from "./scans/tst-14-outputs-not-calls.ts";
 import { DEFAULT_THRESHOLDS, type Thresholds } from "../thresholds.ts";
+import { pythonProjects, reachOf } from "./python.ts";
 import { projectsNotTypeScript } from "./typescript.ts";
 
 /** Every code scan: design, simplicity, state and tests. */
@@ -64,7 +65,33 @@ export interface CodeRun {
   roleNotMapped: string[];
   /** The role-map projects the scans skipped because they are not TypeScript, and the IDs that turns off there. */
   notTypeScript: { projects: string[]; checks: string[] };
+  /** The Python projects (not TypeScript) skipped by the scans that do not read Python yet, and those IDs. */
+  notReadInPython?: { projects: string[]; checks: string[] };
   findings: CheckFinding[];
+}
+
+/** Which projects the checks `ids` skip, and why, and which of them read any project at all. */
+export interface Reading {
+  notTypeScript: { projects: string[]; checks: string[] };
+  notReadInPython?: { projects: string[]; checks: string[] };
+  /** The IDs that read at least one project. */
+  reads: string[];
+}
+
+/** Where the code scans or judged checks `ids` read the role-map projects. */
+export function readingOf(roles: RoleMap, ids: readonly string[]): Reading {
+  const notTypeScript = projectsNotTypeScript(roles);
+  const python = pythonProjects(roles);
+  const reaches = ids.map((id) => ({ id, reach: reachOf(id, roles.projects.length, notTypeScript, python) }));
+  const neither = notTypeScript.filter((project) => !python.includes(project));
+  const pythonOnly = notTypeScript.filter((project) => python.includes(project));
+  const notPorted = reaches.filter(({ reach }) => reach.notReadInPython.length > 0).map(({ id }) => id);
+  return {
+    // A project that is neither is skipped by every check, as before Python was read.
+    notTypeScript: neither.length > 0 ? { projects: neither, checks: [...ids] } : { projects: [], checks: [] },
+    ...(notPorted.length > 0 ? { notReadInPython: { projects: pythonOnly, checks: notPorted } } : {}),
+    reads: reaches.filter(({ reach }) => reach.off === null).map(({ id }) => id),
+  };
 }
 
 /**
@@ -89,21 +116,23 @@ export function runCodeScans(
     return !off;
   });
   if (scans.length === 0) return run;
-  const skipped = projectsNotTypeScript(roles);
-  if (skipped.length > 0) run.notTypeScript = { projects: skipped, checks: scans.map((scan) => scan.id) };
-  // With no TypeScript project, nothing is read and no scan runs.
-  if (roles.projects.length > 0 && skipped.length === roles.projects.length) return run;
+  const where = readingOf(roles, scans.map((scan) => scan.id));
+  run.notTypeScript = where.notTypeScript;
+  if (where.notReadInPython !== undefined) run.notReadInPython = where.notReadInPython;
+  // A scan that reads no project runs on nothing.
+  const reading = scans.filter((scan) => where.reads.includes(scan.id));
+  if (reading.length === 0) return run;
 
-  run.ran = scans.map((scan) => scan.id);
+  run.ran = reading.map((scan) => scan.id);
   const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
   let code: Code;
   try {
     code = load(roles.base, repo.files, layoutOf(roles), settings);
   } catch (error) {
-    run.findings = scans.map((scan) => failed(scan.id, `the code could not be read (${reason(error)})`));
+    run.findings = reading.map((scan) => failed(scan.id, `the code could not be read (${reason(error)})`));
     return run;
   }
-  for (const scan of scans) {
+  for (const scan of reading) {
     try {
       run.findings.push(...scan.run(code, repo, limits).map((found) => ({ check: scan.id, ...found })));
     } catch (error) {

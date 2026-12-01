@@ -137,11 +137,13 @@ function once(load: CodeLoader): CodeLoader {
   };
 }
 
-/** The projects the code scans and the judged checks skip (the same ones), with every check that turns off there. */
-function combinedNotTypeScript(first: CheckRun["notTypeScript"], second: CheckRun["notTypeScript"]): Pick<CheckRun, "notTypeScript"> {
-  const skipped = [first, second].filter((part) => part !== undefined && part.projects.length > 0);
+type Skipped = "notTypeScript" | "notReadInPython";
+
+/** The projects the code scans and the judged checks skip for one reason (the same ones), with every check that turns off there. */
+function combinedSkipped(key: Skipped, first: CheckRun, second: CheckRun): Partial<Pick<CheckRun, Skipped>> {
+  const skipped = [first[key], second[key]].filter((part) => part !== undefined && part.projects.length > 0);
   if (skipped.length === 0) return {};
-  return { notTypeScript: { projects: skipped[0]!.projects, checks: [...new Set(skipped.flatMap((part) => part!.checks))] } };
+  return { [key]: { projects: skipped[0]!.projects, checks: [...new Set(skipped.flatMap((part) => part!.checks))] } };
 }
 
 /** One run from the runs of the git and tool checks, the code scans, and the rules, lint and type check. */
@@ -153,7 +155,8 @@ function merge(first: CheckRun, ...others: CheckRun[]): CheckRun {
       roleNotMapped: [...merged.roleNotMapped, ...other.roleNotMapped],
       unavailable: [...merged.unavailable, ...other.unavailable],
       findings: [...merged.findings, ...other.findings],
-      ...combinedNotTypeScript(merged.notTypeScript, other.notTypeScript),
+      ...combinedSkipped("notTypeScript", merged, other),
+      ...combinedSkipped("notReadInPython", merged, other),
       ...(merged.unjudged === undefined && other.unjudged === undefined ? {} : { unjudged: [...(merged.unjudged ?? []), ...(other.unjudged ?? [])] }),
     }),
     first,
@@ -214,7 +217,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
     const judging = court === undefined ? [] : [await runJudgedChecks(change, roles, applied, settings, court, failedFinding, loadCode, limits)];
     run = merge(
       tools,
-      { ran: scans.ran, roleNotMapped: scans.roleNotMapped, unavailable: [], findings: scans.findings, notTypeScript: scans.notTypeScript },
+      { ran: scans.ran, roleNotMapped: scans.roleNotMapped, unavailable: [], findings: scans.findings, notTypeScript: scans.notTypeScript, ...(scans.notReadInPython === undefined ? {} : { notReadInPython: scans.notReadInPython }) },
       ...judging,
       await runCodeChecks(change, roles, code, types),
     );
