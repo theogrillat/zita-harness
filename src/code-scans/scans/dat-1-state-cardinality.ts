@@ -1,21 +1,18 @@
 import { Node, SyntaxKind, type Type } from "ts-morph";
-import { type Code, type CodeScan, findingAt, productionFiles } from "../code.ts";
+import { type Code, type CodeScan, findingAt, lineOf, productionFiles } from "../code.ts";
+import { isFunctionLike, nameOf } from "../functions.ts";
 import { scopeOf } from "../scope.ts";
 import { measured } from "../../turn-end/findings.ts";
 
 /**
  * What a site's state is named by: a type's own name, or for a state call the
- * variable or function it sits in. Its first line when it sits in neither.
+ * function it sits in. Its line when it sits in no named function.
  */
 function stateName(site: Node): string {
   if (Node.isInterfaceDeclaration(site) || Node.isTypeAliasDeclaration(site)) return site.getName();
-  for (const owner of site.getAncestors()) {
-    if (Node.isVariableDeclaration(owner) || Node.isFunctionDeclaration(owner) || Node.isMethodDeclaration(owner)) {
-      const name = owner.getNameNode()?.getText();
-      if (name !== undefined) return name;
-    }
-  }
-  return site.getText().split("\n", 1)[0] ?? "";
+  const owner = site.getFirstAncestor(isFunctionLike);
+  const name = owner === undefined || !isFunctionLike(owner) ? null : nameOf(owner);
+  return name ?? lineOf(site);
 }
 
 const BOOLEAN_VALUES = 2;

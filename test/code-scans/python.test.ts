@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { measured } from "../../src/turn-end/findings.ts";
 import type { Code, CodeScan } from "../../src/code-scans/code.ts";
 import { loadCode } from "../../src/code-scans/code.ts";
 import { pythonProjects } from "../../src/code-scans/python.ts";
@@ -130,6 +131,7 @@ describe("TST-14 on Python", () => {
         blocking: false,
         file: "api/tests/test_run.py",
         line: 1,
+        subject: measured("api/tests/test_run.py", 2),
         // A `pytest.raises` checks a value, as `expect(() => …).toThrow()` does.
         message: "7 assertions: 2 on outputs, 3 on values read back, 2 on calls",
         fix: "testing › Fake only what you don't own",

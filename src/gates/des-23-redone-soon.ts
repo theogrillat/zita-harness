@@ -1,5 +1,5 @@
 import type { Code } from "../code-scans/code.ts";
-import { measured, type Found } from "../turn-end/findings.ts";
+import { named, type Found } from "../turn-end/findings.ts";
 import type { Repo } from "../turn-end/repo.ts";
 import type { Thresholds } from "../thresholds.ts";
 import { daysAgo, type History, type HistoryGate, isSharedProductionCode } from "./history.ts";
@@ -26,7 +26,8 @@ function run(history: History, code: Code, repo: Repo, limits: Thresholds): Foun
         ? [
             {
               blocking: false,
-              subject: measured(path, youngAges.length),
+              // The file alone: how many of its lines count as young changes as days pass, on the same code.
+              subject: named(path),
               message: `this change rewrites ${String(youngAges.length)} lines written less than ${String(youngDays)} days ago (the newest ${String(Math.min(...youngAges))} days ago). Shared code redone this soon was settled too early: decide what it should hide before changing it again`,
               file: path,
               fix: "design-doctrine › Best design over blast radius",

@@ -675,7 +675,7 @@ export default function pairProgrammer(
       ...origin,
       file: path.relative(roles.base, job.fullPath).split(path.sep).join("/"),
       // The same identity a gate gives the finding: its flagged code.
-      subject: subjectKey(flaggedCode(quote)),
+      subjectHash: subjectKey(flaggedCode(quote)),
       text: quote.trim(),
     };
   }

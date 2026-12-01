@@ -45,13 +45,13 @@ const KeySchema = z.object({
   /** Relative to the folder holding `.zita/`; empty for a finding with no file. */
   file: z.string(),
   /** The hash of the finding's subject (`subjectKey`). */
-  subject: z.string(),
+  subjectHash: z.string(),
   /** The flagged code, or the message of a finding whose subject is not code: shown to a person, not matched on. */
   text: z.string(),
 });
 /** A line written before findings had a subject: its text was the flagged code, which it is read as. */
 const withSubject = (value: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> =>
-  "subject" in value || typeof value["text"] !== "string" ? value : { ...value, subject: subjectKey(flaggedCode(value["text"])) };
+  "subjectHash" in value || typeof value["text"] !== "string" ? value : { ...value, subjectHash: subjectKey(flaggedCode(value["text"])) };
 const AgentSchema = KeySchema.extend({
   /** When the agent disputed it, ISO 8601. */
   time: z.string(),
@@ -82,7 +82,7 @@ export type DisputeState = Dispute["state"];
 /** What makes a dispute and a finding the same problem: the check, the file and the subject's hash; the rest is shown. */
 export type DisputeKey = z.infer<typeof KeySchema>;
 
-/** The key of a gate's finding: its identity, the same one a baseline matches by. */
+/** The key of a gate's finding: its identity, and what a person is shown of it. */
 export function keyOf(finding: CheckFinding): DisputeKey {
   return {
     source: finding.source ?? "turn-end",
@@ -92,13 +92,13 @@ export function keyOf(finding: CheckFinding): DisputeKey {
 }
 
 function sameKey(left: Identity, right: Identity): boolean {
-  return left.check === right.check && left.file === right.file && left.subject === right.subject;
+  return left.check === right.check && left.file === right.file && left.subjectHash === right.subjectHash;
 }
 
 /** A dispute's ID: short, and the same for the same problem in every run, since it comes from its key. */
 export function disputeId(key: Identity): string {
   return createHash("sha256")
-    .update(JSON.stringify([key.check, key.file, key.subject]))
+    .update(JSON.stringify([key.check, key.file, key.subjectHash]))
     .digest("hex")
     .slice(0, 8);
 }
