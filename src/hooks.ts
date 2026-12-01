@@ -124,7 +124,7 @@ async function exists(path: string): Promise<boolean> {
 }
 
 /** One of zita's hooks as it is in the hooks folder: whose it is, and whether a kept `.before-zita` hook sits beside it. */
-export interface HookFound {
+interface HookState {
   name: HookName;
   path: string;
   kind: HookKind;
@@ -132,29 +132,29 @@ export interface HookFound {
   kept: string | null;
 }
 
-/** zita's hooks in a checkout, or why zita does not use its hooks folder. */
-export type HooksFound = { state: "read"; dir: string; hooks: HookFound[] } | { state: "unusable"; problem: string };
+/** zita's hooks in a checkout's hooks folder, or why zita does not use that folder. */
+export type CheckoutHooks = { state: "found"; dir: string; hooks: HookState[] } | { state: "unusable"; problem: string };
 
 /** What is in the hooks folder git reads for `cwd`. Reads only; never writes. */
-export async function readHooks(cwd: string): Promise<HooksFound> {
+export async function readHooks(cwd: string): Promise<CheckoutHooks> {
   const found = hooksDir(cwd);
   if ("problem" in found) return { state: "unusable", problem: found.problem };
   const hooks = await Promise.all(
-    HOOK_NAMES.map(async (name): Promise<HookFound> => {
+    HOOK_NAMES.map(async (name): Promise<HookState> => {
       const path = join(found.dir, name);
       const kept = `${path}${KEPT_SUFFIX}`;
       return { name, path, kind: await kind(path), kept: (await exists(kept)) ? kept : null };
     }),
   );
-  return { state: "read", dir: found.dir, hooks };
+  return { state: "found", dir: found.dir, hooks };
 }
 
 /** The command a developer runs, inside the repo, to install the hooks of the zita at `cli`. */
-export function installCommand(cli: string): string {
+function hooksInstallCommand(cli: string): string {
   return `node ${/^[\w./@+-]+$/.test(cli) ? cli : quote(cli)} hooks install`;
 }
 
-function describeHook(hook: HookFound): string {
+function describeHook(hook: HookState): string {
   switch (hook.kind) {
     case "zita":
       return `${hook.name}: installed, runs \`zita check ${HOOK_STAGES[hook.name]}\``;
@@ -173,24 +173,24 @@ const NOT_CHECKED = "git does not run zita's checks at commit and push";
 
 /**
  * What `/zita status` shows about the hooks: each one's state, and, when one
- * is not zita's, the command that installs them. `ok` is true when both are.
+ * is not zita's, the command that installs them. `flagged` is true unless both are zita's.
  */
-export function describeHooks(found: HooksFound, cli: string): { text: string; ok: boolean } {
+export function describeHooks(found: CheckoutHooks, cli: string): { text: string; flagged: boolean } {
   if (found.state === "unusable")
-    return { text: `Git hooks: ${found.problem} Until then, ${NOT_CHECKED}. Then run: ${installCommand(cli)}`, ok: false };
-  const ok = found.hooks.every((hook) => hook.kind === "zita");
+    return { text: `Git hooks: ${found.problem} Until then, ${NOT_CHECKED}. Then run: ${hooksInstallCommand(cli)}`, flagged: true };
+  const flagged = found.hooks.some((hook) => hook.kind !== "zita");
   const lines = [
-    ok ? `Git hooks in ${found.dir}:` : `Git hooks in ${found.dir}: not all zita's, so ${NOT_CHECKED}.`,
+    flagged ? `Git hooks in ${found.dir}: not all zita's, so ${NOT_CHECKED}.` : `Git hooks in ${found.dir}:`,
     ...found.hooks.map((hook) => `  ${describeHook(hook)}`),
   ];
-  if (!ok) lines.push(`  Install them, from inside the repo: ${installCommand(cli)}`);
-  return { text: lines.join("\n"), ok };
+  if (flagged) lines.push(`  Install them, from inside the repo: ${hooksInstallCommand(cli)}`);
+  return { text: lines.join("\n"), flagged };
 }
 
-/** The notice at session start when zita's hooks are not both installed, or `null` when they are. */
-export function hooksWarning(found: HooksFound, cli: string): string | null {
-  const { text, ok } = describeHooks(found, cli);
-  return ok ? null : `zita: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+/** The notice at session start when zita's hooks are not both installed, or `null` when they are: what `/zita status` shows. */
+export function hooksWarning(found: CheckoutHooks, cli: string): string | null {
+  const { text, flagged } = describeHooks(found, cli);
+  return flagged ? `zita: ${text}` : null;
 }
 
 /** `zita hooks install`, run inside the repo. Returns the exit code. */

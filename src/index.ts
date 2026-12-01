@@ -6,7 +6,7 @@ import type {
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
-import { ALIGN_SKILL, prepareAlignment, refreshOnboarding } from "./align.ts";
+import { ALIGN_SKILL, CLI_FILE, prepareAlignment, refreshOnboarding } from "./align.ts";
 import { describeChecks } from "./check-table.ts";
 import { projectsNotTypeScript } from "./code-scans/typescript.ts";
 import { CONFIG_FILE } from "./config.ts";
@@ -60,8 +60,6 @@ type Handler = (event: unknown, ctx: ExtensionContext) => unknown;
 type CommandOptions = Omit<RegisteredCommand, "name" | "sourceInfo">;
 type ActiveStatus = Extract<ZitaStatus, { state: "active" }>;
 
-/** zita's command, which installs the git hooks. */
-const CLI = join(PACKAGE_ROOT, "dist", "cli.js");
 
 /** Events after which the session, and so maybe its repo, has changed. Only `session_start` warns. */
 const SESSION_STARTS = new Set(["session_start", "session_tree", "session_switch", "session_branch"]);
@@ -253,8 +251,8 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       await readThresholds(status.zitaDir),
       zoneViews,
     );
-    const hooks = describeHooks(await readHooks(ctx.cwd), CLI);
-    say(ctx, `${report.text}\n\n${hooks.text}`, report.flagged || !hooks.ok ? "warning" : "info");
+    const hooks = describeHooks(await readHooks(ctx.cwd), CLI_FILE);
+    say(ctx, `${report.text}\n\n${hooks.text}`, report.flagged || hooks.flagged ? "warning" : "info");
   };
 
   /** The active status and the repo's zone default as `.zita/checks.json` holds it now; null, after saying why zita is off. */
@@ -491,7 +489,7 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[], zones: Se
       const thresholds = thresholdsWarning(await readThresholds(status.zitaDir));
       if (thresholds !== null) say(ctx, thresholds, "warning");
       // For the developer only: the agent is not told. Reads the hooks folder; never changes it.
-      const hooks = hooksWarning(await readHooks(ctx.cwd), CLI);
+      const hooks = hooksWarning(await readHooks(ctx.cwd), CLI_FILE);
       if (hooks !== null) say(ctx, hooks, "warning");
     }
     const on = status.state === "active";
