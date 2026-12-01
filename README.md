@@ -435,7 +435,7 @@ The check runs in pi's process. Measured on pigen (TypeScript 6.0.3, its own): t
 
 ## Lint
 
-zita brings the linter ([Biome](https://biomejs.dev/), through its WebAssembly build, pinned to one version). The repo says which lint rules enforce which check ID in `.zita/lint.json`:
+Two linters read the code: [Biome](https://biomejs.dev/) on TypeScript, which zita brings (its WebAssembly build, pinned to one version), and [ruff](https://docs.astral.sh/ruff/) on Python, which is the repo's own. The repo says which lint rules enforce which check ID in `.zita/lint.json`:
 
 ```json
 {
@@ -443,25 +443,32 @@ zita brings the linter ([Biome](https://biomejs.dev/), through its WebAssembly b
     "noConsole": { "check": "PRD-14" },
     "noMagicNumbers": { "check": "ARC-10", "exceptRoles": ["test"] },
     "noExcessiveCognitiveComplexity": { "check": "DES-11", "options": { "maxAllowedComplexity": 12 } },
-    "noExcessiveLinesPerFunction": { "check": "ARC-6", "roles": ["registry"], "options": { "maxLines": 30 } }
+    "noExcessiveLinesPerFunction": { "check": "ARC-6", "roles": ["registry"], "options": { "maxLines": 30 } },
+    "S113": { "linter": "ruff", "check": "PRD-1" },
+    "C901": { "linter": "ruff", "check": "DES-11", "options": { "mccabe": { "max-complexity": 12 } } }
   }
 }
 ```
 
-- Each key is a Biome lint rule's own name, without its group.
+- Each key is the rule's own name: a Biome lint rule's name, without its group, or one ruff rule's code (`S113`, not a prefix such as `S`).
+- `linter` (optional) is `biome` (the default) or `ruff`.
 - `check` (required) is the zita check ID the rule enforces. Several lint rules can enforce one ID. Lint has no check ID of its own: a lint rule that maps to no ID does not run.
 - `roles` (optional, at least one when given) and `exceptRoles` (optional) scope the rule like a zita rule. With no `roles`, it reads every file that plays a role. A file that plays no role is not linted.
-- `options` (optional) are the rule's own Biome options.
+- `options` (optional) are the rule's own Biome options. For a ruff rule, they are ruff's own `[lint]` settings, written as in its TOML, sections as objects: `{ "mccabe": { "max-complexity": 12 } }` is `lint.mccabe.max-complexity = 12`. ruff takes its settings per section, not per rule, and all the ruff rules run in one ruff, so two ruff rules may not give one setting different values. Settings that pick rules or files (`select`, `ignore`, `per-file-ignores`, `preview`, `exclude` and the like) are not taken: zita picks the rules.
 
 zita runs Biome with exactly the mapped rules whose ID is `applied`, each at `error`, and nothing else. It reads nothing from the repo's own lint setup: Biome reads files only from a copy in memory that zita fills with the repo's source files (`.ts`, `.tsx`, `.js` and the like, `package.json` and `tsconfig*.json`), so a `biome.json`, an ESLint config or an ignore file in the repo changes nothing, and zita's run touches nothing in the repo. Formatting is not a zita check: the formatter and the assists (such as import sorting) never run, so no finding is about formatting. A `// biome-ignore` comment in the code is still honoured; the turn-end SIM-4 check reports suppressions added.
 
-After each successful `write` or `edit` of a TypeScript file (`.ts`, `.tsx`, `.mts`, `.cts`), the mapped rules that apply to it run on it. Each diagnostic is a finding that goes through the same mechanism as a rule's and the type check's: filtered when the change did not cause it, injected, held until `zita_decide`, and shown as the same card, with the lint rule's name where a reviewer's name goes. Lint findings block by default. A finding's title is its check ID and name; its text is Biome's message and the skill that teaches the fix. At most ten findings per lint rule and file revision are kept, those on changed lines first.
+zita runs ruff with exactly the mapped ruff rules whose ID is `applied`, and their settings: `ruff check --isolated --select <codes> --config <setting> ... --output-format sarif`, the file passed on stdin, and reads its SARIF report. `--isolated` means the repo's own ruff configuration (`ruff.toml`, `pyproject.toml`) changes nothing, as for Biome. A `# noqa` comment is still honoured; SIM-4 reports it when added. Formatting is not a zita check here either: `ruff format` never runs. Only stable ruff rules are mapped: a preview rule needs ruff's preview mode, which zita does not turn on.
+
+zita does not bring ruff: it is the repo's tool, found in its environment, in this order: `.venv/bin/ruff` and `venv/bin/ruff` in the folder holding `.zita/`, `$VIRTUAL_ENV/bin/ruff`, then `ruff` on `PATH`. zita looks for it only when a mapping names it. Without it, the ruff rules still load but are off: zita warns once at session start (`ruff not found`, with where it looked, and which rules are off), `/zita status` shows `lint S113 (off: ruff not found)`, and Biome's rules still run. Their codes and options cannot be checked without ruff, so a bad one is refused once ruff is found.
+
+After each successful `write` or `edit` of a TypeScript file (`.ts`, `.tsx`, `.mts`, `.cts`), the mapped Biome rules that apply to it run on it; after one of a Python file (`.py`), the mapped ruff rules. Each diagnostic is a finding that goes through the same mechanism as a rule's and the type check's: filtered when the change did not cause it, injected, held until `zita_decide`, and shown as the same card, with the lint rule's name (or ruff code) where a reviewer's name goes. Lint findings block by default. A finding's title is its check ID and name; its text is the linter's message and the skill that teaches the fix. At most ten findings per lint rule and file revision are kept, those on changed lines first.
 
 Rules that follow imports and types (`noImportCycles`, `noFloatingPromises`, ...) see the whole repo: Biome runs in a worker thread, which reads the repo's source files at the first edit of a session and, before each lint, takes in the files changed on disk since.
 
-A mapping that is not a Biome lint rule name, names no check ID or one zita does not define, names a role zita does not define, has an unknown key, or gives options Biome does not take is refused; the others still load. zita warns once at session start, naming each refused lint rule and why, and `/zita status` lists them. An invalid `lint.json` runs no lint and gives one warning. Without `lint.json`, no lint runs.
+A mapping that is not a Biome lint rule name, names no check ID or one zita does not define, names a role zita does not define, has an unknown key or linter, or gives options Biome does not take is refused; the others still load. A ruff mapping is refused the same way when its code is not one rule of the ruff found (`ruff 0.17.6 has no rule ZZZ999`, a prefix, a preview or removed rule), when ruff does not take its options (with ruff's own reason), or when it gives a setting another ruff rule already gives a different value. zita warns once at session start, naming each refused lint rule and why, and `/zita status` lists them. An invalid `lint.json` runs no lint and gives one warning. Without `lint.json`, no lint runs.
 
-Only TypeScript is linted. Lint runs again at turn end, commit and push: see [Rules, lint and types at the gates](#rules-lint-and-types-at-the-gates).
+Only TypeScript (Biome) and Python (ruff) are linted. Lint runs again at turn end, commit and push: see [Rules, lint and types at the gates](#rules-lint-and-types-at-the-gates).
 
 pigen's mapping, the one its lint scan uses today, is in `test/fixtures/pigen/.zita/lint.json`, with its Biome options. Two folder scopes become roles: `noMagicNumbers` skips tests (`exceptRoles: ["test"]`; pigen also skipped `*.config.ts`, which play no role), and `noExcessiveLinesPerFunction`, which pigen ran on the web app's routes only, reads every registry file. pigen also ran Biome on files that play no role (its `scripts/`); zita does not lint them.
 
