@@ -55,6 +55,15 @@ export function makeDir(prefix = "zita-"): string {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 }
 
+/**
+ * A pi CLI that answers no model call: point `process.argv[1]` at it so a
+ * test that sets no fake model never launches anything else as pi. A model
+ * call fails with "no model in this test".
+ */
+export function noModel(): string {
+  return write(makeDir("no-model-"), "no-model.mjs", 'process.stderr.write("no model in this test");\nprocess.exit(1);\n');
+}
+
 /** A throwaway git repository with no commits. */
 export function makeRepo(): string {
   const root = makeDir();

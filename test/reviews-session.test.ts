@@ -6,7 +6,8 @@ import { zitaWith } from "../src/index.ts";
 import { coreText, REVIEWER_CORES, type ReviewerCore } from "../src/reviewer-cores.ts";
 import { repoHome } from "../src/home.ts";
 import { which } from "../src/tools.ts";
-import { allApplied, makeDir, makeRepo, until, write, writeAllApplied, writeRoles, writeZitaHooks } from "./helpers.ts";
+import { DISPUTE_JUDGE_MODEL } from "../src/judged/dispute-judge.ts";
+import { allApplied, makeDir, makeRepo, noModel, until, write, writeAllApplied, writeRoles, writeZitaHooks } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
 const service = vi.hoisted(() => vi.fn(() => Promise.reject(new Error("outside model service is offline in tests"))));
@@ -200,6 +201,7 @@ const reviewer = { name: "nulls", checks: ["DAT-5"], model: "fake/reviewer", pro
 let argv1: string | undefined;
 beforeEach(() => {
   argv1 = process.argv[1];
+  process.argv[1] = noModel();
   vi.stubEnv("ZITA_HOME", makeDir("zita-home-"));
   vi.stubEnv("TYPESAFE_API_KEY", "");
   service.mockClear();
@@ -1089,8 +1091,11 @@ describe("the per-edit checks run again at turn end", () => {
     const shown = pi.notifications.at(-1)!.message;
     expect(shown).toContain("zita: open disputes wait for a person (1).");
     expect(shown).toMatch(/\(src\/user\.ts:1\) → choose-the-right-state\n {2}disputed by the agent \(dispute [0-9a-f]{8}\): “input is already parsed by the caller”\. Open until a person settles it/);
-    // Reviewers never run at a gate: no new model call.
-    expect(model.calls()).toHaveLength(1);
+    // Reviewers never run at a gate: the one new model call is the judge's, on zita's judge model.
+    // Its answer here is no verdict, so the dispute stays open, and the developer is told.
+    expect(model.calls()).toHaveLength(2);
+    expect(model.calls()[1]).toEqual(expect.arrayContaining(["--model", DISPUTE_JUDGE_MODEL]));
+    expect(pi.notifications.some((note) => note.message.startsWith("zita: the judge could not settle 1 dispute"))).toBe(true);
 
     // Every decision went to the findings log, and the summary reads them.
     expect(decisionsLogged(root).map(({ stage, source, check, decision, reason }) => [stage, source, check, decision, reason])).toEqual([
