@@ -687,7 +687,7 @@ The slow checks, and the ones that read git history, run at push and nowhere els
 | DES-1 | per changed shared file, the planted bugs tests catch for each unit of interface cost | no | the repo's `node_modules/.bin/vitest` |
 | FEA-5 | a changed file whose usual partner in past commits (4 or more, 70% of its commits) is left alone, with no import between them | no | |
 | DES-15 | changed core or platform code (JavaScript, TypeScript or Python, tests left out) that past commits changed alongside three or more features | no | feature |
-| DES-22 | a change that makes one of the ten most complex, most changed files longer | no | |
+| DES-22 | a change that makes one of the ten most complex, most changed files longer (TypeScript and [Python](#python)) | no | |
 | DES-23 | a change that rewrites five or more lines of core or platform code (JavaScript, TypeScript or Python, tests left out) written less than 14 days ago | no | |
 
 - **On a copy.** FEA-4, TST-1, TST-21 and the mutation run work on a throwaway copy of the working tree, in the run's folder in zita's folder for the checkout. The copy holds every file git does not ignore; the installed packages are linked, not copied (a link is copied as it is written, so a link to a workspace lands on the copy of that workspace). The copy is removed after the gate, and the working tree is never written. These four run one after the other, so they do not slow each other down.
@@ -702,7 +702,7 @@ On pigen, with every check ID applied, a push of a 390-line change in 15 files (
 
 ## Code scans
 
-Seventeen checks parse the code. They run at turn end, commit and push, through the same engine and the same decision step as the git checks and the tool checks, after them. Each runs only when its ID is `applied`.
+Seventeen checks parse the code. They run at turn end, commit and push, through the same engine and the same decision step as the git checks and the tool checks, after them. Each runs only when its ID is `applied`. TST-11, TST-13 and TST-14 read Python as well as TypeScript (see [Python](#python)); the others read TypeScript only.
 
 | ID | What it reports | Blocking | Reports on |
 |---|---|---|---|
@@ -729,7 +729,7 @@ Seventeen checks parse the code. They run at turn end, commit and push, through 
 Which code they read:
 
 - The TypeScript files (`.ts`, `.tsx`, `.mts`, `.cts`; no `.d.ts`) that play a role in the role map. The test files are those that play `test`; every other file is production code. A file on the role map's `unread` list plays no role, so the scans neither judge it nor report on it; the code that imports it still types.
-- A role-map project is TypeScript when a `tsconfig.json` sits at its root or in a folder above it, up to the folder holding `.zita/`. A project that is not TypeScript is skipped. `/zita status` says, per code-scan ID, `off in <project>: not TypeScript`, and lists the applied IDs that turns off there; with no TypeScript project at all, each code scan is `off: no TypeScript project`. The findings log records the skipped projects.
+- A role-map project is TypeScript when a `tsconfig.json` sits at its root or in a folder above it, up to the folder holding `.zita/`. A project that is neither TypeScript nor [Python](#python) is skipped. `/zita status` says, per code-scan ID, `off in <project>: not TypeScript`, and lists the applied IDs that turns off there; with no TypeScript project at all, each code scan is `off: no TypeScript project` (`off: no TypeScript or Python project` for a scan that reads Python). The findings log records the skipped projects.
 - Each file is typed with the settings of its own TypeScript project: the nearest `tsconfig.json` above it that includes it, or a project that config references. A file no config includes is not read. Projects whose settings type code the same way (they differ only in paths, output or ambient types) share one program, so a scan follows a call or a type from one to the other; others get a program each, and a name is still matched across them by where it is declared.
 - Imports are followed to the repo's own files and to the outside packages named in `code.typedPackages`, nowhere else, and no ambient `@types` package is loaded. When a typed package the code imports is not installed, every code scan reports that it did not run.
 
@@ -754,9 +754,21 @@ zita names no library. The repo names the ones its code uses, in `.zita/zita.jso
 - `classNameCalls` (DES-12): functions that only build a class name; a string inside their call is not data.
 - `matchCalls` (DES-12, TST-11): functions that start a pattern-matching chain, `m(value).with(pattern, handler)`. Each `.with` or `.when` counts as a branch, and a literal in a `.with` pattern is checked by the compiler.
 
+### Python
+
+Five checks read Python: the code scans TST-11, TST-13 and TST-14, the judged check SIM-6 and the push gate DES-22. They read a small model of the code (files, functions with their branches and the names they use, imports, test cases and assertions) that holds syntax only: no name is resolved. A TypeScript reader fills it from the parsed TypeScript, and a Python reader fills it with ast-grep's Python grammar, in zita's process. Each of these checks is written once against the model, so its thresholds and its scope are the same in both languages.
+
+- **Which code is Python.** A role-map project is Python when a `pyproject.toml`, `setup.py`, `setup.cfg` or `mypy.ini` sits at its root or in a folder above it, up to the folder holding `.zita/`. A project can be TypeScript and Python at once. A `.py` file that plays a role is read when one of those files sits in its folder or above, up to the same folder. A file on the role map's `unread` list is not read.
+- **The other checks are off there.** In a Python project that is not TypeScript, every other code scan and judged check is off: `/zita status` says `off in <project>: not read in Python yet` on its row, and, with only such projects, `off: not read in Python yet`. It lists the Python projects and the applied checks that do not read their Python files yet. The findings log records them (`notReadInPython` on the run line).
+- **Branches** (TST-11, DES-22): `if`, `elif`, `for`, `while`, `except`, each `case` but `case _`, `x if c else y`, each `and` and `or`, and each `for` and `if` of a comprehension. A function counts the branches of the functions nested in it, as in TypeScript.
+- **Imports** (TST-11): the names a function uses that the file imports with `from m import x` (or `x as y`), as TypeScript's named imports. A whole module imported with `import m` is not counted, nor is a name imported under `if TYPE_CHECKING:`, which is there for the type checker only.
+- **Tests** (TST-13): a function whose name starts with `test`, at the top level or in a class, in a file that plays `test`. Its length runs from its decorators to its last line; its setup is the statements of its body before the first one that makes an assertion.
+- **Assertions** (TST-13, TST-14): an `assert` statement, a unittest `self.assert…(…)` call, a mock's `assert_called…`, `assert_any_call`, `assert_has_calls`, `assert_not_called` or `assert_awaited…` call, and a `with pytest.raises(…)`. TST-14 counts as on calls a mock's assertion and an assertion that reads what a mock recorded (`.called`, `.call_count`, `.call_args` and the like); as on outputs one whose checked value is a call or an `await` (the left side of a comparison, or the first argument of a unittest assertion), and a `pytest.raises`; and every other one as on values read back.
+- **New functions** (SIM-6): a top-level `def`, with its decorators, or a lambda assigned at the top level.
+
 ## Judged checks
 
-Four checks need a model's judgement after a script has narrowed the cases. They run at turn end only, after the code scans, on the same parsed code (TypeScript projects only). Each runs only when its ID is `applied`. A script finds the candidates; a model answers one yes-or-no question about each.
+Four checks need a model's judgement after a script has narrowed the cases. They run at turn end only, after the code scans, on the same parsed code (TypeScript projects only, and Python ones for SIM-6: see [Python](#python)). Each runs only when its ID is `applied`. A script finds the candidates; a model answers one yes-or-no question about each.
 
 | ID | The script finds | The model is asked | Needs |
 |---|---|---|---|
@@ -776,7 +788,7 @@ Four checks need a model's judgement after a script has narrowed the cases. They
 ## Commands
 
 - `/zita`: says whether zita is active here, which `.zita/` it found, and for each skill whether it carries the repo's applied part or is hidden by another skill.
-- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, whether it blocks (overrides marked), reason and what enforces it (reviewers, rules, lint rules, the type check, the turn-end checks, the code scans and the judged checks), the projects the code scans skip because they are not TypeScript, then the zones that are off and why, the flags, the applied checks that are off here (a missing tool) and why, the refused rules and lint rules, the type check's TypeScript and the projects it loaded in this session (files, load and check times), the threshold overrides beside zita's defaults and the flagged ones, the open disputes and the counts by status, then the state of each of zita's [git hooks](#checks-at-commit-and-push) in this checkout and, when one is not zita's, the command that installs them.
+- `/zita status`: the role map and the count of files with no role, then every check ID with its name, status, whether it blocks (overrides marked), reason and what enforces it (reviewers, rules, lint rules, the type check, the turn-end checks, the code scans and the judged checks), the projects the code scans skip because they are not TypeScript, the Python projects and the applied checks not read in Python yet, then the zones that are off and why, the flags, the applied checks that are off here (a missing tool) and why, the refused rules and lint rules, the type check's TypeScript and the projects it loaded in this session (files, load and check times), the threshold overrides beside zita's defaults and the flagged ones, the open disputes and the counts by status, then the state of each of zita's [git hooks](#checks-at-commit-and-push) in this checkout and, when one is not zita's, the command that installs them.
 - `/zita zones`: each [zone](#zones), on or off, and why.
 - `/zita zone off <ZONE>`, `/zita zone on <ZONE>`, `/zita zone reset`: overrides a zone for this session, or goes back to the repo default.
 - `/zita unlock`: opens `.zita/` to the agent for this session.
