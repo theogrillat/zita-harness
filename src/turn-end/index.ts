@@ -23,7 +23,7 @@ import { logRun, type RunOutcome } from "./log.ts";
 import { isRepeat, type TurnEndRun } from "./repeat.ts";
 import { FINDINGS_MESSAGE, type DecisionDesk, type OutsideFinding } from "../reviews/index.ts";
 import { DECISION_MESSAGE, type CardDetails } from "../reviews/finding-card.ts";
-import { judgeDisputes, type DisputeJudgement } from "../judged/dispute-judge.ts";
+import { judgeDisputes, type DisputeCourt, type DisputeJudgement, type SettledDispute } from "../judged/dispute-judge.ts";
 import type { TypeCheck } from "../type-check.ts";
 import { describeUnjudged, type Court } from "../judged/judge.ts";
 import type { ZoneSession } from "../zones.ts";
@@ -39,7 +39,7 @@ export interface TurnEndSetup {
   /** The judge the judged checks ask, with the verdicts it gave before. */
   court(ctx: ExtensionContext): Court;
   /** The judge that settles open disputes, on the repo's judge model, with the verdicts it gave before. */
-  disputeCourt(ctx: ExtensionContext): Promise<Court>;
+  disputeCourt(ctx: ExtensionContext): Promise<DisputeCourt>;
   /** The sessions whose zone override the turn end follows: none when this session holds no override, else this session alone. */
   zoneSessions(): readonly ZoneSession[];
 }
@@ -91,20 +91,25 @@ function describeHeld(held: readonly CheckFinding[]): string {
   ].join("\n");
 }
 
-/** The card of a judge's verdict on a dispute: the finding, then the verdict and the judge's reason. */
-function verdictCard(judgement: Extract<DisputeJudgement, { settled: unknown }>): { content: string; details: CardDetails } {
-  const { finding, settled, reason } = judgement;
+/** How each verdict of the judge reads on its card. */
+const VERDICT_CARD: Record<SettledDispute["state"], { decision: string; heading: string }> = {
+  waived: { decision: "judge-waived", heading: "Waived by the judge: a note, it blocks nowhere." },
+  upheld: { decision: "judge-upheld", heading: "Upheld by the judge: it blocks until it is fixed." },
+};
+
+/** The card of a judge's verdict on a dispute: the finding as it now stands, the agent's reason and the judge's. */
+function verdictCard({ finding, dispute }: { finding: CheckFinding; dispute: SettledDispute }): { content: string; details: CardDetails } {
+  const look = VERDICT_CARD[dispute.state];
   const details = {
     title: `${finding.check} · ${finding.message}`,
     file: finding.file ?? "",
     line: finding.line ?? 0,
-    evidence: `Disputed by the agent: “${finding.dispute?.reason ?? ""}”`,
-    decision: settled === "waived" ? "judge-waived" : "judge-upheld",
-    reason,
+    evidence: `Disputed by the agent: “${dispute.reason}”`,
+    decision: look.decision,
+    reason: dispute.settledReason,
     reviewer: "turn-end judge",
   } satisfies CardDetails;
-  const verdict = settled === "waived" ? "Waived by the judge: a note, it blocks nowhere." : "Upheld by the judge: it blocks until it is fixed.";
-  return { content: `**${verdict}**\n\n${showFinding(finding)}\n\n**The judge's reason:** ${reason}`, details };
+  return { content: `**${look.heading}**\n\n${showFinding(finding)}`, details };
 }
 
 /** The disputes the judge could not settle, as the developer is told: each stays open. */

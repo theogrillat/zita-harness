@@ -33,7 +33,8 @@ export interface ReviewerCore {
 }
 
 const SONNET = "anthropic/claude-sonnet-5-5:medium";
-const OPUS = "anthropic/claude-opus-5-5:medium";
+/** zita's strong model: the deepest reviewers, and the judge of disputes. */
+export const OPUS = "anthropic/claude-opus-5-5:medium";
 
 /** Every role that holds product code, the UI kit and tests left out. */
 const CODE: readonly Role[] = ["feature", "registry", "core", "platform", "action", "adapter", "domain", "edge", "wire-types"];

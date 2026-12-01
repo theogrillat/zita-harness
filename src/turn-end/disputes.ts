@@ -131,18 +131,25 @@ export async function recordDispute(dir: string, dispute: Omit<Dispute, "time" |
   await writeDisputes(dir, [...others, { time: time.toISOString(), ...dispute, state: "open" }]);
 }
 
-/** Why a dispute could not be settled. */
-export type SettleProblem = { kind: "unknown"; id: string } | { kind: "no-reason" };
+/**
+ * Why a dispute could not be settled: no such dispute, no reason, or, for a
+ * settlement made only on an open dispute, one that was settled or disputed
+ * again since it was read.
+ */
+export type SettleProblem = { kind: "unknown"; id: string } | { kind: "no-reason" } | { kind: "changed"; id: string };
 
 /**
  * Settles the dispute `id` in `dir`: upheld or waived, by `settledBy`, with
  * its reason. Any dispute can be settled again, so a person can reverse a
- * judge's verdict. The settlement also goes to the findings log.
+ * judge's verdict. With `openSince`, it settles only a dispute still open and
+ * made at that time: the judge, which asks a model in between, never
+ * overwrites a person's settlement or a dispute the agent made again. The
+ * settlement also goes to the findings log.
  */
 export async function settleDispute(
   dir: string,
   id: string,
-  settlement: { verdict: Verdict; by: Settler; reason: string },
+  settlement: { verdict: Verdict; by: Settler; reason: string; openSince?: string },
   time = new Date(),
 ): Promise<{ settled: Dispute } | { problem: SettleProblem }> {
   const reason = settlement.reason.trim();
@@ -151,6 +158,7 @@ export async function settleDispute(
   const index = disputes.findIndex((dispute) => disputeId(dispute) === id);
   const dispute = disputes[index];
   if (dispute === undefined) return { problem: { kind: "unknown", id } };
+  if (settlement.openSince !== undefined && (dispute.state !== "open" || dispute.time !== settlement.openSince)) return { problem: { kind: "changed", id } };
   // The agent's part, without any earlier settlement.
   const settled: Dispute = {
     ...AgentSchema.parse(dispute),

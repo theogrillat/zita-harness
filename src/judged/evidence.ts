@@ -59,9 +59,9 @@ export function paradigmText(fix: string): string | null {
   }
   if (section !== undefined) {
     const headings = headingsOf(text);
-    const at = headings.findIndex((heading) => heading.title === section);
-    if (at === -1) return null;
-    text = text.slice(headings[at]!.index, headings[at + 1]?.index);
+    const start = headings.find((heading) => heading.title === section);
+    if (start === undefined) return null;
+    text = text.slice(start.index, headings.find((heading) => heading.index > start.index)?.index);
   }
   return cutOff(text.trim());
 }

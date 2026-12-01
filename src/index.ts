@@ -458,7 +458,7 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[], zones: Se
       disputeCourt: async (ctx) => {
         const config = await readConfig(active().zitaDir);
         const model = disputeJudgeModel(config.ok ? config.config.judge?.model : undefined, sessionModel(ctx));
-        return { judge: piJudge({ host: hostOf(ctx), cwd: ctx.cwd, model }, DISPUTE_BRIEF), judgements: fileJudgements() };
+        return { judge: piJudge({ host: hostOf(ctx), cwd: ctx.cwd, model }, DISPUTE_BRIEF), judgements: fileJudgements(), model };
       },
       zoneSessions: () => zones.sessions(),
     },

@@ -16,10 +16,11 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { paradigmText } from "./evidence.ts";
-import type { Court, Question, Verdict } from "./judge.ts";
+import { reasonOf, type Court, type Question, type Verdict } from "./judge.ts";
 import type { JudgeBrief } from "./pi-judge.ts";
 import { CHECKS } from "../checks.ts";
-import { disputeId, keyOf, settleDispute, withDispute, type Dispute } from "../turn-end/disputes.ts";
+import { OPUS } from "../reviewer-cores.ts";
+import { disputeId, keyOf, settleDispute, withDispute, type Dispute, type Verdict as Settlement } from "../turn-end/disputes.ts";
 import { formatFinding, type CheckFinding } from "../turn-end/findings.ts";
 import { readReport } from "../turn-end/report.ts";
 import { CHECK_FAILED, type CheckRun } from "../turn-end/run.ts";
@@ -32,7 +33,12 @@ import { CHECK_FAILED, type CheckRun } from "../turn-end/run.ts";
 export const NEVER_JUDGED: ReadonlySet<string> = new Set(["BLD-1", "BLD-2", "PRD-13"]);
 
 /** zita's model for the judge: a strong one. A repo overrides it in `zita.json` (`judge.model`). */
-export const DISPUTE_JUDGE_MODEL = "anthropic/claude-opus-5-5:medium";
+export const DISPUTE_JUDGE_MODEL = OPUS;
+
+/** The judge of disputes, with the model it runs on: a verdict is kept per model. */
+export interface DisputeCourt extends Court {
+  model: string | null;
+}
 
 /**
  * The judge's model: the repo's `judge.model` when it sets one, else zita's.
@@ -102,7 +108,8 @@ async function codeOf(finding: CheckFinding, codeRoot: string): Promise<string> 
 /** The dispute of `finding`, with the agent's `reason`, as one question to the judge. */
 export async function disputeQuestion(finding: CheckFinding, reason: string, codeRoot: string): Promise<Question> {
   const check = CHECKS.find((each) => each.id === finding.check);
-  const guidance = paradigmText(finding.fix ?? check?.skill ?? "");
+  const fix = finding.fix ?? check?.skill;
+  const guidance = fix === undefined ? null : paradigmText(fix);
   return {
     criterion: "Is the finding wrong for this code?",
     evidence: [
@@ -115,15 +122,23 @@ export async function disputeQuestion(finding: CheckFinding, reason: string, cod
   };
 }
 
-/** The question as one value, apart from the judged checks' questions. */
-function questionKey(question: Question): string {
-  return createHash("sha256").update(JSON.stringify(["dispute", question.criterion, question.evidence])).digest("hex");
+/**
+ * The question as one value, apart from the judged checks' questions: the
+ * model and what it is told are part of it, so a new model or a new prompt
+ * asks again.
+ */
+function questionKey(question: Question, model: string | null): string {
+  return createHash("sha256").update(JSON.stringify(["dispute", model, SYSTEM_PROMPT, question.criterion, question.evidence])).digest("hex");
 }
 
-/** What the judge did with one open dispute it was asked about. */
-export type DisputeJudgement =
-  | { finding: CheckFinding; settled: "waived" | "upheld"; reason: string }
-  | { finding: CheckFinding; failed: string };
+/** A dispute the judge settled. */
+export type SettledDispute = Extract<Dispute, { state: Settlement }>;
+
+/**
+ * What the judge did with one open dispute it was asked about: settled it,
+ * with the finding as it now stands; or could not, and why.
+ */
+export type DisputeJudgement = { finding: CheckFinding; dispute: SettledDispute } | { finding: CheckFinding; failed: string };
 
 /** A run whose open disputes the judge settled, and what it did with each one it was asked about. */
 export interface JudgedDisputes {
@@ -131,11 +146,9 @@ export interface JudgedDisputes {
   judgements: DisputeJudgement[];
 }
 
-const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 /** The judge's verdict on one question, asked only when no verdict was given before. */
-async function verdictOn(question: Question, court: Court): Promise<Verdict> {
-  const key = questionKey(question);
+async function verdictOn(question: Question, court: DisputeCourt): Promise<Verdict> {
+  const key = questionKey(question, court.model);
   const known = court.judgements.get(key);
   if (known !== null) return known;
   const verdict = await court.judge.ask(question);
@@ -143,21 +156,30 @@ async function verdictOn(question: Question, court: Court): Promise<Verdict> {
   return verdict;
 }
 
-/** Settles the dispute `id` as the judge; why not, when it cannot. */
-async function recordVerdict(stateDir: string, id: string, state: "upheld" | "waived", reason: string): Promise<{ settled: Dispute } | { failed: string }> {
+/**
+ * Settles the dispute `id` as the judge, only if it is still open as it was
+ * when the judge read it (made at `openSince`); why not, when it cannot.
+ */
+async function recordVerdict(stateDir: string, id: string, openSince: string, verdict: Verdict): Promise<{ settled: SettledDispute } | { failed: string }> {
+  const state: Settlement = verdict.violation ? "upheld" : "waived";
   let result: Awaited<ReturnType<typeof settleDispute>>;
   try {
-    result = await settleDispute(stateDir, id, { verdict: state, by: "judge", reason });
+    result = await settleDispute(stateDir, id, { verdict: state, by: "judge", reason: verdict.reason, openSince });
   } catch (error) {
     return { failed: reasonOf(error) };
   }
-  if ("settled" in result) return result;
-  switch (result.problem.kind) {
-    case "unknown":
-      return { failed: "the dispute is no longer in the disputes file" };
-    case "no-reason":
-      return { failed: "the judge gave no reason" };
+  if ("problem" in result) {
+    switch (result.problem.kind) {
+      case "unknown":
+        return { failed: "the dispute is no longer in the disputes file" };
+      case "no-reason":
+        return { failed: "the judge gave no reason" };
+      case "changed":
+        return { failed: "a person settled it, or the agent disputed it again, while the judge was asked" };
+    }
   }
+  const settled = result.settled;
+  return settled.state === "open" ? { failed: "the dispute is still open" } : { settled };
 }
 
 /**
@@ -169,7 +191,7 @@ async function recordVerdict(stateDir: string, id: string, state: "upheld" | "wa
  * leaves the dispute open. `codeRoot` is the folder the findings' files are
  * relative to.
  */
-export async function judgeDisputes(run: CheckRun, court: Court, stateDir: string, codeRoot: string): Promise<JudgedDisputes> {
+export async function judgeDisputes(run: CheckRun, court: DisputeCourt, stateDir: string, codeRoot: string): Promise<JudgedDisputes> {
   const open = new Map<string, CheckFinding & { dispute: { state: "open" } }>();
   for (const finding of run.findings) {
     const id = disputeId(keyOf(finding));
@@ -185,20 +207,19 @@ export async function judgeDisputes(run: CheckRun, court: Court, stateDir: strin
     }),
   );
   const judgements: DisputeJudgement[] = [];
-  const settled = new Map<string, Dispute>();
+  const settled = new Map<string, SettledDispute>();
   for (const answer of answers) {
     if ("failed" in answer) {
       judgements.push({ finding: answer.finding, failed: answer.failed });
       continue;
     }
-    const state = answer.verdict.violation ? "upheld" : "waived";
-    const result = await recordVerdict(stateDir, answer.id, state, answer.verdict.reason);
+    const result = await recordVerdict(stateDir, answer.id, answer.finding.dispute.time, answer.verdict);
     if ("failed" in result) {
       judgements.push({ finding: answer.finding, failed: `the verdict could not be recorded: ${result.failed}` });
       continue;
     }
     settled.set(answer.id, result.settled);
-    judgements.push({ finding: answer.finding, settled: state, reason: answer.verdict.reason });
+    judgements.push({ finding: withDispute(answer.finding, result.settled, "turn-end"), dispute: result.settled });
   }
   const findings = run.findings.map((finding) => {
     const dispute = settled.get(disputeId(keyOf(finding)));

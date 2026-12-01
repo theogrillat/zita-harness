@@ -12,7 +12,7 @@
 import { findCheck } from "./checks.ts";
 import { repoHome } from "./home.ts";
 import { findGitRoot } from "./locate.ts";
-import { disputeId, readDisputes, settleDispute, type Dispute, type Settler, type Verdict } from "./turn-end/disputes.ts";
+import { disputeId, readDisputes, settleDispute, type Dispute, type SettleProblem, type Settler, type Verdict } from "./turn-end/disputes.ts";
 
 /** How the command is asked for, on the command line and in pi. */
 export const DISPUTES_USAGE = "disputes [--json] | disputes waive|uphold <id> <reason>";
@@ -110,6 +110,18 @@ export function formatDisputes(disputes: readonly Dispute[]): string {
   return lines.join("\n");
 }
 
+/** Why a person's settlement was refused. */
+function describeProblem(problem: SettleProblem): string {
+  switch (problem.kind) {
+    case "unknown":
+      return `No dispute ${problem.id} stands in this checkout. \`zita disputes\` lists them.`;
+    case "no-reason":
+      return "A settlement needs a reason.";
+    case "changed":
+      return `Dispute ${problem.id} changed while it was being settled. \`zita disputes\` lists it as it is now.`;
+  }
+}
+
 /**
  * Runs `disputes` for the checkout holding `cwd`, as a person: lists the
  * disputes, or settles one. Returns what to print, or why it cannot run.
@@ -123,13 +135,7 @@ export async function runDisputes(cwd: string, request: DisputesRequest): Promis
     return { text: request.json ? JSON.stringify(disputes.map(listed), null, 2) : formatDisputes(disputes) };
   }
   const result = await settleDispute(stateDir, request.id, { verdict: request.verdict, by: "person", reason: request.reason });
-  if ("problem" in result)
-    return {
-      error:
-        result.problem.kind === "unknown"
-          ? `No dispute ${result.problem.id} stands in this checkout. \`zita disputes\` lists them.`
-          : "A settlement needs a reason.",
-    };
+  if ("problem" in result) return { error: describeProblem(result.problem) };
   const { settled } = result;
   return { text: `Dispute ${request.id} (${settled.check}${settled.file === "" ? "" : `, ${settled.file}`}) is ${settled.state}. ${EFFECT[request.verdict]}` };
 }
