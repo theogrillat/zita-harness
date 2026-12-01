@@ -17,7 +17,7 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { canRun, describeEvidence, type Evidence } from "./check-evidence.ts";
 import { CHECKS, type CheckDefinition } from "./checks.ts";
-import { lintKey, LintEngine, matchingLint, type LintRule, type LintSet } from "./lint.ts";
+import { lintKey, LintEngine, lintOff, matchingLint, type LintRule, type LintSet, type Ruff } from "./lint.ts";
 import { disagreement } from "./manifest-preview.ts";
 import { describeFlag, isNotDecided, type CheckRow, type Manifest } from "./manifest.ts";
 import { roleNotMapped, type ReviewerConfig } from "./reviews/reviewers.ts";
@@ -120,14 +120,15 @@ export async function flagRules(rules: readonly Rule[], roles: RoleMap, files: r
 /**
  * Where each of `rules` flags the repo's code today, through the same linter
  * and mapping as at each edit, on every file the mapping reads, whatever the
- * ID's status. Lint that cannot run gives its error.
+ * ID's status. Lint that cannot run gives its error. ruff's rules run on
+ * `ruff`, and flag nothing without it.
  */
-export async function flagLint(rules: readonly LintRule[], roles: RoleMap, files: readonly string[]): Promise<RepoFlags["lint"]> {
+export async function flagLint(rules: readonly LintRule[], roles: RoleMap, files: readonly string[], ruff: Ruff | null): Promise<RepoFlags["lint"]> {
   const found = new Map<string, Place[]>(rules.map((rule) => [rule.name, []]));
   const all = new Set(rules.map((rule) => rule.check.id));
   const linted = files.map((file) => ({ file, rules: matchingLint(file, rules, roles, all) })).filter((entry) => entry.rules.length > 0);
   if (linted.length > 0) {
-    const engine = new LintEngine(roles.base, rules);
+    const engine = new LintEngine(roles.base, rules, ruff);
     try {
       for (const { file, rules: running } of linted) {
         const source = await readSource(roles.base, file);
@@ -290,7 +291,12 @@ export function previewApplied(sources: AppliedSources): AppliedPreview {
     lines.push(`Lint rules on these IDs (${String(ownLint.length)}), from ${lint.file}${lint.problem === "missing" ? " (no file yet)" : ""}:`);
     for (const rule of ownLint) {
       const options = rule.options === undefined ? "" : `; options ${JSON.stringify(rule.options)}`;
-      lines.push(`  ${rule.name} (${rule.check.id}): ${scope(rule.roles, rule.exceptRoles)}${options}`, ...flaggedLines(lintFlags?.get(rule.name), "      "));
+      const linter = rule.linter === "ruff" ? "; ruff" : "";
+      const off = lintOff(rule, lint);
+      lines.push(
+        `  ${rule.name} (${rule.check.id}): ${scope(rule.roles, rule.exceptRoles)}${options}${linter}${off === null ? "" : `; off: ${off}`}`,
+        ...(off === null ? flaggedLines(lintFlags?.get(rule.name), "      ") : []),
+      );
     }
     if (ownLint.length === 0) lines.push("  none");
     if ("error" in flags.lint) lines.push(`  Lint could not run on the repo: ${flags.lint.error}`);

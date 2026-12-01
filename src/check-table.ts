@@ -3,7 +3,7 @@ import { blocks, sourcesThatBlock } from "./blocking.ts";
 import { countStatuses, describeFlag, type Manifest } from "./manifest.ts";
 import type { Finding } from "./reviews/review-store.ts";
 import { REVIEWERS_FILE, roleNotMapped, type ReviewerConfig } from "./reviews/reviewers.ts";
-import { lintRoleNotMapped, type LintSet } from "./lint.ts";
+import { lintOff, lintRoleNotMapped, type LintSet } from "./lint.ts";
 import { describeRoleMap } from "./role-table.ts";
 import { unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 import { describeRefusal, ruleRoleNotMapped, type RuleSet } from "./rules.ts";
@@ -75,7 +75,7 @@ function enforcement(
     if (rule.check.id === id) names.push(tagged(`rule ${rule.id}`, ruleRoleNotMapped(rule, roles) ? ROLE_NOT_MAPPED : null, blocks("rule", [id], manifest.overrides)));
   }
   for (const rule of lint.rules) {
-    if (rule.check.id === id) names.push(tagged(`lint ${rule.name}`, lintRoleNotMapped(rule, roles) ? ROLE_NOT_MAPPED : null, blocks("lint", [id], manifest.overrides)));
+    if (rule.check.id === id) names.push(tagged(`lint ${rule.name}`, lintRoleNotMapped(rule, roles) ? ROLE_NOT_MAPPED : lintOff(rule, lint), blocks("lint", [id], manifest.overrides)));
   }
   if (id === TYPE_CHECK.id) names.push(tagged("type check", null, blocks("types", [id], manifest.overrides)));
   const turnEnd = TURN_END_CHECKS.find((check) => check.id === id);

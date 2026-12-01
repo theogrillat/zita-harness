@@ -15,15 +15,17 @@ import type { CheckFinding, CodeSource } from "./findings.ts";
 import type { Repo } from "./repo.ts";
 import { CHECK_FAILED, type CheckRun } from "./run.ts";
 import { blocks } from "../blocking.ts";
-import { lintKey, LintEngine, lintRoleNotMapped, loadLint, matchingLint, type LintRule } from "../lint.ts";
+import { lintKey, LintEngine, lintOff, lintRoleNotMapped, loadLint, matchingLint, ruffOf, type LintRule, type Ruff } from "../lint.ts";
 import { findMatches, loadRules, matchingRules, MAX_RULE_FINDINGS, ruleRoleNotMapped, type Rule } from "../rules.ts";
 import type { RoleMap } from "../roles.ts";
 import { TYPE_CHECK, TypeCheck } from "../type-check.ts";
 
-/** What runs again at a gate: the applied rules and lint rules whose roles are mapped, and whether BLD-1 is applied. */
+/** What runs again at a gate: the applied rules and lint rules whose roles are mapped and linter found, and whether BLD-1 is applied. */
 export interface CodeChecks {
   rules: readonly Rule[];
   lint: readonly LintRule[];
+  /** The repo's ruff, for the ruff rules in `lint`; `null` when there are none. */
+  ruff: Ruff | null;
   types: boolean;
 }
 
@@ -32,7 +34,8 @@ export async function loadCodeChecks(zitaDir: string, roles: RoleMap, applied: R
   const [ruleSet, lintSet] = await Promise.all([loadRules(zitaDir), loadLint(zitaDir)]);
   return {
     rules: ruleSet.rules.filter((rule) => applied.has(rule.check.id) && !ruleRoleNotMapped(rule, roles)),
-    lint: lintSet.rules.filter((rule) => applied.has(rule.check.id) && !lintRoleNotMapped(rule, roles)),
+    lint: lintSet.rules.filter((rule) => applied.has(rule.check.id) && !lintRoleNotMapped(rule, roles) && lintOff(rule, lintSet) === null),
+    ruff: ruffOf(lintSet),
     types: applied.has(TYPE_CHECK.id),
   };
 }
@@ -84,13 +87,13 @@ function ruleFindings(repo: Repo, roles: RoleMap, rules: readonly Rule[], ran: S
   );
 }
 
-async function lintFindings(repo: Repo, roles: RoleMap, rules: readonly LintRule[], ran: Set<string>): Promise<CheckFinding[]> {
+async function lintFindings(repo: Repo, roles: RoleMap, rules: readonly LintRule[], ruff: Ruff | null, ran: Set<string>): Promise<CheckFinding[]> {
   const applied = new Set(rules.map((rule) => rule.check.id));
   const files = touchedFiles(repo)
     .map((file) => ({ ...file, rules: matchingLint(file.path, rules, roles, applied) }))
     .filter((file) => file.rules.length > 0);
   if (files.length === 0) return [];
-  const engine = new LintEngine(roles.base, rules);
+  const engine = new LintEngine(roles.base, rules, ruff);
   try {
     const found: CheckFinding[] = [];
     for (const file of files) {
@@ -201,7 +204,7 @@ export async function runCodeChecks(repo: Repo, roles: RoleMap, checks: CodeChec
     }
   };
   if (checks.rules.length > 0) await guard("rule", checks.rules.map((rule) => rule.check.id), () => ruleFindings(repo, roles, checks.rules, ran));
-  if (checks.lint.length > 0) await guard("lint", checks.lint.map((rule) => rule.check.id), () => lintFindings(repo, roles, checks.lint, ran));
+  if (checks.lint.length > 0) await guard("lint", checks.lint.map((rule) => rule.check.id), () => lintFindings(repo, roles, checks.lint, checks.ruff, ran));
   if (checks.types) await guard("types", [TYPE_CHECK.id], () => typeFindings(repo, roles.base, types, ran));
   return { ran: [...ran], roleNotMapped: [], unavailable: [], findings };
 }

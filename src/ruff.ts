@@ -1,0 +1,273 @@
+/**
+ * The Python linter: the repo's own ruff, found in its environment.
+ *
+ * zita does not bring ruff. It looks for it where the repo's Python
+ * environment keeps it (`.venv/bin`, `venv/bin`, `$VIRTUAL_ENV/bin`), then on
+ * `PATH`. It runs ruff with `--isolated`, so the repo's own ruff configuration
+ * (`ruff.toml`, `pyproject.toml`) changes nothing, and with exactly the codes
+ * zita selects and the settings zita passes. It reads ruff's SARIF report.
+ *
+ * This module holds no state but a cache of each ruff's rule list, keyed by
+ * the ruff that printed it.
+ */
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+import type { LintDiagnostic } from "./biome.ts";
+import { execTool, isExecutable, which } from "./tools.ts";
+
+/** A ruff zita can run. */
+export interface Ruff {
+  /** The executable's path. */
+  command: string;
+  /** What `ruff --version` printed: `0.17.6`. */
+  version: string;
+}
+
+/** One of ruff's settings, as a `--config` override: `lint.mccabe.max-complexity = 12`. */
+export interface RuffSetting {
+  /** The dotted key under `lint`: `lint.mccabe.max-complexity`. */
+  key: string;
+  /** The value, written as TOML. */
+  value: string;
+}
+
+/** Where zita looks for ruff, in order, for the repo whose root is `root`. */
+export function ruffCandidates(root: string, env: NodeJS.ProcessEnv): string[] {
+  const virtual = env["VIRTUAL_ENV"];
+  return [join(root, ".venv", "bin", "ruff"), join(root, "venv", "bin", "ruff"), ...(virtual ? [join(virtual, "bin", "ruff")] : [])];
+}
+
+/** Where zita looked for ruff, in words, for the message when it is not found. */
+export const RUFF_LOOKUP = ".venv/bin, venv/bin, $VIRTUAL_ENV/bin and PATH";
+
+/** The first ruff that runs and says its version: the repo's environment first, then `PATH`. `null` when there is none. */
+export async function findRuff(root: string, env: NodeJS.ProcessEnv = process.env): Promise<Ruff | null> {
+  const onPath = await which("ruff", env);
+  for (const command of [...ruffCandidates(root, env), ...(onPath === null ? [] : [onPath])]) {
+    if (!(await isExecutable(command))) continue;
+    const run = await execTool(command, ["--version"], root, env);
+    const version = /^ruff (\S+)/.exec(run.stdout.trim());
+    if (run.status === 0 && version !== null) return { command, version: version[1]! };
+  }
+  return null;
+}
+
+/** Where a rule stands in a ruff release. */
+export type RuffRuleStatus = "stable" | "preview" | "deprecated" | "removed";
+
+const catalogs = new Map<string, Promise<ReadonlyMap<string, RuffRuleStatus>>>();
+
+function statusOf(entry: Record<string, unknown>): RuffRuleStatus {
+  const status = entry["status"];
+  const name = typeof status === "string" ? status : status !== null && typeof status === "object" ? Object.keys(status)[0] : undefined;
+  switch (name?.toLowerCase()) {
+    case "preview":
+      return "preview";
+    case "deprecated":
+      return "deprecated";
+    case "removed":
+      return "removed";
+    default:
+      return entry["preview"] === true ? "preview" : "stable";
+  }
+}
+
+/** Every rule code this ruff knows, with its status. Read once per ruff. Throws when ruff cannot list its rules. */
+export function ruffRules(ruff: Ruff): Promise<ReadonlyMap<string, RuffRuleStatus>> {
+  const key = `${ruff.command}@${ruff.version}`;
+  let known = catalogs.get(key);
+  if (known === undefined) {
+    known = (async () => {
+      const run = await execTool(ruff.command, ["rule", "--all", "--output-format", "json"], process.cwd());
+      if (run.status !== 0) throw new Error(`ruff ${ruff.version} cannot list its rules: ${(run.error ?? run.stderr).trim().split("\n")[0] ?? ""}`);
+      const listed = JSON.parse(run.stdout) as unknown;
+      if (!Array.isArray(listed)) throw new Error(`ruff ${ruff.version} listed its rules in a shape zita cannot read`);
+      const rules = new Map<string, RuffRuleStatus>();
+      for (const entry of listed as Record<string, unknown>[]) if (typeof entry["code"] === "string") rules.set(entry["code"], statusOf(entry));
+      return rules;
+    })();
+    catalogs.set(key, known);
+    known.catch(() => catalogs.delete(key));
+  }
+  return known;
+}
+
+/** Why `code` cannot run in this ruff, or `null` when it can: a stable rule ruff knows. */
+export function ruffCodeProblem(code: string, ruff: Ruff, rules: ReadonlyMap<string, RuffRuleStatus>): string | null {
+  const status = rules.get(code);
+  if (status === undefined) {
+    const prefix = [...rules.keys()].some((known) => known.startsWith(code));
+    return prefix
+      ? `${code} is a prefix of ruff's codes, not one rule: map each rule by its own code, such as S113`
+      : `ruff ${ruff.version} has no rule ${code}`;
+  }
+  if (status === "preview") return `${code} is a preview rule in ruff ${ruff.version}; zita runs stable rules only`;
+  if (status === "removed") return `ruff ${ruff.version} removed ${code}`;
+  return null;
+}
+
+/** The `lint` settings that would change which rules run, or where: ruff takes only the mapped codes, everywhere. */
+const SELECTING = new Set([
+  "select",
+  "extend-select",
+  "ignore",
+  "extend-ignore",
+  "per-file-ignores",
+  "extend-per-file-ignores",
+  "fixable",
+  "extend-fixable",
+  "unfixable",
+  "extend-unfixable",
+  "extend-safe-fixes",
+  "extend-unsafe-fixes",
+  "preview",
+  "explicit-preview-rules",
+  "exclude",
+]);
+
+const BARE_KEY = /^[A-Za-z0-9_-]+$/;
+const tomlKey = (key: string) => (BARE_KEY.test(key) ? key : JSON.stringify(key));
+
+function tomlValue(value: unknown): string | null {
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "boolean") return String(value);
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : null;
+  if (Array.isArray(value)) {
+    const items = value.map(tomlValue);
+    return items.every((item) => item !== null) ? `[${items.join(", ")}]` : null;
+  }
+  return null;
+}
+
+/**
+ * A ruff entry's `options` as `--config` overrides: ruff's own `[lint]`
+ * settings, written as in its TOML, nested objects for its sections
+ * (`{ "mccabe": { "max-complexity": 12 } }`). Settings that pick rules or
+ * files, and values TOML cannot hold here, are a problem.
+ */
+export function ruffSettings(options: Readonly<Record<string, unknown>> | undefined): { settings: RuffSetting[] } | { problem: string } {
+  const settings: RuffSetting[] = [];
+  const walk = (path: readonly string[], value: unknown): string | null => {
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      const entries = Object.entries(value);
+      if (entries.length === 0) return `${["lint", ...path].join(".")} is empty`;
+      for (const [key, inner] of entries) {
+        if (path.length === 0 && SELECTING.has(key)) return `lint.${key} picks which rules or files ruff reads; zita runs exactly the mapped codes`;
+        const problem = walk([...path, key], inner);
+        if (problem !== null) return problem;
+      }
+      return null;
+    }
+    const written = tomlValue(value);
+    if (written === null) return `lint.${path.join(".")}: ${JSON.stringify(value) ?? String(value)} is not a value ruff's settings take`;
+    settings.push({ key: ["lint", ...path].map(tomlKey).join("."), value: written });
+    return null;
+  };
+  const problem = options === undefined ? null : walk([], options);
+  return problem === null ? { settings } : { problem };
+}
+
+/** The `ruff check` arguments that run exactly `codes` with `settings`, on a file read from stdin as `path`, reporting SARIF. */
+export function ruffArguments(codes: readonly string[], settings: readonly RuffSetting[], path: string): string[] {
+  return [
+    "check",
+    "--isolated",
+    "--no-cache",
+    "--select",
+    codes.join(","),
+    ...settings.flatMap((setting) => ["--config", `${setting.key} = ${setting.value}`]),
+    "--output-format",
+    "sarif",
+    "--stdin-filename",
+    path,
+    "-",
+  ];
+}
+
+/** Runs ruff with `args` and `input` on stdin. */
+function runRuff(ruff: Ruff, args: readonly string[], input: string, cwd: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((done, fail) => {
+    const child = spawn(ruff.command, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
+    child.on("error", fail);
+    child.on("close", (status) => done({ status, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") }));
+    // A ruff that exits early closes stdin; the exit status says why.
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(input);
+  });
+}
+
+/** What ruff says is wrong with its arguments: the reason under its usage error, without its tips. */
+function ruffError(stderr: string): string {
+  const lines = stderr.split("\n").map((line) => line.trim());
+  const parse = lines.findIndex((line) => line.startsWith("Could not parse"));
+  const reason = parse === -1 ? undefined : lines.slice(parse + 1).find((line) => line !== "");
+  return reason ?? lines.find((line) => line !== "")?.replace(/^error: /, "") ?? "ruff refused them";
+}
+
+/** Why ruff does not take `settings` for `code`, or `null` when it does: ruff checks them itself, on an empty file. */
+export async function ruffSettingsProblem(ruff: Ruff, code: string, settings: readonly RuffSetting[], cwd: string): Promise<string | null> {
+  if (settings.length === 0) return null;
+  const run = await runRuff(ruff, ruffArguments([code], settings, "zita-check.py"), "", cwd);
+  return run.status === 0 || run.status === 1 ? null : ruffError(run.stderr);
+}
+
+/**
+ * Lints `source` as `path` (absolute) with exactly `codes` and `settings`,
+ * through `ruff check --isolated`. Throws when ruff fails.
+ */
+export async function lintPython(ruff: Ruff, codes: readonly string[], settings: readonly RuffSetting[], path: string, source: string, cwd: string): Promise<LintDiagnostic[]> {
+  const run = await runRuff(ruff, ruffArguments(codes, settings, path), source, cwd);
+  if (run.status !== 0 && run.status !== 1) throw new Error(`ruff ${ruff.version} failed (exit code ${String(run.status)}): ${ruffError(run.stderr)}`);
+  return readSarif(run.stdout, source);
+}
+
+const MAX_QUOTE = 240;
+
+interface SarifResult {
+  ruleId?: unknown;
+  message?: { text?: unknown };
+  locations?: { physicalLocation?: { region?: { startLine?: unknown; startColumn?: unknown; endLine?: unknown; endColumn?: unknown } } }[];
+}
+
+/** The text of the span on its first line, columns 1-based in characters; the whole line when the span is empty there. */
+function quoteOf(source: string, line: number, startColumn: number, endLine: number, endColumn: number): string {
+  const text = Array.from(source.split("\n")[line - 1] ?? "");
+  const stop = endLine === line ? endColumn - 1 : text.length;
+  const span = text
+    .slice(Math.max(0, startColumn - 1), Math.max(startColumn - 1, stop))
+    .join("")
+    .trim();
+  return (span.length > 0 ? span : text.join("").trim()).slice(0, MAX_QUOTE);
+}
+
+const whole = (value: unknown): number | null => (typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : null);
+
+/**
+ * A SARIF 2.1 report as lint diagnostics on the file `source`: each result's
+ * rule ID, its first location's line, the flagged code and the message. A
+ * result with no rule or no line (a syntax error ruff reports) is left out.
+ * Throws when the report is not SARIF.
+ */
+export function readSarif(report: string, source: string): LintDiagnostic[] {
+  let data: unknown;
+  try {
+    data = JSON.parse(report);
+  } catch (error) {
+    throw new Error(`the linter's SARIF report is not JSON: ${(error as Error).message}`);
+  }
+  const runs = (data as { runs?: unknown } | null)?.runs;
+  if (!Array.isArray(runs)) throw new Error("the linter's report is not SARIF: it has no runs");
+  return runs.flatMap((run: { results?: unknown }) =>
+    (Array.isArray(run.results) ? (run.results as SarifResult[]) : []).flatMap((result) => {
+      const region = result.locations?.[0]?.physicalLocation?.region;
+      const line = whole(region?.startLine);
+      if (typeof result.ruleId !== "string" || line === null) return [];
+      const quote = quoteOf(source, line, whole(region?.startColumn) ?? 1, whole(region?.endLine) ?? line, whole(region?.endColumn) ?? 1);
+      return [{ rule: result.ruleId, line, quote, message: typeof result.message?.text === "string" ? result.message.text : result.ruleId }];
+    }),
+  );
+}
