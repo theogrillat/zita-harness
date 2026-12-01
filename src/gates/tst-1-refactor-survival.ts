@@ -1,7 +1,7 @@
 import { Node, type SourceFile, SyntaxKind } from "ts-morph";
 import { isJudged, loadCode } from "../code-scans/code.ts";
 import { changedCode } from "../turn-end/checks/tests.ts";
-import type { Found, TurnEndCheck } from "../turn-end/findings.ts";
+import { named, type Found, type TurnEndCheck } from "../turn-end/findings.ts";
 import type { Layout } from "../turn-end/layout.ts";
 import type { Repo } from "../turn-end/repo.ts";
 import type { Toolbox } from "../turn-end/toolbox.ts";
@@ -91,6 +91,7 @@ export const refactorSurvivalCheck: TurnEndCheck = {
           .flatMap((test) => (test.status === "failed" && passing.has(`${test.file} ${test.name}`) ? [test] : []))
           .map((test) => ({
             blocking: true,
+            subject: named(test.name),
             message: `this test passes, and fails once the private names of the changed files are renamed: ${test.name}. ${test.failure}. It depends on how the code is written, not on what it does`,
             ...(test.file === null ? {} : { file: test.file }),
             fix: "testing › Through the front door",

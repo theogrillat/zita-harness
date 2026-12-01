@@ -1,4 +1,4 @@
-import type { GitCheck } from "../findings.ts";
+import { flaggedCode, type GitCheck } from "../findings.ts";
 
 /** Comments that switch a type checker, linter or pattern rule off for a line or a file. */
 const SUPPRESSION =
@@ -13,6 +13,7 @@ export const suppressionsAddedCheck: GitCheck = {
       .filter((added) => SUPPRESSION.test(added.text) && layout.playsAnyRole(added.path))
       .map((added) => ({
         blocking: false,
+        subject: flaggedCode(added.text),
         message: "this change adds a suppression. Each one is a rule switched off for a line: fix the finding where you can",
         file: added.path,
         line: added.line,

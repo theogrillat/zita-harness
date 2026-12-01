@@ -1,5 +1,6 @@
 import type { CodeScan } from "../code.ts";
-import { findingIn, testModel } from "../model.ts";
+import { findingIn, lineIn, testModel } from "../model.ts";
+import { measured } from "../../turn-end/findings.ts";
 import { scopeOf } from "../scope.ts";
 
 /** Changed tests that are long, or spend most of their length on setup. */
@@ -21,6 +22,8 @@ export const smallTestsScan: CodeScan = {
               ? [
                   findingIn(file, test.line, {
                     blocking: false,
+                    // The test is named by the line it starts on, which holds its title; its size is the measure.
+                    subject: measured(lineIn(file, test.line), lines),
                     message: `this test is ${String(lines)} lines with ${String(setup)} statements before its first assertion. A test that needs this much setup is telling you the code is hard to reach: move shared setup into a named builder, or simplify what it tests`,
                     fix: "testing › Readable tests",
                   }),

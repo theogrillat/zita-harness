@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
+import { named } from "../src/turn-end/findings.ts";
 import { formatSummary, isDay, NO_CHECK, parseLog, readSince, summarize, summarizeLog } from "../src/findings-summary.ts";
 import { repoHome } from "../src/home.ts";
 import { FINDINGS_LOG, logDecision, logRun, logSettlement } from "../src/turn-end/log.ts";
@@ -105,7 +106,7 @@ describe("summarising the findings log", () => {
   test("reads back what the log writer writes", async () => {
     const dir = makeDir("zita-log-");
     const time = new Date("2026-01-05T10:00:00.000Z");
-    const run = { ran: ["TST-8"], roleNotMapped: [], unavailable: [], findings: [{ check: "TST-8", blocking: false, message: "cannot fail", file: "a.test.ts" }] };
+    const run = { ran: ["TST-8"], roleNotMapped: [], unavailable: [], findings: [{ check: "TST-8", blocking: false, message: "cannot fail", file: "a.test.ts", subject: named("no test runs this file") }] };
     await logRun(dir, { stage: "turn-end", size: { files: 1, lines: 3 }, run, outcome: "recorded" }, time);
     await logDecision(dir, { stage: "edit", check: "TST-8", source: "reviewer", by: "tests", blocking: false, decision: "reject", reason: "it can", title: "TST-8 cannot fail" }, time);
     const { records, unreadable } = parseLog(readFileSync(join(dir, FINDINGS_LOG), "utf8"));

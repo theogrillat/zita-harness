@@ -11,7 +11,7 @@
  * compiler config or a lockfile. The LLM reviewers never run here.
  */
 import { basename, dirname, join, relative } from "node:path";
-import type { CheckFinding, CodeSource } from "./findings.ts";
+import { flaggedCode, named, type CheckFinding, type CodeSource } from "./findings.ts";
 import type { Repo } from "./repo.ts";
 import { CHECK_FAILED, type CheckRun } from "./run.ts";
 import { blocks } from "../blocking.ts";
@@ -74,7 +74,7 @@ function changedFirst<T extends Hit>(hits: readonly T[], added: ReadonlySet<numb
 }
 
 function finding(source: CodeSource, check: string, by: string, file: string, hit: Hit, message: string, fix: string): CheckFinding {
-  return { check, blocking: blocks(source, [check], new Map()), source, by, file, line: hit.line, quote: hit.quote, message, fix };
+  return { check, blocking: blocks(source, [check], new Map()), source, by, file, line: hit.line, subject: flaggedCode(hit.quote), message, fix };
 }
 
 /** The touched files that still exist, with their text and the lines the change added. */
@@ -201,7 +201,7 @@ function typeFindings(repo: Repo, base: string, given: TypeCheck | undefined, ra
 /** A source that crashed: a blocking finding per check ID it would have run, saying it did not run. */
 function failed(source: CodeSource, ids: readonly string[], error: unknown): CheckFinding[] {
   const reason = error instanceof Error ? error.message : String(error);
-  return [...new Set(ids)].map((check) => ({ check, blocking: true, source, message: `${CHECK_FAILED}: ${reason}` }));
+  return [...new Set(ids)].map((check) => ({ check, blocking: true, source, message: `${CHECK_FAILED}: ${reason}`, subject: named(CHECK_FAILED) }));
 }
 
 /** Runs the rules, lint and type check on the change. `types` is the session's loaded type check, when there is one. */

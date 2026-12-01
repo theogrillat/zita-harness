@@ -1,6 +1,7 @@
 import { type ModelFile, productionModel } from "../../code-scans/model.ts";
 import { excerptOf } from "../evidence.ts";
 import type { Candidate, JudgedCheck } from "../judge.ts";
+import { named } from "../../turn-end/findings.ts";
 
 /** Words too common in function names to say anything about what a function does. */
 const COMMON_WORDS = new Set([
@@ -93,6 +94,7 @@ export const reuseWhatExistsCheck: JudgedCheck = {
           evidence: [excerptOf(`New function, in ${fn.path}`, fn.text), excerptOf(`Existing function, in ${otherPath}`, closest.other.text)].join("\n\n"),
           file: fn.path,
           line: fn.line,
+          subject: named(fn.name, otherPath, closest.other.name),
           fix: "design-doctrine › Reuse before you write",
         },
       ];

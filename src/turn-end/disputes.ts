@@ -4,8 +4,8 @@
  *
  * A dispute is written when the agent makes it, in zita's folder for the
  * checkout (`disputes.jsonl`), never in the repo. A gate matches a finding to
- * a dispute by what produced it, its check ID, its file and the flagged code
- * (or, for a turn-end check, its message): not by its line, which moves.
+ * a dispute by the finding's identity: its check ID, its file and the hash of
+ * its subject (`subjectKey`), not by its line, which moves.
  *
  * A dispute is open until it is settled: upheld (the finding is right, fix it)
  * or waived (the finding is wrong here). A person settles it with
@@ -24,7 +24,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import type { CheckFinding, ShownDispute } from "./findings.ts";
+import { flaggedCode, identityOf, subjectKey, type CheckFinding, type Identity, type ShownDispute } from "./findings.ts";
 import { logSettlement } from "./log.ts";
 import { CHECK_FAILED, type CheckRun, type Stage } from "./run.ts";
 
@@ -39,14 +39,19 @@ export const VERDICTS = ["upheld", "waived"] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
 const KeySchema = z.object({
-  /** What produced the finding: a rule, lint, the type check, or a turn-end check. */
+  /** What produced the finding: a rule, lint, the type check, or a turn-end check. Shown; not matched on. */
   source: z.enum(["rule", "lint", "types", "turn-end"]),
   check: z.string(),
   /** Relative to the folder holding `.zita/`; empty for a finding with no file. */
   file: z.string(),
-  /** The flagged code, or the message of a turn-end check's finding. */
+  /** The hash of the finding's subject (`subjectKey`). */
+  subject: z.string(),
+  /** The flagged code, or the message of a finding whose subject is not code: shown to a person, not matched on. */
   text: z.string(),
 });
+/** A line written before findings had a subject: its text was the flagged code, which it is read as. */
+const withSubject = (value: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> =>
+  "subject" in value || typeof value["text"] !== "string" ? value : { ...value, subject: subjectKey(flaggedCode(value["text"])) };
 const AgentSchema = KeySchema.extend({
   /** When the agent disputed it, ISO 8601. */
   time: z.string(),
@@ -64,28 +69,36 @@ const SettledSchema = AgentSchema.extend({
 });
 /** A line of the file. A line written before disputes had a state reads as open. */
 const DisputeSchema = z.preprocess(
-  (value) => (typeof value === "object" && value !== null && !("state" in value) ? { ...value, state: "open" } : value),
+  (value) => {
+    if (typeof value !== "object" || value === null) return value;
+    const keyed = withSubject(value as Readonly<Record<string, unknown>>);
+    return "state" in keyed ? keyed : { ...keyed, state: "open" };
+  },
   z.discriminatedUnion("state", [OpenSchema, SettledSchema]),
 );
 export type Dispute = z.infer<typeof DisputeSchema>;
 export type DisputeState = Dispute["state"];
 
-/** What makes a dispute and a finding the same problem. */
+/** What makes a dispute and a finding the same problem: the check, the file and the subject's hash; the rest is shown. */
 export type DisputeKey = z.infer<typeof KeySchema>;
 
-/** The key of a gate's finding. */
+/** The key of a gate's finding: its identity, the same one a baseline matches by. */
 export function keyOf(finding: CheckFinding): DisputeKey {
-  return { source: finding.source ?? "turn-end", check: finding.check, file: finding.file ?? "", text: (finding.quote ?? finding.message).trim() };
+  return {
+    source: finding.source ?? "turn-end",
+    ...identityOf(finding),
+    text: (finding.subject.kind === "code" ? finding.subject.text : finding.message).trim(),
+  };
 }
 
-function sameKey(left: DisputeKey, right: DisputeKey): boolean {
-  return left.source === right.source && left.check === right.check && left.file === right.file && left.text.trim() === right.text.trim();
+function sameKey(left: Identity, right: Identity): boolean {
+  return left.check === right.check && left.file === right.file && left.subject === right.subject;
 }
 
 /** A dispute's ID: short, and the same for the same problem in every run, since it comes from its key. */
-export function disputeId(key: DisputeKey): string {
+export function disputeId(key: Identity): string {
   return createHash("sha256")
-    .update(JSON.stringify([key.source, key.check, key.file, key.text.trim()]))
+    .update(JSON.stringify([key.check, key.file, key.subject]))
     .digest("hex")
     .slice(0, 8);
 }
@@ -118,7 +131,7 @@ async function writeDisputes(dir: string, disputes: readonly Dispute[]): Promise
 }
 
 /** The dispute of the same problem as `key`, or undefined. The latest wins, should an older file hold two. */
-export function disputeOf(disputes: readonly Dispute[], key: DisputeKey): Dispute | undefined {
+export function disputeOf(disputes: readonly Dispute[], key: Identity): Dispute | undefined {
   return disputes.findLast((dispute) => sameKey(dispute, key));
 }
 

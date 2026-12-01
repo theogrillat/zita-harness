@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
+import { measured } from "../../src/turn-end/findings.ts";
 import { checkChange } from "../../src/turn-end/check-change.ts";
 import { makeDir, makeRepo, write } from "../helpers.ts";
 
@@ -81,7 +82,7 @@ describe("paths no check reads, at a gate", () => {
     const checked = (await check(root))!;
     expect(checked.run.ran).toEqual(expect.arrayContaining(APPLIED));
     expect(checked.size).toEqual({ files: 1, lines: 1 });
-    expect(checked.run.findings).toEqual([{ check: "CTX-1", blocking: false, message: "1 lines changed in 1 files" }]);
+    expect(checked.run.findings).toEqual([{ check: "CTX-1", blocking: false, subject: measured("change", 1), message: "1 lines changed in 1 files" }]);
   });
 });
 
