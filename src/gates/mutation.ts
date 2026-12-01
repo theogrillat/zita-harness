@@ -10,7 +10,7 @@ import type { SourceFile } from "ts-morph";
 import { z } from "zod";
 import { type Code, isJudged, isShared, productionFiles } from "../code-scans/code.ts";
 import { interfaceCost, totalCost } from "../code-scans/scans/des-2-interface-cost.ts";
-import type { Found, TurnEndCheck } from "../turn-end/findings.ts";
+import type { Found, Off, TurnEndCheck } from "../turn-end/findings.ts";
 import { readReportFile } from "../turn-end/report.ts";
 import type { Repo } from "../turn-end/repo.ts";
 import type { Toolbox, Where } from "../turn-end/toolbox.ts";
@@ -215,7 +215,7 @@ function addedLinesOf(code: Code, targets: readonly SourceFile[], repo: Repo): M
   );
 }
 
-async function unavailable(where: Where): Promise<string | null> {
+async function unavailable(where: Where): Promise<string | Off | null> {
   if ((await locateBundled(STRYKER, where.packageRoot)) === null) return "stryker is missing from zita's dependencies. Reinstall zita";
   return noRunner(where);
 }

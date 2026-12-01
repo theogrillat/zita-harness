@@ -42,6 +42,7 @@ import { fileURLToPath } from "node:url";
 import { flagLint, flagRules, previewApplied, skillChecks } from "./applied-preview.ts";
 import { gatherEvidence, type Evidence } from "./check-evidence.ts";
 import { CHECKS } from "./checks.ts";
+import { readStack } from "./stack.ts";
 import { projectsNotTypeScript } from "./code-scans/typescript.ts";
 import { readDisputesArgs, runDisputes, type DisputesRequest } from "./disputes-command.ts";
 import { FINDINGS_USAGE, summarizeFindings } from "./findings-summary.ts";
@@ -58,7 +59,7 @@ import { describeRefusal, loadRules, testRule, type FixtureFailure } from "./rul
 import { findSkill, readApplied, SKILLS } from "./skills.ts";
 import { describeStatus, resolveStatus } from "./status.ts";
 import { PACKAGE_ROOT } from "./tools.ts";
-import { unavailableChecks } from "./turn-end/run.ts";
+import { narrowedChecks, unavailableChecks } from "./turn-end/run.ts";
 
 const USAGE = [
   "Usage: zita test-rules",
@@ -210,26 +211,28 @@ export async function previewStatuses(cwd: string, file: string, { out, err }: O
   const manifest = await readManifestFile(resolve(cwd, file));
   const roles = await readRoleMap(zitaDir);
   const files = await listRepoFiles(roles.base);
-  const evidence = await evidenceHere(gitRoot, roles, files, await loadEnforcers(zitaDir));
+  const evidence = await evidenceHere(gitRoot, zitaDir, roles, files, await loadEnforcers(zitaDir));
   const preview = previewManifest(manifest, evidence);
   for (const line of preview.lines) out(line);
   return preview.flagged ? 1 : 0;
 }
 
 /** The evidence for every check ID in this repo, with `enforcers` as the repo's reviewers, rules and lint. */
-async function evidenceHere(gitRoot: string, roles: RoleMap, files: readonly string[], enforcers: RepoEnforcers): Promise<Evidence[]> {
-  const unavailable = await unavailableChecks({
+async function evidenceHere(gitRoot: string, zitaDir: string, roles: RoleMap, files: readonly string[], enforcers: RepoEnforcers): Promise<Evidence[]> {
+  const where = {
     base: roles.base,
     gitRoot,
     roles,
+    stack: await readStack(zitaDir, roles),
     applied: new Set(CHECKS.map((check) => check.id)),
     env: process.env,
     packageRoot: PACKAGE_ROOT,
-  });
+  };
   return gatherEvidence({
     roles,
     ...enforcers,
-    unavailable,
+    unavailable: await unavailableChecks(where),
+    narrowed: await narrowedChecks(where),
     notTypeScript: projectsNotTypeScript(roles),
     hasTsConfig: files.some((path) => basename(path) === "tsconfig.json"),
   });
@@ -274,7 +277,7 @@ export async function previewAppliedPart(cwd: string, name: string, dirArg: stri
     reviewers,
     rules,
     lint,
-    evidence: await evidenceHere(gitRoot, roles, files, { reviewers: "problem" in reviewers ? null : reviewers, rules, lint }),
+    evidence: await evidenceHere(gitRoot, zitaDir, roles, files, { reviewers: "problem" in reviewers ? null : reviewers, rules, lint }),
     flags: {
       rules: await flagRules(rules.rules.filter((rule) => ids.has(rule.check.id)), roles, files),
       lint: await flagLint(lint.rules.filter((rule) => ids.has(rule.check.id)), roles, files, ruffOf(lint)),

@@ -15,6 +15,7 @@ import { lintOff, lintRoleNotMapped, type LintSet } from "./lint.ts";
 import { roleNotMapped, type ReviewerConfig } from "./reviews/reviewers.ts";
 import { unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 import { ruleRoleNotMapped, type RuleSet } from "./rules.ts";
+import type { Off, StagesHere } from "./turn-end/findings.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
 import { TYPE_CHECK } from "./type-check.ts";
 
@@ -45,7 +46,9 @@ export interface Surroundings {
   rules: RuleSet | null;
   lint: LintSet | null;
   /** zita's checks that cannot run here, by ID, with why: a tool that is missing, say. */
-  unavailable: ReadonlyMap<string, string>;
+  unavailable: ReadonlyMap<string, Off>;
+  /** zita's checks that run at fewer stages here, by ID, with those stages and why. */
+  narrowed?: ReadonlyMap<string, StagesHere>;
   /** The role-map projects that are not TypeScript. */
   notTypeScript: readonly string[];
   /** Whether the repo holds a `tsconfig.json` anywhere: the type check has nothing to read without one. */
@@ -70,9 +73,11 @@ export function gatherEvidence(where: Surroundings): Evidence[] {
     if (single !== undefined) {
       const missing = unmappedRoles(roles, single.roles);
       const cannot = where.unavailable.get(check.id);
+      const here = where.narrowed?.get(check.id);
+      const stages = here?.stages ?? single.stages;
       zita(
-        single.stages?.length === 1 ? `${single.stages[0]!} check` : "turn-end check",
-        missing.length > 0 ? roleOff(missing) : cannot !== undefined ? `cannot run here: ${cannot}` : null,
+        `${stages?.length === 1 ? `${stages[0]!} check` : "turn-end check"}${here === undefined ? "" : ` (${here.reason})`}`,
+        missing.length > 0 ? roleOff(missing) : cannot !== undefined ? `cannot run here: ${cannot.reason}` : null,
       );
     }
     const scan = CODE_SCANS.find((candidate) => candidate.id === check.id);

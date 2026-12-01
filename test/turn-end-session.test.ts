@@ -13,7 +13,7 @@ import { CODE_SCANS } from "../src/code-scans/run.ts";
 import { JUDGED_CHECKS } from "../src/judged/run.ts";
 import { checkChange } from "../src/turn-end/check-change.ts";
 import { checksOf, GIT_CHECKS } from "../src/turn-end/run.ts";
-import { allApplied, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
+import { allApplied, makeDir, makeRepo, write, writeAllApplied, writeRoles, writeVitestTests } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
 vi.mock("@typesafe-ai/sdk", async (importOriginal) => ({
@@ -500,6 +500,7 @@ describe("checks when a turn ends", () => {
     write(root, ".zita/zita.json", '{"version":1}');
     write(root, ".zita/checks.json", JSON.stringify({ checks: { "BLD-2": { status: "applied" }, "TST-8": { status: "applied" }, "TST-19": { status: "applied" } } }));
     writeRoles(root);
+    writeVitestTests(root);
     write(root, ".gitignore", "node_modules\n");
     write(root, "package.json", JSON.stringify({ type: "module", devDependencies: { vitest: "*", "@vitest/coverage-v8": "*" } }));
     write(root, "src/clock.ts", "export function tick(): number {\n  return 1;\n}\n");

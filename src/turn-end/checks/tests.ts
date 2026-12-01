@@ -1,143 +1,58 @@
 /**
- * The tests the change affects, run with the repo's own test runner and
- * config: BLD-2 (they pass), TST-8 (the lines the change adds are run by a
- * test) and TST-19 (how long they took). One run serves the three; it is
- * shuffled when TST-20 is applied, and measures coverage when TST-8 is.
- * The runner is vitest, the one zita reads today.
+ * The repo's tests, run with its own test commands (`.zita/stack.json`):
+ * BLD-2 (they pass), TST-8 (the lines the change adds are run by a test) and
+ * TST-19 (how long they took). One run of the stage's commands serves the
+ * three; it is shuffled when TST-20 is applied, and measures coverage when
+ * TST-8 is. The results are read from JUnit XML and the coverage from LCOV.
+ *
+ * A project with `related` runs the tests its changed files affect, at turn
+ * end and push; one without runs its full suite, at push only.
  */
-import { realpathSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
-import { z } from "zod";
-import type { Found, TurnEndCheck } from "../findings.ts";
-import type { Layout } from "../layout.ts";
-import { isCodeFile, readReport, readReportFile } from "../report.ts";
+import type { Found, Off, StagesHere, TurnEndCheck } from "../findings.ts";
+import { layoutOf, type Layout } from "../layout.ts";
+import { isCodeFile } from "../report.ts";
 import type { Repo } from "../repo.ts";
+import type { LineCoverage, TestCase } from "../test-reports.ts";
+import { commandsOff, measures, runProject, stagesOf, testProjects, writesCoverage, type ProjectRun } from "../test-runner.ts";
 import type { Toolbox, Where } from "../toolbox.ts";
 import { linesUnreachableByDesign } from "../unreachable.ts";
-import { locateInRepo, locatePackageInRepo } from "../../tools.ts";
+import { LCOV_PLACEHOLDER, notSet, STACK_FILE } from "../../stack.ts";
 
-const COVERAGE_PROVIDER = "@vitest/coverage-v8";
-
-export const TestResultsSchema = z.looseObject({
-  testResults: z.array(
-    z.looseObject({
-      name: z.string(),
-      status: z.string(),
-      message: z.string().optional(),
-      assertionResults: z.array(
-        z.looseObject({
-          fullName: z.string(),
-          status: z.string(),
-          duration: z.number().nullish(),
-          failureMessages: z.array(z.string()).default([]),
-        }),
-      ),
-    }),
-  ),
-});
-/** What vitest's JSON reporter writes: per test file, each test and how it ended. */
-export type TestResults = z.infer<typeof TestResultsSchema>;
-
-const LineSchema = z.looseObject({ line: z.number() });
-const CoverageSchema = z.record(
-  z.string(),
-  z.looseObject({
-    statementMap: z.record(z.string(), z.looseObject({ start: LineSchema, end: LineSchema })),
-    s: z.record(z.string(), z.number()),
-  }),
-);
-/** Istanbul's coverage map: per absolute file path, each statement and how often it ran. */
-export type Coverage = z.infer<typeof CoverageSchema>;
-
-export function readTestResults(text: string): TestResults {
-  return readReport("vitest", text, TestResultsSchema);
-}
-
-export function readCoverage(text: string): Coverage {
-  return readReport("vitest coverage", text, CoverageSchema);
-}
-
-/** One run of the affected tests, shared by the checks that read it. */
-interface TestRun {
-  /** The folder the runner ran in; the results name files under it. */
-  root: string;
-  results: TestResults;
-  /** The coverage map, or null when coverage was not asked for. */
-  coverage: Coverage | null;
-}
-
-export const NO_RUNNER = "the repo has no vitest installed, so its tests cannot run here. zita runs the tests with vitest only for now; install the repo's dependencies";
-
-export async function runnerOf(where: Where): Promise<string | null> {
-  return locateInRepo("vitest", where.base, where.gitRoot);
-}
-
-async function hasCoverage(where: Where): Promise<boolean> {
-  return (await locatePackageInRepo(COVERAGE_PROVIDER, where.base, where.gitRoot)) !== null;
-}
-
-/** The changed code whose tests should run. */
+/** The changed code whose tests should run, for the gates that run vitest. */
 export function changedCode(repo: Repo): string[] {
   return repo.changedFiles.filter((file) => file.kind !== "deleted" && isCodeFile(file.path)).map((file) => file.path);
 }
 
-/** Runs the tests the change affects, once per check run. Null when the change touches no code. */
-function affectedTests(repo: Repo, tools: Toolbox): Promise<TestRun | null> {
-  return tools.once("vitest", async () => {
-    const changed = changedCode(repo);
-    const vitest = await runnerOf(tools);
-    if (changed.length === 0 || vitest === null) return null;
-    const resultsFile = join(tools.scratch, "vitest.json");
-    const coverageDir = join(tools.scratch, "coverage");
-    const withCoverage = tools.applied.has("TST-8") && (await hasCoverage(tools));
-    const run = await tools.exec(
-      vitest,
-      [
-        "related",
-        "--run",
-        ...changed,
-        "--passWithNoTests",
-        "--reporter=json",
-        `--outputFile=${resultsFile}`,
-        // TST-20: tests pass in any order.
-        ...(tools.applied.has("TST-20") ? ["--sequence.shuffle"] : []),
-        ...(withCoverage
-          ? [
-              "--coverage.enabled",
-              "--coverage.provider=v8",
-              "--coverage.reporter=json",
-              // Without it vitest writes no coverage when a test fails, and every changed file would look untested.
-              "--coverage.reportOnFailure",
-              `--coverage.reportsDirectory=${coverageDir}`,
-            ]
-          : []),
-      ],
-      tools.base,
-    );
-    const crashed = run.error ?? (run.stderr || run.stdout);
-    const results = await readReportFile("vitest", resultsFile, TestResultsSchema, crashed);
-    const coverage = withCoverage
-      ? await readReportFile("vitest coverage", join(coverageDir, "coverage-final.json"), CoverageSchema, crashed)
-      : null;
-    return { root: tools.base, results, coverage };
+/** Why the checks that run the tests are off here: no test command, or a program missing. */
+export function runnerOff(where: Where): Promise<Off | null> {
+  return commandsOff(where);
+}
+
+/** What one run of the stage's commands gave, each command's own. */
+type TestRuns = readonly ProjectRun[];
+
+/** Runs the stage's test commands once per check run, side by side with nothing else of theirs. */
+function stageTests(repo: Repo, tools: Toolbox): Promise<TestRuns> {
+  return tools.once("tests", async () => {
+    const layout = layoutOf(tools.roles);
+    const runs: ProjectRun[] = [];
+    for (const project of testProjects(tools)) {
+      // TST-20: tests pass in any order.
+      const run = await runProject(project, tools, { base: tools.base, stage: tools.stage, repo, layout, shuffle: tools.applied.has("TST-20"), coverage: tools.applied.has("TST-8") });
+      if (run !== null) runs.push(run);
+    }
+    return runs;
   });
 }
 
-const firstLine = (text: string | undefined) => text?.split("\n").find((line) => line.trim() !== "")?.trim() ?? "no failure message";
+const casesOf = (runs: TestRuns) => runs.flatMap((run) => run.cases);
 
-/** BLD-2: every test the change affects passes, and every test file loads. */
-export function failedTests(results: TestResults, root: string): Found[] {
-  return results.testResults.flatMap((file): Found[] => {
-    const path = relative(root, file.name);
-    const failed = file.assertionResults.filter((test) => test.status === "failed");
-    if (failed.length === 0 && file.status === "failed")
-      return [{ blocking: true, message: `this test file failed to run: ${firstLine(file.message)}`, file: path, fix: "quality-check › Fixing, not passing" }];
-    return failed.map((test) => ({
-      blocking: true,
-      message: `test failed: ${test.fullName}. ${firstLine(test.failureMessages[0])}`,
-      file: path,
-      fix: "quality-check › Fixing, not passing",
-    }));
+/** BLD-2: every test the run reaches passes, and every test file loads. */
+export function failedTests(cases: readonly TestCase[]): Found[] {
+  return cases.flatMap((test): Found[] => {
+    if (test.status !== "failed") return [];
+    const message = test.wholeFile ? `this test file failed to run: ${test.failure}` : `test failed: ${test.name}. ${test.failure}`;
+    return [{ blocking: true, message, ...(test.file === null ? {} : { file: test.file }), fix: "quality-check › Fixing, not passing" }];
   });
 }
 
@@ -145,11 +60,12 @@ export function failedTests(results: TestResults, root: string): Found[] {
  * Code a test is expected to run: code that plays a role. Registries only
  * wire things together, and adapters are the seam the tests replace with a
  * fake, so their real side cannot run in a test. Tests and config files are
- * not asked either.
+ * not asked either. Code is what zita parses, and any file the coverage
+ * report measures.
  */
-function mustBeCovered(path: string, layout: Layout): boolean {
+function mustBeCovered(path: string, layout: Layout, coverage: LineCoverage): boolean {
   return (
-    isCodeFile(path) &&
+    (isCodeFile(path) || coverage.has(path)) &&
     !/(^|\/)[^/]+\.config\.[^/]+$/.test(path) &&
     layout.playsAnyRole(path) &&
     !layout.plays(path, "test") &&
@@ -160,38 +76,23 @@ function mustBeCovered(path: string, layout: Layout): boolean {
 
 /** A file of only types has nothing to run, so no test can cover it. */
 function hasRuntimeCode(content: string): boolean {
-  return /\bfunction\b|\bclass\b|=>|^\s*(export\s+)?(const|let)\s+\w+\s*=/m.test(content);
-}
-
-/** The coverage map keyed by paths relative to `root`, however the runner spelled the absolute path. */
-function coverageByPath(coverage: Coverage, root: string): Map<string, Coverage[string]> {
-  const roots = new Set([resolve(root)]);
-  try {
-    roots.add(realpathSync(root));
-  } catch {
-    // A root that does not exist has no real path.
-  }
-  const byPath = new Map<string, Coverage[string]>();
-  for (const [file, fileCoverage] of Object.entries(coverage)) {
-    for (const base of roots) {
-      const path = relative(base, file);
-      if (!path.startsWith("..")) byPath.set(path.split("\\").join("/"), fileCoverage);
-    }
-  }
-  return byPath;
+  return /\bfunction\b|\bclass\b|\bdef\b|=>|^\s*(export\s+)?(const|let)\s+\w+\s*=/m.test(content);
 }
 
 const COVERAGE_FIX = "testing › A test must be able to fail";
 
-/** TST-8: the lines the change adds are run by at least one test. Lines that cannot run by design are not asked. */
-export function uncoveredNewLines(repo: Repo, layout: Layout, coverage: Coverage, root: string): Found[] {
-  const byPath = coverageByPath(coverage, root);
+/**
+ * TST-8: the lines the change adds are run by at least one test. Only the
+ * files `measured` says a coverage report speaks for are asked. Lines that
+ * cannot run by design are not asked.
+ */
+export function uncoveredNewLines(repo: Repo, layout: Layout, coverage: LineCoverage, measured: (path: string) => boolean): Found[] {
   return repo.changedFiles
-    .filter((file) => file.kind !== "deleted" && mustBeCovered(file.path, layout))
+    .filter((file) => file.kind !== "deleted" && measured(file.path) && mustBeCovered(file.path, layout, coverage))
     .flatMap((file): Found[] => {
       const content = repo.read(file.path);
-      const fileCoverage = byPath.get(file.path);
-      if (fileCoverage === undefined) {
+      const lines = coverage.get(file.path);
+      if (lines === undefined) {
         return hasRuntimeCode(content ?? "")
           ? [
               {
@@ -208,10 +109,10 @@ export function uncoveredNewLines(repo: Repo, layout: Layout, coverage: Coverage
       const added = new Set(
         repo.addedLines.filter((line) => line.path === file.path && !unreachable.has(line.line)).map((line) => line.line),
       );
-      const uncovered = Object.entries(fileCoverage.statementMap)
-        .filter(([id]) => fileCoverage.s[id] === 0)
-        .map(([, statement]) => statement.start.line)
-        .filter((line) => added.has(line));
+      const uncovered = [...lines]
+        .filter(([line, hits]) => hits === 0 && added.has(line))
+        .map(([line]) => line)
+        .toSorted((first, second) => first - second);
       return uncovered.length === 0
         ? []
         : [
@@ -225,16 +126,16 @@ export function uncoveredNewLines(repo: Repo, layout: Layout, coverage: Coverage
     });
 }
 
-/** TST-19: how long the affected tests took, so slow ones show up in the log. */
-export function testTimings(results: TestResults): Found[] {
-  const tests = results.testResults.flatMap((file) => file.assertionResults);
-  const [slowest] = tests.toSorted((first, second) => (second.duration ?? 0) - (first.duration ?? 0));
+/** TST-19: how long the tests took, so slow ones show up in the log. */
+export function testTimings(cases: readonly TestCase[]): Found[] {
+  const ms = (test: TestCase) => (test.seconds ?? 0) * 1000;
+  const [slowest] = cases.toSorted((first, second) => ms(second) - ms(first));
   if (slowest === undefined) return [];
-  const total = tests.reduce((sum, test) => sum + (test.duration ?? 0), 0);
+  const total = cases.reduce((sum, test) => sum + ms(test), 0);
   return [
     {
       blocking: false,
-      message: `${String(tests.length)} tests ran in ${String(Math.round(total))} ms; slowest: ${slowest.fullName} (${String(Math.round(slowest.duration ?? 0))} ms)`,
+      message: `${String(cases.length)} tests ran in ${String(Math.round(total))} ms; slowest: ${slowest.name} (${String(Math.round(ms(slowest)))} ms)`,
     },
   ];
 }
@@ -242,14 +143,21 @@ export function testTimings(results: TestResults): Found[] {
 /** The stages that run tests: never the commit, which must stay fast. */
 const TEST_STAGES = ["turn-end", "push"] as const;
 
+/** The stages the repo's tests run at, when fewer than turn end and push: push only, with no project that names its related tests. */
+export async function testStagesHere(where: Where): Promise<StagesHere | null> {
+  const stages = stagesOf(where);
+  if (stages.length === 0 || stages.length === TEST_STAGES.length) return null;
+  return { stages, reason: `the full suite, at ${stages.join(" and ")} only: no project in .zita/${STACK_FILE} names its related tests` };
+}
+
 export const testsPassCheck: TurnEndCheck = {
   id: "BLD-2",
   roles: [],
   stages: TEST_STAGES,
-  unavailable: async (where) => ((await runnerOf(where)) === null ? NO_RUNNER : null),
+  stagesHere: testStagesHere,
+  unavailable: runnerOff,
   async run(repo, _layout, tools) {
-    const run = await affectedTests(repo, tools);
-    return run === null ? [] : failedTests(run.results, run.root);
+    return failedTests(casesOf(await stageTests(repo, tools)));
   },
 };
 
@@ -257,17 +165,18 @@ export const newLinesCoveredCheck: TurnEndCheck = {
   id: "TST-8",
   roles: [],
   stages: TEST_STAGES,
+  stagesHere: testStagesHere,
   unavailable: async (where) => {
-    if ((await runnerOf(where)) === null) return NO_RUNNER;
-    return (await hasCoverage(where))
-      ? null
-      : `the repo has no ${COVERAGE_PROVIDER} installed, so vitest cannot measure coverage. Install: add ${COVERAGE_PROVIDER} to the repo's dev dependencies`;
+    const off = await runnerOff(where);
+    if (off !== null) return off;
+    const writesLcov = testProjects(where).some((project) => [project.tests.command, project.tests.related ?? []].some(writesCoverage));
+    return writesLcov ? null : notSet(`projects.<project>.tests with ${LCOV_PLACEHOLDER}, where the tests write LCOV coverage`);
   },
   async run(repo, layout, tools) {
-    const run = await affectedTests(repo, tools);
-    if (run === null) return [];
-    if (run.coverage === null) throw new Error("vitest ran without coverage");
-    return uncoveredNewLines(repo, layout, run.coverage, run.root);
+    const measured = (await stageTests(repo, tools)).filter((run) => run.coverage !== null);
+    const coverage = new Map(measured.flatMap((run) => [...(run.coverage ?? [])]));
+    const speaks = (path: string) => measured.some((run) => measures(run.project, path));
+    return uncoveredNewLines(repo, layout, coverage, speaks);
   },
 };
 
@@ -275,9 +184,9 @@ export const testTimingsCheck: TurnEndCheck = {
   id: "TST-19",
   roles: [],
   stages: TEST_STAGES,
-  unavailable: async (where) => ((await runnerOf(where)) === null ? NO_RUNNER : null),
+  stagesHere: testStagesHere,
+  unavailable: runnerOff,
   async run(repo, _layout, tools) {
-    const run = await affectedTests(repo, tools);
-    return run === null ? [] : testTimings(run.results);
+    return testTimings(casesOf(await stageTests(repo, tools)));
   },
 };

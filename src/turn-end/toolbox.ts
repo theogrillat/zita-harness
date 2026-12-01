@@ -5,6 +5,8 @@ import type { Repo } from "./repo.ts";
 import { execTool, PACKAGE_ROOT, type ToolRun } from "../tools.ts";
 import type { RoleMap } from "../roles.ts";
 import { codeSettings, type CodeSettings } from "../config.ts";
+import type { Stack } from "../stack.ts";
+import type { Stage } from "./run.ts";
 import { DEFAULT_THRESHOLDS, type Thresholds } from "../thresholds.ts";
 
 /** Where the checks run: what a check reads to know whether it can run here. */
@@ -15,6 +17,8 @@ export interface Where {
   roles: RoleMap;
   /** The check IDs the repo marks `applied`. */
   applied: ReadonlySet<string>;
+  /** The repo's stack, from `.zita/stack.json`: its test commands, among others. */
+  stack: Stack;
   env: NodeJS.ProcessEnv;
   /** Where zita's own dependencies are looked for. */
   packageRoot: string;
@@ -22,6 +26,8 @@ export interface Where {
 
 /** What a tool-backed check uses to run its tool. Tests hand a check a fake one. */
 export interface Toolbox extends Where {
+  /** The stage the checks run at. */
+  stage: Stage;
   /** A folder of zita's, outside the repo, for the reports tools write. Emptied after the run. */
   scratch: string;
   /** The repo's library names, from `zita.json`: what the checks that parse the code need to know. */
@@ -51,7 +57,7 @@ export function inScanScope(found: readonly Found[], repo: Repo, scope: "tree" |
 
 /** Runs `use` with a real toolbox whose scratch folder lives in `stateDir`, and removes that folder after. */
 export async function withToolbox<T>(
-  where: Omit<Where, "env" | "packageRoot"> & { stateDir: string; env?: NodeJS.ProcessEnv; settings?: CodeSettings; thresholds?: Thresholds },
+  where: Omit<Where, "env" | "packageRoot"> & { stage: Stage; stateDir: string; env?: NodeJS.ProcessEnv; settings?: CodeSettings; thresholds?: Thresholds },
   use: (tools: Toolbox) => Promise<T>,
 ): Promise<T> {
   const { stateDir, env = process.env, settings = codeSettings(null), thresholds = DEFAULT_THRESHOLDS, ...rest } = where;

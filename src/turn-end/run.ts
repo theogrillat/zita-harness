@@ -12,7 +12,7 @@ import { weakenedSuiteCheck } from "./checks/tst-6-weakened-suite.ts";
 import { domainHasUnitTestsCheck } from "./checks/tst-9-domain-has-unit-tests.ts";
 import { TOOL_CHECKS } from "./checks/tool-checks.ts";
 import { GATES } from "../gates/index.ts";
-import type { CheckFinding, GitCheck, TurnEndCheck } from "./findings.ts";
+import { offOf, type CheckFinding, type GitCheck, type Off, type StagesHere, type TurnEndCheck } from "./findings.ts";
 import { layoutOf } from "./layout.ts";
 import type { Repo } from "./repo.ts";
 import type { Toolbox, Where } from "./toolbox.ts";
@@ -84,19 +84,33 @@ async function guarded(check: TurnEndCheck, repo: Repo, layout: ReturnType<typeo
 }
 
 /** Why a check cannot run here, or null. A check whose own test crashes cannot run either. */
-async function unavailable(check: TurnEndCheck, where: Where): Promise<string | null> {
+async function unavailable(check: TurnEndCheck, where: Where): Promise<Off | null> {
   if (check.unavailable === undefined) return null;
   try {
-    return await check.unavailable(where);
+    const reason = await check.unavailable(where);
+    return reason === null ? null : offOf(reason);
   } catch (error) {
-    return `zita could not tell whether it can run: ${error instanceof Error ? error.message : String(error)}`;
+    return offOf(`zita could not tell whether it can run: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** Whether a check is kept out of `stage` in this repo, though it runs there elsewhere. */
+async function keptOut(check: TurnEndCheck, where: Where, stage: Stage): Promise<boolean> {
+  if (check.stagesHere === undefined) return false;
+  try {
+    const here = await check.stagesHere(where);
+    return here !== null && !here.stages.includes(stage);
+  } catch {
+    // Unsure: it runs, and its own run says what is wrong.
+    return false;
   }
 }
 
 /**
  * Runs every check whose ID is `applied`, whose roles are mapped and that can
- * run here, on `repo`. The checks run side by side; their findings come back
- * in the checks' order.
+ * run here, on `repo`. At the toolbox's stage, a check this repo keeps to other stages
+ * does not run, and is not off either. The checks run side by side; their
+ * findings come back in the checks' order.
  */
 export async function runChecks(repo: Repo, tools: Toolbox, checks: readonly TurnEndCheck[] = TURN_END_CHECKS): Promise<CheckRun> {
   const { roles, applied } = tools;
@@ -109,11 +123,12 @@ export async function runChecks(repo: Repo, tools: Toolbox, checks: readonly Tur
       result.roleNotMapped.push(check.id);
       continue;
     }
-    const reason = await unavailable(check, tools);
-    if (reason !== null) {
-      result.unavailable.push({ check: check.id, reason });
+    const off = await unavailable(check, tools);
+    if (off !== null) {
+      result.unavailable.push({ check: check.id, reason: off.reason });
       continue;
     }
+    if (await keptOut(check, tools, tools.stage)) continue;
     result.ran.push(check.id);
     running.push(guarded(check, repo, layout, tools));
   }
@@ -121,13 +136,27 @@ export async function runChecks(repo: Repo, tools: Toolbox, checks: readonly Tur
   return result;
 }
 
-/** For `/zita status`: each applied check that cannot run here, with the reason, such as a missing tool. */
-export async function unavailableChecks(where: Where, checks: readonly TurnEndCheck[] = TURN_END_CHECKS): Promise<Map<string, string>> {
-  const off = new Map<string, string>();
+/** For `/zita status`: each applied check that cannot run here, with why. */
+export async function unavailableChecks(where: Where, checks: readonly TurnEndCheck[] = TURN_END_CHECKS): Promise<Map<string, Off>> {
+  const off = new Map<string, Off>();
   for (const check of checks) {
     if (!where.applied.has(check.id)) continue;
     const reason = await unavailable(check, where);
     if (reason !== null) off.set(check.id, reason);
   }
   return off;
+}
+
+/** For `/zita status`: each applied check that runs at fewer stages in this repo, with those stages and why. */
+export async function narrowedChecks(
+  where: Where,
+  checks: readonly TurnEndCheck[] = TURN_END_CHECKS,
+): Promise<Map<string, StagesHere>> {
+  const narrowed = new Map<string, StagesHere>();
+  for (const check of checks) {
+    if (!where.applied.has(check.id) || check.stagesHere === undefined) continue;
+    const here = await check.stagesHere(where).catch(() => null);
+    if (here !== null) narrowed.set(check.id, here);
+  }
+  return narrowed;
 }
