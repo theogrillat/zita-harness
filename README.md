@@ -404,7 +404,7 @@ fixtures:
 - `check` (required) is the zita check ID the rule enforces. A repo can write as many rules for one ID as its stack needs, but no rule without one.
 - `roles` (required, at least one) and `exceptRoles` (optional) scope the rule like a reviewer: it reads the files that play one of its roles and none of its `exceptRoles`.
 - `exceptPaths` (optional) lists paths the rule skips although its roles include them, as globs relative to the folder holding `.zita/` (`apps/server/**`). It narrows the roles for this repo and never widens them: a path the roles leave out stays out.
-- `language` is `TypeScript`, `Tsx`, `JavaScript`, `Html` or `Css`. A `TypeScript` rule also reads `.tsx` files, with the TSX grammar.
+- `language` is `TypeScript`, `Tsx`, `JavaScript`, `Html`, `Css` or `Python`. A `TypeScript` rule also reads `.tsx` files, with the TSX grammar. A `Python` rule reads `.py` and `.pyi` files, with ast-grep's Python grammar (`@ast-grep/lang-python`, which zita brings), per edit, at the gates and in `zita test-rules`. On a machine the grammar ships no parser for, a `Python` rule is refused with that reason; the other rules still load.
 - `rule`, and the optional `constraints` and `utils`, are ast-grep's own rule syntax.
 - `fixtures` (required) holds examples of code the rule must flag (`invalid`) and code it must accept (`valid`), at least one of each.
 
