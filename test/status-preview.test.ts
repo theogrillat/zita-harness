@@ -25,7 +25,7 @@ const CLI = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "dist/c
 const fixture = (name: string) => join(import.meta.dirname, "fixtures", name);
 const PIGEN_ZITA = fixture("pigen/.zita");
 const NO_RULES: RuleSet = { dir: "/nowhere", rules: [], refused: [] };
-const NO_LINT: LintSet = { file: "/nowhere/lint.json", problem: "missing", rules: [], refused: [] };
+const NO_LINT: LintSet = { file: "/nowhere/lint.json", problem: "missing", rules: [], refused: [], ruff: { kind: "not needed" } };
 
 type Entry = { status: string; reason?: string };
 
