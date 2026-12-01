@@ -1105,7 +1105,7 @@ describe("the per-edit checks run again at turn end", () => {
     expect(await stop(pi)).toBeUndefined();
     const shown = pi.notifications.at(-1)!.message;
     expect(shown).toContain("zita: open disputes wait for a person (1).");
-    expect(shown).toMatch(/\(src\/user\.ts:1\) → choose-the-right-state\n {2}disputed by the agent \(dispute [0-9a-f]{8}\): “input is already parsed by the caller”\. Open until a person settles it/);
+    expect(shown).toMatch(/\(src\/user\.ts:1\) → choose-the-right-state \[[0-9a-f]{8}\]\n {2}disputed by the agent \(dispute [0-9a-f]{8}\): “input is already parsed by the caller”\. Open until a person settles it/);
     // Reviewers never run at a gate: the one new model call is the judge's, on zita's judge model.
     // Its answer here is no verdict, so the dispute stays open, and the developer is told.
     expect(model.calls()).toHaveLength(2);
