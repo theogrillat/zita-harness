@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { checkChange } from "./check-change.ts";
 import { keyOf } from "./disputes.ts";
-import { describeDispute, formatFinding, showFinding, type CheckFinding } from "./findings.ts";
+import { describeDispute, formatFinding, heldForPerson, showFinding, type CheckFinding } from "./findings.ts";
 import { logRun, type RunOutcome } from "./log.ts";
 import { isRepeat, type TurnEndRun } from "./repeat.ts";
 import { FINDINGS_MESSAGE, type DecisionDesk, type OutsideFinding } from "../reviews/index.ts";
@@ -88,11 +88,20 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
     if (run.unjudged !== undefined && run.unjudged.length > 0)
       show(ctx, `zita: some judged checks wait for a later run:\n${describeUnjudged(run.unjudged)}`, "warning");
 
-    const blocking = run.findings.filter((finding) => finding.blocking);
+    // A finding with an open or waived dispute is not put to the agent again: it waits for a person, or a person waived it.
+    const forAgent = run.findings.filter((finding) => !heldForPerson(finding));
+    const open = run.findings.filter((finding) => finding.dispute?.state === "open");
+    if (open.length > 0)
+      show(
+        ctx,
+        `zita: open disputes wait for a person (${String(open.length)}). The agent is not sent back with them; each stops the push until it is settled with \`zita disputes\`:\n${open.map((finding) => `- ${showFinding(finding)}`).join("\n")}`,
+        "info",
+      );
+    const blocking = forAgent.filter((finding) => finding.blocking);
     // A verdict the judge gave in this run is put to the agent once, though it does not block.
-    const judged = run.findings.filter((finding) => !finding.blocking && finding.judged === "new");
+    const judged = forAgent.filter((finding) => !finding.blocking && finding.judged === "new");
     // A verdict given before was already put to the agent: its decision stands, so it is not asked again.
-    const toDecide = run.findings.filter((finding) => finding.blocking || finding.judged !== "known");
+    const toDecide = forAgent.filter((finding) => finding.blocking || finding.judged !== "known");
     // What sends the agent back: the blocking findings and the new verdicts. A run that only repeats them changed nothing.
     const sendsBack = [...blocking, ...judged];
     const now: TurnEndRun = { change: fingerprint, sendsBack: sendsBack.map(formatFinding) };

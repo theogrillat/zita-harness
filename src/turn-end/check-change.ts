@@ -165,7 +165,7 @@ function merge(first: CheckRun, ...others: CheckRun[]): CheckRun {
  * ID is `applied` (the git checks and the tool checks), then the code scans,
  * then the rules, lint and type check again on what the change touched, with
  * the repo's thresholds and blocking overrides. Each finding carries the agent's dispute of
- * it, when it made one. Null when no such check exists or the change is
+ * it, when it made one, and blocks as that dispute's state says at this stage. Null when no such check exists or the change is
  * empty: nothing ran. A change to paths no check reads is empty to every
  * check but those that still read them (`READS_UNREAD`), which get the whole
  * change.
@@ -218,7 +218,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
     );
   }
   return {
-    run: await withDisputes(stateDir, withOverrides(withoutUnreadFindings(run, roles), manifest.overrides)),
+    run: await withDisputes(stateDir, withOverrides(withoutUnreadFindings(run, roles), manifest.overrides), stage),
     size: changeSize(change),
     fingerprint: fingerprintOf(change),
   };
