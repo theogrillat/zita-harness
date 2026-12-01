@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { BlockingOverrides } from "./blocking.ts";
 import { CHECKS, isCheckId, type CheckDefinition } from "./checks.ts";
+import { isZone, type Zone } from "./zones.ts";
 
 /** The manifest's file name inside a repo's `.zita/`: one status per check ID. */
 export const CHECKS_FILE = "checks.json";
@@ -21,6 +22,8 @@ const EntrySchema = z.strictObject({
 /** Strict schema for `.zita/checks.json`. Unknown keys are rejected; check IDs are judged after parsing. */
 export const ManifestSchema = z.strictObject({
   checks: z.record(z.string(), EntrySchema),
+  /** The repo's default per zone. Judged after parsing: a bad entry is flagged and ignored, never fatal. */
+  zones: z.unknown().optional(),
 });
 
 /** One check ID and what the repo says about it. */
@@ -38,7 +41,10 @@ export interface CheckRow {
 export type ManifestFlag =
   | { kind: "no-status"; id: string }
   | { kind: "unknown-id"; id: string }
-  | { kind: "no-reason"; id: string; status: Exclude<CheckStatus, "applied"> };
+  | { kind: "no-reason"; id: string; status: Exclude<CheckStatus, "applied"> }
+  | { kind: "zones-not-object" }
+  | { kind: "unknown-zone"; zone: string }
+  | { kind: "bad-zone-value"; zone: Zone; value: string };
 
 /** The repo's manifest, read and judged against zita's check IDs. */
 export interface Manifest {
@@ -55,9 +61,27 @@ export interface Manifest {
   applied: ReadonlySet<string>;
   /** The repo's blocking overrides, for the IDs zita defines. */
   overrides: BlockingOverrides;
+  /** The zones the repo turns off by default. A zone not listed, or listed `on`, is on. */
+  zonesOff: ReadonlySet<Zone>;
 }
 
-function judge(file: string, problem: string | null, entries: Record<string, z.infer<typeof EntrySchema>>): Manifest {
+/** The zones `zones` turns off, flagging each entry that is ignored. */
+function judgeZones(zones: unknown, flags: ManifestFlag[]): Set<Zone> {
+  const off = new Set<Zone>();
+  if (zones === undefined) return off;
+  if (typeof zones !== "object" || zones === null || Array.isArray(zones)) {
+    flags.push({ kind: "zones-not-object" });
+    return off;
+  }
+  for (const [zone, value] of Object.entries(zones)) {
+    if (!isZone(zone)) flags.push({ kind: "unknown-zone", zone });
+    else if (value === "off") off.add(zone);
+    else if (value !== "on") flags.push({ kind: "bad-zone-value", zone, value: JSON.stringify(value) ?? String(value) });
+  }
+  return off;
+}
+
+function judge(file: string, problem: string | null, entries: Record<string, z.infer<typeof EntrySchema>>, zones?: unknown): Manifest {
   const flags: ManifestFlag[] = [];
   const rows = CHECKS.map((check): CheckRow => {
     const entry = Object.hasOwn(entries, check.id) ? entries[check.id] : undefined;
@@ -74,7 +98,8 @@ function judge(file: string, problem: string | null, entries: Record<string, z.i
   }
   const applied = new Set(rows.filter((row) => row.status === "applied").map((row) => row.check.id));
   const overrides = new Map(rows.flatMap((row) => (row.blocking === null ? [] : [[row.check.id, row.blocking] as const])));
-  return { file, problem, rows, flags, applied, overrides };
+  const zonesOff = judgeZones(zones, flags);
+  return { file, problem, rows, flags, applied, overrides, zonesOff };
 }
 
 /**
@@ -120,7 +145,7 @@ export async function readManifestFile(file: string): Promise<Manifest> {
       .join("; ");
     return judge(file, problem, {});
   }
-  return judge(file, null, parsed.data.checks);
+  return judge(file, null, parsed.data.checks, parsed.data.zones);
 }
 
 /** The text of one flag. */
@@ -132,6 +157,12 @@ export function describeFlag(flag: ManifestFlag): string {
       return `${flag.id} is not a zita check ID; its status is ignored.`;
     case "no-reason":
       return `${flag.id} is ${flag.status} with no reason.`;
+    case "zones-not-object":
+      return "zones is not an object of zone names; it is ignored and every zone is on.";
+    case "unknown-zone":
+      return `zones: ${flag.zone} is not a zita zone; it is ignored.`;
+    case "bad-zone-value":
+      return `zones: ${flag.zone} is ${flag.value}, not "on" or "off"; it is ignored and the zone stays on.`;
   }
 }
 
@@ -160,6 +191,8 @@ export function manifestWarning(manifest: Manifest): string | null {
   if (unknown !== undefined) parts.push(`${unknown} unknown ID${unknown === 1 ? "" : "s"}`);
   const noReason = counts.get("no-reason");
   if (noReason !== undefined) parts.push(`${noReason} status${noReason === 1 ? "" : "es"} with no reason`);
+  const zones = (counts.get("zones-not-object") ?? 0) + (counts.get("unknown-zone") ?? 0) + (counts.get("bad-zone-value") ?? 0);
+  if (zones > 0) parts.push(`${String(zones)} zone entr${zones === 1 ? "y" : "ies"} ignored`);
   const where = manifest.problem === "missing" ? `${manifest.file} is missing: ` : `${manifest.file}: `;
   return `zita: ${where}${parts.join(", ")}. /zita status lists them.`;
 }
