@@ -45,9 +45,18 @@ export function defaultBranch(gitRoot: string): string | null {
  */
 export function baseCommit(gitRoot: string): string {
   const branch = defaultBranch(gitRoot);
-  const base = (branch === null ? null : tryGit(gitRoot, ["merge-base", "HEAD", branch])) ?? tryGit(gitRoot, ["rev-parse", "-q", "--verify", "HEAD^{commit}"]);
-  if (base !== null) return base.trim();
+  const base = (branch === null ? null : tryGit(gitRoot, ["merge-base", "HEAD", branch])?.trim()) ?? headCommit(gitRoot);
+  return base ?? emptyTree(gitRoot);
+}
+
+/** The empty tree: compared with it, every file of the working tree is new. */
+export function emptyTree(gitRoot: string): string {
   return git(gitRoot, ["hash-object", "-t", "tree", "--stdin"]).trim();
+}
+
+/** The commit HEAD names, or null in a repo with no commit yet. */
+export function headCommit(gitRoot: string): string | null {
+  return tryGit(gitRoot, ["rev-parse", "-q", "--verify", "HEAD^{commit}"])?.trim() ?? null;
 }
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
@@ -93,16 +102,16 @@ function isFile(path: string): boolean {
 /**
  * The working tree compared with where the branch left the default branch,
  * seen from `base`, the folder holding `.zita/`. Paths are relative to `base`;
- * files outside it and under `.zita/` are left out.
+ * files outside it and under `.zita/` are left out. `commit` replaces that
+ * base: the empty tree makes every file new.
  */
-export function gitRepo(gitRoot: string, base: string): Repo {
+export function gitRepo(gitRoot: string, base: string, commit: string = baseCommit(gitRoot)): Repo {
   const prefix = relative(gitRoot, base).split(sep).join("/");
   const toLocal = (path: string): string | null => {
     const local = prefix === "" ? path : path.startsWith(`${prefix}/`) ? path.slice(prefix.length + 1) : null;
     return local === null || local === ".zita" || local.startsWith(".zita/") ? null : local;
   };
   const local = (paths: readonly string[]) => paths.flatMap((path) => toLocal(path) ?? []);
-  const commit = baseCommit(gitRoot);
 
   const kinds = new Map(
     lines(git(gitRoot, ["diff", "--name-status", "--no-renames", commit])).map((line) => {

@@ -269,7 +269,7 @@ describe("a finding the agent disputed", () => {
     // git shows a hook's output on stderr.
     expect(committed.stderr).toContain("zita: the commit checks passed, with 1 note:");
     expect(committed.stderr).toMatch(
-      /\(src\/user\.ts:2\) → choose-the-right-state\n {2}disputed by the agent \(dispute [0-9a-f]{8}\): “input is already parsed by the caller”\. Open until a person settles it/,
+      /\(src\/user\.ts:2\) → choose-the-right-state \[[0-9a-f]{8}\]\n {2}disputed by the agent \(dispute [0-9a-f]{8}\): “input is already parsed by the caller”\. Open until a person settles it/,
     );
 
     const pushed = zita(root, "check", "push");

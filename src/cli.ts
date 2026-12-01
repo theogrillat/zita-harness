@@ -12,6 +12,8 @@
  *   zita findings [--since=YYYY-MM-DD]  summarises this checkout's findings log, by skill and check
  *   zita disputes [--json]       lists the disputes standing in this checkout
  *   zita disputes waive|uphold <id> <reason>  settles one, as a person
+ *   zita baseline [--check <ID> | --shrink | --add <id> --reason <text>]
+ *                                records what is already wrong in `.zita/baseline.json`, as a person
  *
  * Each finds `.zita/` from the working directory (or `dir`) the same way the
  * extension does. Exit codes:
@@ -33,6 +35,10 @@
  *   git repo; 0 otherwise, also when the log is empty. It never writes.
  * - disputes: 1 when the folder is in no git repo, the dispute is unknown,
  *   or a settlement is asked in the agent's shell; 0 otherwise.
+ * - baseline: 1 when it runs in the agent's shell, zita is off here, a check
+ *   could not be recorded, or `--shrink` or `--add` has nothing to work on;
+ *   2 when the arguments are not the command's (`--add` with no reason);
+ *   0 otherwise.
  * - anything else prints the usage and exits 2.
  */
 import { realpathSync } from "node:fs";
@@ -44,6 +50,7 @@ import { gatherEvidence, type Evidence } from "./check-evidence.ts";
 import { CHECKS } from "./checks.ts";
 import { projectsNamed, readStack } from "./stack.ts";
 import { projectsNotTypeScript } from "./code-scans/typescript.ts";
+import { BASELINE_USAGE, readBaselineArgs, runBaseline } from "./baseline-command.ts";
 import { readDisputesArgs, runDisputes, type DisputesRequest } from "./disputes-command.ts";
 import { FINDINGS_USAGE, summarizeFindings } from "./findings-summary.ts";
 import { checkStage, type HookStage } from "./gate.ts";
@@ -71,6 +78,7 @@ const USAGE = [
   `       zita ${FINDINGS_USAGE}`,
   "       zita disputes [--json]",
   "       zita disputes waive | uphold <id> <reason>",
+  `       zita ${BASELINE_USAGE}`,
 ].join("\n");
 
 /** Set by pi in every shell it starts, the agent's included. */
@@ -197,6 +205,30 @@ export async function showDisputes(cwd: string, request: DisputesRequest, env: N
 }
 
 /**
+ * `zita baseline`: records what is already wrong in `.zita/baseline.json`.
+ * Refused in the agent's shell: only a person writes the baseline, so the
+ * agent cannot make room for its own code. Returns the exit code.
+ */
+export async function recordBaseline(cwd: string, args: readonly string[], env: NodeJS.ProcessEnv, { out, err }: Output): Promise<number> {
+  const request = readBaselineArgs(args);
+  if ("problem" in request) {
+    err(request.problem);
+    return 2;
+  }
+  if (env[AGENT_SHELL] !== undefined) {
+    err("Refused: only a person writes the baseline, and this shell runs under pi. Run `/zita baseline` in pi, or this command in a terminal outside pi.");
+    return 1;
+  }
+  const result = await runBaseline(cwd, request);
+  if ("error" in result) {
+    err(result.error);
+    return 1;
+  }
+  out(result.text);
+  return 0;
+}
+
+/**
  * `zita statuses <file>`: reads `file` as this repo's manifest, through the same
  * schema as `.zita/checks.json`, and shows each check ID's status and reason
  * beside the evidence (what would enforce it here and whether it can run),
@@ -303,6 +335,7 @@ export async function main(args: readonly string[], cwd: string, output: Output)
     return showFindings(cwd, rest, output);
   const disputes = command === "disputes" ? readDisputesArgs(rest) : undefined;
   if (disputes !== undefined) return showDisputes(cwd, disputes, process.env, output);
+  if (command === "baseline") return recordBaseline(cwd, rest, process.env, output);
   const [stage, dir, ...extra] = rest;
   if (command === "check" && isHookStage(stage) && extra.length === 0)
     return checkStage(stage, resolve(cwd, dir ?? "."), output);
