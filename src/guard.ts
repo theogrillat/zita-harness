@@ -65,6 +65,15 @@ function pathsInFreeText(text: string, cwd: string): string[] {
   return words.flatMap((word) => folders.map((folder) => absolute(word, folder)));
 }
 
+/** Every command and script a tool call carries, nested arguments included. */
+export function freeTextsOf(input: unknown): string[] {
+  if (typeof input !== "object" || input === null) return [];
+  return Object.entries(input).flatMap(([key, value]): string[] => {
+    if (FREE_TEXT_KEYS.has(key)) return strings(value);
+    return (Array.isArray(value) ? value : [value]).flatMap((nested) => freeTextsOf(nested));
+  });
+}
+
 /** Every absolute path the arguments of a tool call name, whatever the tool. */
 export function pathsNamedBy(input: unknown, cwd: string): string[] {
   if (typeof input !== "object" || input === null) return [];
@@ -124,10 +133,15 @@ export function refusalForCall(input: unknown, cwd: string): Refusal | null {
   return null;
 }
 
+/** An absolute path as the agent is shown it: from `cwd` when it is under it, whole otherwise. */
+export function shownPath(path: string, cwd: string): string {
+  const shown = relative(cwd, path);
+  return shown === "" || shown.startsWith("..") || isAbsolute(shown) ? path : shown;
+}
+
 /** What the agent is told when a call is refused. */
 export function refusalMessage(refusal: Refusal, cwd: string): string {
-  const shown = relative(cwd, refusal.path);
-  const path = shown === "" || shown.startsWith("..") || isAbsolute(shown) ? refusal.path : shown;
+  const path = shownPath(refusal.path, cwd);
   return [
     `Refused: "${path}" is inside .zita/, which zita keeps closed to the agent.`,
     "Work from the skills, not from the checks: load the skill the finding names and follow it.",
