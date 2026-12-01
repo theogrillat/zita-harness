@@ -6,7 +6,7 @@
 import { chmodSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { LintEngine, lintWarning, loadLint, matchingLint, ruffOf, type LintSet } from "../src/lint.ts";
+import { LintEngine, lintOff, lintWarning, loadLint, matchingLint, ruffOf, type LintSet } from "../src/lint.ts";
 import { findRuff, readSarif, ruffArguments, ruffRules, ruffSettings, type Ruff } from "../src/ruff.ts";
 import { readRoleMap } from "../src/roles.ts";
 import { which } from "../src/tools.ts";
@@ -189,6 +189,39 @@ describe("the lint reader with ruff entries", () => {
       { rule: "RUF900", problem: "RUF900 is a preview rule in ruff 9.9.9; zita runs stable rules only" },
       { rule: "PLR1701", problem: "ruff 9.9.9 removed PLR1701" },
     ]);
+  });
+
+  test("ruff reads the projects .zita/stack.json says are Python; every project with no stack file; none, with why, otherwise", async () => {
+    const root = makeRepo();
+    const domain = { domain: { include: ["**"] } };
+    writeRoles(root, [
+      { name: "api", root: "api", roles: domain },
+      { name: "web", root: "web", roles: domain },
+    ]);
+    write(root, ".zita/lint.json", ruffMapping({ S113: { linter: "ruff", check: "PRD-1" } }));
+    // A ruff that says its version and knows S113.
+    const listed = JSON.stringify([{ code: "S113", status: { Stable: {} } }]);
+    chmodSync(write(root, ".venv/bin/ruff", `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "ruff 9.9.9"; else echo '${listed}'; fi\n`), 0o755);
+    const zita = join(root, ".zita");
+    const roles = await readRoleMap(zita);
+    const reads = async () => {
+      const set = await loadLint(zita, { env: { PATH: "" } });
+      return { set, files: ["api/a.py", "web/a.py"].filter((file) => matchingLint(file, set.rules, roles, new Set(["PRD-1"])).length > 0) };
+    };
+    // No stack file: every project.
+    expect((await reads()).files).toEqual(["api/a.py", "web/a.py"]);
+    // Only the Python project; a project roles.json does not name, and a language zita does not read, are flagged and ignored.
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { api: { language: "python" }, web: { language: "go" }, ghost: { language: "python" } } }));
+    expect((await reads()).files).toEqual(["api/a.py"]);
+    // No Python project, or an invalid file: the ruff rules are off, and say why.
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { api: { language: "typescript" } } }));
+    const none = (await reads()).set;
+    expect(lintOff(none.rules[0]!, none)).toBe(
+      "not set in .zita/stack.json: no project's language is python (run the stack stage of /zita align-harness)",
+    );
+    write(root, ".zita/stack.json", JSON.stringify({ version: 2 }));
+    const invalid = (await reads()).set;
+    expect(lintOff(invalid.rules[0]!, invalid)).toBe("stack.json is invalid: version: must be 1");
   });
 
   test("Python files are read by the ruff rules only, TypeScript files by Biome's only", async () => {

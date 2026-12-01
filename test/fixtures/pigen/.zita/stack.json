@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "projects": {
+    "server": { "language": "typescript" },
+    "web": { "language": "typescript" },
+    "packages": { "language": "typescript" }
+  }
+}
