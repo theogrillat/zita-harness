@@ -9,7 +9,9 @@ import { unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 import { describeRefusal, ruleRoleNotMapped, type RuleSet } from "./rules.ts";
 import { CODE_SCANS } from "./code-scans/run.ts";
 import { describeThresholds, type ThresholdSet } from "./thresholds.ts";
+import { describeStack, stackFlagged, type Stack } from "./stack.ts";
 import { JUDGED_CHECKS } from "./judged/run.ts";
+import type { Off, StagesHere } from "./turn-end/findings.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
 import { describeOrigin, TYPE_CHECK, type ProjectInfo, type TypeScriptOrigin } from "./type-check.ts";
 import { describeZonesOff, zoneIsOn, zoneOf, type ZoneView } from "./zones.ts";
@@ -43,9 +45,10 @@ function enforcement(
   roles: RoleMap,
   rules: RuleSet,
   lint: LintSet,
-  unavailable: ReadonlyMap<string, string>,
+  unavailable: ReadonlyMap<string, Off>,
   notTypeScript: readonly string[],
   zones: readonly ZoneView[],
+  narrowed: ReadonlyMap<string, StagesHere>,
 ): string {
   if (!manifest.applied.has(id)) return "off";
   const zone = zoneOf(id);
@@ -79,14 +82,18 @@ function enforcement(
   }
   if (id === TYPE_CHECK.id) names.push(tagged("type check", null, blocks("types", [id], manifest.overrides)));
   const turnEnd = TURN_END_CHECKS.find((check) => check.id === id);
-  if (turnEnd !== undefined)
+  if (turnEnd !== undefined) {
+    const here = narrowed.get(id);
+    const stages = here?.stages ?? turnEnd.stages;
     names.unshift(
       tagged(
-        turnEnd.stages?.length === 1 ? `${turnEnd.stages[0]!} check` : "turn-end check",
-        offReason(roles, turnEnd.roles, unavailable.has(id) ? "tool missing" : null),
+        stages?.length === 1 ? `${stages[0]!} check` : "turn-end check",
+        offReason(roles, turnEnd.roles, unavailable.get(id)?.tag ?? null),
         manifest.overrides.get(id),
+        here === undefined ? "" : `; ${here.reason}`,
       ),
     );
+  }
   const scan = CODE_SCANS.find((codeScan) => codeScan.id === id);
   if (scan !== undefined) {
     const noTypeScript = roles.projects.length > 0 && notTypeScript.length === roles.projects.length;
@@ -150,6 +157,8 @@ function describeTypes(types: TypeCheckState, root: string): string[] {
  * mapping, its refusals listed likewise; `disputes` the findings
  * the agent disputed in this session, still open; `unavailable` the applied
  * checks that cannot run here, such as for a missing tool, with the reason;
+ * `narrowed` the applied checks this repo keeps to fewer stages, with why;
+ * `stack` the repo's `.zita/stack.json`, listed with its flags;
  * `thresholds` the repo's threshold overrides, each shown beside zita's default;
  * `zones` each zone's state in this session and why.
  */
@@ -162,10 +171,12 @@ export function describeChecks(
   lint: LintSet,
   disputes: readonly { finding: Finding; reason: string }[] = [],
   types: TypeCheckState | null = null,
-  unavailable: ReadonlyMap<string, string> = new Map(),
+  unavailable: ReadonlyMap<string, Off> = new Map(),
   notTypeScript: readonly string[] = [],
   thresholds: ThresholdSet | null = null,
   zones: readonly ZoneView[] = [],
+  narrowed: ReadonlyMap<string, StagesHere> = new Map(),
+  stack: Stack | null = null,
 ): CheckReport {
   const lines: string[] = [];
   if (manifest.problem === "missing") lines.push(`No ${manifest.file}: no check ID has a status.`);
@@ -180,7 +191,7 @@ export function describeChecks(
     row.status ?? "NO STATUS",
     blockingCell(row.blocking),
     row.reason ?? NONE,
-    enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable, notTypeScript, zones),
+    enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable, notTypeScript, zones, narrowed),
   ]);
   lines.push(...table([["ID", "Check", "Status", "Blocks", "Reason", "Enforced by"], ...rows]));
   lines.push(
@@ -206,6 +217,7 @@ export function describeChecks(
   }
 
   if (thresholds !== null) lines.push("", ...describeThresholds(thresholds));
+  if (stack !== null) lines.push("", ...describeStack(stack));
 
   if (rules.refused.length > 0) {
     lines.push("", `Refused rules (${String(rules.refused.length)}), from ${rules.dir}; they do not run:`);
@@ -223,7 +235,7 @@ export function describeChecks(
 
   if (unavailable.size > 0) {
     lines.push("", `Off here, though applied (${String(unavailable.size)}):`);
-    for (const [id, reason] of unavailable) lines.push(`- ${id}: ${reason}`);
+    for (const [id, off] of unavailable) lines.push(`- ${id}: ${off.reason}`);
   }
 
   lines.push("", `Open disputes in this session: ${String(disputes.length)}`);
@@ -239,6 +251,6 @@ export function describeChecks(
     text: lines.join("\n"),
     flagged:
       manifest.flags.length > 0 ||
-      (thresholds !== null && (thresholds.flags.length > 0 || (thresholds.problem !== null && thresholds.problem !== "missing"))) || (manifest.problem !== null && manifest.problem !== "missing") || reviewers instanceof Error || rules.refused.length > 0 || lintInvalid || lint.refused.length > 0 || (roles.problem !== null && roles.problem !== "missing"),
+      (thresholds !== null && (thresholds.flags.length > 0 || (thresholds.problem !== null && thresholds.problem !== "missing"))) || (manifest.problem !== null && manifest.problem !== "missing") || reviewers instanceof Error || rules.refused.length > 0 || lintInvalid || lint.refused.length > 0 || (roles.problem !== null && roles.problem !== "missing") || (stack !== null && stackFlagged(stack)),
   };
 }

@@ -25,9 +25,54 @@ export type Language = (typeof LANGUAGES)[number];
 const LanguageSchema = z.enum(LANGUAGES, { error: () => `must be ${LANGUAGES.join(" or ")}` });
 // ---- end projects.<p>.language ----
 
+// ---- projects.<p>.tests (TECH-368) ----
+
+/** A fresh folder per run, for the reports. A runner that writes LCOV into a folder writes `lcov.info` there. */
+export const REPORTS_PLACEHOLDER = "{reports}";
+/** Where a test command writes its JUnit XML results: `{reports}/junit.xml`. */
+export const JUNIT_PLACEHOLDER = "{junit}";
+/** Where it writes LCOV coverage: `{reports}/lcov.info`. */
+export const LCOV_PLACEHOLDER = "{lcov}";
+/** The changed files under the project's root that play a role, one argument each. */
+export const CHANGED_PLACEHOLDER = "{changed}";
+
+const PLACEHOLDERS = [REPORTS_PLACEHOLDER, JUNIT_PLACEHOLDER, LCOV_PLACEHOLDER, CHANGED_PLACEHOLDER];
+
+/** A program and its arguments, run with no shell from the project's root. */
+const Command = z
+  .array(z.string().min(1))
+  .min(1)
+  .refine((args) => !PLACEHOLDERS.some((placeholder) => (args[0] ?? "").includes(placeholder)), { message: "the program, the first item, takes no placeholder" })
+  .refine((args) => args.some((arg) => arg.includes(JUNIT_PLACEHOLDER) || arg.includes(REPORTS_PLACEHOLDER)), {
+    message: `the command must write its JUnit XML report to ${JUNIT_PLACEHOLDER}, or junit.xml in ${REPORTS_PLACEHOLDER}`,
+  })
+  .refine((args) => args.every((arg) => arg === CHANGED_PLACEHOLDER || !arg.includes(CHANGED_PLACEHOLDER)), {
+    message: `${CHANGED_PLACEHOLDER} must be a whole argument: it stands for several files`,
+  });
+
+const TestsSchema = z.strictObject({
+  /** The full suite. It runs at push when there is no `related`. */
+  command: Command.refine((args) => !args.includes(CHANGED_PLACEHOLDER), { message: `the full suite takes no ${CHANGED_PLACEHOLDER}: put that in related` }),
+  /** The tests the changed files affect. With it, the tests run at turn end and push; without it, only the full suite, at push. */
+  related: Command.refine((args) => args.includes(CHANGED_PLACEHOLDER), { message: `related must take the changed files, ${CHANGED_PLACEHOLDER}` }).optional(),
+  /** The arguments that run the tests in a random order, added when TST-20 is applied and on TST-21's reruns. */
+  shuffle: z
+    .array(z.string().min(1))
+    .min(1)
+    .refine((args) => args.every((arg) => !PLACEHOLDERS.some((placeholder) => arg.includes(placeholder))), { message: "the shuffle arguments take no placeholder" })
+    .optional(),
+});
+
+/** One project's test commands, as the repo writes them. */
+export type ProjectTests = Readonly<z.infer<typeof TestsSchema>>;
+
+// ---- end projects.<p>.tests ----
+
 /** What one project of the role map says about itself. Other tickets add their keys here. */
 export interface StackProject {
   language: Language | null;
+  /** The project's test commands (TECH-368); null when not set or invalid. */
+  tests: ProjectTests | null;
 }
 
 /** The repo's stack settings, and what was wrong with them. */
@@ -79,7 +124,14 @@ export async function readStack(zitaDir: string, roles: RoleMap): Promise<Stack>
       if (read.success) language = read.data;
       else flags.push(`projects.${name}.language: ${read.error.issues[0]?.message ?? "invalid"}`);
     }
-    projects.set(name, { language });
+    // projects.<p>.tests (TECH-368)
+    let tests: ProjectTests | null = null;
+    if (entry["tests"] !== undefined) {
+      const read = TestsSchema.safeParse(entry["tests"]);
+      if (read.success) tests = read.data;
+      else flags.push(`projects.${name}.tests: ${read.error.issues.map((issue) => `${issue.path.join(".") || "tests"}: ${issue.message}`).join("; ")}`);
+    }
+    projects.set(name, { language, tests });
   }
   return { file, problem: null, projects, flags };
 }
@@ -100,3 +152,45 @@ export function projectsIn(stack: Stack, language: Language): LanguageScope {
     ? { kind: "projects", names }
     : { kind: "off", reason: `not set in .zita/${STACK_FILE}: no project's language is ${language} (${STACK_STAGE})` };
 }
+
+// ---- what /zita status shows (TECH-368) ----
+
+/** Why a check is off when its setting is missing: the tag `/zita status` shows, and the reason with how to set it. */
+export const notSet = (key: string) => ({ tag: `not set in .zita/${STACK_FILE}: ${key}`, reason: `not set in .zita/${STACK_FILE}: ${key} (${STACK_STAGE})` });
+
+/** No settings: what a repo with no `stack.json` has. */
+export const emptyStack = (zitaDir: string): Stack => ({ file: join(zitaDir, STACK_FILE), problem: "missing", projects: new Map(), flags: [] });
+
+/** Why the file is invalid, or null when it was read or is missing. */
+const invalid = (stack: Stack): string | null =>
+  stack.problem === null || stack.problem === "missing" ? null : `${stack.file} is invalid: ${stack.problem}. None of its settings apply.`;
+
+/** The lines `/zita status` shows for the stack: each project's settings, then the flags. */
+export function describeStack(stack: Stack): string[] {
+  const problem = invalid(stack);
+  if (stack.problem === "missing") return [`Stack: not set in .zita/ (no ${stack.file}). The checks that read it are off: ${STACK_STAGE}.`];
+  if (problem !== null) return [problem];
+  const lines = [`Stack from ${stack.file}:`];
+  for (const [name, project] of stack.projects) {
+    const tests = project.tests;
+    const testsText =
+      tests === null
+        ? "no tests"
+        : `tests ${tests.command.join(" ")}${tests.related === undefined ? " (the full suite, at push only)" : `; related ${tests.related.join(" ")} (at turn end and push)`}`;
+    lines.push(`- ${name}: language ${project.language ?? "not set"}; ${testsText}`);
+  }
+  for (const flag of stack.flags) lines.push(`- ${flag}: ignored`);
+  return lines;
+}
+
+/** Whether `/zita status` flags the file: invalid, or an entry refused. */
+export const stackFlagged = (stack: Stack): boolean => invalid(stack) !== null || stack.flags.length > 0;
+
+/** The one warning at session start when the file is invalid or an entry is refused, or `null`. */
+export function stackWarning(stack: Stack): string | null {
+  const problem = invalid(stack);
+  if (problem !== null) return `zita: ${problem} /zita status shows the stack.`;
+  if (stack.flags.length === 0) return null;
+  return `zita: ${stack.file}: ${stack.flags.join("; ")}; ${stack.flags.length === 1 ? "that entry is" : "those entries are"} ignored. /zita status shows the stack.`;
+}
+// ---- end what /zita status shows ----

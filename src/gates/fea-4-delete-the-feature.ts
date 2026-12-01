@@ -171,9 +171,9 @@ async function breakage(tree: ScratchTree, repo: Repo, layout: Layout, tools: To
   const removed = new Set(featureFiles(repo.files, layout, feature));
   const tests = repo.files.filter((path) => layout.plays(path, "test") && !removed.has(path));
   if (tests.length === 0) return null;
-  const outcomes = await runVitestIn(tree, tools, ["run", ...tests], `tests-without-${feature}`);
+  const outcomes = await runVitestIn(tree, tools, ["run", ...tests], `tests-without-${feature}`, repo.files);
   const [firstTest, ...otherTests] = outcomes.filter((test) => test.status === "failed");
-  return firstTest === undefined ? null : `${String(otherTests.length + 1)} tests fail, the first: ${firstTest.name} (${firstTest.file})`;
+  return firstTest === undefined ? null : `${String(otherTests.length + 1)} tests fail, the first: ${firstTest.name}${firstTest.file === null ? "" : ` (${firstTest.file})`}`;
 }
 
 /**

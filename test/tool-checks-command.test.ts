@@ -4,14 +4,15 @@
  * gitleaks on this machine through a real `git commit`.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { repoHome } from "../src/home.ts";
+import { checkChange } from "../src/turn-end/check-change.ts";
 import { FINDINGS_LOG } from "../src/turn-end/log.ts";
 import { which } from "../src/tools.ts";
-import { makeDir, write, writeRoles } from "./helpers.ts";
+import { makeDir, write, writeRoles, writeVitestTests } from "./helpers.ts";
 
 const ZITA = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = join(ZITA, "dist/cli.js");
@@ -42,11 +43,11 @@ function zitaRepo(checks: string[], files: Record<string, string> = {}): string 
   return root;
 }
 
-function loggedRuns(root: string): { stage: string; outcome: string; unavailable: { check: string }[] }[] {
+function loggedRuns(root: string): { stage: string; outcome: string; ran: string[]; unavailable: { check: string }[] }[] {
   return readFileSync(join(repoHome(root, env), FINDINGS_LOG), "utf8")
     .trim()
     .split("\n")
-    .map((line) => JSON.parse(line) as { type: string; stage: string; outcome: string; unavailable: { check: string }[] })
+    .map((line) => JSON.parse(line) as { type: string; stage: string; outcome: string; ran: string[]; unavailable: { check: string }[] })
     .filter((record) => record.type === "run");
 }
 
@@ -60,6 +61,8 @@ describe("the affected tests, with the repo's own vitest", () => {
       "src/clock.test.ts": 'import { expect, test } from "vitest";\nimport { tick } from "./clock.ts";\n\ntest("ticks", () => {\n  expect(tick()).toBe(1);\n});\n',
     });
     symlinkSync(join(ZITA, "node_modules"), join(root, "node_modules"));
+    // pigen's vitest commands, for the one project at the root.
+    writeVitestTests(root);
     return root;
   }
 
@@ -84,6 +87,62 @@ describe("the affected tests, with the repo's own vitest", () => {
     expect(stderr).toContain("BLD-2 · test failed: ticks. AssertionError: expected 2 to be 1");
     expect(stderr).toContain("(src/clock.test.ts) → quality-check › Fixing, not passing");
     expect(code).toBe(1);
+  });
+});
+
+/** Whether this machine's `python3` has pytest and its coverage plugin: the Python tests need both. */
+const PYTEST = spawnSync("python3", ["-c", "import pytest, pytest_cov"], { encoding: "utf8" }).status === 0;
+
+describe("a Python project's tests, with the repo's own test command", () => {
+  /** A repo whose tests run with pytest and coverage.py, given in `.zita/stack.json`. */
+  function pytestRepo(): string {
+    const root = zitaRepo(["BLD-2", "TST-8", "TST-19", "TST-21"], {
+      ".gitignore": ".pytest_cache\n__pycache__\n.coverage\n",
+      ".zita/roles.json": JSON.stringify({
+        projects: [{ name: "app", root: ".", roles: { domain: { include: ["app/**/*.py"] }, test: { include: ["tests/**/*.py"] } } }],
+      }),
+      ".zita/stack.json": JSON.stringify({
+        version: 1,
+        projects: {
+          // pytest cannot pick the tests a change affects: no related, so the full suite at push only.
+          app: { language: "python", tests: { command: ["python3", "-m", "pytest", "-q", "--junitxml={junit}", "--cov=app", "--cov-report=lcov:{lcov}"] } },
+        },
+      }),
+      "app/__init__.py": "",
+      "app/clock.py": "def tick():\n    return 1\n",
+      "tests/__init__.py": "",
+      "tests/test_clock.py": "from app.clock import tick\n\n\ndef test_ticks():\n    assert tick() == 1\n",
+    });
+    return root;
+  }
+
+  test.skipIf(!PYTEST)("a failing test and a new line no test runs block the push, read from JUnit XML and LCOV", () => {
+    const root = pytestRepo();
+    write(root, "app/clock.py", "def tick():\n    return 2\n\n\ndef tock():\n    return 3\n");
+
+    const { code, stderr } = zita(root, ["check", "push"]);
+
+    expect(stderr).toContain("BLD-2 · test failed: test_ticks. assert 2 == 1 (tests/test_clock.py) → quality-check › Fixing, not passing");
+    expect(stderr).toContain("TST-8 · 1 new statements are not run by any test (lines 6). Add the case that reaches them, or delete them (app/clock.py)");
+    expect(code).toBe(1);
+    // TST-21 reran the full suite on a copy, and found no test that both passed and failed.
+    expect(loggedRuns(root).at(-1)).toMatchObject({ stage: "push", outcome: "blocked", unavailable: [], ran: expect.arrayContaining(["BLD-2", "TST-8", "TST-19", "TST-21"]) });
+    expect(stderr).not.toContain("TST-21");
+  });
+
+  test.skipIf(!PYTEST)("the turn end and the commit run no test", async () => {
+    const root = pytestRepo();
+    write(root, "app/clock.py", "def tick():\n    return 2\n");
+
+    const turnEnd = await checkChange(root, join(root, ".zita"), "turn-end", { stateDir: makeDir("zita-state-") });
+    expect(turnEnd!.run.ran).not.toContain("BLD-2");
+    expect(turnEnd!.run.unavailable).toEqual([]);
+    expect(zita(root, ["check", "commit"]).code).toBe(0);
+    // pytest leaves its cache wherever it runs.
+    expect(existsSync(join(root, ".pytest_cache"))).toBe(false);
+
+    expect(zita(root, ["check", "push"]).code).toBe(1);
+    expect(existsSync(join(root, ".pytest_cache"))).toBe(true);
   });
 });
 

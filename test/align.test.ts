@@ -4,10 +4,11 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { ALIGN_SKILL_FILE, APPLIED_COMMAND, CLI_FILE, ROLES_COMMAND, STATUSES_COMMAND, TEST_RULES_COMMAND } from "../src/align.ts";
 import { CHECKS } from "../src/checks.ts";
 import zita, { OPENED_MESSAGE } from "../src/index.ts";
-import { checkTestRunner, checkTools, describeTools, type Machine } from "../src/machine.ts";
+import { checkTools, describeTools, type Machine } from "../src/machine.ts";
 import { GENERATED_END, GENERATED_START, INITIAL_NOTES, notesOf } from "../src/onboarding.ts";
 import { SKILLS } from "../src/skills.ts";
 import { allApplied, loadExtension, makeContext, makeDir, makeRepo, write, writeRoles } from "./helpers.ts";
+import { mapOf } from "./turn-end/fake-repo.ts";
 
 const OTHER_SKILLS = SKILLS.map((skill) => skill.name).filter((name) => name !== "choose-the-right-state");
 
@@ -164,18 +165,19 @@ describe("/zita align-harness", () => {
     );
   });
 
-  test("checks the test runner of each project the role map lists", async () => {
+  test("checks each test command .zita/stack.json gives, and says what to set when it gives none", async () => {
     const root = activeRepo();
-    writeRoles(root, [
-      { name: "api", root: "apps/api", roles: { test: { include: ["**/*.test.ts"] } } },
-      { name: "web", root: "apps/web", roles: { test: { include: ["**/*.test.ts"] } } },
-    ]);
-    write(root, "apps/api/package.json", JSON.stringify({ devDependencies: { vitest: "^5" } }));
-    write(root, "apps/web/package.json", JSON.stringify({ devDependencies: { jest: "^30" } }));
-    const { sent } = await runZita(root, "align-harness");
-    const prompt = sent[0]!.content as string;
-    expect(prompt).toContain(`- vitest (${join(root, "apps/api")}): declared but not installed.`);
-    expect(prompt).toContain(`- jest (${join(root, "apps/web")}): declared but not installed.`);
+    writeRoles(root, [{ name: "api", root: "apps/api", roles: { test: { include: ["**/*.test.ts"] } } }]);
+    const none = (await runZita(root, "align-harness")).sent[0]!.content as string;
+    expect(none).toContain(
+      "- test command: not set in .zita/stack.json: projects.<project>.tests (run the stack stage of /zita align-harness), so zita runs no tests. Install: write it in .zita/stack.json",
+    );
+
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { api: { tests: { command: ["./run-tests", "--junit={junit}"] } } } }));
+    const prompt = (await runZita(root, "align-harness", "session-2")).sent[0]!.content as string;
+    expect(prompt).toContain(
+      `- tests.command of api: the test command of api: its program ./run-tests is not found at ${join(root, "apps/api/run-tests")}. Install: install it, or fix it in .zita/stack.json`,
+    );
   });
 
   test("a second run starts from the file: the notes the skill wrote are in the message", async () => {
@@ -371,22 +373,22 @@ describe("tool check", () => {
     bundled: overrides.bundled ?? [],
   });
 
-  function vitestProject(installed: boolean): string {
-    const root = makeRepo();
-    write(root, "package.json", JSON.stringify({ devDependencies: { vitest: "^5" }, scripts: { test: "vitest run" } }));
-    write(root, "pnpm-lock.yaml", "");
-    if (installed) chmodSync(write(root, "node_modules/.bin/vitest", "#!/bin/sh\n"), 0o755);
-    return root;
-  }
+  /** The settings of a repo whose one test command runs `program`. */
+  const testsOf = (base: string, program: string) => ({
+    base,
+    stack: { file: "stack.json", problem: null, flags: [], projects: new Map([["unit", { language: null, tests: { command: [program, "{junit}"] } }]]) },
+    roles: mapOf([{ name: "unit", root: ".", roles: {} }]),
+  });
 
   test("with every tool present, nothing is missing", async () => {
-    const root = vitestProject(true);
+    const root = makeRepo();
+    chmodSync(write(root, "bin/test", "#!/bin/sh\n"), 0o755);
     const bundled = makeDir("zita-package-");
     write(bundled, "node_modules/@ast-grep/cli/package.json", JSON.stringify({ bin: { sg: "sg.js" } }));
     write(bundled, "node_modules/@ast-grep/cli/sg.js", "");
     const env = { TYPESAFE_API_KEY: "k", PI_LENS_HOME: lensHome(true) };
     const checks = await checkTools(
-      [root],
+      testsOf(root, "bin/test"),
       machine({
         path: [binDir(["git", "pi", "gitleaks"])],
         env,
@@ -409,9 +411,9 @@ describe("tool check", () => {
   });
 
   test("lists each missing tool with how to install it", async () => {
-    const root = vitestProject(false);
+    const root = makeRepo();
     const checks = await checkTools(
-      [root],
+      testsOf(root, "pytest"),
       machine({ path: [makeDir("zita-empty-")], nodeVersion: "22.3.0", bundled: [AST_GREP], env: { PI_LENS_HOME: lensHome(false) } }),
     );
     const text = describeTools(checks);
@@ -425,22 +427,8 @@ describe("tool check", () => {
       expect.stringMatching(/^- opengrep: not found; runs the security rules \(PRD-17\)\. Install: put opengrep on PATH/),
       expect.stringMatching(/^- opengrep rule pack: not found; the security rules opengrep runs \(PRD-17\); its licence keeps it out of zita\. Install: set ZITA_OPENGREP_RULES/),
       "- TYPESAFE_API_KEY: not set; reviews still run, but only exact duplicate findings are filtered. Install: export TYPESAFE_API_KEY=<key> before starting pi",
-      `- vitest (${root}): declared but not installed. Install: cd ${root} && pnpm install`,
+      "- tests.command of unit: the test command of unit: its program pytest is not found on PATH. Install: install it, or fix it in .zita/stack.json",
     ]);
   });
 
-  test("finds pytest for a Python project, and says when it cannot tell the runner", async () => {
-    const python = makeRepo();
-    write(python, "pyproject.toml", "[tool.pytest.ini_options]\n");
-    expect(await checkTestRunner(python, { PATH: binDir(["pytest"]) })).toMatchObject({ name: `pytest (${python})`, state: "ok" });
-    expect(await checkTestRunner(python, { PATH: "" })).toMatchObject({ state: "missing", install: "pip install pytest" });
-
-    const custom = makeRepo();
-    write(custom, "package.json", JSON.stringify({ scripts: { test: "node --test" } }));
-    expect(await checkTestRunner(custom, { PATH: "" })).toMatchObject({
-      state: "unknown",
-      detail: 'scripts.test is "node --test", a runner zita does not recognise',
-    });
-    expect(await checkTestRunner(makeRepo(), { PATH: "" })).toMatchObject({ state: "unknown", detail: "no package.json or pytest setup found" });
-  });
 });
