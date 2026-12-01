@@ -25,6 +25,24 @@ fixtures:
     - function saveSession() {}
 ${extra}`;
 
+/** A Python rule: `typing.cast` tells the type checker to stop checking. */
+const pythonRule = `id: no-typing-cast
+check: DAT-6
+roles: [domain]
+language: Python
+message: A cast tells the type checker to stop checking. Parse or narrow the value instead.
+rule:
+  pattern: cast($TYPE, $VALUE)
+fixtures:
+  invalid:
+    - user = cast(User, data)
+    - |
+      def load(data):
+          return cast(User, data)
+  valid:
+    - user = User.model_validate(data)
+`;
+
 /** A repo with zita on and `files` under `.zita/rules/`. */
 function repoWithRules(files: Record<string, string>): string {
   const root = makeRepo();
@@ -69,6 +87,18 @@ describe("zita test-rules", () => {
       ].join("\n"),
     );
     expect(stdout).toContain("2 rules: 1 pass, 1 fail, 0 refused.");
+  });
+
+  test("runs a Python rule's fixtures, and names the Python example that no longer behaves", () => {
+    const root = repoWithRules({ "casts.yml": pythonRule });
+    expect(run(root, "test-rules")).toMatchObject({ code: 0, stdout: expect.stringContaining("ok      no-typing-cast (DAT-6)") });
+
+    write(root, ".zita/rules/casts.yml", pythonRule.replace("    - user = User.model_validate(data)", "    - user = cast(Admin, data)"));
+    const { code, stdout } = run(root, "test-rules");
+    expect(code).toBe(1);
+    expect(stdout).toContain(
+      ["FAIL    no-typing-cast (DAT-6): it no longer matches its examples", "  valid example 1 is flagged:", "    user = cast(Admin, data)"].join("\n"),
+    );
   });
 
   test("fails on a refused rule", () => {
@@ -162,5 +192,21 @@ describe("the rule reader", () => {
     expect(findMatches(loaded!, "src/view.tsx", source)).toEqual([{ line: 1, quote: "function loadAndShow() { return <div />; }" }]);
     expect(findMatches(loaded!, "src/a.ts", "function loadAndShow() {}\n")).toHaveLength(1);
     expect(findMatches(loaded!, "src/a.js", "function loadAndShow() {}\n")).toEqual([]);
+  });
+
+  test("a Python rule reads .py and .pyi files with the Python grammar, and nothing else", async () => {
+    const root = repoWithRules({ "casts.yml": pythonRule });
+    const [loaded] = (await loadRules(join(root, ".zita"))).rules;
+    const source = "from typing import cast\n\nuser = cast(User, data)\nname = str(user)\n";
+    expect(findMatches(loaded!, "app/users.py", source)).toEqual([{ line: 3, quote: "cast(User, data)" }]);
+    expect(findMatches(loaded!, "app/users.pyi", source)).toHaveLength(1);
+    expect(findMatches(loaded!, "app/users.ts", "const user = cast(User, data);\n")).toEqual([]);
+  });
+
+  test("refuses a Python rule whose pattern does not compile", async () => {
+    const root = repoWithRules({ "casts.yml": pythonRule.replace("  pattern: cast($TYPE, $VALUE)", "  kind: nope") });
+    expect((await loadRules(join(root, ".zita"))).refused).toEqual([
+      { file: join(root, ".zita/rules/casts.yml"), rule: "no-typing-cast", problem: expect.stringContaining("the pattern does not compile") },
+    ]);
   });
 });

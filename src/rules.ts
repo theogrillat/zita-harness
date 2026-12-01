@@ -12,7 +12,8 @@
  */
 import { readdir, readFile } from "node:fs/promises";
 import { extname, join, relative } from "node:path";
-import { Lang, parse, type NapiConfig, type SgNode } from "@ast-grep/napi";
+import python from "@ast-grep/lang-python";
+import { Lang, parse, registerDynamicLanguage, type NapiConfig, type SgNode } from "@ast-grep/napi";
 import { parseAllDocuments } from "yaml";
 import { z } from "zod";
 import { findCheck, isCheckId, type CheckDefinition } from "./checks.ts";
@@ -22,6 +23,9 @@ import { isRole, placeOf, unmappedRoles, type Role, type RoleMap } from "./roles
 /** The rule folder's name inside a repo's `.zita/`. */
 export const RULES_DIR = "rules";
 
+// Python is not built into the engine: its grammar is registered once, when this module is first loaded.
+registerDynamicLanguage({ python });
+
 /** The languages a rule can be written for, and the files each one reads. */
 const LANGUAGES = {
   TypeScript: { lang: Lang.TypeScript, extensions: [".ts", ".mts", ".cts"] },
@@ -29,8 +33,11 @@ const LANGUAGES = {
   JavaScript: { lang: Lang.JavaScript, extensions: [".js", ".mjs", ".cjs", ".jsx"] },
   Html: { lang: Lang.Html, extensions: [".html", ".htm"] },
   Css: { lang: Lang.Css, extensions: [".css"] },
+  Python: { lang: "python", extensions: [".py", ".pyi"] },
 } as const;
 export type RuleLanguage = keyof typeof LANGUAGES;
+/** The grammar the engine parses a file with. */
+type Grammar = (typeof LANGUAGES)[RuleLanguage]["lang"];
 const LANGUAGE_NAMES = Object.keys(LANGUAGES) as [RuleLanguage, ...RuleLanguage[]];
 
 /** At most this many findings per rule and file revision, changed lines first. */
@@ -208,7 +215,7 @@ export function rulesWarning(set: RuleSet): string | null {
 }
 
 /** The grammar a rule written for `language` reads `file` with, or `null` when it does not read that file. */
-function grammarFor(language: RuleLanguage, file: string): Lang | null {
+function grammarFor(language: RuleLanguage, file: string): Grammar | null {
   const extension = extname(file).toLowerCase();
   // A TypeScript rule also reads TSX files, with the TSX grammar.
   if (language === "TypeScript" && extension === ".tsx") return Lang.Tsx;

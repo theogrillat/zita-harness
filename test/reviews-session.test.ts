@@ -694,6 +694,36 @@ describe("rules from .zita/rules/", () => {
     expect(status.message).toContain("Refused rules (2)");
     expect(status.message).toContain("- unknown-id (casts.yml): check: XYZ-1 is not a zita check ID");
   });
+
+  test("an edit to a Python file gets the finding of a rule written for Python", async () => {
+    const pythonRule = `id: no-typing-cast
+check: DAT-6
+roles: [domain]
+language: Python
+message: A cast tells the type checker to stop checking. Parse or narrow the value instead.
+rule:
+  pattern: cast($TYPE, $VALUE)
+fixtures:
+  invalid:
+    - user = cast(User, data)
+  valid:
+    - user = User.model_validate(data)
+`;
+    const roles = { projects: [{ name: "api", root: ".", roles: { domain: { include: ["app/**/*.py"] } } }] };
+    const root = zitaRepo({ "rules/casts.yml": pythonRule, "roles.json": JSON.stringify(roles) });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([]);
+
+    write(root, "app/users.py", "from typing import cast\n\nuser = cast(User, data)\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "app/users.py" }, isError: false });
+
+    await until(() => expect(pi.sent).toHaveLength(1));
+    const lines = findingLines(pi.sent[0]!);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^- [0-9a-f]+ app\/users\.py:3 DAT-6 No blind casts$/);
+    expect(pi.sent[0]!.content).toContain("cast(User, data) — A cast tells the type checker to stop checking.");
+  });
 });
 
 describe("lint from .zita/lint.json", () => {

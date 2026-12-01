@@ -37,6 +37,7 @@
     "typebox": "*"
   },
   "dependencies": {
+    "@ast-grep/lang-python": "^0.0.6",
     "@ast-grep/napi": "^0.51.3",
     "@biomejs/wasm-nodejs": "2.6.8",
     "@stryker-mutator/core": "^10.1.1",
