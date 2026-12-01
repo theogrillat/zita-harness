@@ -63,8 +63,17 @@ export function refusedDecision(
   decision: Decision,
   dispute: DisputeState | null = null,
 ): string | null {
-  if (dispute === "upheld" && decision !== "accept")
-    return "This finding was disputed and the dispute was upheld: the finding is right. It cannot be disputed again or rejected: fix it and accept it.";
+  switch (dispute) {
+    case "upheld":
+      // Upheld blocks everywhere, whatever the check's own setting: it is fixed.
+      return decision === "accept"
+        ? null
+        : "This finding was disputed and the dispute was upheld: the finding is right. It cannot be disputed again or rejected: fix it and accept it.";
+    case "open":
+    case "waived":
+    case null:
+      break;
+  }
   if (blocking && decision === "reject")
     return "This finding comes from a blocking check: it cannot be rejected. Fix it and accept it, or dispute it with your reason if you believe the check is wrong.";
   if (!blocking && decision === "dispute")

@@ -5,7 +5,7 @@
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { DISPUTES_FILE, disputeId, readDisputes, recordDispute, settleDispute, withDisputes } from "../../src/turn-end/disputes.ts";
+import { DISPUTES_FILE, disputeId, putToAgent, readDisputes, recordDispute, settleDispute, withDisputes } from "../../src/turn-end/disputes.ts";
 import type { CheckFinding } from "../../src/turn-end/findings.ts";
 import { FINDINGS_LOG } from "../../src/turn-end/log.ts";
 import type { CheckRun, Stage } from "../../src/turn-end/run.ts";
@@ -71,6 +71,14 @@ describe("a finding with a dispute", () => {
     expect(log).toEqual([
       expect.objectContaining({ type: "settlement", id, check: "DAT-6", state: "waived", settledBy: "judge", reason: "it is parsed", file: "src/user.ts" }),
       expect.objectContaining({ type: "settlement", id, check: "DAT-6", state: "upheld", settledBy: "person", reason: "parse at the edge" }),
+    ]);
+  });
+
+  test("is put to the agent after an edit unless waived, and at turn end only when upheld", () => {
+    expect((["open", "upheld", "waived"] as const).map((state) => [putToAgent(state, "edit"), putToAgent(state, "turn-end")])).toEqual([
+      [true, false],
+      [true, true],
+      [false, false],
     ]);
   });
 

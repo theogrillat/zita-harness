@@ -22,6 +22,12 @@ const VERDICT_OF = { waive: "waived", uphold: "upheld" } as const satisfies Reco
 type SettleWord = keyof typeof VERDICT_OF;
 const isSettleWord = (word: string | undefined): word is SettleWord => word === "waive" || word === "uphold";
 
+/** What a settlement does, as the person who made it is told. */
+const EFFECT: Record<Verdict, string> = {
+  waived: "Its finding is a note everywhere.",
+  upheld: "Its finding blocks everywhere until it is fixed, and cannot be disputed again.",
+};
+
 /** What the arguments ask for, or undefined when they are not the command's. */
 export type DisputesRequest = { kind: "list"; json: boolean } | { kind: "settle"; verdict: Verdict; id: string; reason: string };
 
@@ -125,9 +131,5 @@ export async function runDisputes(cwd: string, request: DisputesRequest): Promis
           : "A settlement needs a reason.",
     };
   const { settled } = result;
-  return {
-    text: `Dispute ${request.id} (${settled.check}${settled.file === "" ? "" : `, ${settled.file}`}) is ${settled.state}. ${
-      settled.state === "waived" ? "Its finding is a note everywhere." : "Its finding blocks everywhere until it is fixed, and cannot be disputed again."
-    }`,
-  };
+  return { text: `Dispute ${request.id} (${settled.check}${settled.file === "" ? "" : `, ${settled.file}`}) is ${settled.state}. ${EFFECT[request.verdict]}` };
 }

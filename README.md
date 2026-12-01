@@ -521,7 +521,7 @@ The rules, lint and type check run here too, on the same change: see [Rules, lin
 
 When a run has a blocking finding, the agent is sent back once with every finding of the run, blocking or not. They go through the reviewers' decision step: the agent's other tool calls are refused until it decides each one with `zita_decide`, and each decision shows as the same card, labelled `turn-end check`. A blocking finding is fixed (accept) or disputed, a non-blocking one accepted or rejected (see [Blocking checks](#blocking-checks-fix-or-dispute)). Each turn-end check says per finding whether it blocks; the repo's `blocking` override for the ID replaces that, except for a finding that says its check did not run, which always blocks.
 
-A finding whose [dispute](#disputes) is open or waived is not put to the agent again: it neither sends it back nor joins the findings it is sent back with. Each open one is shown to the developer at turn end, with its dispute, as waiting for a person. A finding whose dispute was upheld blocks and sends the agent back, and `dispute` is refused on it.
+A finding whose [dispute](#disputes) is open or waived is not put to the agent again: it neither sends it back nor joins the findings it is sent back with. The developer is shown each one at turn end with its dispute: an open one as waiting for a person, a waived one as a note. A finding whose dispute was upheld blocks and sends the agent back, and `dispute` is refused on it.
 
 When the agent stops again having changed nothing, and no blocking finding is new, the turn ends and zita shows the developer what is left standing. An edit makes it a new change: it is checked again and can be sent back again. A run with only non-blocking findings sends nothing back and is only recorded, except a [judged check](#judged-checks)'s new verdict, which is put to the agent once. With the reviews toggled off (`/zita toggle`), the agent is not sent back and the developer is shown the blocking findings.
 
@@ -547,7 +547,7 @@ A dispute is in one of three states. The rules are the same in every session, wa
 |---|---|---|---|---|
 | open | put to the agent as before; disputing it again replaces the reason | not put to the agent again; shown to the developer | a note | blocks (when the finding blocks) |
 | upheld | put to the agent; `dispute` and `reject` are refused: it is fixed | sends the agent back; `dispute` is refused | blocks | blocks |
-| waived | not put to the agent | a note | a note | a note |
+| waived | not put to the agent | not put to the agent; shown to the developer as a note | a note | a note |
 
 Each problem has one dispute; its ID is a short hash of the problem (source, check ID, file and flagged code), the same in every run. A line of `disputes.jsonl` written before disputes had a state reads as open. A settled line adds `state`, `settledBy` (`person` or `judge`), `settledAt` and `settledReason`.
 
@@ -563,7 +563,7 @@ node <zita>/dist/cli.js disputes uphold <id> <reason>     # the finding is right
 - Settling needs a reason. Any dispute can be settled again, so a person can reverse a judge's verdict, or their own.
 - Only a person settles: in a shell pi started (the agent's included, where `PI_CODING_AGENT` is set) `zita disputes waive|uphold` is refused, and says to use `/zita disputes` in pi or a terminal outside pi. Listing works anywhere.
 - Each settlement adds a `settlement` line to the findings log, and the [summary](#the-findings-summary) counts waived and upheld per check.
-- It works whether or not zita is on, anywhere inside a git repo. It exits 1 when the folder is in no git repo, the ID is unknown, or a settlement is refused; 0 otherwise.
+- It works whether or not zita is on, anywhere inside a git repo. It exits 1 when the folder is in no git repo, the ID is unknown, or a settlement is refused; 2 when the arguments are not the command's (a settlement with no reason, for one); 0 otherwise.
 
 ## The findings log
 

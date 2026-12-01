@@ -20,8 +20,8 @@
  * A record whose check ran again and found nothing like it is dropped, so the
  * file only holds disputes still standing.
  */
-import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { CheckFinding, ShownDispute } from "./findings.ts";
@@ -109,9 +109,12 @@ export async function readDisputes(dir: string): Promise<Dispute[]> {
   });
 }
 
+/** Replaces the file in one step, through a temporary file renamed over it, so no reader sees it half written. */
 async function writeDisputes(dir: string, disputes: readonly Dispute[]): Promise<void> {
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, DISPUTES_FILE), disputes.map((dispute) => `${JSON.stringify(dispute)}\n`).join(""));
+  const temporary = join(dir, `${DISPUTES_FILE}.${String(process.pid)}.${randomUUID()}`);
+  await writeFile(temporary, disputes.map((dispute) => `${JSON.stringify(dispute)}\n`).join(""));
+  await rename(temporary, join(dir, DISPUTES_FILE));
 }
 
 /** The dispute of the same problem as `key`, or undefined. The latest wins, should an older file hold two. */
@@ -167,6 +170,22 @@ export function shownDispute(dispute: Dispute): ShownDispute {
   return dispute.state === "open"
     ? { ...agent, state: "open" }
     : { ...agent, state: dispute.state, settledBy: dispute.settledBy, settledAt: dispute.settledAt, settledReason: dispute.settledReason };
+}
+
+/**
+ * Whether a finding with a dispute in `state` is put to the agent: after an
+ * edit, unless a person waived it; at turn end, only when it was upheld (an
+ * open one waits for a person and does not send the agent back again).
+ */
+export function putToAgent(state: DisputeState, when: "edit" | "turn-end"): boolean {
+  switch (state) {
+    case "upheld":
+      return true;
+    case "waived":
+      return false;
+    case "open":
+      return when === "edit";
+  }
 }
 
 /** Whether a finding with this dispute blocks at `stage`. */

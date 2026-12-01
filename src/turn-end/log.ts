@@ -1,5 +1,6 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import type { Settler, Verdict } from "./disputes.ts";
 import type { CheckFinding, CodeSource } from "./findings.ts";
 import type { CheckRun, Stage } from "./run.ts";
 
@@ -57,8 +58,8 @@ export interface LoggedSettlement {
   /** The dispute's ID. */
   id: string;
   check: string;
-  state: "upheld" | "waived";
-  settledBy: "person" | "judge";
+  state: Verdict;
+  settledBy: Settler;
   /** The settler's reason. */
   reason: string;
   title: string;
