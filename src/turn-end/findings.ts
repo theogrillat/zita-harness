@@ -3,6 +3,7 @@ import type { Repo } from "./repo.ts";
 import type { Stage } from "./run.ts";
 import type { Toolbox, Where } from "./toolbox.ts";
 import type { Role } from "../roles.ts";
+import type { Settler, Verdict } from "./disputes.ts";
 
 /**
  * What runs again at a gate, besides the turn-end checks: the repo's rules,
@@ -10,12 +11,24 @@ import type { Role } from "../roles.ts";
  */
 export type CodeSource = "rule" | "lint" | "types";
 
-/** The dispute an agent made on the same problem in a pi session, shown with the finding. */
-export interface ShownDispute {
+/** What the agent said when it disputed the problem. */
+interface AgentDispute {
+  /** The dispute's ID, which `zita disputes waive|uphold` takes. */
+  id: string;
   reason: string;
   /** When it was made, ISO 8601. */
   time: string;
 }
+
+/** The dispute an agent made on the same problem in a pi session, shown with the finding, in its state. */
+export type ShownDispute =
+  | (AgentDispute & { state: "open" })
+  | (AgentDispute & {
+      state: Verdict;
+      settledBy: Settler;
+      settledAt: string;
+      settledReason: string;
+    });
 
 /** What a turn-end check reports. A blocking finding sends the agent back; a non-blocking one is recorded. */
 export interface CheckFinding {
@@ -33,7 +46,7 @@ export interface CheckFinding {
   by?: string;
   /** The flagged code, from the first line of the match. */
   quote?: string;
-  /** The agent's dispute of this problem, when it made one. It clears nothing: the finding still blocks. */
+  /** The agent's dispute of this problem, when it made one; its state decides whether the finding blocks. */
   dispute?: ShownDispute;
   /**
    * A judged check's verdict: `new` when the judge gave it in this run, so the
@@ -83,10 +96,21 @@ export interface GitCheck extends TurnEndCheck {
   run(repo: Repo, layout: Layout): Found[];
 }
 
+const DAY = "YYYY-MM-DD".length;
+
 /** How a dispute reads under its finding. */
 export function describeDispute(dispute: ShownDispute): string {
-  return `disputed by the agent: “${dispute.reason}”. A dispute clears nothing: it still blocks until a person settles it.`;
+  const agent = `disputed by the agent (dispute ${dispute.id}): “${dispute.reason}”.`;
+  switch (dispute.state) {
+    case "open":
+      return `${agent} Open until a person settles it with \`zita disputes waive|uphold ${dispute.id} <reason>\`: it does not stop a commit, it stops the push.`;
+    case "waived":
+      return `${agent} Waived by the ${dispute.settledBy} on ${dispute.settledAt.slice(0, DAY)}: “${dispute.settledReason}”. A note: it blocks nowhere.`;
+    case "upheld":
+      return `${agent} Upheld by the ${dispute.settledBy} on ${dispute.settledAt.slice(0, DAY)}: “${dispute.settledReason}”. It blocks until it is fixed, and cannot be disputed again.`;
+  }
 }
+
 
 /** A finding as shown to a person: its line, then its dispute on the next line when it has one. */
 export function showFinding(finding: CheckFinding): string {

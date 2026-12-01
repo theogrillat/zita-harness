@@ -1,5 +1,6 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import type { Settler, Verdict } from "./disputes.ts";
 import type { CheckFinding, CodeSource } from "./findings.ts";
 import type { CheckRun, Stage } from "./run.ts";
 
@@ -50,6 +51,26 @@ export async function logDecision(dir: string, entry: LoggedDecision, time = new
   const record = { type: "decision", time: time.toISOString(), ...entry };
   await mkdir(dir, { recursive: true });
   await appendFile(join(dir, FINDINGS_LOG), `${JSON.stringify(record)}\n`);
+}
+
+/** A person's or the judge's settlement of one dispute, as the findings log keeps it. */
+export interface LoggedSettlement {
+  /** The dispute's ID. */
+  id: string;
+  check: string;
+  state: Verdict;
+  settledBy: Settler;
+  /** The settler's reason. */
+  reason: string;
+  title: string;
+  /** Absent for a finding with no file. */
+  file?: string | undefined;
+}
+
+/** Appends a dispute's settlement to the findings log in `dir`, so the summary can count waived and upheld per check. */
+export async function logSettlement(dir: string, entry: LoggedSettlement, time = new Date()): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  await appendFile(join(dir, FINDINGS_LOG), `${JSON.stringify({ type: "settlement", time: time.toISOString(), ...entry })}\n`);
 }
 
 /**

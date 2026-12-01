@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { formatSummary, isDay, NO_CHECK, parseLog, readSince, summarize, summarizeLog } from "../src/findings-summary.ts";
 import { repoHome } from "../src/home.ts";
-import { FINDINGS_LOG, logDecision, logRun } from "../src/turn-end/log.ts";
+import { FINDINGS_LOG, logDecision, logRun, logSettlement } from "../src/turn-end/log.ts";
 import { makeDir, makeRepo } from "./helpers.ts";
 
 const CLI = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "dist/cli.js");
@@ -53,15 +53,16 @@ describe("summarising the findings log", () => {
       "Findings since 2026-01-06: 1 run (1 push) and 4 decisions, 2026-01-06 to 2026-01-06.",
       "fired: the runs (turn end, commit, push) that logged its findings, plus the findings the agent decided after an edit.",
       "files: the files those runs found them in. rejected, disputed: of the findings the agent decided.",
+      "waived, upheld: the disputes settled as wrong here or right, by a person or the judge.",
       "",
-      "     fired    runs   files decided    rejected      disputed  skill / check",
-      "         4       1       1       3      1  33%        1  33%  choose-the-right-state",
-      "         3       1       1       2      0   0%        1  50%    DAT-6 No blind casts",
-      "                                                                  disputed 2026-01-06: “the library types it as any”",
-      '         1       0       0       1      1 100%        0   0%    DAT-5 No fake "nothing"',
-      "                                                                  rejected 2026-01-06: “user is never null here”",
-      "         1       0       0       1      0   0%        0   0%  (no check)",
-      "         1       0       0       1      0   0%        0   0%    (no check)",
+      "     fired    runs   files decided    rejected      disputed  waived  upheld  skill / check",
+      "         4       1       1       3      1  33%        1  33%       0       0  choose-the-right-state",
+      "         3       1       1       2      0   0%        1  50%       0       0    DAT-6 No blind casts",
+      "                                                                                  disputed 2026-01-06: “the library types it as any”",
+      '         1       0       0       1      1 100%        0   0%       0       0    DAT-5 No fake "nothing"',
+      "                                                                                  rejected 2026-01-06: “user is never null here”",
+      "         1       0       0       1      0   0%        0   0%       0       0  (no check)",
+      "         1       0       0       1      0   0%        0   0%       0       0    (no check)",
       "",
       "1 line of the log could not be read and was left out.",
     ]);
@@ -74,10 +75,26 @@ describe("summarising the findings log", () => {
         '{"type":"finding","time":"2026-01-05T10:00:00.000Z","stage":"commit","check":"SIM-1","file":"a.ts"}',
       ].join("\n"),
     );
-    expect(formatSummary(summarize(records)).split("\n").slice(5)).toEqual([
-      "         1       1       1       0      0   -        0   -  design-doctrine",
-      "         1       1       1       0      0   -        0   -    SIM-1 No dead code",
+    expect(formatSummary(summarize(records)).split("\n").slice(6)).toEqual([
+      "         1       1       1       0      0   -        0   -       0       0  design-doctrine",
+      "         1       1       1       0      0   -        0   -       0       0    SIM-1 No dead code",
     ]);
+  });
+
+  test("counts the disputes waived and upheld per check, from the settlements a person or the judge made", async () => {
+    const dir = makeDir("zita-log-");
+    const time = new Date("2026-01-05T10:00:00.000Z");
+    await logSettlement(dir, { id: "aaaa1111", check: "DAT-6", state: "waived", settledBy: "person", reason: "parsed upstream", title: "DAT-6 No blind casts", file: "a.ts" }, time);
+    await logSettlement(dir, { id: "bbbb2222", check: "DAT-6", state: "upheld", settledBy: "person", reason: "parse it", title: "DAT-6 No blind casts" }, time);
+    await logSettlement(dir, { id: "cccc3333", check: "DAT-6", state: "waived", settledBy: "judge", reason: "fine here", title: "DAT-6 No blind casts" }, time);
+    const { records, unreadable } = parseLog(readFileSync(join(dir, FINDINGS_LOG), "utf8"));
+    expect(unreadable).toBe(0);
+    const [skill] = summarize(records).skills;
+    expect(skill).toMatchObject({ skill: "choose-the-right-state", waived: 2, upheld: 1 });
+    expect(skill!.checks).toEqual([expect.objectContaining({ check: "DAT-6", fired: 0, decided: 0, waived: 2, upheld: 1 })]);
+    expect(formatSummary(summarize(records)).split("\n").at(-1)).toBe(
+      "         0       0       0       0      0   -        0   -       2       1    DAT-6 No blind casts",
+    );
   });
 
   test("says so when there is nothing to show", () => {

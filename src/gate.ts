@@ -35,7 +35,8 @@ function howToFix(stage: HookStage): string[] {
     "- Each one ends with `→ skill › Section`. That section of the zita skill says how to change the code; in a pi session with zita, the agent has the skill.",
     "- Don't look at how a finding was produced. The skill section is the answer.",
     `- Fix them, then ${stage === "commit" ? "stage the fix and commit" : "commit the fix and push"} again.`,
-    "- If one looks wrong, leave the code as it is and raise it with whoever keeps the repo's .zita/. A finding the agent disputed in a pi session still blocks here, with its dispute shown under it: a dispute is recorded, it clears nothing. You decide.",
+    "- If one looks wrong, leave the code as it is and raise it with whoever keeps the repo's .zita/.",
+    "- A finding the agent disputed in a pi session shows its dispute under it. An open dispute stops the push, and an upheld one stops every stage: you decide. `zita disputes` lists them; `zita disputes waive <id> <reason>` makes one a note, `zita disputes uphold <id> <reason>` sends it back to be fixed.",
   ];
 }
 
