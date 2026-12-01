@@ -48,6 +48,7 @@
     "knip": "^6.46.1",
     "minimatch": "^10.2.6",
     "pino": "^10.4.0",
+    "smol-toml": "^1.9.1",
     "ts-morph": "^28.0.0",
     "typescript": "^6.0.3",
     "yaml": "^2.9.1",

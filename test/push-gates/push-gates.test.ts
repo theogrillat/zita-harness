@@ -332,6 +332,19 @@ describe("DES-15 one reason to change", () => {
     ]);
   });
 
+  test("reads Python: shared code changed alongside three features", () => {
+    const shared = "apps/server/src/common/store.py";
+    const pyFeature = (name: string) => `apps/server/src/features/${name}/service.py`;
+    const findings = runGate(
+      reasonsToChangeGate,
+      fakeHistory({ commits: [[shared, pyFeature("chat")], [shared, pyFeature("files")], [shared, pyFeature("health")]] }),
+      fakeCode({}),
+      fakeRepo({ base: { [shared]: "a" }, head: { [shared]: "b" } }),
+    );
+
+    expect(findings).toMatchObject([{ check: "DES-15", file: shared, message: /alongside 3 different features \(chat, files, health\)/ }]);
+  });
+
   test("says nothing for two features, or for a file inside a feature", () => {
     const history = fakeHistory({ commits: [[SHARED, feature("chat"), feature("files")], [feature("chat"), feature("files"), feature("health")]] });
     const findings = runGate(
@@ -412,6 +425,18 @@ describe("DES-23 core code redone soon after", () => {
     expect(findings).toMatchObject([
       { check: "DES-23", blocking: false, file: SHARED, message: /^this change rewrites 5 lines written less than 14 days ago \(the newest 2 days ago\)/ },
     ]);
+  });
+
+  test("reads Python: shared code whose young lines are rewritten", () => {
+    const shared = "apps/server/src/common/store.py";
+    const findings = runGate(
+      redoneSoonGate,
+      fakeHistory({ lineAgesInDays: { [shared]: [3, 3, 2, 9, 9, 200] } }),
+      fakeCode({}),
+      fakeRepo({ base: { [shared]: OLD }, head: { [shared]: NEW } }),
+    );
+
+    expect(findings).toMatchObject([{ check: "DES-23", file: shared, message: /^this change rewrites 5 lines/ }]);
   });
 
   test("says nothing when the rewritten lines are old, or the file is a feature's", () => {
