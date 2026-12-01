@@ -14,7 +14,12 @@ function cutOff(text: string): string {
 
 /** The text of a piece of code under a heading, cut off when it is very long. */
 export function excerpt(heading: string, code: Node): string {
-  return `${heading}:\n${cutOff(code.getText())}`;
+  return excerptOf(heading, code.getText());
+}
+
+/** Text of code under a heading, cut off when it is very long. */
+export function excerptOf(heading: string, text: string): string {
+  return `${heading}:\n${cutOff(text)}`;
 }
 
 /** The production files the change touched: added or modified, not tests. */
