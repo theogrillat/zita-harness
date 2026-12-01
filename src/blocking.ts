@@ -7,6 +7,7 @@
  * check ID in `.zita/checks.json`, for every finding of that ID whatever its
  * source.
  */
+import type { DisputeState } from "./turn-end/disputes.ts";
 
 /** What produces a per-edit finding. Types come in a later ticket; its default is set here. */
 export type FindingSource = "rule" | "lint" | "types" | "reviewer";
@@ -55,8 +56,24 @@ export type Decision = (typeof DECISIONS)[number];
 /**
  * Why a decision is refused for a finding, or `null` when it is allowed.
  * Blocking: accept (the agent will fix it) or dispute. Non-blocking: accept or reject.
+ * A finding whose dispute was upheld is fixed: it can only be accepted.
  */
-export function refusedDecision(blocking: boolean, decision: Decision): string | null {
+export function refusedDecision(
+  blocking: boolean,
+  decision: Decision,
+  dispute: DisputeState | null = null,
+): string | null {
+  switch (dispute) {
+    case "upheld":
+      // Upheld blocks everywhere, whatever the check's own setting: it is fixed.
+      return decision === "accept"
+        ? null
+        : "This finding was disputed and the dispute was upheld: the finding is right. It cannot be disputed again or rejected: fix it and accept it.";
+    case "open":
+    case "waived":
+    case null:
+      break;
+  }
   if (blocking && decision === "reject")
     return "This finding comes from a blocking check: it cannot be rejected. Fix it and accept it, or dispute it with your reason if you believe the check is wrong.";
   if (!blocking && decision === "dispute")

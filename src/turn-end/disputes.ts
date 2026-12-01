@@ -1,26 +1,44 @@
 /**
- * The disputes an agent made, kept on the machine so that every gate can show
+ * The disputes an agent made, kept on the machine so that every gate can read
  * them: the turn end, and the commit and push hooks, which run outside pi.
  *
  * A dispute is written when the agent makes it, in zita's folder for the
  * checkout (`disputes.jsonl`), never in the repo. A gate matches a finding to
  * a dispute by what produced it, its check ID, its file and the flagged code
- * (or, for a turn-end check, its message): not by its line, which moves. A
- * match shows the dispute under the finding; it clears nothing, the finding
- * still blocks. A record whose check ran again and found nothing like it is
- * dropped, so the file only holds disputes still standing.
+ * (or, for a turn-end check, its message): not by its line, which moves.
+ *
+ * A dispute is open until it is settled: upheld (the finding is right, fix it)
+ * or waived (the finding is wrong here). A person settles it with
+ * `zita disputes`; the judge may settle it too (its own ticket), and a person
+ * can reverse the judge's verdict. The gates treat each state as follows:
+ *
+ * - waived: a note everywhere, never put to the agent again;
+ * - upheld: blocks everywhere, and cannot be disputed again;
+ * - open: not put to the agent again at turn end, a note at commit, and it
+ *   stops the push.
+ *
+ * A record whose check ran again and found nothing like it is dropped, so the
+ * file only holds disputes still standing.
  */
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import type { CheckFinding } from "./findings.ts";
-import { CHECK_FAILED, type CheckRun } from "./run.ts";
+import type { CheckFinding, ShownDispute } from "./findings.ts";
+import { logSettlement } from "./log.ts";
+import { CHECK_FAILED, type CheckRun, type Stage } from "./run.ts";
 
 /** The disputes file's name inside zita's folder for one checkout. */
 export const DISPUTES_FILE = "disputes.jsonl";
 
-const DisputeSchema = z.object({
-  time: z.string(),
+/** Who settled a dispute: a person, with `zita disputes`, or the judge at turn end. */
+export const SETTLERS = ["person", "judge"] as const;
+export type Settler = (typeof SETTLERS)[number];
+/** How a dispute is settled: the finding is right (`upheld`) or wrong here (`waived`). */
+export const VERDICTS = ["upheld", "waived"] as const;
+export type Verdict = (typeof VERDICTS)[number];
+
+const KeySchema = z.object({
   /** What produced the finding: a rule, lint, the type check, or a turn-end check. */
   source: z.enum(["rule", "lint", "types", "turn-end"]),
   check: z.string(),
@@ -28,13 +46,32 @@ const DisputeSchema = z.object({
   file: z.string(),
   /** The flagged code, or the message of a turn-end check's finding. */
   text: z.string(),
+});
+const AgentSchema = KeySchema.extend({
+  /** When the agent disputed it, ISO 8601. */
+  time: z.string(),
   title: z.string(),
+  /** The agent's reason. */
   reason: z.string(),
 });
+const OpenSchema = AgentSchema.extend({ state: z.literal("open") });
+const SettledSchema = AgentSchema.extend({
+  state: z.enum(VERDICTS),
+  settledBy: z.enum(SETTLERS),
+  settledAt: z.string(),
+  /** The settler's reason. */
+  settledReason: z.string(),
+});
+/** A line of the file. A line written before disputes had a state reads as open. */
+const DisputeSchema = z.preprocess(
+  (value) => (typeof value === "object" && value !== null && !("state" in value) ? { ...value, state: "open" } : value),
+  z.discriminatedUnion("state", [OpenSchema, SettledSchema]),
+);
 export type Dispute = z.infer<typeof DisputeSchema>;
+export type DisputeState = Dispute["state"];
 
 /** What makes a dispute and a finding the same problem. */
-export type DisputeKey = Pick<Dispute, "source" | "check" | "file" | "text">;
+export type DisputeKey = z.infer<typeof KeySchema>;
 
 /** The key of a gate's finding. */
 export function keyOf(finding: CheckFinding): DisputeKey {
@@ -43,6 +80,14 @@ export function keyOf(finding: CheckFinding): DisputeKey {
 
 function sameKey(left: DisputeKey, right: DisputeKey): boolean {
   return left.source === right.source && left.check === right.check && left.file === right.file && left.text.trim() === right.text.trim();
+}
+
+/** A dispute's ID: short, and the same for the same problem in every run, since it comes from its key. */
+export function disputeId(key: DisputeKey): string {
+  return createHash("sha256")
+    .update(JSON.stringify([key.source, key.check, key.file, key.text.trim()]))
+    .digest("hex")
+    .slice(0, 8);
 }
 
 /** Every dispute in `dir`, oldest first. A line that cannot be read is skipped. */
@@ -64,30 +109,116 @@ export async function readDisputes(dir: string): Promise<Dispute[]> {
   });
 }
 
-/** Writes one dispute as the agent makes it. */
-export async function recordDispute(dir: string, dispute: Omit<Dispute, "time">, time = new Date()): Promise<void> {
+/** Replaces the file in one step, through a temporary file renamed over it, so no reader sees it half written. */
+async function writeDisputes(dir: string, disputes: readonly Dispute[]): Promise<void> {
   await mkdir(dir, { recursive: true });
-  await appendFile(join(dir, DISPUTES_FILE), `${JSON.stringify({ time: time.toISOString(), ...dispute })}\n`);
+  const temporary = join(dir, `${DISPUTES_FILE}.${String(process.pid)}.${randomUUID()}`);
+  await writeFile(temporary, disputes.map((dispute) => `${JSON.stringify(dispute)}\n`).join(""));
+  await rename(temporary, join(dir, DISPUTES_FILE));
+}
+
+/** The dispute of the same problem as `key`, or undefined. The latest wins, should an older file hold two. */
+export function disputeOf(disputes: readonly Dispute[], key: DisputeKey): Dispute | undefined {
+  return disputes.findLast((dispute) => sameKey(dispute, key));
 }
 
 /**
- * Shows each finding of `run` with the latest dispute of the same problem, and
- * drops from `dir` the disputes whose check ran here and found nothing like
- * them. A check that failed to run drops nothing.
+ * Writes one dispute as the agent makes it: open, in place of any earlier
+ * dispute of the same problem, so each problem has one.
  */
-export async function withDisputes(dir: string, run: CheckRun): Promise<CheckRun> {
+export async function recordDispute(dir: string, dispute: Omit<Dispute, "time" | "state" | "settledBy" | "settledAt" | "settledReason">, time = new Date()): Promise<void> {
+  const others = (await readDisputes(dir)).filter((known) => !sameKey(known, dispute));
+  await writeDisputes(dir, [...others, { time: time.toISOString(), ...dispute, state: "open" }]);
+}
+
+/** Why a dispute could not be settled. */
+export type SettleProblem = { kind: "unknown"; id: string } | { kind: "no-reason" };
+
+/**
+ * Settles the dispute `id` in `dir`: upheld or waived, by `settledBy`, with
+ * its reason. Any dispute can be settled again, so a person can reverse a
+ * judge's verdict. The settlement also goes to the findings log.
+ */
+export async function settleDispute(
+  dir: string,
+  id: string,
+  settlement: { verdict: Verdict; by: Settler; reason: string },
+  time = new Date(),
+): Promise<{ settled: Dispute } | { problem: SettleProblem }> {
+  const reason = settlement.reason.trim();
+  if (reason === "") return { problem: { kind: "no-reason" } };
+  const disputes = await readDisputes(dir);
+  const index = disputes.findIndex((dispute) => disputeId(dispute) === id);
+  const dispute = disputes[index];
+  if (dispute === undefined) return { problem: { kind: "unknown", id } };
+  // The agent's part, without any earlier settlement.
+  const settled: Dispute = {
+    ...AgentSchema.parse(dispute),
+    state: settlement.verdict,
+    settledBy: settlement.by,
+    settledAt: time.toISOString(),
+    settledReason: reason,
+  };
+  await writeDisputes(dir, disputes.with(index, settled));
+  await logSettlement(dir, { id, check: dispute.check, state: settlement.verdict, settledBy: settlement.by, reason, title: dispute.title, ...(dispute.file === "" ? {} : { file: dispute.file }) }, time);
+  return { settled };
+}
+
+/** How a dispute shows under its finding. */
+export function shownDispute(dispute: Dispute): ShownDispute {
+  const agent = { id: disputeId(dispute), reason: dispute.reason, time: dispute.time };
+  return dispute.state === "open"
+    ? { ...agent, state: "open" }
+    : { ...agent, state: dispute.state, settledBy: dispute.settledBy, settledAt: dispute.settledAt, settledReason: dispute.settledReason };
+}
+
+/**
+ * Whether a finding with a dispute in `state` is put to the agent: after an
+ * edit, unless a person waived it; at turn end, only when it was upheld (an
+ * open one waits for a person and does not send the agent back again).
+ */
+export function putToAgent(state: DisputeState, when: "edit" | "turn-end"): boolean {
+  switch (state) {
+    case "upheld":
+      return true;
+    case "waived":
+      return false;
+    case "open":
+      return when === "edit";
+  }
+}
+
+/** Whether a finding with this dispute blocks at `stage`. */
+function blocksWith(state: DisputeState, stage: Stage, blocking: boolean): boolean {
+  switch (state) {
+    case "waived":
+      return false;
+    case "upheld":
+      return true;
+    case "open":
+      return stage === "push" && blocking;
+  }
+}
+
+/**
+ * Shows each finding of `run` with the dispute of the same problem, and
+ * whether it blocks at `stage` given that dispute's state. Drops from `dir`
+ * the disputes whose check ran here and found nothing like them. A check that
+ * failed to run, or did not run, drops nothing.
+ */
+export async function withDisputes(dir: string, run: CheckRun, stage: Stage): Promise<CheckRun> {
   const disputes = await readDisputes(dir);
   if (disputes.length === 0) return run;
   const findings = run.findings.map((finding) => {
-    const key = keyOf(finding);
-    const latest = disputes.findLast((dispute) => sameKey(dispute, key));
-    return latest === undefined ? finding : { ...finding, dispute: { reason: latest.reason, time: latest.time } };
+    const dispute = disputeOf(disputes, keyOf(finding));
+    return dispute === undefined
+      ? finding
+      : { ...finding, blocking: blocksWith(dispute.state, stage, finding.blocking), dispute: shownDispute(dispute) };
   });
   const failed = new Set(run.findings.filter((finding) => finding.message.startsWith(CHECK_FAILED)).map((finding) => finding.check));
   const standing = disputes.filter(
     (dispute) => !run.ran.includes(dispute.check) || failed.has(dispute.check) || run.findings.some((finding) => sameKey(dispute, keyOf(finding))),
   );
-  if (standing.length < disputes.length)
-    await writeFile(join(dir, DISPUTES_FILE), standing.map((dispute) => `${JSON.stringify(dispute)}\n`).join(""));
+  if (standing.length < disputes.length) await writeDisputes(dir, standing);
   return { ...run, findings };
 }

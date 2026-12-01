@@ -379,14 +379,14 @@ describe("checks when a turn ends", () => {
       expect.objectContaining({ file: "src/clock.ts", line: 1, decision: "dispute", reviewer: "turn-end check" }),
     ]);
 
-    // It stops again having changed nothing: the turn ends, and the developer sees what is left.
+    // It stops again having changed nothing: the open dispute is not put to the agent again; the developer sees it waits for a person.
     expect(await pi.stop()).toBeUndefined();
-    expect(pi.notifications.at(-1)!.level).toBe("warning");
-    expect(pi.notifications.at(-1)!.message).toContain("left standing");
+    expect(pi.notifications.at(-1)!.message).toContain("zita: open disputes wait for a person (1). The agent is not sent back with them");
     expect(pi.notifications.at(-1)!.message).toContain("- TST-9 · domain function tick has no unit test beside it");
+    expect(pi.notifications.at(-1)!.message).toMatch(/disputed by the agent \(dispute [0-9a-f]{8}\): “tick is wired, not a rule”\. Open until a person settles it/);
 
     // Each run is in the findings log, on the machine, not in the repo.
-    expect(runs(root).map((run) => run.outcome)).toEqual(["sent-back", "left-standing"]);
+    expect(runs(root).map((run) => run.outcome)).toEqual(["sent-back", "recorded"]);
     expect(logOf(root).filter((record) => record.type === "finding").map((record) => record.check)).toEqual(["CTX-1", "TST-9", "CTX-1", "TST-9"]);
     expect(existsSync(join(root, FINDINGS_LOG))).toBe(false);
   });

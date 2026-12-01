@@ -1002,7 +1002,7 @@ describe("the per-edit checks run again at turn end", () => {
   const idOn = (pi: ReturnType<typeof session>, line: number) =>
     pi.sent.map((message) => new RegExp(`- ([0-9a-f]+) src/user\\.ts:${String(line)} `).exec(message.content)?.[1]).find((id) => id !== undefined)!;
 
-  test("a finding disputed per edit is sent back at turn end with its dispute, and left standing with it; no reviewer runs there", async () => {
+  test("a finding disputed per edit is open at turn end: not sent back, shown to the developer; no reviewer runs there", async () => {
     const model = fakeModel(makeDir("zita-model-"), [finding]);
     process.argv[1] = model.script;
     // One of zita's shipped reviewers, on domain code, given the fake model by the repo's override.
@@ -1018,37 +1018,71 @@ describe("the per-edit checks run again at turn end", () => {
     expect((await decide.execute("c2", { findingId: idOn(pi, 2), decision: "reject", reason: "user is never null" })).details.saved).toBe(true);
     expect(model.calls()).toHaveLength(1);
 
-    // The rule runs again on the change: its finding still blocks, and the agent is sent back with the dispute shown.
-    const sentBack = await stop(pi);
-    expect(sentBack?.continue).toBe(true);
-    const message = sentBack!.entries[0]!.content;
-    expect(message).toContain("src/user.ts:1 DAT-6 · No blind casts: A cast tells the compiler to stop checking.");
-    expect(message).toContain("Already disputed by the agent: “input is already parsed by the caller”. A dispute clears nothing");
-    // Reviewers never run at a gate: no new model call, and the reviewer's finding is not raised again.
-    expect(model.calls()).toHaveLength(1);
-    expect(message).not.toContain("Null dereference");
-
-    // The agent disputes it again and changes nothing: the developer is shown the finding with its dispute.
-    const again = /- ([0-9a-f]+) src\/user\.ts:1 DAT-6/.exec(message)![1]!;
-    expect((await decide.execute("c3", { findingId: again, decision: "dispute", reason: "the caller parses it, see load.ts" })).details.saved).toBe(true);
+    // The rule runs again on the change and finds the disputed cast: an open dispute does not send the agent back again.
     expect(await stop(pi)).toBeUndefined();
     const shown = pi.notifications.at(-1)!.message;
-    expect(shown).toContain("blocking problems left standing");
-    expect(shown).toContain("(src/user.ts:1) → choose-the-right-state\n  disputed by the agent: “the caller parses it, see load.ts”.");
+    expect(shown).toContain("zita: open disputes wait for a person (1).");
+    expect(shown).toMatch(/\(src\/user\.ts:1\) → choose-the-right-state\n {2}disputed by the agent \(dispute [0-9a-f]{8}\): “input is already parsed by the caller”\. Open until a person settles it/);
+    // Reviewers never run at a gate: no new model call.
     expect(model.calls()).toHaveLength(1);
 
-    // Every decision went to the findings log, per edit and at turn end, and the summary reads them.
+    // Every decision went to the findings log, and the summary reads them.
     expect(decisionsLogged(root).map(({ stage, source, check, decision, reason }) => [stage, source, check, decision, reason])).toEqual([
       ["edit", "rule", "DAT-6", "dispute", "input is already parsed by the caller"],
       // The shipped reviewer's title names no check ID: it counts under no check.
       ["edit", "reviewer", null, "reject", "user is never null"],
-      ["turn-end", "rule", "DAT-6", "dispute", "the caller parses it, see load.ts"],
     ]);
     await pi.command("findings");
     const summary = pi.notifications.at(-1)!;
     expect(summary.level).toBe("info");
-    expect(summary.message).toContain("Findings: 2 runs (2 turn-end) and 3 decisions");
-    expect(summary.message).toMatch(/ 2 100% +DAT-6 No blind casts\n.*disputed \d{4}-\d{2}-\d{2}: “the caller parses it, see load.ts”/);
+    expect(summary.message).toContain("Findings: 1 run (1 turn-end) and 2 decisions");
+    expect(summary.message).toMatch(/ 1 100% +0 +0 +DAT-6 No blind casts\n.*disputed \d{4}-\d{2}-\d{2}: “input is already parsed by the caller”/);
+  });
+
+  test("a dispute a person upholds sends the agent back, and cannot be disputed or rejected; one a person waives is no longer put to it", async () => {
+    const root = zitaRepo({ "rules/casts.yml": castRule });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "export const user = input as User;\n");
+    await writeChecked(pi, "src/user.ts", 1);
+    const decide = pi.tools[0]!;
+    expect((await decide.execute("c1", { findingId: idOn(pi, 1), decision: "dispute", reason: "input is already parsed" })).details.saved).toBe(true);
+    expect(await stop(pi)).toBeUndefined();
+
+    // A person lists the disputes and upholds this one.
+    await pi.command("disputes");
+    const listed = pi.notifications.at(-1)!.message;
+    expect(listed).toContain("Disputes in this checkout: 1 open, 0 upheld, 0 waived.");
+    const id = /^([0-9a-f]{8}) {2}OPEN {2}DAT-6 No blind casts \(src\/user\.ts\)$/m.exec(listed)![1]!;
+    await pi.command(`disputes uphold ${id} parse it at the edge`);
+    expect(pi.notifications.at(-1)).toMatchObject({ level: "info", message: expect.stringContaining(`Dispute ${id} (DAT-6, src/user.ts) is upheld.`) });
+
+    // The agent stops again, having changed nothing: the upheld finding sends it back.
+    const sentBack = await stop(pi);
+    expect(sentBack?.continue).toBe(true);
+    const message = sentBack!.entries[0]!.content;
+    expect(message).toContain("src/user.ts:1 DAT-6 · No blind casts");
+    expect(message).toContain("Upheld by the person on");
+    const upheld = /- ([0-9a-f]+) src\/user\.ts:1 DAT-6/.exec(message)![1]!;
+    const refused = await decide.execute("c2", { findingId: upheld, decision: "dispute", reason: "still parsed" });
+    expect(refused.details.saved).toBe(false);
+    expect(refused.content[0]!.text).toContain("the dispute was upheld");
+    expect((await decide.execute("c3", { findingId: upheld, decision: "reject", reason: "still parsed" })).details.saved).toBe(false);
+    expect((await decide.execute("c4", { findingId: upheld, decision: "accept", reason: "parsing it" })).details.saved).toBe(true);
+    const size = /- ([0-9a-f]+) \(the change\) CTX-1/.exec(message)![1]!;
+    expect((await decide.execute("c5", { findingId: size, decision: "accept", reason: "small" })).details.saved).toBe(true);
+
+    // The person reverses it: waived, the same cast written again per edit is not put to the agent.
+    await pi.command(`disputes waive ${id} the caller parses it after all`);
+    // A second cast, not disputed, comes in the same write and is put to the agent alone.
+    write(root, "src/user.ts", "export const user = input as User;\nexport const other = raw as Other;\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    let held: { reason?: string } | undefined;
+    const read = async () => {
+      held = (await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })) as typeof held;
+    };
+    await until(() => expect(held?.reason).toContain("src/user.ts:2 DAT-6"), read);
+    expect(held?.reason).not.toContain("src/user.ts:1 DAT-6");
   });
 });
 

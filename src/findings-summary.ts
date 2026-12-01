@@ -12,6 +12,7 @@ import { z } from "zod";
 import { findCheck } from "./checks.ts";
 import { repoHome } from "./home.ts";
 import { findGitRoot } from "./locate.ts";
+import { VERDICTS } from "./turn-end/disputes.ts";
 import { FINDINGS_LOG } from "./turn-end/log.ts";
 
 const RunSchema = z.object({ type: z.literal("run"), time: z.string(), stage: z.string() });
@@ -30,9 +31,16 @@ const DecisionSchema = z.object({
   decision: z.enum(["accept", "reject", "dispute"]),
   reason: z.string(),
 });
-/** One line of the findings log: a run, a finding of that run, or the agent's decision on a finding. */
-const LogRecordSchema = z.discriminatedUnion("type", [RunSchema, FindingSchema, DecisionSchema]);
+const SettlementSchema = z.object({
+  type: z.literal("settlement"),
+  time: z.string(),
+  check: z.string(),
+  state: z.enum(VERDICTS),
+});
+/** One line of the findings log: a run, a finding of that run, the agent's decision on a finding, or a dispute's settlement. */
+const LogRecordSchema = z.discriminatedUnion("type", [RunSchema, FindingSchema, DecisionSchema, SettlementSchema]);
 type LogRecord = z.infer<typeof LogRecordSchema>;
+type LoggedSettlement = z.infer<typeof SettlementSchema>;
 type LoggedFinding = z.infer<typeof FindingSchema>;
 type LoggedDecision = z.infer<typeof DecisionSchema>;
 
@@ -54,6 +62,9 @@ export interface Counts {
   decided: number;
   rejected: number;
   disputed: number;
+  /** Disputes settled as wrong here (waived) or right (upheld), by a person or the judge. */
+  waived: number;
+  upheld: number;
 }
 
 export interface Reason {
@@ -94,7 +105,7 @@ export interface Summary {
 const runOf = (record: { time: string; stage: string }) => `${record.time} ${record.stage}`;
 const DAY = "YYYY-MM-DD".length;
 
-function counts(findings: readonly LoggedFinding[], decisions: readonly LoggedDecision[]): Counts {
+function counts(findings: readonly LoggedFinding[], decisions: readonly LoggedDecision[], settlements: readonly LoggedSettlement[]): Counts {
   const runs = new Set(findings.map(runOf)).size;
   return {
     // A turn-end decision is on a finding a run already counted.
@@ -104,6 +115,8 @@ function counts(findings: readonly LoggedFinding[], decisions: readonly LoggedDe
     decided: decisions.length,
     rejected: decisions.filter((decision) => decision.decision === "reject").length,
     disputed: decisions.filter((decision) => decision.decision === "dispute").length,
+    waived: settlements.filter((settlement) => settlement.state === "waived").length,
+    upheld: settlements.filter((settlement) => settlement.state === "upheld").length,
   };
 }
 
@@ -125,9 +138,10 @@ export function summarize(records: readonly LogRecord[], since: string | null = 
   const runs = kept.filter((record) => record.type === "run");
   const findings = kept.filter((record) => record.type === "finding");
   const decisions = kept.filter((record) => record.type === "decision");
-  const checkOf = (record: LoggedFinding | LoggedDecision) => record.check ?? NO_CHECK;
+  const settlements = kept.filter((record) => record.type === "settlement");
+  const checkOf = (record: LoggedFinding | LoggedDecision | LoggedSettlement) => record.check ?? NO_CHECK;
 
-  const checks = [...new Set([...findings, ...decisions].map(checkOf))];
+  const checks = [...new Set([...findings, ...decisions, ...settlements].map(checkOf))];
   const perCheck = checks.map((check): CheckSummary => {
     const mine = decisions.filter((decision) => checkOf(decision) === check);
     const name = findCheck(check)?.name;
@@ -137,6 +151,7 @@ export function summarize(records: readonly LogRecord[], since: string | null = 
       ...counts(
         findings.filter((finding) => checkOf(finding) === check),
         mine,
+        settlements.filter((settlement) => checkOf(settlement) === check),
       ),
       reasons: mine
         .flatMap((decision): Reason[] =>
@@ -147,10 +162,10 @@ export function summarize(records: readonly LogRecord[], since: string | null = 
     };
   });
   const skills = [...new Set(perCheck.map((row) => skillOf(row.check)))].map((skill): SkillSummary => {
-    const inSkill = (record: LoggedFinding | LoggedDecision) => skillOf(checkOf(record)) === skill;
+    const inSkill = (record: LoggedFinding | LoggedDecision | LoggedSettlement) => skillOf(checkOf(record)) === skill;
     return {
       skill,
-      ...counts(findings.filter(inSkill), decisions.filter(inSkill)),
+      ...counts(findings.filter(inSkill), decisions.filter(inSkill), settlements.filter(inSkill)),
       checks: perCheck.filter((row) => skillOf(row.check) === skill).toSorted(byMost((row) => row.check)),
     };
   });
@@ -200,10 +215,10 @@ const unreadableNote = (count: number) =>
   `${plural(count, "line")} of the log could not be read and ${count === 1 ? "was" : "were"} left out.`;
 
 function row(counts: Counts, what: string): string {
-  return `  ${num(counts.fired)}${num(counts.runs)}${num(counts.files)}${num(counts.decided)}${share(counts.rejected, counts.decided)}  ${share(counts.disputed, counts.decided)}  ${what}`;
+  return `  ${num(counts.fired)}${num(counts.runs)}${num(counts.files)}${num(counts.decided)}${share(counts.rejected, counts.decided)}  ${share(counts.disputed, counts.decided)}${num(counts.waived)}${num(counts.upheld)}  ${what}`;
 }
 
-const HEADER = `  ${"fired".padStart(NUMBER)}${"runs".padStart(NUMBER)}${"files".padStart(NUMBER)}${"decided".padStart(NUMBER)}${"rejected".padStart(NUMBER + 4)}  ${"disputed".padStart(NUMBER + 4)}  skill / check`;
+const HEADER = `  ${"fired".padStart(NUMBER)}${"runs".padStart(NUMBER)}${"files".padStart(NUMBER)}${"decided".padStart(NUMBER)}${"rejected".padStart(NUMBER + 4)}  ${"disputed".padStart(NUMBER + 4)}${"waived".padStart(NUMBER)}${"upheld".padStart(NUMBER)}  skill / check`;
 const REASON_INDENT = " ".repeat(HEADER.indexOf("skill / check") + 4);
 
 /** The summary as plain text: a line per skill, a line per check under it, and each check's latest reasons. */
@@ -221,6 +236,7 @@ export function formatSummary(summary: Summary): string {
     `Findings${scope}: ${plural(summary.runs, "run")}${stages === "" ? "" : ` (${stages})`} and ${plural(summary.decisions, "decision")}, ${summary.days.first} to ${summary.days.last}.`,
     "fired: the runs (turn end, commit, push) that logged its findings, plus the findings the agent decided after an edit.",
     "files: the files those runs found them in. rejected, disputed: of the findings the agent decided.",
+    "waived, upheld: the disputes settled as wrong here or right, by a person or the judge.",
     "",
     HEADER,
   ];
