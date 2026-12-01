@@ -8,6 +8,9 @@
  */
 import { existsSync } from "node:fs";
 import { repoHome } from "./home.ts";
+import { readManifest } from "./manifest.ts";
+import { liveSessions } from "./zone-records.ts";
+import { describeZonesOff, effectiveZones } from "./zones.ts";
 import { describeStatus, resolveStatus } from "./status.ts";
 import { checkChange } from "./turn-end/check-change.ts";
 import { showFinding, type CheckFinding } from "./turn-end/findings.ts";
@@ -45,7 +48,11 @@ export async function checkStage(stage: HookStage, dir: string, { out, err }: Ou
   if (status.state !== "active") return 0;
 
   const stateDir = repoHome(status.gitRoot);
-  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir });
+  // A live pi session's zone override reaches the hooks through its record; a stale one is removed here.
+  const zoneSessions = await liveSessions(stateDir);
+  const zonesOff = describeZonesOff(effectiveZones((await readManifest(status.zitaDir)).zonesOff, zoneSessions));
+  if (zonesOff.length > 0) out([`zita: ${plural(zonesOff.length, "zone")} off at this ${stage}; their checks do not run:`, ...zonesOff].join("\n"));
+  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir, zoneSessions });
   if (checked === null) return 0;
   const { run, size } = checked;
   // A check that cannot run here is said, never silently skipped.

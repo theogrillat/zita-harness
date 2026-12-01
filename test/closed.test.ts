@@ -158,7 +158,7 @@ describe("the developer opens and closes .zita/ for the session", () => {
     const ctx = makeContext(root);
     await commands.get("zita")!("open", ctx);
     expect(ctx.notifications).toEqual([
-      { message: 'Unknown /zita argument "open". Usage: /zita [status | unlock | lock | align-harness | onboarding | findings | toggle | clear | feed | stats]', level: "error" },
+      { message: 'Unknown /zita argument "open". Usage: /zita [status | zones | zone | unlock | lock | align-harness | onboarding | findings | toggle | clear | feed | stats]', level: "error" },
     ]);
     expect(((await emit("tool_call", callsNamingZita[0], ctx)) as Result)?.block).toBe(true);
   });

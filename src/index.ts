@@ -31,11 +31,15 @@ import { unavailableChecks } from "./turn-end/run.ts";
 import { PACKAGE_ROOT } from "./tools.ts";
 import { readThresholds, thresholdsWarning } from "./thresholds.ts";
 import { describeShadow, describeSkill, describeStatus, resolveStatus, type ZitaStatus } from "./status.ts";
+import { SessionZones } from "./session-zones.ts";
+import { describeZones, isZone, runnable, ZONES, type Zone } from "./zones.ts";
 
 export { ALIGN_SKILL } from "./align.ts";
 
 /** What `/zita` takes after its name for `.zita/` itself. The reviewers add their own commands. */
-const SUBCOMMANDS = ["status", "unlock", "lock", ALIGN_SKILL, "onboarding", "findings"] as const;
+const SUBCOMMANDS = ["status", "zones", "zone", "unlock", "lock", ALIGN_SKILL, "onboarding", "findings"] as const;
+
+const ZONE_USAGE = `Usage: /zita zone on <ZONE> | off <ZONE> | reset. Zones: ${ZONES.map((zone) => zone.id).join(", ")}.`;
 
 export const OPENED_MESSAGE = [
   ".zita/ is open to the agent for this session.",
@@ -111,8 +115,19 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
     if (refusal !== null) return { block: true, reason: refusalMessage(refusal, ctx.cwd) };
   });
 
-  pi.on("session_shutdown", (_event, ctx) => {
+  /** This session's zones: the repo default and the developer's override, in memory only. */
+  const zones = new SessionZones();
+
+  pi.on("session_shutdown", async (_event, ctx) => {
     open.delete(sessionOf(ctx));
+    await zones.end();
+  });
+
+  // Each session starts from the repo default, with no record of this process left behind.
+  pi.on("session_start", async (_event, ctx) => {
+    const status = await resolveStatus(ctx.cwd);
+    if (status.state !== "active") return;
+    await zones.startIn(repoHome(status.gitRoot), (await readManifest(status.zitaDir)).zonesOff);
   });
 
   // While `.zita/` is open, the counts in onboarding.md follow what the agent writes there.
@@ -128,7 +143,7 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
     }
   });
 
-  const reviewCommands = gateReviews(pi, cores);
+  const reviewCommands = gateReviews(pi, cores, zones);
   const names = (): string[] => [...SUBCOMMANDS, ...reviewCommands.names()];
   const usage = () => `Usage: /zita [${names().join(" | ")}]`;
 
@@ -185,13 +200,18 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
     say(ctx, lines.join("\n"), level);
   };
 
+  /** The active status for a command that needs zita on; null, after saying why zita is off. */
+  const activeOnly = async (ctx: ExtensionCommandContext): Promise<ActiveStatus | null> => {
+    const status = await resolveStatus(ctx.cwd);
+    if (status.state === "active") return status;
+    say(ctx, describeStatus(status), status.state === "invalid" ? "error" : "info");
+    return null;
+  };
+
   /** `/zita status`: every check ID with its status, reason and what enforces it, then the flags and counts. */
   const showChecks = async (ctx: ExtensionCommandContext) => {
-    const status = await resolveStatus(ctx.cwd);
-    if (status.state !== "active") {
-      say(ctx, describeStatus(status), status.state === "invalid" ? "error" : "info");
-      return;
-    }
+    const status = await activeOnly(ctx);
+    if (status === null) return;
     const manifest = await readManifest(status.zitaDir);
     let reviewers: Awaited<ReturnType<typeof loadReviewers>> | Error;
     try {
@@ -200,11 +220,14 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       reviewers = error instanceof Error ? error : new Error(String(error));
     }
     const roles = await readRoleMap(status.zitaDir);
+    // The file as it is now, under this session's override.
+    const zoneViews = zones.view(manifest.zonesOff);
+    const runs = runnable(manifest.applied, zoneViews);
     const unavailable = await unavailableChecks({
       base: roles.base,
       gitRoot: status.gitRoot,
       roles,
-      applied: manifest.applied,
+      applied: runs,
       env: process.env,
       packageRoot: PACKAGE_ROOT,
     });
@@ -216,16 +239,64 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       await loadRules(status.zitaDir),
       await loadLint(status.zitaDir),
       reviewCommands.disputes(),
-      manifest.applied.has(TYPE_CHECK.id) ? { base: typeScriptFor(roles.base).origin, projects: reviewCommands.typeProjects() } : null,
+      runs.has(TYPE_CHECK.id) ? { base: typeScriptFor(roles.base).origin, projects: reviewCommands.typeProjects() } : null,
       unavailable,
       projectsNotTypeScript(roles),
       await readThresholds(status.zitaDir),
+      zoneViews,
     );
     say(ctx, report.text, report.flagged ? "warning" : "info");
   };
 
+  /** The active status and the repo's zone default as `.zita/checks.json` holds it now; null, after saying why zita is off. */
+  const activeZones = async (ctx: ExtensionCommandContext): Promise<{ status: ActiveStatus; repoOff: ReadonlySet<Zone> } | null> => {
+    const status = await activeOnly(ctx);
+    if (status === null) return null;
+    return { status, repoOff: (await readManifest(status.zitaDir)).zonesOff };
+  };
+
+  /** `/zita zones`: each zone, on or off, and why. */
+  const listZones = (ctx: ExtensionCommandContext, repoOff: ReadonlySet<Zone>, before: string[] = [], hooks: string | null = null) => {
+    say(
+      ctx,
+      [
+        ...before,
+        "Zones in this session:",
+        ...describeZones(zones.view(repoOff)),
+        "A check runs only when its status is applied and its zone is on. /zita zone off|on <ZONE> overrides a zone for this session; /zita zone reset goes back to the repo default.",
+        ...(hooks === null ? [] : [hooks]),
+      ].join("\n"),
+      "info",
+    );
+  };
+
+  /** `/zita zone on|off <ZONE>` and `/zita zone reset`: this session's override, which the commit and push hooks follow while it lasts. */
+  const changeZone = async (args: readonly string[], ctx: ExtensionCommandContext) => {
+    const [action = "", name = "", ...extra] = args;
+    const zone = name.toUpperCase();
+    if (action === "reset" && name === "") {
+      const here = await activeZones(ctx);
+      if (here === null) return;
+      await zones.reset();
+      listZones(ctx, here.repoOff, ["Every zone is back to the repo default."]);
+      return;
+    }
+    if ((action !== "on" && action !== "off") || extra.length > 0 || !isZone(zone)) {
+      say(ctx, name !== "" && !isZone(zone) ? `${name} is not a zita zone. ${ZONE_USAGE}` : ZONE_USAGE, "error");
+      return;
+    }
+    const here = await activeZones(ctx);
+    if (here === null) return;
+    const problem = await zones.set(repoHome(here.status.gitRoot), zone, action);
+    const hooks =
+      problem === null
+        ? "The commit and push hooks in this checkout follow this override while this session lasts."
+        : `The override record could not be written (${problem}): the commit and push hooks follow the repo default.`;
+    listZones(ctx, here.repoOff, [`${zone} is ${action} for this session.`], hooks);
+  };
+
   pi.registerCommand("zita", {
-    description: `Show whether zita is active here and what each skill holds. \`status\` lists every check ID with its status, reason and what enforces it. \`unlock\` or \`lock\` opens or closes .zita/ for this session; \`align-harness\` opens it and starts the skill; \`onboarding\` updates the counts in .zita/onboarding.md; ${reviewCommands
+    description: `Show whether zita is active here and what each skill holds. \`status\` lists every check ID with its status, reason and what enforces it. \`zones\` lists each zone, on or off and why; \`zone on|off <ZONE>\` or \`zone reset\` overrides it for this session. \`unlock\` or \`lock\` opens or closes .zita/ for this session; \`align-harness\` opens it and starts the skill; \`onboarding\` updates the counts in .zita/onboarding.md; ${reviewCommands
       .names()
       .map((name) => `\`${name}\``)
       .join(", ")} drive the reviewers`,
@@ -241,6 +312,14 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
           return;
         case "status":
           await showChecks(ctx);
+          return;
+        case "zones": {
+          const here = await activeZones(ctx);
+          if (here !== null) listZones(ctx, here.repoOff);
+          return;
+        }
+        case "zone":
+          await changeZone(rest.filter((arg) => arg !== ""), ctx);
           return;
         case "unlock":
           openZita(ctx);
@@ -275,7 +354,7 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
  * and decision tool, and opens the gate at each session start while the
  * session's `.zita/` is valid. Returns their commands for `/zita` to route.
  */
-function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[]): {
+function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[], zones: SessionZones): {
   names: () => string[];
   run: (name: string, args: string, ctx: ExtensionCommandContext) => Promise<boolean>;
   /** The disputes open in this session; none while the reviewers are off. */
@@ -335,6 +414,7 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[]): {
     rules: () => loadRules(active().zitaDir),
     lint: () => loadLint(active().zitaDir),
     reviewers: () => loadReviewers(active().zitaDir, cores),
+    zoneOn: (id) => zones.isOn(id),
   });
   // The turn-end checks share the gate and the reviewers' decision step.
   turnEnd(
@@ -348,6 +428,7 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[]): {
         judge: piJudge({ host: hostOf(ctx), cwd: ctx.cwd, model: ctx.model === undefined ? null : `${ctx.model.provider}/${ctx.model.id}` }),
         judgements: fileJudgements(),
       }),
+      zoneSessions: () => zones.sessions(),
     },
     desk,
   );
