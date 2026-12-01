@@ -44,6 +44,20 @@ fixtures:
     - const sizes = [1, 2] as const;
 `;
 
+const pythonRule = `id: no-typing-cast
+check: DAT-6
+roles: [domain]
+language: Python
+message: A cast tells the type checker to stop checking. Parse or narrow the value instead.
+rule:
+  pattern: cast($TYPE, $VALUE)
+fixtures:
+  invalid:
+    - user = cast(User, data)
+  valid:
+    - user = User.model_validate(data)
+`;
+
 /** A repo with zita on, only `checks` applied, `.zita/` files and `files` committed as the base. */
 function zitaRepo(checks: readonly string[], zitaFiles: Record<string, string>, files: Record<string, string> = {}, projects?: unknown[]): string {
   const root = makeDir();
@@ -89,19 +103,6 @@ describe("a rule broken outside pi", () => {
   });
 
   test("stops the commit on a Python file, through a rule written for Python", () => {
-    const pythonRule = `id: no-typing-cast
-check: DAT-6
-roles: [domain]
-language: Python
-message: A cast tells the type checker to stop checking. Parse or narrow the value instead.
-rule:
-  pattern: cast($TYPE, $VALUE)
-fixtures:
-  invalid:
-    - user = cast(User, data)
-  valid:
-    - user = User.model_validate(data)
-`;
     const project = { name: "api", root: ".", roles: { domain: { include: ["app/**/*.py"] } } };
     const root = zitaRepo(["DAT-6"], { "rules/casts.yml": pythonRule }, {}, [project]);
     zita(root, "hooks", "install");
