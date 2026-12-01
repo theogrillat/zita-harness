@@ -8,6 +8,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
+import { flaggedCode, subjectKey } from "../src/turn-end/findings.ts";
 import { repoHome } from "../src/home.ts";
 import { DISPUTES_FILE, recordDispute } from "../src/turn-end/disputes.ts";
 import { FINDINGS_LOG } from "../src/turn-end/log.ts";
@@ -246,6 +247,7 @@ describe("a finding the agent disputed", () => {
       source: "rule",
       check: "DAT-6",
       file: "src/user.ts",
+      subject: subjectKey(flaggedCode("input as User")),
       text: "input as User",
       title: "DAT-6 No blind casts",
       reason: "input is already parsed by the caller",

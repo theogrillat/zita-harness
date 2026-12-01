@@ -86,6 +86,7 @@ export function readTypeScript(file: SourceFile, path: string, matchCalls: Reado
     path,
     language: "typescript",
     line: file.getStartLineNumber(),
+    lines: file.getFullText().split("\n"),
     complexity: complexity(file, matchCalls),
     imports: importsOf(file),
     functions: functionsIn(file).map((fn) => functionOf(fn, matchCalls, topLevel)),

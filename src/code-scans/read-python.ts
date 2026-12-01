@@ -185,6 +185,7 @@ export function readPython(path: string, source: string, idioms: PythonIdioms): 
     path,
     language: "python",
     line: first === undefined ? 1 : lineOf(first),
+    lines: source.split("\n"),
     complexity: complexityOf(root),
     imports: importsOf(root),
     functions: root.findAll({ rule: { any: [{ kind: "function_definition" }, { kind: "lambda" }] } }).map(functionOf),

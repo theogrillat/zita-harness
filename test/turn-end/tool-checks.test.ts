@@ -16,7 +16,7 @@ import { copyPaste, copyScope, readCopies } from "../../src/turn-end/checks/sim-
 import { changedCode, failedTests, testTimings, uncoveredNewLines } from "../../src/turn-end/checks/tests.ts";
 import { readJUnit, readLcov } from "../../src/turn-end/test-reports.ts";
 import type { ProjectTests, Stack } from "../../src/stack.ts";
-import type { Found } from "../../src/turn-end/findings.ts";
+import { measured, named, type Found } from "../../src/turn-end/findings.ts";
 import { runChecks, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
 import { inScanScope } from "../../src/turn-end/toolbox.ts";
 import { linesUnreachableByDesign } from "../../src/turn-end/unreachable.ts";
@@ -111,12 +111,14 @@ describe("BLD-2 the affected tests pass", () => {
     expect(failedTests(cases)).toEqual([
       {
         blocking: true,
+        subject: named("the file failed to run"),
         message: "this test file failed to run: Error: Cannot find module './gone'",
         file: "apps/web/src/common/broken.test.ts",
         fix: "quality-check › Fixing, not passing",
       },
       {
         blocking: true,
+        subject: named("clock > stops"),
         message: "test failed: clock > stops. AssertionError: expected 1 to be 2",
         file: "apps/web/src/common/clock.test.ts",
         fix: "quality-check › Fixing, not passing",
@@ -172,7 +174,7 @@ describe("the repo's test commands", () => {
     const run = await runChecks(repo, tools, checksOf("BLD-2", "TST-8", "TST-19"));
 
     expect(run.ran).toEqual(["BLD-2", "TST-8", "TST-19"]);
-    expect(run.findings).toEqual([{ check: "TST-19", blocking: false, message: "1 tests ran in 3 ms; slowest: a (3 ms)" }]);
+    expect(run.findings).toEqual([{ check: "TST-19", blocking: false, subject: named("test timings"), message: "1 tests ran in 3 ms; slowest: a (3 ms)" }]);
     // One run serves the three checks.
     expect(tools.calls).toHaveLength(1);
     const [call] = tools.calls;
@@ -289,6 +291,7 @@ describe("TST-8 new lines are covered", () => {
     expect(uncoveredNewLines(repo, pigen(), coverage, () => true)).toEqual([
       {
         blocking: true,
+        subject: measured("new statements not run", 1),
         file: CLOCK,
         message: "1 new statements are not run by any test (lines 3). Add the case that reaches them, or delete them",
         fix: "testing › A test must be able to fail",
@@ -357,7 +360,7 @@ describe("TST-19 fast feedback", () => {
   test("reports the total time and the slowest test, never blocking", () => {
     const cases = readJUnit("vitest", junit([["a.test.ts", "quick", undefined, 0.0024], ["a.test.ts", "slow", undefined, 0.0402]]), [], "/repo");
 
-    expect(testTimings(cases)).toEqual([{ blocking: false, message: "2 tests ran in 43 ms; slowest: slow (40 ms)" }]);
+    expect(testTimings(cases)).toEqual([{ blocking: false, subject: named("test timings"), message: "2 tests ran in 43 ms; slowest: slow (40 ms)" }]);
   });
 });
 
@@ -467,6 +470,7 @@ describe("the import graph, its walls read from roles", () => {
     expect(sharedTooEarly(graph, pigen())).toEqual([
       {
         blocking: false,
+        subject: named("packages/catalog/src/index.ts", "session"),
         message: 'only feature "session" uses this platform module. Code is shared on its third use; until then it lives in the feature',
         file: "packages/catalog/src/index.ts",
         fix: "feature-slices › Shared on the third use",
@@ -581,6 +585,7 @@ describe("PRD-13 no secrets in a commit", () => {
     expect(stagedSecrets(report, "/repo", "/repo/app")).toEqual([
       {
         blocking: true,
+        subject: named("generic-api-key", ""),
         file: "src/common/adapters/pi-runtime.ts",
         line: 4,
         message:
@@ -631,8 +636,8 @@ describe("PRD-17 security findings", () => {
     );
 
     expect(securityFindings(report)).toEqual([
-      { blocking: false, message: "Leaks the server [x-powered-by]", file: "apps/server/src/app/main.ts", line: 3, fix: "server-use-case › Who can reach the server" },
-      { blocking: true, message: "AWS key [aws-key]", file: "apps/server/src/common/keys.ts", line: 1, fix: "server-use-case › Who can reach the server" },
+      { blocking: false, subject: named("javascript.express.security.x-powered-by", ""), message: "Leaks the server [x-powered-by]", file: "apps/server/src/app/main.ts", line: 3, fix: "server-use-case › Who can reach the server" },
+      { blocking: true, subject: named("generic.secrets.aws-key", ""), message: "AWS key [aws-key]", file: "apps/server/src/common/keys.ts", line: 1, fix: "server-use-case › Who can reach the server" },
     ]);
   });
 
@@ -657,8 +662,8 @@ describe("the tool-backed checks", () => {
   test("report over the whole tree for now; the one switch keeps them to the change", () => {
     const repo = fakeRepo({ base: { "a.ts": "1" }, head: { "a.ts": "2", "b.ts": "1" } });
     const found: Found[] = [
-      { blocking: true, message: "x", file: "a.ts" },
-      { blocking: true, message: "y", file: "c.ts" },
+      { blocking: true, message: "x", file: "a.ts", subject: named("x") },
+      { blocking: true, message: "y", file: "c.ts", subject: named("y") },
     ];
     expect(inScanScope(found, repo)).toEqual(found);
     expect(inScanScope(found, repo, "change")).toEqual([found[0]]);

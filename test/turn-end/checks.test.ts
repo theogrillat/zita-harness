@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { measured, named } from "../../src/turn-end/findings.ts";
 import { findCheck } from "../../src/checks.ts";
 import { SKILLS } from "../../src/skills.ts";
 import { changeSize, changeSizeCheck } from "../../src/turn-end/checks/ctx-1-change-size.ts";
@@ -108,7 +109,7 @@ describe("CTX-1 change size", () => {
     });
 
     expect(changeSize(repo)).toEqual({ files: 2, lines: 2 });
-    expect(changeSizeCheck.run(repo, pigen())).toEqual([{ blocking: false, message: "2 lines changed in 2 files" }]);
+    expect(changeSizeCheck.run(repo, pigen())).toEqual([{ blocking: false, subject: measured("change", 2), message: "2 lines changed in 2 files" }]);
   });
 });
 
@@ -539,6 +540,7 @@ describe("TST-9 core rules have unit tests", () => {
     expect(domainHasUnitTestsCheck.run(repo, python)).toEqual([
       {
         blocking: true,
+        subject: named("refund"),
         message: "domain function refund has no unit test beside it. The pure core is where fast, exact tests are cheapest: cover its rules there",
         file: PRICING,
         line: 6,

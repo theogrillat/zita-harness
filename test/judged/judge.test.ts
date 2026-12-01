@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { named } from "../../src/turn-end/findings.ts";
 import { type CheckedCandidate, type Court, type Judge, judgeCandidates, keyOf } from "../../src/judged/judge.ts";
 import { DEFAULT_THRESHOLDS } from "../../src/thresholds.ts";
 
@@ -23,6 +24,7 @@ function candidate(evidence: string): CheckedCandidate {
     evidence,
     file: "apps/web/src/common/elapsed.ts",
     line: 3,
+    subject: named("formatElapsed"),
     fix: "design-doctrine › Reuse before you write",
   };
 }
@@ -52,6 +54,7 @@ describe("judging candidates", () => {
         message: "formatElapsed is new. It repeats elapsedLabel.",
         file: "apps/web/src/common/elapsed.ts",
         line: 3,
+        subject: named("formatElapsed"),
         fix: "design-doctrine › Reuse before you write",
         judged: "new",
       },

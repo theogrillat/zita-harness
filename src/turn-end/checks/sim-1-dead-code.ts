@@ -1,7 +1,7 @@
 import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import type { Found, TurnEndCheck } from "../findings.ts";
+import { named, type Found, type TurnEndCheck } from "../findings.ts";
 import { readReport } from "../report.ts";
 import { inScanScope } from "../toolbox.ts";
 import { KNIP, locateBundled } from "../../tools.ts";
@@ -47,6 +47,7 @@ export function deadCode(report: KnipReport): Found[] {
     KINDS.flatMap(({ key, say }) =>
       issue[key].map((item) => ({
         blocking: true,
+        subject: named(key, item.name),
         message: say(item.name),
         file: issue.file,
         ...(item.line === undefined ? {} : { line: item.line }),

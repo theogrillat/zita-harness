@@ -8,7 +8,7 @@
  * A project with `related` runs the tests its changed files affect, at turn
  * end and push; one without runs its full suite, at push only.
  */
-import type { Found, Off, StagesHere, TurnEndCheck } from "../findings.ts";
+import { measured as measure, named, type Found, type Off, type StagesHere, type TurnEndCheck } from "../findings.ts";
 import { layoutOf, type Layout } from "../layout.ts";
 import { isCodeFile, isSourceFile } from "../report.ts";
 import type { Repo } from "../repo.ts";
@@ -52,7 +52,9 @@ export function failedTests(cases: readonly TestCase[]): Found[] {
   return cases.flatMap((test): Found[] => {
     if (test.status !== "failed") return [];
     const message = test.wholeFile ? `this test file failed to run: ${test.failure}` : `test failed: ${test.name}. ${test.failure}`;
-    return [{ blocking: true, message, ...(test.file === null ? {} : { file: test.file }), fix: "quality-check › Fixing, not passing" }];
+    // The test's name; a file that failed to load, by that.
+    const subject = test.wholeFile ? named("the file failed to run") : named(test.name);
+    return [{ blocking: true, subject, message, ...(test.file === null ? {} : { file: test.file }), fix: "quality-check › Fixing, not passing" }];
   });
 }
 
@@ -97,6 +99,7 @@ export function uncoveredNewLines(repo: Repo, layout: Layout, coverage: LineCove
           ? [
               {
                 blocking: true,
+                subject: named("no test runs this file"),
                 message: "no test runs this file. Cover what it does through the front door of the feature that uses it",
                 file: file.path,
                 fix: COVERAGE_FIX,
@@ -118,6 +121,7 @@ export function uncoveredNewLines(repo: Repo, layout: Layout, coverage: LineCove
         : [
             {
               blocking: true,
+              subject: measure("new statements not run", uncovered.length),
               message: `${String(uncovered.length)} new statements are not run by any test (lines ${uncovered.join(", ")}). Add the case that reaches them, or delete them`,
               file: file.path,
               fix: COVERAGE_FIX,
@@ -135,6 +139,7 @@ export function testTimings(cases: readonly TestCase[]): Found[] {
   return [
     {
       blocking: false,
+      subject: named("test timings"),
       message: `${String(cases.length)} tests ran in ${String(Math.round(total))} ms; slowest: ${slowest.name} (${String(Math.round(ms(slowest)))} ms)`,
     },
   ];

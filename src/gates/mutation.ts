@@ -10,7 +10,7 @@ import type { SourceFile } from "ts-morph";
 import { z } from "zod";
 import { type Code, isJudged, isShared, productionFiles } from "../code-scans/code.ts";
 import { interfaceCost, totalCost } from "../code-scans/scans/des-2-interface-cost.ts";
-import type { Found, Off, TurnEndCheck } from "../turn-end/findings.ts";
+import { measured, type Found, type Off, type TurnEndCheck } from "../turn-end/findings.ts";
 import { readReportFile } from "../turn-end/report.ts";
 import type { Repo } from "../turn-end/repo.ts";
 import type { Toolbox, Where } from "../turn-end/toolbox.ts";
@@ -93,6 +93,7 @@ export function missedBugs(report: MutationReport, addedLines: ReadonlyMap<strin
     return [
       {
         blocking: score < minScore,
+        subject: measured(path, missed.length),
         message: `${String(missed.length)} of the ${String(caught.length + missed.length)} bugs planted in the new lines break no test (${String(Math.round(score * PERCENT))}% caught, ${String(Math.round(minScore * PERCENT))}% needed): ${listed}. Add the case whose expected value each one changes`,
         file: path,
         fix: "testing › A test must be able to fail",
@@ -109,16 +110,18 @@ export function depths(report: MutationReport, interfaceCosts: ReadonlyMap<strin
   return Object.entries(report.files).flatMap(([path, file]): Found[] => {
     const cost = interfaceCosts.get(path) ?? 0;
     const caught = file.mutants.filter((mutant) => CAUGHT.has(mutant.status)).length;
-    return cost === 0
-      ? []
-      : [
-          {
-            blocking: false,
-            message: `depth ${(caught / cost).toFixed(1)}: tests catch ${String(caught)} planted bugs through an interface that costs ${String(cost)}`,
-            file: path,
-            fix: "deep-modules › Depth",
-          },
-        ];
+    if (cost === 0) return [];
+    // The depth to one decimal: the value shown and the value measured.
+    const depth = (caught / cost).toFixed(1);
+    return [
+      {
+        blocking: false,
+        subject: measured(path, Number(depth)),
+        message: `depth ${depth}: tests catch ${String(caught)} planted bugs through an interface that costs ${String(cost)}`,
+        file: path,
+        fix: "deep-modules › Depth",
+      },
+    ];
   });
 }
 

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Layout } from "./layout.ts";
 import type { Repo } from "./repo.ts";
 import type { Stage } from "./run.ts";
@@ -30,6 +31,64 @@ export type ShownDispute =
       settledReason: string;
     });
 
+/**
+ * What a finding is about, which never names its line: the flagged code (the
+ * code of the reported node or line), a measured value of a named thing (a
+ * file, a function, a feature, a test), or a named whole-repo fact (what a
+ * tool names, such as an export, an import or two copies).
+ */
+export type Subject =
+  | { kind: "code"; text: string }
+  | { kind: "measure"; name: string; value: number }
+  | { kind: "named"; names: readonly string[] };
+
+/** The flagged code as a subject. */
+export function flaggedCode(text: string): Subject {
+  return { kind: "code", text };
+}
+
+/** A measured value of a named thing as a subject. */
+export function measured(name: string, value: number): Subject {
+  return { kind: "measure", name, value };
+}
+
+/** A named whole-repo fact as a subject. */
+export function named(...names: readonly string[]): Subject {
+  return { kind: "named", names };
+}
+
+/**
+ * The hash of a subject: the same for the same subject, whatever its line.
+ * Flagged code is hashed with its whitespace stripped, so a reindent or a
+ * line moved down keeps it. With the check and the file, it is the identity
+ * of a finding, which disputes match by.
+ */
+export function subjectKey(subject: Subject): string {
+  const parts = ((): unknown[] => {
+    switch (subject.kind) {
+      case "code":
+        return [subject.kind, subject.text.replaceAll(/\s+/gu, "")];
+      case "measure":
+        return [subject.kind, subject.name, subject.value];
+      case "named":
+        return [subject.kind, ...subject.names];
+    }
+  })();
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
+}
+
+/** A finding's identity: its check, its file (empty when it has none) and its subject's hash. Never its line. */
+export interface Identity {
+  check: string;
+  file: string;
+  subject: string;
+}
+
+/** The identity disputes match by, and a baseline will. */
+export function identityOf(finding: Pick<CheckFinding, "check" | "file" | "subject">): Identity {
+  return { check: finding.check, file: finding.file ?? "", subject: subjectKey(finding.subject) };
+}
+
 /** What a turn-end check reports. A blocking finding sends the agent back; a non-blocking one is recorded. */
 export interface CheckFinding {
   /** The check ID zita defines, such as "FEA-8". */
@@ -44,8 +103,8 @@ export interface CheckFinding {
   source?: CodeSource;
   /** The rule's id, the lint rule's name, or `type check`. */
   by?: string;
-  /** The flagged code, from the first line of the match. */
-  quote?: string;
+  /** What it is about: with the check and the file, its identity, which never names its line. */
+  subject: Subject;
   /** The agent's dispute of this problem, when it made one; its state decides whether the finding blocks. */
   dispute?: ShownDispute;
   /**

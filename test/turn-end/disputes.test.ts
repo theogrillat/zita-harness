@@ -6,13 +6,13 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { DISPUTES_FILE, disputeId, putToAgent, readDisputes, recordDispute, settleDispute, withDisputes } from "../../src/turn-end/disputes.ts";
-import type { CheckFinding } from "../../src/turn-end/findings.ts";
+import { flaggedCode, measured, named, subjectKey, type CheckFinding } from "../../src/turn-end/findings.ts";
 import { FINDINGS_LOG } from "../../src/turn-end/log.ts";
 import type { CheckRun, Stage } from "../../src/turn-end/run.ts";
 import { makeDir } from "../helpers.ts";
 
-const cast = { source: "rule", check: "DAT-6", file: "src/user.ts", text: "input as User" } as const;
-const finding: CheckFinding = { check: "DAT-6", blocking: true, message: "No blind casts", file: "src/user.ts", line: 3, source: "rule", quote: "input as User" };
+const cast = { source: "rule", check: "DAT-6", file: "src/user.ts", subject: subjectKey(flaggedCode("input as User")), text: "input as User" } as const;
+const finding: CheckFinding = { check: "DAT-6", blocking: true, message: "No blind casts", file: "src/user.ts", line: 3, source: "rule", subject: flaggedCode("input as User") };
 const runOf = (findings: CheckFinding[]): CheckRun => ({ ran: ["DAT-6"], roleNotMapped: [], unavailable: [], findings });
 
 async function disputed(): Promise<string> {
@@ -39,8 +39,39 @@ describe("the disputes file", () => {
 
   test("the ID comes from the problem, not the line or the reason", async () => {
     const dir = await disputed();
-    expect(disputeId((await readDisputes(dir))[0]!)).toBe(disputeId({ ...cast, text: "  input as User " }));
+    expect(disputeId((await readDisputes(dir))[0]!)).toBe(disputeId({ ...cast, subject: subjectKey(flaggedCode("  input  as User ")) }));
     expect(disputeId(cast)).not.toBe(disputeId({ ...cast, file: "src/other.ts" }));
+  });
+
+  test("a line written before findings had a subject is read with its text as the flagged code", async () => {
+    const dir = makeDir("zita-disputes-");
+    mkdirSync(dir, { recursive: true });
+    const { subject: _subject, ...old } = cast;
+    appendFileSync(join(dir, DISPUTES_FILE), `${JSON.stringify({ time: "2026-01-05T10:00:00.000Z", ...old, title: "t", reason: "old", state: "open" })}\n`);
+    expect((await withDisputes(dir, runOf([{ ...finding, line: 40 }]), "commit")).findings[0]!.dispute).toMatchObject({ state: "open", reason: "old" });
+  });
+});
+
+describe("a finding's identity", () => {
+  test("a finding moved down by inserted lines, or reindented, keeps its dispute", async () => {
+    const dir = await disputed();
+    const moved = { ...finding, line: 12, subject: flaggedCode("input  as\tUser") };
+    expect((await withDisputes(dir, runOf([moved]), "commit")).findings[0]!.dispute).toMatchObject({ state: "open" });
+  });
+
+  test("a finding on other code, or in another file, is another problem", async () => {
+    const dir = await disputed();
+    const other = await withDisputes(dir, runOf([{ ...finding, subject: flaggedCode("input as Admin") }, { ...finding, file: "src/admin.ts" }]), "commit");
+    expect(other.findings.map((found) => found.dispute)).toEqual([undefined, undefined]);
+  });
+
+  test("a rule and lint flagging the same code under the same check are one problem", async () => {
+    const dir = await disputed();
+    expect((await withDisputes(dir, runOf([{ ...finding, source: "lint" }]), "commit")).findings[0]!.dispute).toBeDefined();
+  });
+
+  test("the kinds of subject never share a key", () => {
+    expect(new Set([subjectKey(flaggedCode("a")), subjectKey(named("a")), subjectKey(measured("a", 1)), subjectKey(measured("a", 2))]).size).toBe(4);
   });
 });
 

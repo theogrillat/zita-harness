@@ -77,6 +77,7 @@ import {
   type DisputeKey,
   type DisputeState,
 } from "../turn-end/disputes.ts";
+import { flaggedCode, subjectKey } from "../turn-end/findings.ts";
 import { logDecision, type LoggedDecision } from "../turn-end/log.ts";
 import {
   findMatches,
@@ -673,6 +674,8 @@ export default function pairProgrammer(
     return {
       ...origin,
       file: path.relative(roles.base, job.fullPath).split(path.sep).join("/"),
+      // The same identity a gate gives the finding: its flagged code.
+      subject: subjectKey(flaggedCode(quote)),
       text: quote.trim(),
     };
   }

@@ -14,7 +14,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { Node, Project, type SourceFile, type Symbol as MorphSymbol, SyntaxKind, ts } from "ts-morph";
 import type { CodeSettings } from "../config.ts";
-import type { Found } from "../turn-end/findings.ts";
+import { flaggedCode, type Found, type Subject } from "../turn-end/findings.ts";
 import type { Layout } from "../turn-end/layout.ts";
 import type { Repo } from "../turn-end/repo.ts";
 import type { Role } from "../roles.ts";
@@ -229,7 +229,16 @@ export function isShared(code: Code, path: string): boolean {
   return code.layout.plays(path, "core") || code.layout.plays(path, "platform");
 }
 
-/** A finding placed on a node. */
-export function findingAt(code: Code, node: Node, finding: Omit<Found, "file" | "line">): Found {
-  return { ...finding, file: code.pathOf(node), line: node.getStartLineNumber() };
+/**
+ * The code a finding on `node` flags: the node's first line, from where it
+ * starts. Its first line, not all of it, so an edit inside a large class or
+ * function does not make the old finding new.
+ */
+export function flaggedCodeOf(node: Node): Subject {
+  return flaggedCode(node.getText().split("\n", 1)[0] ?? "");
+}
+
+/** A finding placed on a node. Its subject is the node's flagged code unless the finding gives its own, such as a measure. */
+export function findingAt(code: Code, node: Node, finding: Omit<Found, "file" | "line" | "subject"> & { subject?: Subject }): Found {
+  return { subject: flaggedCodeOf(node), ...finding, file: code.pathOf(node), line: node.getStartLineNumber() };
 }

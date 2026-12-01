@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Found, TurnEndCheck } from "../findings.ts";
+import { named, type Found, type TurnEndCheck } from "../findings.ts";
 import { readReport } from "../report.ts";
 import { inScanScope } from "../toolbox.ts";
 import { missingMachineTool, OPENGREP, OPENGREP_RULES } from "../../tools.ts";
@@ -10,7 +10,7 @@ const ReportSchema = z.looseObject({
       check_id: z.string(),
       path: z.string(),
       start: z.looseObject({ line: z.number() }),
-      extra: z.looseObject({ message: z.string(), severity: z.string() }),
+      extra: z.looseObject({ message: z.string(), severity: z.string(), lines: z.string().optional() }),
     }),
   ),
 });
@@ -25,6 +25,8 @@ export function readSecurity(text: string): SecurityReport {
 export function securityFindings(report: SecurityReport): Found[] {
   return report.results.map((result) => ({
     blocking: result.extra.severity === "ERROR",
+    // The rule and the matched code, its whitespace stripped.
+    subject: named(result.check_id, (result.extra.lines ?? "").replaceAll(/\s+/gu, "")),
     message: `${result.extra.message.trim()} [${result.check_id.split(".").at(-1) ?? result.check_id}]`,
     file: result.path,
     line: result.start.line,

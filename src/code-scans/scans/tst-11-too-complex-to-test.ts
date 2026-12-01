@@ -1,5 +1,6 @@
 import type { CodeScan } from "../code.ts";
-import { findingIn, type ModelFile, type ModelFunction, productionModel } from "../model.ts";
+import { findingIn, lineIn, type ModelFile, type ModelFunction, productionModel } from "../model.ts";
+import { measured } from "../../turn-end/findings.ts";
 import { scopeOf } from "../scope.ts";
 
 /** The imported names a function uses at run time: the other code it has to coordinate. */
@@ -29,6 +30,7 @@ export const tooComplexToTestScan: CodeScan = {
               ? [
                   findingIn(file, fn.line, {
                     blocking: false,
+                    subject: measured(fn.name ?? lineIn(file, fn.line), fn.complexity),
                     message: `${fn.name ?? "this function"} has complexity ${String(fn.complexity)} and works with ${String(others.size)} imports (${[...others].join(", ")}). It decides and coordinates at once: move the decisions into a pure domain function and leave the calls here`,
                     fix: "functional-core › Values in, values out",
                   }),

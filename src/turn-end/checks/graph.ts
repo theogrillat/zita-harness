@@ -8,7 +8,7 @@
 import { writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { z } from "zod";
-import type { Found, TurnEndCheck } from "../findings.ts";
+import { named, type Found, type TurnEndCheck } from "../findings.ts";
 import type { Layout } from "../layout.ts";
 import { readReport } from "../report.ts";
 import type { Repo } from "../repo.ts";
@@ -105,7 +105,7 @@ function reachableFrom(graph: Graph, from: string): Set<string> {
 
 /** A wall a finding reports: what was imported, why it may not be, and where to read how to fix it. */
 function wall(file: string, to: string, message: string, fix: string): Found {
-  return { blocking: true, message: `imports ${to}: ${message}`, file, fix };
+  return { blocking: true, subject: named(file, to), message: `imports ${to}: ${message}`, file, fix };
 }
 
 /** FEA-1: a feature is reached only through the registries, and never from another feature. */
@@ -193,6 +193,7 @@ export function sharedTooEarly(graph: Graph, layout: Layout): Found[] {
         ? [
             {
               blocking: false,
+              subject: named(path, only),
               message: `only feature "${only}" uses this platform module. Code is shared on its third use; until then it lives in the feature`,
               file: path,
               fix: "feature-slices › Shared on the third use",
@@ -206,7 +207,7 @@ export function sharedTooEarly(graph: Graph, layout: Layout): Found[] {
 function acrossGraphs(read: readonly Graph[], layout: Layout, find: (graph: Graph, layout: Layout) => Found[]): Found[] {
   const seen = new Set<string>();
   return read.flatMap((graph) => find(graph, layout)).filter((found) => {
-    const key = JSON.stringify([found.file, found.message]);
+    const key = JSON.stringify([found.file, found.subject, found.message]);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
