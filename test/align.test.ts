@@ -376,7 +376,7 @@ describe("tool check", () => {
   /** The settings of a repo whose one test command runs `program`. */
   const testsOf = (base: string, program: string) => ({
     base,
-    stack: { file: "stack.json", problem: null, flags: [], projects: new Map([["unit", { language: null, tests: { command: [program, "{junit}"] } }]]) },
+    stack: { file: "stack.json", problem: null, flags: [], code: {}, projects: new Map([["unit", { language: null, tests: { command: [program, "{junit}"] } }]]) },
     roles: mapOf([{ name: "unit", root: ".", roles: {} }]),
   });
 

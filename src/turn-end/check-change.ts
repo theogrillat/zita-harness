@@ -10,6 +10,7 @@ import type { BlockingOverrides } from "../blocking.ts";
 import { loadCode as loadFromDisk, type Code } from "../code-scans/code.ts";
 import { CODE_SCANS, runCodeScans, type CodeLoader } from "../code-scans/run.ts";
 import type { Court } from "../judged/judge.ts";
+import { withPython } from "../code-scans/python.ts";
 import { JUDGED_CHECKS, runJudgedChecks } from "../judged/run.ts";
 import { codeSettings, readConfig, type CodeSettings } from "../config.ts";
 import { readStack } from "../stack.ts";
@@ -141,9 +142,10 @@ type Skipped = "notTypeScript" | "notReadInPython";
 
 /** The projects the code scans and the judged checks skip for one reason (the same ones), with every check that turns off there. */
 function combinedSkipped(key: Skipped, first: CheckRun, second: CheckRun): Partial<Pick<CheckRun, Skipped>> {
-  const skipped = [first[key], second[key]].filter((part) => part !== undefined && part.projects.length > 0);
-  if (skipped.length === 0) return {};
-  return { [key]: { projects: skipped[0]!.projects, checks: [...new Set(skipped.flatMap((part) => part!.checks))] } };
+  const skipped = [first[key], second[key]].flatMap((part) => (part !== undefined && part.projects.length > 0 ? [part] : []));
+  const [any] = skipped;
+  if (any === undefined) return {};
+  return { [key]: { projects: any.projects, checks: [...new Set(skipped.flatMap((part) => part.checks))] } };
 }
 
 /** One run from the runs of the git and tool checks, the code scans, and the rules, lint and type check. */
@@ -180,12 +182,14 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   // The judged checks run at turn end only, and only with a judge.
   const court = stage === "turn-end" ? context.court : undefined;
   const judged = court === undefined ? [] : JUDGED_CHECKS;
-  const [manifest, roles, settings, thresholds] = await Promise.all([
+  const [manifest, roles, names, thresholds] = await Promise.all([
     readManifest(zitaDir),
     readRoleMap(zitaDir),
     readCodeSettings(zitaDir),
     readThresholds(zitaDir),
   ]);
+  // The stack says which projects are Python, and how their tests are written.
+  const settings = withPython(names, await readStack(zitaDir, roles));
   const checks = checksOf(stage);
   // Only the applied IDs whose zone is on run, whatever kind of check they are.
   const applied = runnable(manifest.applied, effectiveZones(manifest.zonesOff, context.zoneSessions ?? []));

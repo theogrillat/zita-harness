@@ -7,7 +7,8 @@ import { lintOff, lintRoleNotMapped, type LintSet } from "./lint.ts";
 import { describeRoleMap } from "./role-table.ts";
 import { unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 import { describeRefusal, ruleRoleNotMapped, type RuleSet } from "./rules.ts";
-import { PYTHON_MARKERS, type Reach, READ_IN_PYTHON, reachOf, skipNotes } from "./code-scans/python.ts";
+import { describePython, pythonProjects, withPython, type Reach, reachOf, skipNotes } from "./code-scans/python.ts";
+import { codeSettings } from "./config.ts";
 import { CODE_SCANS } from "./code-scans/run.ts";
 import { describeThresholds, type ThresholdSet } from "./thresholds.ts";
 import { describeStack, stackFlagged, type Stack } from "./stack.ts";
@@ -29,6 +30,16 @@ const ROLE_NOT_MAPPED = "role not mapped";
 /** Why a check is off here: a role it needs is not mapped, else `other` when given, else null. */
 function offReason(roles: RoleMap, needed: readonly Role[], other: string | null): string | null {
   return unmappedRoles(roles, needed).length > 0 ? ROLE_NOT_MAPPED : other;
+}
+
+/** What `/zita status` says about Python: the Python projects, or why none is read. */
+function pythonLines(stack: Stack, roles: RoleMap, running: readonly string[]): string[] {
+  const python = describePython(
+    stack,
+    roles.projects.map((project) => project.name),
+    running,
+  );
+  return python === null ? [] : ["", python];
 }
 
 /** The projects a code scan or judged check skips, and why, after its blocking tag. */
@@ -177,8 +188,8 @@ export function describeChecks(
   zones: readonly ZoneView[] = [],
   narrowed: ReadonlyMap<string, StagesHere> = new Map(),
   stack: Stack | null = null,
-  python: readonly string[] = [],
 ): CheckReport {
+  const python = stack === null ? [] : pythonProjects(withPython(codeSettings(null), stack));
   const lines: string[] = [];
   if (manifest.problem === "missing") lines.push(`No ${manifest.file}: no check ID has a status.`);
   else if (manifest.problem !== null) lines.push(`${manifest.file} is invalid: ${manifest.problem}. Every check ID counts as having no status.`);
@@ -209,13 +220,7 @@ export function describeChecks(
       `Not TypeScript (no tsconfig.json from the project's root up to the folder holding .zita/): ${neither.join(", ")}. The code scans skip ${neither.length === 1 ? "it" : "them"}, so these applied checks are off there: ${running.length > 0 ? running.join(", ") : "none"}.`,
     );
   }
-  if (python.length > 0) {
-    const notRead = running.filter((id) => !READ_IN_PYTHON.has(id));
-    lines.push(
-      "",
-      `Python (a ${PYTHON_MARKERS.join(", ")} from the project's root up to the folder holding .zita/): ${python.join(", ")}. The checks that read Python are ${[...READ_IN_PYTHON].join(", ")}; these applied checks are not read in Python yet, so they skip its Python files: ${notRead.length > 0 ? notRead.join(", ") : "none"}.`,
-    );
-  }
+  if (stack !== null) lines.push(...pythonLines(stack, roles, running));
 
   const zonesOff = describeZonesOff(zones);
   lines.push("", zonesOff.length === 0 ? "Every zone is on." : `Zones off (${String(zonesOff.length)}); their applied checks do not run:`, ...zonesOff);

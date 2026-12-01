@@ -30,6 +30,7 @@ Then look at the repo: its projects, their languages, how their tests run. Write
 The alignment runs in stages, in this order. Each stage can be run alone, and run again later.
 
 1. **The role map**: which paths of each project play which of zita's roles.
+1. **The stack**: what zita must know about each project's stack, in `.zita/stack.json`.
 2. **The check statuses**: a status and a reason for every check ID in `.zita/checks.json`.
 3. **Applied text and rules**: one skill at a time, how its paradigm is carried out in this repo.
 
@@ -150,10 +151,7 @@ When the map already exists, start from it: run the preview on `.zita/roles.json
 
 What zita cannot guess about each project goes in `.zita/stack.json`, keyed by the role map's project names, after the role map is written. A setting left out turns the checks that need it off, and `/zita status` says "not set in .zita/stack.json"; never write a guess.
 
-### Python lint
-
-- For each project, read what marks its language (its manifest and compiler or tool configs) and write `"projects": { "<project>": { "language": "python" } }` (or `typescript`), with `"version": 1` at the top. ruff's rules read only the Python projects.
-- Find where the repo's ruff is: read how the Python project installs its tools (its virtual environment folder, the lockfile or requirements that pin ruff, the task runner or CI step that calls it). Write that command to `lint.json`, with the ruff rules, as `"ruff": { "command": "..." }`: a path from the repo's folder (`.venv/bin/ruff`), an absolute path, or a program's name on `PATH`. When the repo has no ruff, say so and leave the ruff rules out. The applied-part preview shows each ruff rule `off` with the reason when the command is not set or does not run.
+Propose the file in the system's temporary folder, show it, and copy it to `.zita/` only once the developer agrees; run it again when a project is added or its tools change. `/zita status` then shows what it flags and what is still not set.
 
 ### Tests
 
@@ -176,6 +174,23 @@ zita names no test runner. For each project, it runs the commands in `projects.<
 - `shuffle` (optional): the arguments that run the tests in a random order, only when the runner or a plugin the repo has supports it.
 
 Show the developer each command and why, run it once if they agree, check the reports land where the placeholders say, and only then write it. The tool check in the next run says whether each program is found.
+
+### Python lint
+
+- For each project, read what marks its language (its manifest and compiler or tool configs) and write `"projects": { "<project>": { "language": "python" } }` (or `typescript`), with `"version": 1` at the top. ruff's rules read only the Python projects.
+- Find where the repo's ruff is: read how the Python project installs its tools (its virtual environment folder, the lockfile or requirements that pin ruff, the task runner or CI step that calls it). Write that command to `lint.json`, with the ruff rules, as `"ruff": { "command": "..." }`: a path from the repo's folder (`.venv/bin/ruff`), an absolute path, or a program's name on `PATH`. When the repo has no ruff, say so and leave the ruff rules out. The applied-part preview shows each ruff rule `off` with the reason when the command is not set or does not run.
+
+### Python code
+
+For each project written in Python, set `projects.<project>.language` to `"python"` (and `"typescript"` for the others). Then read its tests and write the names its idioms use, under `code`:
+
+- `testCalls`: how a test function's name starts (pytest and unittest: `test`).
+- `assertCalls`: how an assertion method's name starts (unittest: `assert`, for `self.assertEqual`).
+- `callAssertions`: how a fake's assertion on its calls starts (`unittest.mock`: `assert_called`, `assert_any_call`, `assert_has_calls`, `assert_not_called`, `assert_awaited`).
+- `callRecords`: the attributes a fake records its calls in (`called`, `call_count`, `call_args`, `call_args_list`, `mock_calls`).
+- `raisesCalls`: the calls that, in a `with`, assert the code raises (`pytest.raises`, `self.assertRaises`).
+
+Write only what the repo's tests use. A list left out turns off what reads it; say so under Decisions.
 
 ## Stage 2: the check statuses
 

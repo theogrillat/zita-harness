@@ -11,7 +11,7 @@
  * where it is declared.
  */
 import { readFileSync, realpathSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { Node, Project, type SourceFile, type Symbol as MorphSymbol, SyntaxKind, ts } from "ts-morph";
 import type { CodeSettings } from "../config.ts";
 import type { Found } from "../turn-end/findings.ts";
@@ -20,7 +20,7 @@ import type { Repo } from "../turn-end/repo.ts";
 import type { Role } from "../roles.ts";
 import type { Thresholds } from "../thresholds.ts";
 import type { ModelFile } from "./model.ts";
-import { isPythonSource, underPythonProject } from "./python.ts";
+import { isJudgedPython } from "./python.ts";
 import { readPython } from "./read-python.ts";
 import { readTypeScript } from "./read-typescript.ts";
 import { isTypeScriptSource, TypeScriptProjects, typingKey } from "./typescript.ts";
@@ -60,15 +60,6 @@ export interface CodeScan {
  */
 export function isJudged(layout: Layout, path: string): boolean {
   return isTypeScriptSource(path) && layout.playsAnyRole(path);
-}
-
-/**
- * Whether the scans judge `path` as Python: Python source that plays a role,
- * under a Python project file (`python.ts`). `base` is the absolute folder the
- * path is relative to.
- */
-export function isJudgedPython(base: string, layout: Layout, path: string): boolean {
-  return isPythonSource(path) && layout.playsAnyRole(path) && underPythonProject(base, dirname(join(base, path)));
 }
 
 /** The declaration a symbol stands for, as one value that holds across programs. */
@@ -205,9 +196,12 @@ export function loadCode(base: string, paths: readonly string[], layout: Layout,
     // would report what the compiler checks. Better to stop and say why.
     throw new Error(`${missing.join(", ")} cannot be found: the dependencies of this checkout are not installed or out of date. Install them`);
   }
-  const python = paths
-    .filter((path) => isJudgedPython(root, layout, path))
-    .map((path) => readPython(path, readFileSync(join(root, path), "utf8")));
+  // Python is read only where `.zita/stack.json` names a Python project.
+  const { python: stackPython } = settings;
+  const python =
+    stackPython === undefined
+      ? []
+      : paths.filter((path) => isJudgedPython(layout, stackPython, path)).map((path) => readPython(path, readFileSync(join(root, path), "utf8"), stackPython.idioms));
   return codeOf(files, root, layout, settings, python);
 }
 

@@ -1,18 +1,13 @@
 /**
  * Which code is Python, and which checks read it.
  *
- * A role-map project is Python when a Python project file (`pyproject.toml`,
- * `setup.py`, `setup.cfg` or `mypy.ini`) sits at its root or in a folder above
- * it, up to the folder holding `.zita/`: the same rule as for a
- * `tsconfig.json`. A `.py` file is read when such a file sits in its folder or
- * above, up to that same folder.
+ * A role-map project is Python when `.zita/stack.json` says so
+ * (`projects.<project>.language`). Nothing is guessed: without it, no project
+ * is Python. A `.py` file is read when it plays a role in a Python project.
  */
-import { existsSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
-import type { RoleMap } from "../roles.ts";
-
-/** The files that make a folder and the folders under it a Python project. */
-export const PYTHON_MARKERS = ["pyproject.toml", "setup.py", "setup.cfg", "mypy.ini"];
+import type { CodeSettings, PythonCode, PythonIdioms } from "../config.ts";
+import { type CodeKey, notSet, projectsNamed, type Stack } from "../stack.ts";
+import type { Layout } from "../turn-end/layout.ts";
 
 /**
  * The checks that read Python through the code model. Every other code scan
@@ -25,14 +20,10 @@ export function isPythonSource(path: string): boolean {
   return path.endsWith(".py");
 }
 
-/** Whether a Python project file sits in `dir` or a folder above it, up to `base`. Both absolute. */
-export function underPythonProject(base: string, dir: string): boolean {
-  for (let at = resolve(dir); ; at = dirname(at)) {
-    const path = relative(base, at);
-    if (path.startsWith(`..${sep}`) || path === "..") return false;
-    if (PYTHON_MARKERS.some((marker) => existsSync(join(at, marker)))) return true;
-    if (path === "" || dirname(at) === at) return false;
-  }
+/** Whether `path` is Python the code model reads: Python source that plays a role in a Python project. */
+export function isJudgedPython(layout: Layout, python: PythonCode, path: string): boolean {
+  const project = layout.placeOf(path).project;
+  return isPythonSource(path) && layout.playsAnyRole(path) && project !== null && python.projects.includes(project);
 }
 
 /** Where one code scan or judged check reads the role-map projects. */
@@ -72,7 +63,41 @@ export function skipNotes(reach: Reach): string[] {
   ];
 }
 
-/** The role-map projects that are Python. A project can be TypeScript as well. */
-export function pythonProjects(map: RoleMap): string[] {
-  return map.projects.filter((project) => underPythonProject(map.base, resolve(map.base, project.root))).map((project) => project.name);
+const IDIOMS: readonly CodeKey[] = ["testCalls", "assertCalls", "callAssertions", "callRecords", "raisesCalls"];
+
+/** How the repo's Python is read, from its stack: undefined when no project is Python. */
+export function pythonCodeOf(stack: Stack): PythonCode | undefined {
+  const projects = projectsNamed(stack, "python");
+  if (projects.length === 0) return undefined;
+  const idioms = Object.fromEntries(IDIOMS.map((key) => [key, stack.code[key] ?? []])) as Record<CodeKey, readonly string[]>;
+  return { projects, idioms: idioms satisfies PythonIdioms };
+}
+
+/** The code settings with the stack's Python, when it names any. */
+export function withPython(settings: CodeSettings, stack: Stack): CodeSettings {
+  const python = pythonCodeOf(stack);
+  return python === undefined ? settings : { ...settings, python };
+}
+
+/** The role-map projects that are Python. */
+export function pythonProjects(settings: CodeSettings): readonly string[] {
+  return settings.python?.projects ?? [];
+}
+
+/**
+ * What `/zita status` says about Python: the Python projects and the
+ * idioms the stack leaves out, or why no project is read as Python.
+ */
+export function describePython(stack: Stack, projectNames: readonly string[], running: readonly string[]): string | null {
+  const python = pythonCodeOf(stack);
+  if (python === undefined) {
+    const unset = projectNames.filter((name) => (stack.projects.get(name)?.language ?? null) === null);
+    return unset.length === 0 ? null : `Python: no project is read as Python. ${notSet("projects.<project>.language").reason}, for ${unset.join(", ")}.`;
+  }
+  const notRead = running.filter((id) => !READ_IN_PYTHON.has(id));
+  const missing = IDIOMS.filter((key) => stack.code[key] === undefined).map((key) => `code.${key}`);
+  return [
+    `Python (projects.<project>.language in .zita/stack.json): ${python.projects.join(", ")}. The checks that read Python are ${[...READ_IN_PYTHON].join(", ")}; these applied checks are not read in Python yet, so they skip its Python files: ${notRead.length > 0 ? notRead.join(", ") : "none"}.`,
+    ...(missing.length > 0 ? [`The checks that read Python find nothing these name: ${notSet(missing.join(", ")).reason}.`] : []),
+  ].join(" ");
 }

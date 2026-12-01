@@ -2,15 +2,19 @@
  * Fills the code model from a Python file, parsed with ast-grep's Python
  * grammar in zita's process. It reads syntax only: no name is resolved.
  *
- * - A test is a function whose name starts with `test`, at the top level or in a class.
- * - An assertion is an `assert` statement, a `self.assert…(…)` call, a mock's
- *   `assert_called…`-like call, or a `with pytest.raises(…)`, as in
- *   TypeScript's `expect(() => …).toThrow()` a check on a value.
+ * How the repo writes its tests is its own (`code` in `.zita/stack.json`):
+ * - A test is a function whose name starts with one of `testCalls`, at the
+ *   top level or in a class.
+ * - An assertion is an `assert` statement (grammar), a method call whose name
+ *   starts with one of `assertCalls` or `callAssertions`, or a
+ *   `with` over one of `raisesCalls`, as in TypeScript's
+ *   `expect(() => …).toThrow()` a check on a value.
  * - A branch is an `if`, `elif`, `for`, `while`, `except`, a `case` other than
  *   `case _` (its guard is part of it), `x if c else y`, each `and` and `or`,
  *   and each `for` and `if` of a comprehension.
  */
 import { parse, type SgNode } from "@ast-grep/napi";
+import type { PythonIdioms } from "../config.ts";
 import { PYTHON, pythonProblem } from "../python-grammar.ts";
 import type { Assertion, Import, ModelFile, ModelFunction, TestCase } from "./model.ts";
 
@@ -32,14 +36,7 @@ const BRANCHES = new Set([
   "if_clause",
 ]);
 
-/** A mock's assertion on how it was called. */
-const MOCK_ASSERTION = /^assert_(called|any_call|has_calls|not_called|awaited|any_await|has_awaits|not_awaited)/;
-/** unittest's assertions: `self.assertEqual(…)` and the like. */
-const UNITTEST_ASSERTION = /^assert[A-Z]/;
-/** What a mock records about the calls made to it. */
-const CALL_RECORDS = new Set(["called", "call_count", "call_args", "call_args_list", "await_count", "await_args", "await_args_list", "mock_calls", "method_calls"]);
-/** Assertions that the code under them raises. */
-const RAISES = /^(pytest\.raises|raises|self\.assertRaises\w*)$/;
+const startsWithAny = (name: string, prefixes: readonly string[]): boolean => prefixes.some((prefix) => name.startsWith(prefix));
 
 const lineOf = (node: SgNode): number => node.range().start.line + 1;
 const endLineOf = (node: SgNode): number => node.range().end.line + 1;
@@ -135,26 +132,26 @@ function subjectOf(expression: SgNode | null): SgNode | null {
   return expression;
 }
 
-function onOf(checked: SgNode | null, whole: SgNode): Assertion["on"] {
-  const readsRecord = whole.findAll({ rule: { kind: "attribute" } }).some((access) => CALL_RECORDS.has(access.field("attribute")?.text() ?? ""));
+function onOf(checked: SgNode | null, whole: SgNode, idioms: PythonIdioms): Assertion["on"] {
+  const readsRecord = whole.findAll({ rule: { kind: "attribute" } }).some((access) => idioms.callRecords.includes(access.field("attribute")?.text() ?? ""));
   if (readsRecord) return "calls made";
   const subject = subjectOf(checked);
   return subject !== null && (subject.kind() === "call" || subject.kind() === "await") ? "result of a call" : "value";
 }
 
 /** The assertions in a file, each with the node that makes it. */
-function assertionsOf(root: SgNode): { node: SgNode; assertion: Assertion }[] {
-  const statements = root.findAll({ rule: { kind: "assert_statement" } }).map((node) => ({ node, assertion: { line: lineOf(node), on: onOf(named(node)[0] ?? null, node) } }));
+function assertionsOf(root: SgNode, idioms: PythonIdioms): { node: SgNode; assertion: Assertion }[] {
+  const statements = root.findAll({ rule: { kind: "assert_statement" } }).map((node) => ({ node, assertion: { line: lineOf(node), on: onOf(named(node)[0] ?? null, node, idioms) } }));
   const calls = root.findAll({ rule: { kind: "call" } }).flatMap((call) => {
     const callee = call.field("function");
     const name = calleeName(call);
-    if (callee?.kind() === "attribute" && MOCK_ASSERTION.test(name)) return [{ node: call, assertion: { line: lineOf(call), on: "calls made" as const } }];
+    if (callee?.kind() === "attribute" && startsWithAny(name, idioms.callAssertions)) return [{ node: call, assertion: { line: lineOf(call), on: "calls made" as const } }];
     // `with pytest.raises(E):`, or `with pytest.raises(E) as caught:`.
     const item = call.parent()?.kind() === "as_pattern" ? call.parent()?.parent() : call.parent();
-    if (RAISES.test(callee?.text() ?? "") && item?.kind() === "with_item") return [{ node: call, assertion: { line: lineOf(call), on: "value" as const } }];
-    if (callee?.kind() === "attribute" && UNITTEST_ASSERTION.test(name)) {
+    if (idioms.raisesCalls.includes(callee?.text() ?? "") && item?.kind() === "with_item") return [{ node: call, assertion: { line: lineOf(call), on: "value" as const } }];
+    if (callee?.kind() === "attribute" && startsWithAny(name, idioms.assertCalls)) {
       const args = call.field("arguments");
-      return [{ node: call, assertion: { line: lineOf(call), on: onOf(args === null ? null : (named(args)[0] ?? null), args ?? call) } }];
+      return [{ node: call, assertion: { line: lineOf(call), on: onOf(args === null ? null : (named(args)[0] ?? null), args ?? call, idioms) } }];
     }
     return [];
   });
@@ -167,10 +164,10 @@ function isTopLevelOrMethod(definition: SgNode): boolean {
   return holder?.kind() === "module" || (holder?.kind() === "block" && holder.parent()?.kind() === "class_definition");
 }
 
-function testsOf(root: SgNode, asserting: readonly SgNode[]): TestCase[] {
+function testsOf(root: SgNode, asserting: readonly SgNode[], prefixes: readonly string[]): TestCase[] {
   return root
     .findAll({ rule: { kind: "function_definition" } })
-    .filter((fn) => (fn.field("name")?.text() ?? "").startsWith("test") && isTopLevelOrMethod(fn))
+    .filter((fn) => startsWithAny(fn.field("name")?.text() ?? "", prefixes) && isTopLevelOrMethod(fn))
     .map((fn) => {
       const body = fn.field("body");
       const statements = body === null ? [] : named(body);
@@ -179,10 +176,10 @@ function testsOf(root: SgNode, asserting: readonly SgNode[]): TestCase[] {
     });
 }
 
-/** The model of one Python file. `path` is relative to the role map's base. */
-export function readPython(path: string, source: string): ModelFile {
+/** The model of one Python file, read with the repo's idioms. `path` is relative to the role map's base. */
+export function readPython(path: string, source: string, idioms: PythonIdioms): ModelFile {
   const root = parsePython(source);
-  const assertions = assertionsOf(root);
+  const assertions = assertionsOf(root, idioms);
   const first = named(root)[0];
   return {
     path,
@@ -194,6 +191,7 @@ export function readPython(path: string, source: string): ModelFile {
     tests: testsOf(
       root,
       assertions.map(({ node }) => node),
+      idioms.testCalls,
     ),
     assertions: assertions.map(({ assertion }) => assertion),
   };

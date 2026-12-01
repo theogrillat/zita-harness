@@ -4,7 +4,8 @@
  * same scans on fake TypeScript are in `scans.test.ts` and the judged and
  * push-gate tests.
  */
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Code, CodeScan } from "../../src/code-scans/code.ts";
@@ -16,6 +17,7 @@ import { smallTestsScan } from "../../src/code-scans/scans/tst-13-small-tests.ts
 import { outputsNotCallsScan } from "../../src/code-scans/scans/tst-14-outputs-not-calls.ts";
 import { describeEvidence, gatherEvidence } from "../../src/check-evidence.ts";
 import { codeSettings } from "../../src/config.ts";
+import { parseStack } from "../../src/stack.ts";
 import { hotspotsGate } from "../../src/gates/des-22-hotspots.ts";
 import { zitaWith } from "../../src/index.ts";
 import { reuseWhatExistsCheck } from "../../src/judged/checks/sim-6-reuse-what-exists.ts";
@@ -24,10 +26,11 @@ import { readRoleMap, type RoleMap } from "../../src/roles.ts";
 import { DEFAULT_THRESHOLDS } from "../../src/thresholds.ts";
 import { layoutOf } from "../../src/turn-end/layout.ts";
 import type { Repo } from "../../src/turn-end/repo.ts";
+import { checkChange } from "../../src/turn-end/check-change.ts";
 import { failedFinding } from "../../src/turn-end/run.ts";
 import { loadExtension, makeContext, makeDir, makeRepo, write } from "../helpers.ts";
 import { fakeRepo, mapOf } from "../turn-end/fake-repo.ts";
-import { fakeCode } from "./fake-code.ts";
+import { fakeCode, PYTHON_STACK, pythonSettings } from "./fake-code.ts";
 
 beforeEach(() => {
   vi.stubEnv("ZITA_HOME", makeDir("zita-home-"));
@@ -38,14 +41,14 @@ type Files = Readonly<Record<string, string>>;
 
 const NO_NAMES = codeSettings(null);
 /** A Python backend: `api/app/**` is core code, `api/tests/**` its tests. */
-const API = layoutOf(
-  mapOf([{ name: "api", root: "api", roles: { core: { include: ["app/**"] }, platform: { include: ["lib/**"] }, test: { include: ["tests/**"] } } }]),
-);
+const API_MAP = mapOf([{ name: "api", root: "api", roles: { core: { include: ["app/**"] }, platform: { include: ["lib/**"] }, test: { include: ["tests/**"] } } }]);
+const API = layoutOf(API_MAP);
+const PYTHON = pythonSettings(API_MAP);
 
 /** Nine statements of setup: one more than a test may run before its first assertion. */
 const SETUP = Array.from({ length: 9 }, (_, index) => `    value${String(index)} = ${String(index)}`).join("\n");
 
-const python = (files: Files): Code => fakeCode(files, NO_NAMES, API);
+const python = (files: Files): Code => fakeCode(files, PYTHON, API);
 
 function run(scan: CodeScan, files: Files, base: Files = {}) {
   return scan.run(python(files), fakeRepo({ base, head: files }), DEFAULT_THRESHOLDS).map((found) => ({ check: scan.id, ...found }));
@@ -230,10 +233,11 @@ describe("SIM-6 on Python", () => {
   });
 });
 
-/** A repo with a TypeScript project `web` and a Python project `api` (a pyproject.toml at its root). */
+/** A repo with a TypeScript project `web` and a Python project `api`, its stack the Python fixture's. */
 async function webAndApi(): Promise<{ root: string; roles: RoleMap; files: string[] }> {
   const root = makeRepo();
   write(root, ".zita/zita.json", '{"version":1}');
+  write(root, ".zita/stack.json", PYTHON_STACK);
   write(
     root,
     ".zita/roles.json",
@@ -246,31 +250,47 @@ async function webAndApi(): Promise<{ root: string; roles: RoleMap; files: strin
   );
   write(root, "web/tsconfig.json", JSON.stringify({ compilerOptions: { strict: true }, include: ["src"] }));
   write(root, "web/src/clock.ts", "export const now = 1;\n");
-  write(root, "api/pyproject.toml", "[project]\nname = 'api'\n");
   write(root, "api/app/clock.py", "def now():\n    return 1\n");
   write(root, "api/tests/test_clock.py", `def test_now():\n${SETUP}\n    assert now() == 1\n`);
-  return { root, roles: await readRoleMap(join(root, ".zita")), files: ["web/src/clock.ts", "api/pyproject.toml", "api/app/clock.py", "api/tests/test_clock.py"] };
+  return { root, roles: await readRoleMap(join(root, ".zita")), files: ["web/src/clock.ts", "api/app/clock.py", "api/tests/test_clock.py"] };
 }
 
 const onDisk = (root: string, files: readonly string[]) => fakeRepo({ head: Object.fromEntries(files.map((path) => [path, readFileSync(join(root, path), "utf8")])) });
 
 describe("running on a repo with a Python project", () => {
-  test("a project is Python when a Python project file sits at its root or above, up to the folder holding .zita/", async () => {
-    const { root, roles } = await webAndApi();
-    expect(pythonProjects(roles)).toEqual(["api"]);
-    write(root, "setup.cfg", "[metadata]\n");
-    expect(pythonProjects(roles)).toEqual(["web", "api"]);
+  test("a project is Python when the stack says so, and nothing is guessed without it", async () => {
+    const { roles } = await webAndApi();
+    expect(pythonProjects(pythonSettings(roles))).toEqual(["api"]);
+    expect(pythonProjects(NO_NAMES)).toEqual([]);
+  });
+
+  test("the stack flags and ignores a bad entry, and keeps the rest", async () => {
+    const { roles } = await webAndApi();
+    const stack = parseStack(
+      JSON.stringify({ version: 1, projects: { api: { language: "python" }, web: { language: "cobol" }, gone: { language: "python" } }, code: { testCalls: ["test"], raisesCalls: "pytest.raises", other: [] } }),
+      roles,
+    );
+    expect(stack.projects).toEqual(new Map([["api", { language: "python", tests: null }], ["web", { language: null, tests: null }]]));
+    expect(stack.code).toEqual({ testCalls: ["test"] });
+    expect(stack.flags).toEqual([
+      "projects.web.language: must be typescript or python",
+      "projects.gone: no project of that name in roles.json",
+      "code.raisesCalls: must be a list of names",
+      "code.other: not a setting zita knows",
+    ]);
+    expect(parseStack("[", roles).problem).toMatch(/^not valid JSON/);
   });
 
   test("reads the Python files of a Python project into the model beside the TypeScript", async () => {
     const { root, roles, files } = await webAndApi();
-    const code = loadCode(root, [...files, "loose.py"], layoutOf(roles), NO_NAMES);
+    const code = loadCode(root, [...files, "loose.py"], layoutOf(roles), pythonSettings(roles));
     expect(code.model.map((file) => `${file.language} ${file.path}`)).toEqual(["typescript web/src/clock.ts", "python api/app/clock.py", "python api/tests/test_clock.py"]);
+    expect(loadCode(root, files, layoutOf(roles), NO_NAMES).model.map((file) => file.path)).toEqual(["web/src/clock.ts"]);
   });
 
   test("runs the scans that read Python on it, and names the ones that skip it", async () => {
     const { root, roles, files } = await webAndApi();
-    const run = runCodeScans(onDisk(root, files), roles, new Set(["TST-13", "DES-3"]), NO_NAMES, failedFinding);
+    const run = runCodeScans(onDisk(root, files), roles, new Set(["TST-13", "DES-3"]), pythonSettings(roles), failedFinding);
 
     expect(run.ran).toEqual(["DES-3", "TST-13"]);
     expect(run.notTypeScript).toEqual({ projects: [], checks: [] });
@@ -281,16 +301,33 @@ describe("running on a repo with a Python project", () => {
   test("with only Python projects, runs only the scans that read Python", async () => {
     const root = makeRepo();
     write(root, ".zita/roles.json", JSON.stringify({ projects: [{ name: "api", root: ".", roles: { core: { include: ["app/**"] } } }] }));
-    write(root, "pyproject.toml", "");
     const roles = await readRoleMap(join(root, ".zita"));
+    const settings = pythonSettings(roles);
 
-    const run = runCodeScans(fakeRepo({ head: {} }), roles, new Set(CODE_SCANS.map((scan) => scan.id)), NO_NAMES, failedFinding, () => python({}));
+    const run = runCodeScans(fakeRepo({ head: {} }), roles, new Set(CODE_SCANS.map((scan) => scan.id)), settings, failedFinding, () => python({}));
 
     expect(run.ran).toEqual(["TST-11"]);
     expect(run.notReadInPython?.checks).toEqual(CODE_SCANS.map((scan) => scan.id).filter((id) => !["TST-11", "TST-13", "TST-14"].includes(id)));
-    const judged = await runJudgedChecks(fakeRepo({ head: {} }), roles, new Set(["SIM-6", "DES-13"]), NO_NAMES, { judge: { ask: () => Promise.reject(new Error("no")) }, judgements: { get: () => null, set: () => undefined } }, failedFinding, () => python({}));
+    const judged = await runJudgedChecks(fakeRepo({ head: {} }), roles, new Set(["SIM-6", "DES-13"]), settings, { judge: { ask: () => Promise.reject(new Error("no")) }, judgements: { get: () => null, set: () => undefined } }, failedFinding, () => python({}));
     expect(judged.ran).toEqual(["SIM-6"]);
     expect(judged.notReadInPython).toEqual({ projects: ["api"], checks: ["DES-13"] });
+  });
+});
+
+describe("a gate on a repo with a Python project", () => {
+  test("reads .zita/stack.json: with it the Python tests are judged, without it they are not", async () => {
+    const { root } = await webAndApi();
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "TST-13": { status: "applied" } } }));
+    execFileSync("git", ["-C", root, "add", "-A"]);
+    execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+    write(root, "api/tests/test_more.py", `def test_more():\n${SETUP}\n    assert True\n`);
+    const check = async () => (await checkChange(root, join(root, ".zita"), "commit", { stateDir: makeDir("zita-state-") }))?.run;
+
+    expect((await check())?.findings).toMatchObject([{ check: "TST-13", file: "api/tests/test_more.py", line: 1 }]);
+    rmSync(join(root, ".zita/stack.json"));
+    const without = await check();
+    expect(without?.findings).toEqual([]);
+    expect(without?.notTypeScript).toEqual({ projects: ["api"], checks: ["TST-13"] });
   });
 });
 
@@ -308,9 +345,34 @@ describe("/zita status with a Python project", () => {
     expect(row("TST-13")).toBe("code scan (does not block)");
     expect(row("SIM-6")).toBe("judged check, turn end (does not block)");
     expect(text).toContain(
-      "Python (a pyproject.toml, setup.py, setup.cfg, mypy.ini from the project's root up to the folder holding .zita/): api. The checks that read Python are TST-14, TST-13, TST-11, DES-22, SIM-6; these applied checks are not read in Python yet, so they skip its Python files: DES-3.",
+      "Python (projects.<project>.language in .zita/stack.json): api. The checks that read Python are TST-14, TST-13, TST-11, DES-22, SIM-6; these applied checks are not read in Python yet, so they skip its Python files: DES-3.",
     );
     expect(text).not.toContain("Not TypeScript");
+  });
+
+  test("without a stack, reads no Python and says what is not set; a bad entry is flagged and ignored", async () => {
+    const { root } = await webAndApi();
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "TST-13": { status: "applied" } } }));
+    const status = async () => {
+      const { commands } = loadExtension(zitaWith({ reviewers: [] }));
+      const ctx = makeContext(root);
+      await commands.get("zita")!("status", ctx);
+      return ctx.notifications[0]!.message;
+    };
+
+    rmSync(join(root, ".zita/stack.json"));
+    const unset = await status();
+    expect(unset).toContain(
+      "Python: no project is read as Python. not set in .zita/stack.json: projects.<project>.language (run the stack stage of /zita align-harness), for web, api.",
+    );
+    expect(unset).toContain("code scan (does not block; off in api: not TypeScript)");
+
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { api: { language: "python", runner: 1 } }, code: { testCalls: ["test"] } }));
+    const partly = await status();
+    expect(partly).toContain("- projects.api.runner: not a setting zita knows: ignored");
+    expect(partly).toContain(
+      "The checks that read Python find nothing these name: not set in .zita/stack.json: code.assertCalls, code.callAssertions, code.callRecords, code.raisesCalls (run the stack stage of /zita align-harness).",
+    );
   });
 
   test("the evidence for a code scan says where it is not read in Python yet", async () => {
