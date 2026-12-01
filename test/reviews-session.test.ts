@@ -1398,12 +1398,12 @@ describe("zones on and off", () => {
     await pi.command("zone off TST");
     expect(pi.notifications.at(-1)!.message).toContain("The commit and push hooks in this checkout follow this override while this session lasts.");
     shown = await zonesShown(pi);
-    expect(shown).toMatch(/^PRD production +on {3}session override \(this session\)$/m);
-    expect(shown).toMatch(/^TST tests +off {2}session override \(this session\)$/m);
+    expect(shown).toMatch(/^PRD production +on {3}session override \(this session, pi process \d+\)$/m);
+    expect(shown).toMatch(/^TST tests +off {2}session override \(this session, pi process \d+\)$/m);
 
     await pi.command("status");
     const status = pi.notifications.at(-1)!.message;
-    expect(status).toContain("Zones off (1); their applied checks do not run:\n- TST (tests): session override (this session)");
+    expect(status).toContain(`Zones off (1); their applied checks do not run:\n- TST (tests): session override (this session, pi process ${String(process.pid)})`);
     expect(status.split("\n").find((line) => line.startsWith("TST-7 "))).toMatch(/off: zone TST off$/);
     expect(status.split("\n").find((line) => line.startsWith("PRD-14 "))).toMatch(/lint noConsole \(blocks\)$/);
 

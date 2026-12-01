@@ -72,14 +72,15 @@ export async function saveRecord(stateDir: string, self: ProcessIdentity, overri
     return null;
   }
   if (self.started === null) return "the start time of this pi process cannot be read";
+  // Written aside and renamed, so a hook never reads half a record.
+  const aside = `${file}.${String(Date.now())}.tmp`;
   try {
     await mkdir(recordsIn(stateDir), { recursive: true });
-    // Written aside and renamed, so a hook never reads half a record.
-    const aside = `${file}.${String(Date.now())}.tmp`;
     await writeFile(aside, JSON.stringify({ pid: self.pid, started: self.started, zones: Object.fromEntries(override) }));
     await rename(aside, file);
     return null;
   } catch (error) {
+    await rm(aside, { force: true }).catch(() => undefined);
     return (error as Error).message;
   }
 }
@@ -112,7 +113,14 @@ export async function liveSessions(stateDir: string): Promise<ZoneSession[]> {
     } catch {
       continue;
     }
-    if (!isRunning(record.pid) || processStart(record.pid) !== record.started) {
+    if (!isRunning(record.pid)) {
+      await rm(file, { force: true });
+      continue;
+    }
+    const started = processStart(record.pid);
+    // The process runs but its start time cannot be read here: neither proven its own nor gone. Ignored, kept.
+    if (started === null) continue;
+    if (started !== record.started) {
       await rm(file, { force: true });
       continue;
     }

@@ -9,14 +9,18 @@
  * reset and when the session ends.
  */
 import { processStart, removeRecord, saveRecord, type ProcessIdentity } from "./zone-records.ts";
-import { effectiveZones, zoneIsOn, type Zone, type ZoneOverride, type ZoneSession, type ZoneState, type ZoneView } from "./zones.ts";
+import { effectiveZones, zoneIsOn, type Zone, type ZoneSession, type ZoneState, type ZoneView } from "./zones.ts";
 
-/** How this session is named beside a zone it overrides. */
-const THIS_SESSION = "this session";
+/** How this session is named beside a zone it overrides: with its process, as the hooks name it. */
+const THIS_SESSION = `this session, pi process ${String(process.pid)}`;
 
 export class SessionZones {
   private override = new Map<Zone, ZoneState>();
-  /** The repo default as last read from `.zita/checks.json`: at session start and at each zone command. */
+  /**
+   * The repo default the per-edit checks follow, read from `.zita/checks.json`
+   * at session start, as they read the statuses: a change to `.zita/` reaches
+   * them at the next reload. The commands and the gates read the file afresh.
+   */
   private repoOff: ReadonlySet<Zone> = new Set();
   /** zita's folder for the checkout the record was written in, while there is one. */
   private recordDir: string | null = null;
@@ -28,19 +32,14 @@ export class SessionZones {
     return this.self;
   }
 
-  /** Takes the repo default as read now. */
-  useRepoDefault(repoOff: ReadonlySet<Zone>): void {
-    this.repoOff = repoOff;
-  }
-
   /** The session's override, as one live session among the hooks' would be. */
   sessions(): ZoneSession[] {
-    return this.override.size === 0 ? [] : [{ label: THIS_SESSION, override: new Map(this.override) as ZoneOverride }];
+    return this.override.size === 0 ? [] : [{ label: THIS_SESSION, override: new Map(this.override) }];
   }
 
-  /** Every zone's state in this session, and where it comes from. */
-  view(): ZoneView[] {
-    return effectiveZones(this.repoOff, this.sessions());
+  /** Every zone's state in this session over `repoOff` (by default the one read at session start), and where it comes from. */
+  view(repoOff: ReadonlySet<Zone> = this.repoOff): ZoneView[] {
+    return effectiveZones(repoOff, this.sessions());
   }
 
   /** Whether a check ID's zone is on in this session. */
@@ -62,9 +61,10 @@ export class SessionZones {
 
   /**
    * Removes a record this process left in `stateDir`, such as from a session
-   * that ended without cleaning up. A session starts from the repo default.
+   * that ended without cleaning up. A session starts from the repo default, `repoOff`.
    */
-  async startIn(stateDir: string): Promise<void> {
+  async startIn(stateDir: string, repoOff: ReadonlySet<Zone>): Promise<void> {
+    this.repoOff = repoOff;
     this.override.clear();
     await this.drop();
     await removeRecord(stateDir, process.pid).catch(() => undefined);
