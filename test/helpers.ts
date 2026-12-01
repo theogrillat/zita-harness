@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { onTestFailed, onTestFinished } from "vitest";
 import { CHECKS } from "../src/checks.ts";
+import { HOOK_MARKER, HOOK_NAMES } from "../src/hooks.ts";
 
 /** The real timer, kept before any test fakes the clock. */
 const realSetTimeout = globalThis.setTimeout;
@@ -59,6 +60,19 @@ export function makeRepo(): string {
   const root = makeDir();
   execFileSync("git", ["-C", root, "init", "-q"], { stdio: "ignore" });
   return root;
+}
+
+/**
+ * Puts stand-ins for zita's git hooks in `.git/hooks/` of the repo at `root`: they carry
+ * zita's marker, so zita counts them as installed and gives no notice about them, and they
+ * do nothing when git runs them. For tests that are not about the hooks.
+ */
+export function writeZitaHooks(root: string): void {
+  for (const name of HOOK_NAMES) {
+    const file = join(root, ".git", "hooks", name);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, `#!/bin/sh\n${HOOK_MARKER}: ${name}\nexit 0\n`, { mode: 0o755 });
+  }
 }
 
 export function write(root: string, path: string, content: string): string {
