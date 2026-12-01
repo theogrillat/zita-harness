@@ -21,8 +21,8 @@ const globalConfig = join(home, "gitconfig");
 writeFileSync(globalConfig, "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n");
 const env = { ...process.env, ZITA_HOME: home, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" };
 
-function run(command: string, args: readonly string[], cwd: string) {
-  const result = spawnSync(command, args, { cwd, encoding: "utf8", env });
+function run(command: string, args: readonly string[], cwd: string, runEnv: NodeJS.ProcessEnv = env) {
+  const result = spawnSync(command, args, { cwd, encoding: "utf8", env: runEnv });
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 const git = (cwd: string, ...args: string[]) => run("git", args, cwd);
@@ -78,12 +78,14 @@ function commit(root: string, files: Record<string, string>) {
   return git(root, "commit", "-qm", "change");
 }
 
-const loggedRuns = (root: string) =>
+/** The lines of one type in the checkout's findings log. */
+const logged = (root: string, type: string) =>
   readFileSync(join(repoHome(root, env), FINDINGS_LOG), "utf8")
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line) as Record<string, unknown>)
-    .filter((line) => line["type"] === "run");
+    .filter((line) => line["type"] === type);
+const loggedRuns = (root: string) => logged(root, "run");
 
 describe("a rule broken outside pi", () => {
   test("stops the commit, with the rule's check, message, place and skill", () => {
@@ -209,11 +211,9 @@ describe("a type error outside pi", () => {
 });
 
 describe("a finding the agent disputed", () => {
-  test("still stops the commit, with the dispute and its reason shown under it; a dispute of code no longer there is dropped", async () => {
-    const root = zitaRepo(["DAT-6"], { "rules/casts.yml": castRule });
-    const state = repoHome(root, env);
-    // What the agent's dispute in a pi session left on the machine.
-    await recordDispute(state, {
+  /** What the agent's dispute in a pi session left on the machine. */
+  const disputeCast = (state: string) =>
+    recordDispute(state, {
       source: "rule",
       check: "DAT-6",
       file: "src/user.ts",
@@ -221,20 +221,89 @@ describe("a finding the agent disputed", () => {
       title: "DAT-6 No blind casts",
       reason: "input is already parsed by the caller",
     });
+  /** A person, in a terminal outside pi. */
+  const outside: NodeJS.ProcessEnv = { ...env, PI_CODING_AGENT: undefined };
+  const person = (cwd: string, ...args: string[]) => run(process.execPath, [CLI, ...args], cwd, outside);
+  const idOf = (root: string) => (JSON.parse(person(root, "disputes", "--json").stdout) as { id: string }[])[0]!.id;
+
+  test("open, it is a note at commit and stops the push", async () => {
+    const root = zitaRepo(["DAT-6"], { "rules/casts.yml": castRule });
+    git(root, "switch", "-qc", "work");
+    await disputeCast(repoHome(root, env));
     zita(root, "hooks", "install");
 
     // The line moved since the dispute: it still matches.
-    const blocked = commit(root, { "src/user.ts": "// moved down\nexport const user = input as User;\n" });
-
-    expect(blocked.code).not.toBe(0);
-    expect(blocked.stderr).toContain("zita stopped the commit: the checks found 1 blocking problem.");
-    expect(blocked.stderr).toContain(
-      "(src/user.ts:2) → choose-the-right-state\n  disputed by the agent: “input is already parsed by the caller”. A dispute clears nothing: it still blocks until a person settles it.",
+    const committed = commit(root, { "src/user.ts": "// moved down\nexport const user = input as User;\n" });
+    expect(committed.code).toBe(0);
+    // git shows a hook's output on stderr.
+    expect(committed.stderr).toContain("zita: the commit checks passed, with 1 note:");
+    expect(committed.stderr).toMatch(
+      /\(src\/user\.ts:2\) → choose-the-right-state\n {2}disputed by the agent \(dispute [0-9a-f]{8}\): “input is already parsed by the caller”\. Open until a person settles it/,
     );
+
+    const pushed = zita(root, "check", "push");
+    expect(pushed.code).toBe(1);
+    expect(pushed.stderr).toContain("zita stopped the push: the checks found 1 blocking problem.");
+    expect(pushed.stderr).toContain("disputed by the agent");
+  });
+
+  test("blocks the push until a person waives it; then it is a note, and the waiver is listed and logged", async () => {
+    const root = zitaRepo(["DAT-6"], { "rules/casts.yml": castRule });
+    git(root, "switch", "-qc", "work");
+    const state = repoHome(root, env);
+    await disputeCast(state);
+    write(root, "src/user.ts", "export const user = input as User;\n");
+    expect(zita(root, "check", "push").code).toBe(1);
+
+    const id = idOf(root);
+    // The agent's shell cannot settle it.
+    const refused = zita(root, "disputes", "waive", id, "fine");
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain("Refused: only a person settles a dispute");
+    expect(zita(root, "check", "push").code).toBe(1);
+
+    const waived = person(root, "disputes", "waive", id, "the", "caller", "parses", "it");
+    expect(waived).toMatchObject({ code: 0, stdout: `Dispute ${id} (DAT-6, src/user.ts) is waived. Its finding is a note everywhere.\n` });
+    const pushed = zita(root, "check", "push");
+    expect(pushed.code).toBe(0);
+    expect(pushed.stdout).toContain("zita: the push checks passed, with 1 note:");
+    expect(pushed.stdout).toContain("Waived by the person on");
+
+    const listed = person(root, "disputes");
+    expect(listed.stdout).toContain("Disputes in this checkout: 0 open, 0 upheld, 1 waived.");
+    expect(listed.stdout).toContain(`${id}  WAIVED  DAT-6 No blind casts (src/user.ts)`);
+    expect(listed.stdout).toContain("waived by the person");
+    expect(JSON.parse(person(root, "disputes", "--json").stdout)).toEqual([
+      expect.objectContaining({ id, state: "waived", check: "DAT-6", file: "src/user.ts", reason: "input is already parsed by the caller", settledBy: "person", settledReason: "the caller parses it" }),
+    ]);
+    expect(logged(root, "settlement")).toEqual([expect.objectContaining({ id, check: "DAT-6", state: "waived", settledBy: "person", reason: "the caller parses it" })]);
+  });
+
+  test("upheld, it stops the commit; an unknown ID or no reason is refused", async () => {
+    const root = zitaRepo(["DAT-6"], { "rules/casts.yml": castRule });
+    await disputeCast(repoHome(root, env));
+    write(root, "src/user.ts", "export const user = input as User;\n");
+    expect(zita(root, "check", "commit").code).toBe(0);
+
+    expect(person(root, "disputes", "uphold", "nope", "why")).toMatchObject({ code: 1, stderr: expect.stringContaining("No dispute nope stands in this checkout.") });
+    expect(person(root, "disputes", "uphold", idOf(root)).code).toBe(2);
+    expect(person(root, "disputes", "uphold", idOf(root), "parse at the edge").code).toBe(0);
+    const blocked = zita(root, "check", "commit");
+    expect(blocked.code).toBe(1);
+    expect(blocked.stderr).toContain("Upheld by the person on");
+  });
+
+  test("a dispute of code no longer there is dropped", async () => {
+    const root = zitaRepo(["DAT-6"], { "rules/casts.yml": castRule });
+    const state = repoHome(root, env);
+    await disputeCast(state);
+    write(root, "src/user.ts", "export const user = input as User;\n");
+    expect(zita(root, "check", "commit").code).toBe(0);
     expect(readFileSync(join(state, DISPUTES_FILE), "utf8")).toContain("input is already parsed by the caller");
 
     // Fixed: the rule ran on the file and found nothing like it, so the dispute is dropped.
-    expect(commit(root, { "src/user.ts": "export const user = parseUser(input);\n" }).code).toBe(0);
+    write(root, "src/user.ts", "export const user = parseUser(input);\n");
+    expect(zita(root, "check", "commit").code).toBe(0);
     expect(existsSync(join(state, DISPUTES_FILE)) ? readFileSync(join(state, DISPUTES_FILE), "utf8") : "").toBe("");
   });
 });
