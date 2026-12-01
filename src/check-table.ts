@@ -48,7 +48,8 @@ function enforcement(
   zones: readonly ZoneView[],
 ): string {
   if (!manifest.applied.has(id)) return "off";
-  if (!zoneIsOn(zones, id)) return `off: zone ${zoneOf(id) ?? ""} off`;
+  const zone = zoneOf(id);
+  if (zone !== null && !zoneIsOn(zones, id)) return `off: zone ${zone} off`;
   /** `blocking` is undefined when each finding says for itself, as the turn-end checks' do with no override. */
   /** `off` is why the enforcer does not run here, or null; `note` follows the blocking tag. */
   const tagged = (name: string, off: string | null, blocking: boolean | undefined, note = "") => {
@@ -189,7 +190,7 @@ export function describeChecks(
   const overridden = manifest.rows.filter((row) => row.blocking !== null).length;
   if (overridden > 0) lines.push(`${String(overridden)} check ID${overridden === 1 ? "" : "s"} override${overridden === 1 ? "s" : ""} zita's blocking default.`);
   if (notTypeScript.length > 0) {
-    const off = [...CODE_SCANS, ...JUDGED_CHECKS].filter((scan) => manifest.applied.has(scan.id)).map((scan) => scan.id);
+    const off = [...CODE_SCANS, ...JUDGED_CHECKS].filter((scan) => manifest.applied.has(scan.id) && zoneIsOn(zones, scan.id)).map((scan) => scan.id);
     lines.push(
       "",
       `Not TypeScript (no tsconfig.json from the project's root up to the folder holding .zita/): ${notTypeScript.join(", ")}. The code scans skip ${notTypeScript.length === 1 ? "it" : "them"}, so these applied checks are off there: ${off.length > 0 ? off.join(", ") : "none"}.`,

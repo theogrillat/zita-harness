@@ -32,7 +32,7 @@ import { PACKAGE_ROOT } from "./tools.ts";
 import { readThresholds, thresholdsWarning } from "./thresholds.ts";
 import { describeShadow, describeSkill, describeStatus, resolveStatus, type ZitaStatus } from "./status.ts";
 import { SessionZones } from "./session-zones.ts";
-import { describeZones, isZone, runnable, ZONES } from "./zones.ts";
+import { describeZones, isZone, runnable, ZONES, type Zone } from "./zones.ts";
 
 export { ALIGN_SKILL } from "./align.ts";
 
@@ -127,8 +127,7 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
   pi.on("session_start", async (_event, ctx) => {
     const status = await resolveStatus(ctx.cwd);
     if (status.state !== "active") return;
-    zones.useRepoDefault((await readManifest(status.zitaDir)).zonesOff);
-    await zones.startIn(repoHome(status.gitRoot));
+    await zones.startIn(repoHome(status.gitRoot), (await readManifest(status.zitaDir)).zonesOff);
   });
 
   // While `.zita/` is open, the counts in onboarding.md follow what the agent writes there.
@@ -201,13 +200,18 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
     say(ctx, lines.join("\n"), level);
   };
 
+  /** The active status for a command that needs zita on; null, after saying why zita is off. */
+  const activeOnly = async (ctx: ExtensionCommandContext): Promise<ActiveStatus | null> => {
+    const status = await resolveStatus(ctx.cwd);
+    if (status.state === "active") return status;
+    say(ctx, describeStatus(status), status.state === "invalid" ? "error" : "info");
+    return null;
+  };
+
   /** `/zita status`: every check ID with its status, reason and what enforces it, then the flags and counts. */
   const showChecks = async (ctx: ExtensionCommandContext) => {
-    const status = await resolveStatus(ctx.cwd);
-    if (status.state !== "active") {
-      say(ctx, describeStatus(status), status.state === "invalid" ? "error" : "info");
-      return;
-    }
+    const status = await activeOnly(ctx);
+    if (status === null) return;
     const manifest = await readManifest(status.zitaDir);
     let reviewers: Awaited<ReturnType<typeof loadReviewers>> | Error;
     try {
@@ -216,12 +220,14 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       reviewers = error instanceof Error ? error : new Error(String(error));
     }
     const roles = await readRoleMap(status.zitaDir);
-    zones.useRepoDefault(manifest.zonesOff);
+    // The file as it is now, under this session's override.
+    const zoneViews = zones.view(manifest.zonesOff);
+    const runs = runnable(manifest.applied, zoneViews);
     const unavailable = await unavailableChecks({
       base: roles.base,
       gitRoot: status.gitRoot,
       roles,
-      applied: runnable(manifest.applied, zones.view()),
+      applied: runs,
       env: process.env,
       packageRoot: PACKAGE_ROOT,
     });
@@ -233,34 +239,30 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       await loadRules(status.zitaDir),
       await loadLint(status.zitaDir),
       reviewCommands.disputes(),
-      manifest.applied.has(TYPE_CHECK.id) ? { base: typeScriptFor(roles.base).origin, projects: reviewCommands.typeProjects() } : null,
+      runs.has(TYPE_CHECK.id) ? { base: typeScriptFor(roles.base).origin, projects: reviewCommands.typeProjects() } : null,
       unavailable,
       projectsNotTypeScript(roles),
       await readThresholds(status.zitaDir),
-      zones.view(),
+      zoneViews,
     );
     say(ctx, report.text, report.flagged ? "warning" : "info");
   };
 
-  /** The active status, re-reading the repo's zone default; null, after saying why zita is off. */
-  const activeZones = async (ctx: ExtensionCommandContext): Promise<ActiveStatus | null> => {
-    const status = await resolveStatus(ctx.cwd);
-    if (status.state !== "active") {
-      say(ctx, describeStatus(status), status.state === "invalid" ? "error" : "info");
-      return null;
-    }
-    zones.useRepoDefault((await readManifest(status.zitaDir)).zonesOff);
-    return status;
+  /** The active status and the repo's zone default as `.zita/checks.json` holds it now; null, after saying why zita is off. */
+  const activeZones = async (ctx: ExtensionCommandContext): Promise<{ status: ActiveStatus; repoOff: ReadonlySet<Zone> } | null> => {
+    const status = await activeOnly(ctx);
+    if (status === null) return null;
+    return { status, repoOff: (await readManifest(status.zitaDir)).zonesOff };
   };
 
   /** `/zita zones`: each zone, on or off, and why. */
-  const listZones = (ctx: ExtensionCommandContext, before: string[] = [], hooks: string | null = null) => {
+  const listZones = (ctx: ExtensionCommandContext, repoOff: ReadonlySet<Zone>, before: string[] = [], hooks: string | null = null) => {
     say(
       ctx,
       [
         ...before,
         "Zones in this session:",
-        ...describeZones(zones.view()),
+        ...describeZones(zones.view(repoOff)),
         "A check runs only when its status is applied and its zone is on. /zita zone off|on <ZONE> overrides a zone for this session; /zita zone reset goes back to the repo default.",
         ...(hooks === null ? [] : [hooks]),
       ].join("\n"),
@@ -273,27 +275,28 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
     const [action = "", name = "", ...extra] = args;
     const zone = name.toUpperCase();
     if (action === "reset" && name === "") {
-      if ((await activeZones(ctx)) === null) return;
+      const here = await activeZones(ctx);
+      if (here === null) return;
       await zones.reset();
-      listZones(ctx, ["Every zone is back to the repo default."]);
+      listZones(ctx, here.repoOff, ["Every zone is back to the repo default."]);
       return;
     }
     if ((action !== "on" && action !== "off") || extra.length > 0 || !isZone(zone)) {
       say(ctx, name !== "" && !isZone(zone) ? `${name} is not a zita zone. ${ZONE_USAGE}` : ZONE_USAGE, "error");
       return;
     }
-    const status = await activeZones(ctx);
-    if (status === null) return;
-    const problem = await zones.set(repoHome(status.gitRoot), zone, action);
+    const here = await activeZones(ctx);
+    if (here === null) return;
+    const problem = await zones.set(repoHome(here.status.gitRoot), zone, action);
     const hooks =
       problem === null
         ? "The commit and push hooks in this checkout follow this override while this session lasts."
         : `The override record could not be written (${problem}): the commit and push hooks follow the repo default.`;
-    listZones(ctx, [`${zone} is ${action} for this session.`], hooks);
+    listZones(ctx, here.repoOff, [`${zone} is ${action} for this session.`], hooks);
   };
 
   pi.registerCommand("zita", {
-    description: `Show whether zita is active here and what each skill holds. \`status\` lists every check ID with its status, reason and what enforces it. \`unlock\` or \`lock\` opens or closes .zita/ for this session; \`align-harness\` opens it and starts the skill; \`onboarding\` updates the counts in .zita/onboarding.md; ${reviewCommands
+    description: `Show whether zita is active here and what each skill holds. \`status\` lists every check ID with its status, reason and what enforces it. \`zones\` lists each zone, on or off and why; \`zone on|off <ZONE>\` or \`zone reset\` overrides it for this session. \`unlock\` or \`lock\` opens or closes .zita/ for this session; \`align-harness\` opens it and starts the skill; \`onboarding\` updates the counts in .zita/onboarding.md; ${reviewCommands
       .names()
       .map((name) => `\`${name}\``)
       .join(", ")} drive the reviewers`,
@@ -310,9 +313,11 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
         case "status":
           await showChecks(ctx);
           return;
-        case "zones":
-          if ((await activeZones(ctx)) !== null) listZones(ctx);
+        case "zones": {
+          const here = await activeZones(ctx);
+          if (here !== null) listZones(ctx, here.repoOff);
           return;
+        }
         case "zone":
           await changeZone(rest.filter((arg) => arg !== ""), ctx);
           return;
