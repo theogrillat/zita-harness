@@ -5,12 +5,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { zitaWith } from "../src/index.ts";
 import { coreText, REVIEWER_CORES, type ReviewerCore } from "../src/reviewer-cores.ts";
 import { repoHome } from "../src/home.ts";
-<<<<<<< HEAD
-import { allApplied, makeDir, makeRepo, until, write, writeAllApplied, writeRoles, writeZitaHooks } from "./helpers.ts";
-=======
 import { which } from "../src/tools.ts";
-import { allApplied, makeDir, makeRepo, until, write, writeAllApplied, writeRoles } from "./helpers.ts";
->>>>>>> c45233e (test: read ruff's SARIF, refuse bad codes and options, and lint a Python edit and a commit with the repo's ruff (TECH-369))
+import { allApplied, makeDir, makeRepo, until, write, writeAllApplied, writeRoles, writeZitaHooks } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
 const service = vi.hoisted(() => vi.fn(() => Promise.reject(new Error("outside model service is offline in tests"))));
@@ -556,6 +552,10 @@ fixtures:
     - const sizes = [1, 2] as const;
 `;
 
+/**
+ * A repo with zita on, the default role map, every ID applied unless `checks`
+ * says otherwise, and `files` (paths under `.zita/` to their content).
+ */
 const pythonRule = `id: no-typing-cast
 check: DAT-6
 roles: [domain]
@@ -572,10 +572,6 @@ fixtures:
 
 const ruff = await which("ruff", process.env);
 
-/**
- * A repo with zita on, the default role map, every ID applied unless `checks`
- * says otherwise, and `files` (paths under `.zita/` to their content).
- */
 const zitaRepo = (files: Record<string, string>, checks?: Record<string, unknown>) => {
   const root = makeRepo();
   write(root, ".zita/zita.json", '{"version":1}');
