@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { beforeAll, expect, test } from "vitest";
 import { SKILLS } from "../src/skills.ts";
 import { REVIEWER_CORES } from "../src/reviewer-cores.ts";
-import { allApplied, listFiles, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
+import { allApplied, listFiles, makeDir, makeRepo, write, writeAllApplied, writeRoles, writeZitaHooks } from "./helpers.ts";
 
 /**
  * Smoke test against a real pi: the built package is installed with `pi install`
@@ -61,6 +61,8 @@ async function rpc(
   commands: { id: string; type: string; message?: string; settles?: boolean }[],
   options: { args?: string[]; env?: Record<string, string> } = {},
 ): Promise<RpcRecord[]> {
+  // zita's hooks are in place, so the notice about missing hooks stays out of these tests (`hooks-notice.test.ts`).
+  writeZitaHooks(cwd);
   const child = spawn(process.execPath, [PI_CLI, "--mode", "rpc", "--no-session", ...(options.args ?? [])], {
     cwd,
     env: { ...env(), ...options.env },
