@@ -1,4 +1,5 @@
 import type { GitCheck } from "../findings.ts";
+import { isPythonFile } from "../report.ts";
 
 /** An exported function in JavaScript or TypeScript: `export function f` or `export const f = (`. */
 const EXPORTED_FUNCTION = /^export (?:async )?function\*? ?(\w+)|^export const (\w+) = (?:async )?(?:\(|\w+ =>|function\b)/gm;
@@ -7,7 +8,7 @@ const EXPORTED_FUNCTION = /^export (?:async )?function\*? ?(\w+)|^export const (
 const PUBLIC_PYTHON_FUNCTION = /^(?:async[ \t]+)?def[ \t]+([^\W_]\w*)/gm;
 
 function exportedFunctions(path: string, content: string): { name: string; line: number }[] {
-  const pattern = path.endsWith(".py") ? PUBLIC_PYTHON_FUNCTION : EXPORTED_FUNCTION;
+  const pattern = isPythonFile(path) ? PUBLIC_PYTHON_FUNCTION : EXPORTED_FUNCTION;
   return [...content.matchAll(pattern)].flatMap((match) => {
     const name = match[1] ?? match[2];
     return name === undefined ? [] : [{ name, line: content.slice(0, match.index).split("\n").length }];

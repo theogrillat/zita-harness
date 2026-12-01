@@ -347,6 +347,17 @@ describe("PRD-18 new dependencies", () => {
     ]);
   });
 
+  test("leaves out the project naming its own extras, and local requirements, and reads a requirements/ folder", () => {
+    const repo = fakeRepo({
+      head: {
+        "pyproject.toml": '[project]\nname = "My_Proj"\ndependencies = ["lib @ git+file:///repo/lib"]\n[project.optional-dependencies]\nall = ["my-proj[docs]"]\n',
+        "requirements/base.txt": "attrs\n",
+      },
+    });
+
+    expect(newDependenciesCheck.run(repo, pigen())).toMatchObject([{ file: "requirements/base.txt", message: expect.stringMatching(/^new dependency attrs\./) }]);
+  });
+
   test("says nothing about a pyproject.toml that does not parse", () => {
     const repo = fakeRepo({ head: { "pyproject.toml": "[project\ndependencies = [" } });
 
