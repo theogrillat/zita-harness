@@ -20,7 +20,7 @@ const MARKER = "# zita-hook";
 const KEPT_SUFFIX = ".before-zita";
 
 type HookName = keyof typeof HOOK_STAGES;
-const HOOK_NAMES = Object.keys(HOOK_STAGES) as HookName[];
+export const HOOK_NAMES = Object.keys(HOOK_STAGES) as HookName[];
 
 /** What the hooks call: node and zita's command, by their full paths. */
 export interface ZitaCommand {
@@ -67,7 +67,8 @@ export function hookScript(name: HookName, command: ZitaCommand, dir: string): s
   ].join("\n");
 }
 
-function git(cwd: string, args: readonly string[]): string | null {
+/** What git prints for `args` run in `cwd`, trimmed, or `null` when it fails. */
+export function git(cwd: string, args: readonly string[]): string | null {
   const run = spawnSync("git", args, { cwd, encoding: "utf8" });
   return run.status === 0 ? run.stdout.trim() : null;
 }

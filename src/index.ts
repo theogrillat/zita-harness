@@ -12,6 +12,7 @@ import { projectsNotTypeScript } from "./code-scans/typescript.ts";
 import { CONFIG_FILE } from "./config.ts";
 import { ONBOARDING_FILE } from "./onboarding.ts";
 import { refusalForCall, refusalMessage } from "./guard.ts";
+import { hookSkipForCall, hookSkipMessage } from "./hook-guard.ts";
 import { manifestWarning, readManifest } from "./manifest.ts";
 import { loadReviewers } from "./reviews/reviewers.ts";
 import { REVIEWER_CORES, type ReviewerCore } from "./reviewer-cores.ts";
@@ -109,10 +110,12 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
     return { skillPaths: served.map((skill) => skill.file) };
   });
 
-  pi.on("tool_call", (event, ctx) => {
-    if (open.has(sessionOf(ctx))) return;
-    const refusal = refusalForCall(event.input, ctx.cwd);
+  pi.on("tool_call", async (event, ctx) => {
+    const refusal = open.has(sessionOf(ctx)) ? null : refusalForCall(event.input, ctx.cwd);
     if (refusal !== null) return { block: true, reason: refusalMessage(refusal, ctx.cwd) };
+    // Opening `.zita/` for an alignment opens nothing else: the hooks stay closed.
+    const skip = await hookSkipForCall(event.input, ctx.cwd);
+    if (skip !== null) return { block: true, reason: hookSkipMessage(skip, ctx.cwd) };
   });
 
   /** This session's zones: the repo default and the developer's override, in memory only. */
