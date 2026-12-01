@@ -296,6 +296,73 @@ describe("PRD-18 new dependencies", () => {
 
     expect(newDependenciesCheck.run(repo, pigen())).toEqual([]);
   });
+
+  test("reports packages a change adds to a pyproject.toml, in every section that lists them", () => {
+    const repo = fakeRepo({
+      base: { "backend/pyproject.toml": '[project]\nname = "api"\ndependencies = ["FastAPI>=0.110"]\n' },
+      head: {
+        "backend/pyproject.toml": [
+          "[project]",
+          'name = "api"',
+          "dependencies = [",
+          '  "fastapi>=0.111",  # same package, other spelling',
+          '  "httpx[http2]>=0.27 ; python_version >= \'3.11\'",',
+          '  "shared @ file:///repo/libs/shared",',
+          "]",
+          "[project.optional-dependencies]",
+          'docs = ["mkdocs"]',
+          "[dependency-groups]",
+          'dev = ["pytest", { include-group = "lint" }]',
+          'lint = ["ruff"]',
+          "[tool.poetry.dependencies]",
+          'python = "^3.12"',
+          'pydantic = "^2"',
+          'local-lib = { path = "../local-lib", develop = true }',
+          "[tool.poetry.group.test.dependencies]",
+          'pytest-cov = "*"',
+          "[tool.poetry.dev-dependencies]",
+          'black = "*"',
+        ].join("\n"),
+      },
+    });
+
+    expect(newDependenciesCheck.run(repo, pigen()).map((found) => [found.file, found.message.split(".")[0]])).toEqual(
+      ["httpx", "mkdocs", "pytest", "ruff", "pydantic", "pytest-cov", "black"].map((name) => ["backend/pyproject.toml", `new dependency ${name}`]),
+    );
+  });
+
+  test("reports packages a change adds to a requirements file, options and local paths left out", () => {
+    const repo = fakeRepo({
+      base: { "requirements.txt": "django==5.0\n" },
+      head: {
+        "requirements.txt": "django==5.1\n# a comment\ncelery[redis]>=5  # queue\n-r requirements-dev.txt\n-e ./libs/shared\n./wheels/x.whl\n",
+        "requirements-dev.txt": "pytest\n",
+        "backend/notes.txt": "requests\n",
+      },
+    });
+
+    expect(newDependenciesCheck.run(repo, pigen())).toMatchObject([
+      { blocking: false, file: "requirements.txt", message: expect.stringMatching(/^new dependency celery\./) },
+      { blocking: false, file: "requirements-dev.txt", message: expect.stringMatching(/^new dependency pytest\./) },
+    ]);
+  });
+
+  test("leaves out the project naming its own extras, and local requirements, and reads a requirements/ folder", () => {
+    const repo = fakeRepo({
+      head: {
+        "pyproject.toml": '[project]\nname = "My_Proj"\ndependencies = ["lib @ git+file:///repo/lib"]\n[project.optional-dependencies]\nall = ["my-proj[docs]"]\n',
+        "requirements/base.txt": "attrs\n",
+      },
+    });
+
+    expect(newDependenciesCheck.run(repo, pigen())).toMatchObject([{ file: "requirements/base.txt", message: expect.stringMatching(/^new dependency attrs\./) }]);
+  });
+
+  test("says nothing about a pyproject.toml that does not parse", () => {
+    const repo = fakeRepo({ head: { "pyproject.toml": "[project\ndependencies = [" } });
+
+    expect(newDependenciesCheck.run(repo, pigen())).toEqual([]);
+  });
 });
 
 describe("SIM-4 suppressions added", () => {
@@ -445,6 +512,38 @@ describe("TST-9 core rules have unit tests", () => {
     expect(domainHasUnitTestsCheck.run(repo, pigen())).toMatchObject([
       { file: UPTIME, line: 2 },
       { file: UPTIME, line: 3 },
+    ]);
+  });
+
+  test("reads Python: each public top-level function no test beside it names", () => {
+    const python = layoutOf(
+      mapOf([{ name: "api", root: "backend/app", roles: { domain: { include: ["**/domain/**"] }, test: { include: ["**/test_*.py"] } } }]),
+    );
+    const PRICING = "backend/app/billing/domain/pricing.py";
+    const source = [
+      "import math",
+      "def total(items):",
+      "    def inner(x):",
+      "        return x",
+      "    return sum(items)",
+      "async def refund(order):",
+      "    pass",
+      "def _round(value):",
+      "    return value",
+      "class Invoice:",
+      "    def amount(self):",
+      "        return 1",
+    ].join("\n");
+    const repo = fakeRepo({ head: { [PRICING]: source, "backend/app/billing/domain/test_pricing.py": "def test_total():\n    assert total([1]) == 1\n" } });
+
+    expect(domainHasUnitTestsCheck.run(repo, python)).toEqual([
+      {
+        blocking: true,
+        message: "domain function refund has no unit test beside it. The pure core is where fast, exact tests are cheapest: cover its rules there",
+        file: PRICING,
+        line: 6,
+        fix: "functional-core › Values in, values out",
+      },
     ]);
   });
 });

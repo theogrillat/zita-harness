@@ -3,6 +3,7 @@
  * repo, read through pigen's role map. These are pigen's tests for the same
  * scans, with its folder rules replaced by roles.
  */
+import { spawnSync } from "node:child_process";
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -407,6 +408,35 @@ describe("SIM-5 no copy-paste", () => {
       "apps/web/src/a.ts",
       "packages/ui/src/b.tsx",
     ]);
+  });
+
+  test("reads Python too, its stubs left out", () => {
+    expect(copyScope(["apps/server/src/common/clock.py", "apps/server/src/common/clock.pyi", "apps/server/scripts/s.py"], pigen())).toEqual([
+      "apps/server/src/common/clock.py",
+    ]);
+  });
+
+  test("runs zita's jscpd on Python and flags a second copy inside one feature", async () => {
+    const base = makeDir("zita-copies-");
+    const body = Array.from({ length: 6 }, (_, index) =>
+      [`def rule_${String(index)}(a, b):`, `    total = a * ${String(index)} + b`, `    if total > ${String(index)}:`, "        return [total, a, b]", "    return None", ""].join("\n"),
+    ).join("\n");
+    const files = { "apps/server/src/features/health/a.py": body, "apps/server/src/features/health/b.py": `import os\n\n${body}` };
+    for (const [path, content] of Object.entries(files)) write(base, path, content);
+    const tools = fakeTools({
+      roles: pigenMap(),
+      base,
+      applied: ["SIM-5"],
+      packageRoot: ZITA,
+      exec: (call) => {
+        const run = spawnSync(call.file, call.args, { cwd: call.cwd, encoding: "utf8" });
+        return { status: run.status, stdout: run.stdout, stderr: run.stderr };
+      },
+    });
+
+    const run = await runChecks(fakeRepo({ head: files }), tools, checksOf("SIM-5"));
+
+    expect(run.findings).toMatchObject([{ check: "SIM-5", blocking: true, file: "apps/server/src/features/health/b.py" }]);
   });
 
   test("an unreadable report is refused", () => {
