@@ -12,34 +12,17 @@
  */
 import { readdir, readFile } from "node:fs/promises";
 import { extname, join, relative } from "node:path";
-import python from "@ast-grep/lang-python";
-import { Lang, parse, registerDynamicLanguage, type NapiConfig, type SgNode } from "@ast-grep/napi";
+import { Lang, parse, type NapiConfig, type SgNode } from "@ast-grep/napi";
 import { parseAllDocuments } from "yaml";
 import { z } from "zod";
 import { findCheck, isCheckId, type CheckDefinition } from "./checks.ts";
 import { matchesGlob, normalizeRelative, validRelativeGlob } from "./globs.ts";
+import { PYTHON, pythonProblem } from "./python-grammar.ts";
 import { isRole, placeOf, unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 
 /** The rule folder's name inside a repo's `.zita/`. */
 export const RULES_DIR = "rules";
 
-/** The name the engine knows ast-grep's Python grammar by. */
-const PYTHON = "python";
-
-/**
- * Python is not built into the engine: its grammar is registered once, when
- * this module is first loaded. Why it could not load on this machine (no
- * prebuilt parser for it), or `null`. A Python rule is then refused with this
- * reason; zita and the other rules still load.
- */
-const pythonProblem: string | null = (() => {
-  try {
-    registerDynamicLanguage({ [PYTHON]: python });
-    return null;
-  } catch (error) {
-    return `the Python grammar cannot load on this machine: ${error instanceof Error ? error.message : String(error)}`;
-  }
-})();
 
 /** The languages a rule can be written for, and the files each one reads. */
 const LANGUAGES = {
