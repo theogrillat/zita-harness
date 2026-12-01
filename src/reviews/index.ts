@@ -1350,8 +1350,8 @@ export default function pairProgrammer(
     rules = ruleSet.rules.filter((rule) => !ruleRoleNotMapped(rule, map));
     types?.dispose();
     types = new TypeCheck(map.base);
-    // Biome is configured with only the mapped rules whose ID is applied, so nothing else is
-    // turned on in the engine; matchingLint still decides per file, as matchingRules does.
+    // The linters run only the mapped rules whose ID is applied and whose linter is there, so
+    // nothing else is turned on in the engine; matchingLint still decides per file, as matchingRules does.
     lintRules = lintSet.rules.filter(
       (rule) =>
         appliedNow.has(rule.check.id) &&

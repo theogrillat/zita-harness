@@ -12,6 +12,7 @@
  */
 import { spawn } from "node:child_process";
 import { join } from "node:path";
+import { z } from "zod";
 import type { LintDiagnostic } from "./biome.ts";
 import { execTool, isExecutable, which } from "./tools.ts";
 
@@ -46,8 +47,8 @@ export async function findRuff(root: string, env: NodeJS.ProcessEnv = process.en
   for (const command of [...ruffCandidates(root, env), ...(onPath === null ? [] : [onPath])]) {
     if (!(await isExecutable(command))) continue;
     const run = await execTool(command, ["--version"], root, env);
-    const version = /^ruff (\S+)/.exec(run.stdout.trim());
-    if (run.status === 0 && version !== null) return { command, version: version[1]! };
+    const version = /^ruff (?<version>\S+)/.exec(run.stdout.trim())?.groups?.["version"];
+    if (run.status === 0 && version !== undefined) return { command, version };
   }
   return null;
 }
@@ -57,9 +58,22 @@ export type RuffRuleStatus = "stable" | "preview" | "deprecated" | "removed";
 
 const catalogs = new Map<string, Promise<ReadonlyMap<string, RuffRuleStatus>>>();
 
-function statusOf(entry: Record<string, unknown>): RuffRuleStatus {
-  const status = entry["status"];
-  const name = typeof status === "string" ? status : status !== null && typeof status === "object" ? Object.keys(status)[0] : undefined;
+/**
+ * One entry of `ruff rule --all --output-format json`. ruff writes the status
+ * as `{ "Stable": { "since": "0.0.271" } }`, `{ "Preview": ... }`,
+ * `{ "Deprecated": ... }` or `{ "Removed": ... }`; releases before it had
+ * statuses wrote `"preview": true` alone. A few entries have no code: they
+ * cannot be selected, and are left out.
+ */
+const RuffRuleSchema = z.object({
+  code: z.string().nullable(),
+  status: z.record(z.string(), z.unknown()).optional(),
+  preview: z.boolean().optional(),
+});
+const RuffRulesSchema = z.array(RuffRuleSchema);
+
+function statusOf(rule: z.infer<typeof RuffRuleSchema>): RuffRuleStatus {
+  const [name] = Object.keys(rule.status ?? {});
   switch (name?.toLowerCase()) {
     case "preview":
       return "preview";
@@ -68,7 +82,7 @@ function statusOf(entry: Record<string, unknown>): RuffRuleStatus {
     case "removed":
       return "removed";
     default:
-      return entry["preview"] === true ? "preview" : "stable";
+      return rule.preview === true ? "preview" : "stable";
   }
 }
 
@@ -80,11 +94,9 @@ export function ruffRules(ruff: Ruff): Promise<ReadonlyMap<string, RuffRuleStatu
     known = (async () => {
       const run = await execTool(ruff.command, ["rule", "--all", "--output-format", "json"], process.cwd());
       if (run.status !== 0) throw new Error(`ruff ${ruff.version} cannot list its rules: ${(run.error ?? run.stderr).trim().split("\n")[0] ?? ""}`);
-      const listed = JSON.parse(run.stdout) as unknown;
-      if (!Array.isArray(listed)) throw new Error(`ruff ${ruff.version} listed its rules in a shape zita cannot read`);
-      const rules = new Map<string, RuffRuleStatus>();
-      for (const entry of listed as Record<string, unknown>[]) if (typeof entry["code"] === "string") rules.set(entry["code"], statusOf(entry));
-      return rules;
+      const listed = decode(RuffRulesSchema, run.stdout);
+      if ("problem" in listed) throw new Error(`ruff ${ruff.version} listed its rules in a shape zita cannot read: ${listed.problem}`);
+      return new Map(listed.value.flatMap((rule) => (rule.code === null ? [] : [[rule.code, statusOf(rule)] as const])));
     })();
     catalogs.set(key, known);
     known.catch(() => catalogs.delete(key));
@@ -227,11 +239,47 @@ export async function lintPython(ruff: Ruff, codes: readonly string[], settings:
 
 const MAX_QUOTE = 240;
 
-interface SarifResult {
-  ruleId?: unknown;
-  message?: { text?: unknown };
-  locations?: { physicalLocation?: { region?: { startLine?: unknown; startColumn?: unknown; endLine?: unknown; endColumn?: unknown } } }[];
+/** `text` read as JSON through `schema`, or why it cannot be. */
+function decode<T>(schema: z.ZodType<T>, text: string): { value: T } | { problem: string } {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { problem: "not JSON" };
+  }
+  const parsed = schema.safeParse(data);
+  return parsed.success ? { value: parsed.data } : { problem: parsed.error.issues[0]?.message ?? "wrong shape" };
 }
+
+const Position = z.number().int().min(1);
+/** What zita reads of a SARIF 2.1 report: per result, its rule, message and first location's region. */
+const SarifSchema = z.object({
+  runs: z.array(
+    z.object({
+      results: z
+        .array(
+          z.object({
+            ruleId: z.string().nullish(),
+            message: z.object({ text: z.string().optional() }).optional(),
+            locations: z
+              .array(
+                z.object({
+                  physicalLocation: z
+                    .object({
+                      region: z
+                        .object({ startLine: Position.optional(), startColumn: Position.optional(), endLine: Position.optional(), endColumn: Position.optional() })
+                        .optional(),
+                    })
+                    .optional(),
+                }),
+              )
+              .optional(),
+          }),
+        )
+        .optional(),
+    }),
+  ),
+});
 
 /** The text of the span on its first line, columns 1-based in characters; the whole line when the span is empty there. */
 function quoteOf(source: string, line: number, startColumn: number, endLine: number, endColumn: number): string {
@@ -244,8 +292,6 @@ function quoteOf(source: string, line: number, startColumn: number, endLine: num
   return (span.length > 0 ? span : text.join("").trim()).slice(0, MAX_QUOTE);
 }
 
-const whole = (value: unknown): number | null => (typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : null);
-
 /**
  * A SARIF 2.1 report as lint diagnostics on the file `source`: each result's
  * rule ID, its first location's line, the flagged code and the message. A
@@ -253,21 +299,15 @@ const whole = (value: unknown): number | null => (typeof value === "number" && N
  * Throws when the report is not SARIF.
  */
 export function readSarif(report: string, source: string): LintDiagnostic[] {
-  let data: unknown;
-  try {
-    data = JSON.parse(report);
-  } catch (error) {
-    throw new Error(`the linter's SARIF report is not JSON: ${(error as Error).message}`);
-  }
-  const runs = (data as { runs?: unknown } | null)?.runs;
-  if (!Array.isArray(runs)) throw new Error("the linter's report is not SARIF: it has no runs");
-  return runs.flatMap((run: { results?: unknown }) =>
-    (Array.isArray(run.results) ? (run.results as SarifResult[]) : []).flatMap((result) => {
+  const parsed = decode(SarifSchema, report);
+  if ("problem" in parsed) throw new Error(`the linter's report is not SARIF: ${parsed.problem}`);
+  return parsed.value.runs.flatMap((run) =>
+    (run.results ?? []).flatMap((result) => {
       const region = result.locations?.[0]?.physicalLocation?.region;
-      const line = whole(region?.startLine);
-      if (typeof result.ruleId !== "string" || line === null) return [];
-      const quote = quoteOf(source, line, whole(region?.startColumn) ?? 1, whole(region?.endLine) ?? line, whole(region?.endColumn) ?? 1);
-      return [{ rule: result.ruleId, line, quote, message: typeof result.message?.text === "string" ? result.message.text : result.ruleId }];
+      const line = region?.startLine;
+      if (typeof result.ruleId !== "string" || line === undefined) return [];
+      const quote = quoteOf(source, line, region?.startColumn ?? 1, region?.endLine ?? line, region?.endColumn ?? 1);
+      return [{ rule: result.ruleId, line, quote, message: result.message?.text ?? result.ruleId }];
     }),
   );
 }

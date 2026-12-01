@@ -261,7 +261,8 @@ export async function previewAppliedPart(cwd: string, name: string, dirArg: stri
   const roles = await readRoleMap(zitaDir);
   const files = await listRepoFiles(roles.base);
   const rules = await loadRules(dir);
-  const lint = await loadLint(dir);
+  // A proposal copied elsewhere still runs the repo's own ruff.
+  const lint = await loadLint(dir, { root: roles.base });
   const reviewers = await loadReviewers(dir).catch((error: unknown) => ({ problem: error instanceof Error ? error.message : String(error) }));
   const ids = new Set(skillChecks(skill).map((check) => check.id));
   const preview = previewApplied({

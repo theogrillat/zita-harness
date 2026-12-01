@@ -91,18 +91,13 @@ export function gatherEvidence(where: Surroundings): Evidence[] {
       if (rule.check.id === check.id) repo(`rule ${rule.id} [${rule.language}]`, ruleRoleNotMapped(rule, roles) ? anyRoleOff(rule.roles) : null);
     }
     const lint = where.lint;
-    for (const rule of lint?.rules ?? []) {
-      if (lint === null || rule.check.id !== check.id) continue;
-      // Biome reads TypeScript; ruff reads Python, and is off when the repo's ruff is missing.
-      const off = lintRoleNotMapped(rule, roles)
-        ? anyRoleOff(rule.roles)
-        : rule.linter === "biome"
-          ? noTypeScript
-            ? NO_TYPESCRIPT
-            : null
-          : lintOff(rule, lint);
-      repo(`lint ${rule.name}`, off);
-    }
+    if (lint !== null)
+      for (const rule of lint.rules) {
+        if (rule.check.id !== check.id) continue;
+        // Biome reads TypeScript; ruff reads Python, and is off when the repo's ruff is unavailable.
+        const off = lintRoleNotMapped(rule, roles) ? anyRoleOff(rule.roles) : rule.linter === "biome" && noTypeScript ? NO_TYPESCRIPT : lintOff(rule, lint);
+        repo(`lint ${rule.name}`, off);
+      }
     return { check, enforcers, partly };
   });
 }
