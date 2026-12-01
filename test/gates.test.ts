@@ -88,6 +88,32 @@ describe("a rule broken outside pi", () => {
     expect(loggedRuns(root).at(-1)).toMatchObject({ stage: "commit", outcome: "blocked", ran: ["DAT-6"] });
   });
 
+  test("stops the commit on a Python file, through a rule written for Python", () => {
+    const pythonRule = `id: no-typing-cast
+check: DAT-6
+roles: [domain]
+language: Python
+message: A cast tells the type checker to stop checking. Parse or narrow the value instead.
+rule:
+  pattern: cast($TYPE, $VALUE)
+fixtures:
+  invalid:
+    - user = cast(User, data)
+  valid:
+    - user = User.model_validate(data)
+`;
+    const project = { name: "api", root: ".", roles: { domain: { include: ["app/**/*.py"] } } };
+    const root = zitaRepo(["DAT-6"], { "rules/casts.yml": pythonRule }, {}, [project]);
+    zita(root, "hooks", "install");
+
+    const { code, stderr } = commit(root, { "app/users.py": "from typing import cast\n\nuser = cast(User, data)\n" });
+
+    expect(code).not.toBe(0);
+    expect(stderr).toContain(
+      "- DAT-6 · No blind casts: A cast tells the type checker to stop checking. Parse or narrow the value instead. (rule no-typing-cast: `cast(User, data)`) (app/users.py:3) → choose-the-right-state",
+    );
+  });
+
   test("does not stop it when the rule's ID is not applied", () => {
     const root = zitaRepo(["DES-20"], { "rules/casts.yml": castRule });
     zita(root, "hooks", "install");
