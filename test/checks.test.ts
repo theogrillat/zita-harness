@@ -1,3 +1,4 @@
+import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { CHECKS } from "../src/checks.ts";
@@ -231,14 +232,32 @@ describe("/zita status", () => {
     const { message } = await status(root);
     expect(row(message, "PRD-13").at(-1)).toBe("commit check (off: tool missing)");
     expect(row(message, "PRD-17").at(-1)).toBe("turn-end check (off: tool missing)");
-    expect(row(message, "BLD-2").at(-1)).toBe("turn-end check (off: tool missing)");
+    // No test command: there is nothing to install, the repo has to list its command.
+    expect(row(message, "BLD-2").at(-1)).toBe("turn-end check (off: not set in .zita/stack.json: projects.<project>.tests)");
     const lines = message.split("\n");
     const off = lines.slice(lines.indexOf("Off here, though applied (3):"));
     expect(off.slice(1, 4)).toEqual([
-      expect.stringMatching(/^- BLD-2: the repo has no vitest installed/),
+      expect.stringMatching(/^- BLD-2: not set in \.zita\/stack\.json: projects\.<project>\.tests \(run the stack stage/),
       expect.stringMatching(/^- PRD-13: gitleaks is not on this machine\. Install: brew install gitleaks/),
       expect.stringMatching(/^- PRD-17: opengrep is not on this machine\. Install: put opengrep on PATH/),
     ]);
+  });
+
+  test("says the tests run at push only when the test commands say so, and lists the commands with the ones refused", async () => {
+    const root = repoWith(JSON.stringify({ checks: { "BLD-2": { status: "applied" }, "TST-8": { status: "applied" } } }));
+    chmodSync(write(root, "bin/pytest", "#!/bin/sh\n"), 0o755);
+    writeRoles(root);
+    write(
+      root,
+      ".zita/stack.json",
+      JSON.stringify({ version: 1, projects: { app: { tests: { command: ["bin/pytest", "--junitxml={junit}"] } }, gone: { tests: { command: ["x", "{junit}"] } } } }),
+    );
+    const { message, level } = await status(root);
+    expect(row(message, "BLD-2").at(-1)).toBe("push check (blocking set per finding; the full suite, at push only: no project in .zita/stack.json names its related tests)");
+    expect(row(message, "TST-8").at(-1)).toBe("push check (off: not set in .zita/stack.json: projects.<project>.tests with {lcov}, where the tests write LCOV coverage)");
+    expect(message).toContain("- app: language not set; tests bin/pytest --junitxml={junit} (the full suite, at push only)");
+    expect(message).toContain("- projects.gone: no project of that name in roles.json: ignored");
+    expect(level).toBe("warning");
   });
 
   test("without checks.json every ID has no status and is flagged", async () => {

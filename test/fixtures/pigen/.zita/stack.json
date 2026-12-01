@@ -1,8 +1,107 @@
 {
   "version": 1,
   "projects": {
-    "server": { "language": "typescript" },
-    "web": { "language": "typescript" },
-    "packages": { "language": "typescript" }
+    "server": {
+      "language": "typescript",
+      "tests": {
+        "command": [
+          "../../../node_modules/.bin/vitest",
+          "run",
+          "--passWithNoTests",
+          "--reporter=junit",
+          "--outputFile.junit={junit}",
+          "--coverage.enabled",
+          "--coverage.provider=v8",
+          "--coverage.reporter=lcovonly",
+          "--coverage.reportOnFailure",
+          "--coverage.reportsDirectory={reports}"
+        ],
+        "related": [
+          "../../../node_modules/.bin/vitest",
+          "related",
+          "--run",
+          "{changed}",
+          "--passWithNoTests",
+          "--reporter=junit",
+          "--outputFile.junit={junit}",
+          "--coverage.enabled",
+          "--coverage.provider=v8",
+          "--coverage.reporter=lcovonly",
+          "--coverage.reportOnFailure",
+          "--coverage.reportsDirectory={reports}"
+        ],
+        "shuffle": [
+          "--sequence.shuffle"
+        ]
+      }
+    },
+    "web": {
+      "language": "typescript",
+      "tests": {
+        "command": [
+          "../../../node_modules/.bin/vitest",
+          "run",
+          "--passWithNoTests",
+          "--reporter=junit",
+          "--outputFile.junit={junit}",
+          "--coverage.enabled",
+          "--coverage.provider=v8",
+          "--coverage.reporter=lcovonly",
+          "--coverage.reportOnFailure",
+          "--coverage.reportsDirectory={reports}"
+        ],
+        "related": [
+          "../../../node_modules/.bin/vitest",
+          "related",
+          "--run",
+          "{changed}",
+          "--passWithNoTests",
+          "--reporter=junit",
+          "--outputFile.junit={junit}",
+          "--coverage.enabled",
+          "--coverage.provider=v8",
+          "--coverage.reporter=lcovonly",
+          "--coverage.reportOnFailure",
+          "--coverage.reportsDirectory={reports}"
+        ],
+        "shuffle": [
+          "--sequence.shuffle"
+        ]
+      }
+    },
+    "packages": {
+      "language": "typescript",
+      "tests": {
+        "command": [
+          "../node_modules/.bin/vitest",
+          "run",
+          "--passWithNoTests",
+          "--reporter=junit",
+          "--outputFile.junit={junit}",
+          "--coverage.enabled",
+          "--coverage.provider=v8",
+          "--coverage.reporter=lcovonly",
+          "--coverage.reportOnFailure",
+          "--coverage.reportsDirectory={reports}"
+        ],
+        "related": [
+          "../node_modules/.bin/vitest",
+          "related",
+          "--run",
+          "{changed}",
+          "--passWithNoTests",
+          "--reporter=junit",
+          "--outputFile.junit={junit}",
+          "--coverage.enabled",
+          "--coverage.provider=v8",
+          "--coverage.reporter=lcovonly",
+          "--coverage.reportOnFailure",
+          "--coverage.reportsDirectory={reports}"
+        ],
+        "shuffle": [
+          "--sequence.shuffle"
+        ]
+      }
+    }
   }
 }

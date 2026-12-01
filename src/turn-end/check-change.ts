@@ -12,6 +12,7 @@ import { CODE_SCANS, runCodeScans, type CodeLoader } from "../code-scans/run.ts"
 import type { Court } from "../judged/judge.ts";
 import { JUDGED_CHECKS, runJudgedChecks } from "../judged/run.ts";
 import { codeSettings, readConfig, type CodeSettings } from "../config.ts";
+import { readStack } from "../stack.ts";
 import { readManifest } from "../manifest.ts";
 import { isUnread, readRoleMap, type RoleMap } from "../roles.ts";
 import { readThresholds } from "../thresholds.ts";
@@ -200,7 +201,8 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const readsUnread = checks.filter((check) => READS_UNREAD.has(check.id));
   if (onlyUnread && !readsUnread.some((check) => applied.has(check.id))) return null;
   const limits = thresholds.values;
-  const where = { base: roles.base, gitRoot, roles, applied, stateDir, settings, thresholds: limits };
+  const stack = await readStack(zitaDir, roles);
+  const where = { base: roles.base, gitRoot, roles, applied, stack, stage, stateDir, settings, thresholds: limits };
   // A change to unread files alone runs only the checks that still read them.
   const others = onlyUnread ? [] : checks.filter((check) => !READS_UNREAD.has(check.id));
   const tools = await withToolbox(where, async (toolbox) => merge(await runChecks(change, toolbox, others), await runChecks(whole, toolbox, readsUnread)));

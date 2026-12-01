@@ -59,6 +59,26 @@ export interface CheckFinding {
 /** What one check returns: a finding without its check ID, which the runner stamps from the check's `id`. */
 export type Found = Omit<CheckFinding, "check">;
 
+/** Why a check is off here: the short tag `/zita status` shows, and the whole reason, with what to do. */
+export interface Off {
+  tag: string;
+  reason: string;
+}
+
+/** The tag of a check whose tool cannot be found or cannot run here: what a bare reason from `unavailable` means. */
+export const TOOL_MISSING = "tool missing";
+
+/** Why a check is off, whichever way `unavailable` said it: a bare reason is a missing tool. */
+export function offOf(reason: string | Off): Off {
+  return typeof reason === "string" ? { tag: TOOL_MISSING, reason } : reason;
+}
+
+/** The stages a check runs at in one repo, when fewer than its own, and why. */
+export interface StagesHere {
+  stages: readonly Stage[];
+  reason: string;
+}
+
 /** A check that reads the change and the role map, and returns what it found. */
 export interface TurnEndCheck {
   /** The check ID it enforces. It runs only when the repo marks this ID `applied`. */
@@ -68,10 +88,18 @@ export interface TurnEndCheck {
   /** The stages it runs at; all of them when not set. A check that runs the repo's tests is left out of the commit. */
   stages?: readonly Stage[];
   /**
-   * Why it cannot run here, such as a tool that is missing; null when it can.
-   * Asked before it runs: a check that cannot run is off, with this reason.
+   * Why it cannot run here; null when it can. A bare reason is a tool that
+   * is missing (`TOOL_MISSING`); an `Off` carries its own tag, such as a
+   * setting the repo has not made. Asked before it runs: a check that cannot
+   * run is off, with this reason.
    */
-  unavailable?(where: Where): Promise<string | null>;
+  unavailable?(where: Where): Promise<string | Off | null>;
+  /**
+   * The stages it runs at in this repo, when they are fewer than `stages`, and
+   * why; null when it runs at all of them. A check left out of a stage here is
+   * not off: it simply does not run there.
+   */
+  stagesHere?(where: Where): Promise<StagesHere | null>;
   /** What it found. `tools` runs the programs a tool-backed check needs; the others ignore it. */
   run(repo: Repo, layout: Layout, tools: Toolbox): Found[] | Promise<Found[]>;
 }

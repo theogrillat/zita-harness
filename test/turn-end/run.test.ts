@@ -40,7 +40,7 @@ describe("running the checks", () => {
     expect(run.unavailable.find((off) => off.check === "PRD-13")!.reason).toBe(
       "gitleaks is not on this machine. Install: brew install gitleaks (or https://github.com/gitleaks/gitleaks#installing)",
     );
-    expect(run.unavailable.find((off) => off.check === "BLD-2")!.reason).toContain("the repo has no vitest installed");
+    expect(run.unavailable.find((off) => off.check === "BLD-2")!.reason).toMatch(/^not set in \.zita\/stack\.json: projects\.<project>\.tests/);
     expect(tools.calls).toEqual([]);
   });
 

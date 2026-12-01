@@ -30,9 +30,10 @@ import { fileJudgements } from "./judged/judgements.ts";
 import { piJudge } from "./judged/pi-judge.ts";
 import { hostOf } from "./reviews/host.ts";
 import { TYPE_CHECK, typeScriptFor } from "./type-check.ts";
-import { unavailableChecks } from "./turn-end/run.ts";
+import { narrowedChecks, unavailableChecks } from "./turn-end/run.ts";
 import { PACKAGE_ROOT } from "./tools.ts";
 import { readThresholds, thresholdsWarning } from "./thresholds.ts";
+import { readStack, stackWarning } from "./stack.ts";
 import { describeShadow, describeSkill, describeStatus, resolveStatus, type ZitaStatus } from "./status.ts";
 import { SessionZones } from "./session-zones.ts";
 import { describeZones, isZone, runnable, ZONES, type Zone } from "./zones.ts";
@@ -226,17 +227,20 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       reviewers = error instanceof Error ? error : new Error(String(error));
     }
     const roles = await readRoleMap(status.zitaDir);
+    const stack = await readStack(status.zitaDir, roles);
     // The file as it is now, under this session's override.
     const zoneViews = zones.view(manifest.zonesOff);
     const runs = runnable(manifest.applied, zoneViews);
-    const unavailable = await unavailableChecks({
+    const where = {
       base: roles.base,
       gitRoot: status.gitRoot,
       roles,
       applied: runs,
+      stack,
       env: process.env,
       packageRoot: PACKAGE_ROOT,
-    });
+    };
+    const unavailable = await unavailableChecks(where);
     const report = describeChecks(
       manifest,
       reviewers,
@@ -250,6 +254,8 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       projectsNotTypeScript(roles),
       await readThresholds(status.zitaDir),
       zoneViews,
+      await narrowedChecks(where),
+      stack,
     );
     const hooks = describeHooks(await readHooks(ctx.cwd), CLI_FILE);
     say(ctx, `${report.text}\n\n${hooks.text}`, report.flagged || hooks.flagged ? "warning" : "info");
@@ -491,6 +497,8 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[], zones: Se
       // For the developer only: the agent is not told. Reads the hooks folder; never changes it.
       const hooks = hooksWarning(await readHooks(ctx.cwd), CLI_FILE);
       if (hooks !== null) say(ctx, hooks, "warning");
+      const stack = stackWarning(await readStack(status.zitaDir, await readRoleMap(status.zitaDir)));
+      if (stack !== null) say(ctx, stack, "warning");
     }
     const on = status.state === "active";
     if (on) enableTool();

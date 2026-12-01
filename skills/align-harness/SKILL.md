@@ -21,7 +21,7 @@ If the notes show earlier work, pick up from the first next step that is not don
 
 ## First: the machine and the repo
 
-Show the developer the tool check from the message: what is missing, with the command to install each. Do not install anything yourself. If the check says it could not tell something (a project with no test runner it recognises, for example), ask.
+Show the developer the tool check from the message: what is missing, with the command to install each. Do not install anything yourself. If it says the test command is not set in `.zita/stack.json`, write it in the stack stage (see [Tests](#tests)); if it could not tell something else, ask.
 
 Then look at the repo: its projects, their languages, how their tests run. Write what you learn that later stages need under Decisions or Open questions.
 
@@ -154,6 +154,28 @@ What zita cannot guess about each project goes in `.zita/stack.json`, keyed by t
 
 - For each project, read what marks its language (its manifest and compiler or tool configs) and write `"projects": { "<project>": { "language": "python" } }` (or `typescript`), with `"version": 1` at the top. ruff's rules read only the Python projects.
 - Find where the repo's ruff is: read how the Python project installs its tools (its virtual environment folder, the lockfile or requirements that pin ruff, the task runner or CI step that calls it). Write that command to `lint.json`, with the ruff rules, as `"ruff": { "command": "..." }`: a path from the repo's folder (`.venv/bin/ruff`), an absolute path, or a program's name on `PATH`. When the repo has no ruff, say so and leave the ruff rules out. The applied-part preview shows each ruff rule `off` with the reason when the command is not set or does not run.
+
+### Tests
+
+zita names no test runner. For each project, it runs the commands in `projects.<project>.tests` from the project's root, and reads what they write: JUnit XML for the results, LCOV for the coverage. With no project's tests set, BLD-2, TST-8, TST-19 and TST-21 are off. Find how each project runs its tests (its package scripts, its config, its CI), and write:
+
+```json
+"web": { "language": "typescript", "tests": {
+  "command": ["node_modules/.bin/vitest", "run", "--reporter=junit", "--outputFile.junit={junit}", "--coverage.enabled", "--coverage.reporter=lcovonly", "--coverage.reportsDirectory={reports}"],
+  "related": ["node_modules/.bin/vitest", "related", "--run", "{changed}", "--reporter=junit", "--outputFile.junit={junit}", "--coverage.enabled", "--coverage.reporter=lcovonly", "--coverage.reportsDirectory={reports}"],
+  "shuffle": ["--sequence.shuffle"]
+} },
+"api": { "language": "python", "tests": {
+  "command": [".venv/bin/python", "-m", "pytest", "--junitxml={junit}", "--cov=app", "--cov-report=lcov:{lcov}"]
+} }
+```
+
+- Each command is the program and its arguments, run with no shell from the project's root. A program with a `/` is a path from that root; any other is looked for on `PATH`. Use the repo's own runner and environment.
+- `{junit}` is where it writes JUnit XML; `{lcov}` where it writes LCOV; `{reports}` is the folder both live in, for a runner that takes a folder (it writes `junit.xml` and `lcov.info` there). Ask for coverage only when the project can measure it; otherwise TST-8 stays off for it.
+- `command` is the full suite. `related` (optional) takes `{changed}`, a whole argument: the changed files under the root that play a role. Write it only for a runner that can pick the tests those files affect: with it, the tests run at turn end and push; without it (pytest), only the full suite runs, at push, so a turn end stays fast.
+- `shuffle` (optional): the arguments that run the tests in a random order, only when the runner or a plugin the repo has supports it.
+
+Show the developer each command and why, run it once if they agree, check the reports land where the placeholders say, and only then write it. The tool check in the next run says whether each program is found.
 
 ## Stage 2: the check statuses
 

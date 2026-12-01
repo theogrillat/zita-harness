@@ -64,7 +64,7 @@ describe("the evidence for each check ID", () => {
       join(root, ".zita"),
     );
     const where = surroundings(roles, {
-      unavailable: new Map([["PRD-13", "gitleaks is not installed"]]),
+      unavailable: new Map([["PRD-13", { tag: "tool missing", reason: "gitleaks is not installed" }]]),
       reviewers: [{ name: "layers", checks: ["ARC-1"], model: "current", prompt: "?", roles: ["domain"] }],
       rules: await loadRules(PIGEN_ZITA),
       lint: await loadLint(PIGEN_ZITA),

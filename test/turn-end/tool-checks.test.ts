@@ -3,9 +3,9 @@
  * repo, read through pigen's role map. These are pigen's tests for the same
  * scans, with its folder rules replaced by roles.
  */
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { SKILLS } from "../../src/skills.ts";
 import { featureWalls, layerWalls, platformWalls, readGraph, sharedTooEarly, type Graph } from "../../src/turn-end/checks/graph.ts";
@@ -13,7 +13,9 @@ import { readLeaks, stagedSecrets } from "../../src/turn-end/checks/prd-13-stage
 import { readSecurity, securityFindings } from "../../src/turn-end/checks/prd-17-security.ts";
 import { deadCode, readKnip } from "../../src/turn-end/checks/sim-1-dead-code.ts";
 import { copyPaste, copyScope, readCopies } from "../../src/turn-end/checks/sim-5-copy-paste.ts";
-import { changedCode, failedTests, readCoverage, readTestResults, testTimings, uncoveredNewLines } from "../../src/turn-end/checks/tests.ts";
+import { changedCode, failedTests, testTimings, uncoveredNewLines } from "../../src/turn-end/checks/tests.ts";
+import { readJUnit, readLcov } from "../../src/turn-end/test-reports.ts";
+import type { ProjectTests, Stack } from "../../src/stack.ts";
 import type { Found } from "../../src/turn-end/findings.ts";
 import { runChecks, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
 import { inScanScope } from "../../src/turn-end/toolbox.ts";
@@ -25,57 +27,145 @@ import { fakeTools } from "./fake-tools.ts";
 const CLOCK = "apps/web/src/common/clock.ts";
 /** zita's own folder, where its bundled tools are installed. */
 const ZITA = join(import.meta.dirname, "..", "..");
-const statement = (line: number) => ({ start: { line }, end: { line } });
 const checksOf = (...ids: string[]) => TURN_END_CHECKS.filter((check) => ids.includes(check.id));
 
+/** A JUnit XML report of `cases`, each `[classname, name, failure?]`, as vitest writes one. */
+function junit(cases: readonly (readonly [string, string, (string | undefined)?, number?])[]): string {
+  const body = cases
+    .map(([classname, name, failure, time = 0.001]) =>
+      failure === undefined
+        ? `<testcase classname="${classname}" name="${name}" time="${String(time)}"></testcase>`
+        : `<testcase classname="${classname}" name="${name}" time="${String(time)}"><failure message="${failure}" type="AssertionError">stack</failure></testcase>`,
+    )
+    .join("");
+  return `<?xml version="1.0" encoding="UTF-8" ?><testsuites name="vitest tests"><testsuite name="suite">${body}</testsuite></testsuites>`;
+}
+
+/** An LCOV report: per file, the hits of each line. */
+function lcov(files: Readonly<Record<string, Readonly<Record<number, number>>>>): string {
+  return Object.entries(files)
+    .map(([file, lines]) => [`SF:${file}`, ...Object.entries(lines).map(([line, hits]) => `DA:${line},${String(hits)}`), "end_of_record"].join("\n"))
+    .join("\n");
+}
+
+
+describe("the test reports", () => {
+  test("reads each test case of a JUnit report, its file from the repo's files, and the first line of each failure", () => {
+    const text = [
+      '<?xml version="1.0" encoding="utf-8"?>',
+      "<testsuites><!-- a comment --><testsuite name=\"pytest\">",
+      '<testcase classname="tests.test_clock" name="test_ticks" time="0.002"><failure message="assert 1 == 2&#10; +  where 1 = tick()">def test_ticks():</failure></testcase>',
+      '<testcase classname="tests.test_clock.TestClock" name="test_ok" time="0.000" />',
+      '<testcase classname="tests.test_clock" name="test_later" time="0"><skipped message="later"/></testcase>',
+      '<testcase classname="" name="tests.test_broken" time="0.000"><error message="collection failure"><![CDATA[ImportError <here>]]></error></testcase>',
+      '<testcase classname="src/a.test.ts" name="a &gt; b &amp; c" time="0.5"/>',
+      '<testcase classname="b.test.ts" name="a > b" time="0.1"/>',
+      "</testsuite></testsuites>",
+    ].join("\n");
+    const files = ["tests/test_clock.py", "tests/test_broken.py", "src/a.test.ts", "b.ts"];
+
+    expect(readJUnit("pytest", text, files, "/repo")).toEqual([
+      { file: "tests/test_clock.py", name: "test_ticks", seconds: 0.002, status: "failed", failure: "assert 1 == 2", wholeFile: false },
+      { file: "tests/test_clock.py", name: "test_ok", seconds: 0, status: "passed" },
+      { file: "tests/test_clock.py", name: "test_later", seconds: 0, status: "skipped" },
+      { file: "tests/test_broken.py", name: "tests.test_broken", seconds: 0, status: "failed", failure: "collection failure", wholeFile: true },
+      { file: "src/a.test.ts", name: "a > b & c", seconds: 0.5, status: "passed" },
+      // A `>` inside an attribute does not end the tag; a file name is never read as a module name.
+      { file: null, name: "a > b", seconds: 0.1, status: "passed" },
+    ]);
+  });
+
+  test("a report that is not JUnit XML throws, so the check says it did not run", () => {
+    expect(() => readJUnit("vitest", "{}", [], "/repo")).toThrow(/^vitest's report is not a JUnit report/);
+    expect(() => readJUnit("vitest", "<testsuites><testsuite>", [], "/repo")).toThrow(/^vitest did not write the JUnit XML report this check reads \(<testsuite> is never closed\)/);
+  });
+
+  test("reads the hits of each line of an LCOV report, relative to where the runner ran", () => {
+    const text = "TN:\nSF:/repo/src/a.ts\nFN:1,a\nDA:2,1\nDA:5,0\nend_of_record\nSF:app/clock.py\nDA:1,1\nDA:6,0,abc\nend_of_record\nSF:/elsewhere/b.ts\nDA:1,0\nend_of_record\n";
+    expect(readLcov("pytest", text, "/repo")).toEqual(
+      new Map([
+        ["src/a.ts", new Map([[2, 1], [5, 0]])],
+        ["app/clock.py", new Map([[1, 1], [6, 0]])],
+      ]),
+    );
+    expect(() => readLcov("pytest", "{\"total\": 1}", "/repo")).toThrow(/^pytest did not write the LCOV report this check reads: line 1/);
+  });
+});
+
 describe("BLD-2 the affected tests pass", () => {
-  test("turns each failed test into a blocking finding with its first failure line", () => {
-    const results = readTestResults(
-      JSON.stringify({
-        testResults: [
-          {
-            name: "/repo/apps/web/src/common/clock.test.ts",
-            status: "failed",
-            assertionResults: [
-              { fullName: "clock ticks", status: "passed", failureMessages: [] },
-              { fullName: "clock stops", status: "failed", failureMessages: ["expected 1 to be 2\n    at clock.test.ts:9"] },
-            ],
-          },
-          { name: "/repo/apps/web/src/common/broken.test.ts", status: "failed", message: "Cannot find module './gone'\n  at x", assertionResults: [] },
-        ],
-      }),
+  test("turns each failed test into a blocking finding with its first failure line, and a file that does not load into one finding", () => {
+    const cases = readJUnit(
+      "vitest",
+      [
+        "<testsuites>",
+        '<testsuite name="apps/web/src/common/broken.test.ts"><testcase classname="apps/web/src/common/broken.test.ts" name="apps/web/src/common/broken.test.ts" time="0"><failure message="Cannot find module &apos;./gone&apos;" type="Error">x</failure></testcase></testsuite>',
+        '<testsuite name="apps/web/src/common/clock.test.ts">',
+        '<testcase classname="apps/web/src/common/clock.test.ts" name="clock &gt; ticks" time="0.001"></testcase>',
+        '<testcase classname="apps/web/src/common/clock.test.ts" name="clock &gt; stops" time="0.001"><failure message="expected 1 to be 2" type="AssertionError">x</failure></testcase>',
+        "</testsuite></testsuites>",
+      ].join(""),
+      ["apps/web/src/common/clock.test.ts", "apps/web/src/common/broken.test.ts"],
+      "/repo",
     );
 
-    expect(failedTests(results, "/repo")).toEqual([
+    expect(failedTests(cases)).toEqual([
       {
         blocking: true,
-        message: "test failed: clock stops. expected 1 to be 2",
-        file: "apps/web/src/common/clock.test.ts",
+        message: "this test file failed to run: Error: Cannot find module './gone'",
+        file: "apps/web/src/common/broken.test.ts",
         fix: "quality-check › Fixing, not passing",
       },
       {
         blocking: true,
-        message: "this test file failed to run: Cannot find module './gone'",
-        file: "apps/web/src/common/broken.test.ts",
+        message: "test failed: clock > stops. AssertionError: expected 1 to be 2",
+        file: "apps/web/src/common/clock.test.ts",
         fix: "quality-check › Fixing, not passing",
       },
     ]);
   });
 
-  test("runs the repo's own vitest on the changed code, shuffled when TST-20 is applied, with coverage when TST-8 is", async () => {
-    const root = makeDir("zita-runner-");
-    chmodSync(write(root, "node_modules/.bin/vitest", "#!/bin/sh\n"), 0o755);
-    write(root, "node_modules/@vitest/coverage-v8/package.json", "{}");
-    const repo = fakeRepo({ base: { [CLOCK]: "a" }, head: { [CLOCK]: "b", "apps/web/README.md": "x", "apps/web/src/gone.ts": "" } });
+  test("runs nothing when the change touches no code", () => {
+    expect(changedCode(fakeRepo({ head: { "README.md": "x", "apps/web/src/a.css": "x", "apps/web/src/a.gen.ts": "x" } }))).toEqual([]);
+  });
+});
+
+/** A stack whose projects of pigen's role map run `tests`. */
+function stackOf(tests: Readonly<Record<string, ProjectTests>>): Stack {
+  return { file: "stack.json", problem: null, flags: [], projects: new Map(Object.entries(tests).map(([name, project]) => [name, { language: null, tests: project }])) };
+}
+const reportsOf = (args: readonly string[]) => dirname(args.find((arg) => arg.startsWith("--junit="))!.slice("--junit=".length));
+
+describe("the repo's test commands", () => {
+  const PY = "apps/server/src/common/clock.py";
+  const PY_TEST = "apps/server/src/common/test_clock.py";
+  /** pytest with coverage.py, as a Python project gives it: no related tests, so the full suite at push only. */
+  const PYTEST: ProjectTests = { command: ["bin/pytest", "--junit={junit}", "--cov", "--cov-report=lcov:{lcov}"], shuffle: ["-p", "randomly"] };
+  /** vitest, as a TypeScript project gives it: the related tests at turn end and push. */
+  const VITEST: ProjectTests = {
+    command: ["bin/vitest", "run", "--reporter=junit", "--outputFile.junit={junit}"],
+    related: ["bin/vitest", "related", "--run", "{changed}", "--passWithNoTests", "--reporter=junit", "--junit={junit}", "--coverage.enabled", "--lcov={lcov}"],
+    shuffle: ["--sequence.shuffle"],
+  };
+
+  /** A repo with fake test programs in each of pigen's project roots. */
+  function stackRepo(): string {
+    const root = makeDir("zita-command-");
+    for (const project of ["apps/server/src", "apps/web/src"])
+      for (const program of ["bin/pytest", "bin/vitest", "bin/test"]) chmodSync(write(root, `${project}/${program}`, "#!/bin/sh\n"), 0o755);
+    return root;
+  }
+
+  test("a project with related tests runs them at turn end from its root, with the changed files under it that play a role, shuffled when TST-20 applies", async () => {
+    const root = stackRepo();
+    const repo = fakeRepo({ base: { [CLOCK]: "a" }, head: { [CLOCK]: "b", "apps/web/README.md": "x", "apps/web/src/gone.ts": "", [PY]: "x" } });
     const tools = fakeTools({
       roles: pigenMap(),
       base: root,
+      stack: stackOf({ web: VITEST }),
       applied: ["BLD-2", "TST-8", "TST-19", "TST-20"],
       exec: (call) => {
-        const results = call.args.find((arg) => arg.startsWith("--outputFile="))!.slice("--outputFile=".length);
-        const coverage = call.args.find((arg) => arg.startsWith("--coverage.reportsDirectory="))!.slice("--coverage.reportsDirectory=".length);
-        write(results, "", JSON.stringify({ testResults: [{ name: join(root, "a.test.ts"), status: "passed", assertionResults: [{ fullName: "a", status: "passed", duration: 3 }] }] }));
-        write(coverage, "coverage-final.json", JSON.stringify({ [join(root, CLOCK)]: { statementMap: { "0": statement(1) }, s: { "0": 1 } } }));
+        write(reportsOf(call.args), "junit.xml", junit([["common/a.test.ts", "a", undefined, 0.003]]));
+        write(reportsOf(call.args), "lcov.info", lcov({ "common/clock.ts": { 1: 1 } }));
       },
     });
 
@@ -86,66 +176,117 @@ describe("BLD-2 the affected tests pass", () => {
     // One run serves the three checks.
     expect(tools.calls).toHaveLength(1);
     const [call] = tools.calls;
-    expect(call!.file).toBe(join(root, "node_modules/.bin/vitest"));
-    expect(call!.cwd).toBe(root);
-    expect(call!.args.slice(0, 4)).toEqual(["related", "--run", CLOCK, "apps/web/src/gone.ts"]);
-    expect(call!.args).toContain("--sequence.shuffle");
-    expect(call!.args).toContain("--coverage.reportOnFailure");
+    expect(call).toMatchObject({ file: join(root, "apps/web/src/bin/vitest"), cwd: join(root, "apps/web/src") });
+    const reports = reportsOf(call!.args);
+    expect(call!.args).toEqual([
+      "related", "--run", "common/clock.ts", "gone.ts", "--passWithNoTests", "--reporter=junit", `--junit=${reports}/junit.xml`, "--coverage.enabled", `--lcov=${reports}/lcov.info`,
+      "--sequence.shuffle",
+    ]);
   });
 
-  test("a run that writes no report, or one it cannot read, is a blocking finding that says the check did not run", async () => {
-    const root = makeDir("zita-runner-");
-    chmodSync(write(root, "node_modules/.bin/vitest", "#!/bin/sh\n"), 0o755);
-    const repo = fakeRepo({ head: { [CLOCK]: "b" } });
-
-    const crashed = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, applied: ["BLD-2"], exec: () => ({ status: 1, stderr: "Startup Error: no config" }) }), checksOf("BLD-2"));
-    expect(crashed.findings).toEqual([
-      { check: "BLD-2", blocking: true, message: "the check itself failed, so it did not run: vitest wrote no report: Startup Error: no config" },
-    ]);
-
-    const unreadable = await runChecks(
-      repo,
+  test("a project with no related tests runs nothing at turn end, and its full suite at push; both read JUnit and LCOV back to the repo's paths", async () => {
+    const root = stackRepo();
+    const repo = fakeRepo({ base: { [PY]: "def tick():\n    return 1\n" }, head: { [PY]: "def tick():\n    return 1\n\n\ndef tock():\n    return 2\n", [PY_TEST]: "x" } });
+    const make = (stage: "turn-end" | "push") =>
       fakeTools({
         roles: pigenMap(),
         base: root,
-        applied: ["BLD-2"],
+        stage,
+        stack: stackOf({ server: PYTEST }),
+        applied: ["BLD-2", "TST-8", "TST-19"],
         exec: (call) => {
-          writeFileSync(call.args.find((arg) => arg.startsWith("--outputFile="))!.slice("--outputFile=".length), JSON.stringify({ testResults: [{ name: 1 }] }));
+          write(reportsOf(call.args), "junit.xml", junit([["common.test_clock", "test_ticks", "assert 1 == 2"]]));
+          write(reportsOf(call.args), "lcov.info", lcov({ "common/clock.py": { 1: 1, 2: 1, 5: 1, 6: 0 } }));
         },
-      }),
-      checksOf("BLD-2"),
-    );
-    expect(unreadable.findings).toEqual([
-      expect.objectContaining({ check: "BLD-2", blocking: true, message: expect.stringMatching(/^the check itself failed, so it did not run: vitest's report does not have the shape this check reads at testResults\.0\./) }),
+      });
+    const checks = checksOf("BLD-2", "TST-8", "TST-19");
+
+    const turnEnd = make("turn-end");
+    expect(await runChecks(repo, turnEnd, checks)).toMatchObject({ ran: [], unavailable: [], findings: [] });
+    expect(turnEnd.calls).toEqual([]);
+
+    const push = make("push");
+    expect((await runChecks(repo, push, checks)).findings).toEqual([
+      { check: "BLD-2", blocking: true, message: "test failed: test_ticks. AssertionError: assert 1 == 2", file: PY_TEST, fix: "quality-check › Fixing, not passing" },
+      { check: "TST-8", blocking: true, message: expect.stringMatching(/^1 new statements are not run by any test \(lines 6\)/), file: PY, fix: "testing › A test must be able to fail" },
+      { check: "TST-19", blocking: false, message: "1 tests ran in 1 ms; slowest: test_ticks (1 ms)" },
+    ]);
+    const reports = reportsOf(push.calls[0]!.args);
+    expect(push.calls).toEqual([
+      { file: join(root, "apps/server/src/bin/pytest"), cwd: join(root, "apps/server/src"), args: [`--junit=${reports}/junit.xml`, "--cov", `--cov-report=lcov:${reports}/lcov.info`] },
     ]);
   });
 
-  test("is off when the repo has no vitest, and TST-8 is off when it has no coverage provider", async () => {
-    const root = makeDir("zita-runner-");
+  test("a run that writes no report, or one it cannot read, is a blocking finding that says the check did not run", async () => {
+    const root = stackRepo();
     const repo = fakeRepo({ head: { [CLOCK]: "b" } });
-    const none = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, applied: ["BLD-2", "TST-8"] }), checksOf("BLD-2", "TST-8"));
-    expect(none.unavailable.map((off) => off.check)).toEqual(["BLD-2", "TST-8"]);
+    const stack = stackOf({ web: { command: ["bin/test", "--junit={junit}"], related: ["bin/test", "--junit={junit}", "{changed}"] } });
 
-    chmodSync(write(root, "node_modules/.bin/vitest", "#!/bin/sh\n"), 0o755);
-    const noCoverage = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, applied: ["TST-8"] }), checksOf("TST-8"));
-    expect(noCoverage.unavailable).toEqual([
-      { check: "TST-8", reason: "the repo has no @vitest/coverage-v8 installed, so vitest cannot measure coverage. Install: add @vitest/coverage-v8 to the repo's dev dependencies" },
+    const crashed = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, stack, applied: ["BLD-2"], exec: () => ({ status: 1, stderr: "Startup Error: no config" }) }), checksOf("BLD-2"));
+    expect(crashed.findings).toEqual([
+      { check: "BLD-2", blocking: true, message: "the check itself failed, so it did not run: the tests of web wrote no JUnit XML report: Startup Error: no config" },
+    ]);
+
+    const unreadable = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, stack, applied: ["BLD-2"], exec: (call) => void write(reportsOf(call.args), "junit.xml", "{}") }), checksOf("BLD-2"));
+    expect(unreadable.findings).toEqual([
+      expect.objectContaining({ check: "BLD-2", blocking: true, message: expect.stringMatching(/^the check itself failed, so it did not run: the tests of web's report is not a JUnit report/) }),
     ]);
   });
 
-  test("runs nothing when the change touches no code", () => {
-    expect(changedCode(fakeRepo({ head: { "README.md": "x", "apps/web/src/a.css": "x", "apps/web/src/a.gen.ts": "x" } }))).toEqual([]);
+  test("with no test command the checks are off, not set in .zita/stack.json; TST-8 is off with no {lcov}; a missing program is a missing tool", async () => {
+    const root = stackRepo();
+    const repo = fakeRepo({ head: { [CLOCK]: "b" } });
+    const none = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, applied: ["BLD-2", "TST-8", "TST-21"] }), checksOf("BLD-2", "TST-8", "TST-21"));
+    expect(none.unavailable).toEqual(
+      ["BLD-2", "TST-8", "TST-21"].map((check) => ({ check, reason: "not set in .zita/stack.json: projects.<project>.tests (run the stack stage of /zita align-harness)" })),
+    );
+
+    const bare = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, stack: stackOf({ web: { command: ["bin/test", "--junit={junit}"] } }), applied: ["TST-8"] }), checksOf("TST-8"));
+    expect(bare.unavailable).toEqual([{ check: "TST-8", reason: expect.stringMatching(/^not set in \.zita\/stack\.json: projects\.<project>\.tests with \{lcov\}/) }]);
+
+    const gone = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, stack: stackOf({ web: { command: ["pytest", "{junit}"] } }), applied: ["BLD-2"] }), checksOf("BLD-2"));
+    expect(gone.unavailable).toEqual([{ check: "BLD-2", reason: "the test command of web: its program pytest is not found on PATH. Install it, or fix it in .zita/stack.json" }]);
+  });
+
+  test("the gates that run vitest alone are off, not missing a tool, in a repo with no node_modules/.bin/vitest", async () => {
+    const run = await runChecks(fakeRepo({ head: { [CLOCK]: "b" } }), fakeTools({ roles: pigenMap(), base: stackRepo(), stack: stackOf({ server: PYTEST }), applied: ["TST-1"] }), checksOf("TST-1"));
+    expect(run.unavailable).toEqual([{ check: "TST-1", reason: expect.stringMatching(/^this check runs the repo's node_modules\/\.bin\/vitest/) }]);
+  });
+
+  test("TST-21 reruns each project's tests as the push runs them, shuffled with its shuffle arguments, in the runner's order without them", async () => {
+    const run = async (pytest: ProjectTests) => {
+      const root = stackRepo();
+      // The reruns work on a copy of the tree, which git lists. The programs sit in an ignored folder, as a
+      // virtual environment does: the copy has none, and they are found in the working tree.
+      execFileSync("git", ["init", "-q"], { cwd: root });
+      write(root, ".gitignore", "bin/\n");
+      const tools = fakeTools({
+        roles: pigenMap(),
+        base: root,
+        gitRoot: root,
+        stage: "push",
+        stack: stackOf({ server: pytest }),
+        applied: ["TST-21"],
+        exec: (call) => void write(reportsOf(call.args), "junit.xml", junit([["common.test_clock", "test_ticks", tools.calls.length === 2 ? "flaky" : undefined]])),
+      });
+      const found = await runChecks(fakeRepo({ head: { [PY]: "x", [PY_TEST]: "x" } }), tools, checksOf("TST-21"));
+      return { found: found.findings, args: tools.calls.map((call) => call.args.slice(3)) };
+    };
+
+    const shuffled = await run(PYTEST);
+    expect(shuffled.found).toMatchObject([{ check: "TST-21", file: PY_TEST, message: expect.stringMatching(/^this test passed 2 times and failed 1 times/) }]);
+    expect(shuffled.args).toEqual(Array.from({ length: 3 }, () => ["-p", "randomly"]));
+    const { shuffle: _shuffle, ...unshuffled } = PYTEST;
+    expect((await run(unshuffled)).args).toEqual(Array.from({ length: 3 }, () => []));
   });
 });
 
 describe("TST-8 new lines are covered", () => {
-  test("flags added statements that no test ran", () => {
+  test("flags added lines that no test ran", () => {
     const repo = fakeRepo({ base: { [CLOCK]: "const a = 1;" }, head: { [CLOCK]: "const a = 1;\nconst b = 2;\nconst c = 3;" } });
-    const coverage = readCoverage(
-      JSON.stringify({ [`/repo/${CLOCK}`]: { statementMap: { "0": statement(1), "1": statement(2), "2": statement(3) }, s: { "0": 0, "1": 1, "2": 0 } } }),
-    );
+    const coverage = readLcov("vitest", lcov({ [`/repo/${CLOCK}`]: { 1: 0, 2: 1, 3: 0 } }), "/repo");
 
-    expect(uncoveredNewLines(repo, pigen(), coverage, "/repo")).toEqual([
+    expect(uncoveredNewLines(repo, pigen(), coverage, () => true)).toEqual([
       {
         blocking: true,
         file: CLOCK,
@@ -176,9 +317,9 @@ describe("TST-8 new lines are covered", () => {
         ].join("\n"),
       },
     });
-    const coverage = { [`/repo/${path}`]: { statementMap: { "0": statement(2), "1": statement(7), "2": statement(9), "3": statement(11) }, s: { "0": 0, "1": 1, "2": 0, "3": 0 } } };
+    const coverage = new Map([[path, new Map([[2, 0], [7, 1], [9, 0], [11, 0]])]]);
 
-    expect(uncoveredNewLines(repo, pigen(), coverage, "/repo")).toMatchObject([
+    expect(uncoveredNewLines(repo, pigen(), coverage, () => true)).toMatchObject([
       { file: path, message: "1 new statements are not run by any test (lines 9). Add the case that reaches them, or delete them" },
     ]);
   });
@@ -192,7 +333,7 @@ describe("TST-8 new lines are covered", () => {
   test("flags changed code that no test loads at all", () => {
     const repo = fakeRepo({ head: { [CLOCK]: "export function now() { return 1; }" } });
 
-    expect(uncoveredNewLines(repo, pigen(), {}, "/repo")).toMatchObject([{ blocking: true, file: CLOCK, message: expect.stringMatching(/^no test runs this file/) }]);
+    expect(uncoveredNewLines(repo, pigen(), new Map(), () => true)).toMatchObject([{ blocking: true, file: CLOCK, message: expect.stringMatching(/^no test runs this file/) }]);
   });
 
   test("asks coverage only of code that plays a role: not type-only files, registries, adapters, tests, config or files outside the map", () => {
@@ -208,28 +349,15 @@ describe("TST-8 new lines are covered", () => {
       },
     });
 
-    expect(uncoveredNewLines(repo, pigen(), {}, "/repo")).toEqual([]);
+    expect(uncoveredNewLines(repo, pigen(), new Map(), () => true)).toEqual([]);
   });
 });
 
 describe("TST-19 fast feedback", () => {
   test("reports the total time and the slowest test, never blocking", () => {
-    const results = readTestResults(
-      JSON.stringify({
-        testResults: [
-          {
-            name: "a.test.ts",
-            status: "passed",
-            assertionResults: [
-              { fullName: "quick", status: "passed", duration: 2.4, failureMessages: [] },
-              { fullName: "slow", status: "passed", duration: 40.2, failureMessages: [] },
-            ],
-          },
-        ],
-      }),
-    );
+    const cases = readJUnit("vitest", junit([["a.test.ts", "quick", undefined, 0.0024], ["a.test.ts", "slow", undefined, 0.0402]]), [], "/repo");
 
-    expect(testTimings(results)).toEqual([{ blocking: false, message: "2 tests ran in 43 ms; slowest: slow (40 ms)" }]);
+    expect(testTimings(cases)).toEqual([{ blocking: false, message: "2 tests ran in 43 ms; slowest: slow (40 ms)" }]);
   });
 });
 

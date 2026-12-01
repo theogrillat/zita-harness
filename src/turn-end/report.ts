@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import type { z } from "zod";
 
-const PREVIEW_LENGTH = 300;
+/** How much of a tool's output an error quotes. */
+export const PREVIEW_LENGTH = 300;
 
 /**
  * Reads a tool's JSON report through the schema the check expects. A report
