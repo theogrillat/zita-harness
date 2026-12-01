@@ -19,16 +19,25 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { z } from "zod";
 import { findCheck, isCheckId } from "./checks.ts";
+import type { CodeSettings } from "./config.ts";
 import type { LintRule } from "./lint.ts";
 import type { RoleMap } from "./roles.ts";
 import type { Rule } from "./rules.ts";
 import { THRESHOLDS, type Thresholds } from "./thresholds.ts";
-import { findingId, type Identity } from "./turn-end/findings.ts";
+import { findingId } from "./turn-end/findings.ts";
 
 /** The baseline's file name inside a repo's `.zita/`. */
 export const BASELINE_FILE = "baseline.json";
 
 const HASH = /^[0-9a-f]{16}$/;
+
+/** What makes two entries of one check the same finding: its file and its subject's hash. */
+export const entryKey = (entry: { file: string; subjectHash: string }) => JSON.stringify([entry.file, entry.subjectHash]);
+
+/** An entry's file as a person reads it; a finding with no file has an empty one. */
+export const fileLabel = (file: string) => (file === "" ? "(no file)" : file);
+
+export const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? "" : "s"}`;
 
 const EntrySchema = z.strictObject({
   /** Relative to the folder holding `.zita/`; empty for a finding with no file. */
@@ -66,7 +75,7 @@ const FileSchema = z
       if (!isCheckId(check)) context.addIssue({ code: "custom", path: ["checks", check], message: `${check} is not a zita check ID` });
       const seen = new Set<string>();
       for (const entry of section.entries) {
-        const key = JSON.stringify([entry.file, entry.subjectHash]);
+        const key = entryKey(entry);
         if (seen.has(key)) context.addIssue({ code: "custom", path: ["checks", check], message: `two entries for ${entry.file || "(no file)"} ${entry.subjectHash}` });
         seen.add(key);
       }
@@ -98,7 +107,7 @@ function parse(text: string): { baseline: Baseline } | { problem: string } {
   try {
     data = JSON.parse(text);
   } catch (error) {
-    return { problem: `not valid JSON: ${(error as Error).message}` };
+    return { problem: `not valid JSON: ${error instanceof Error ? error.message : String(error)}` };
   }
   const parsed = FileSchema.safeParse(data);
   return parsed.success ? { baseline: parsed.data } : { problem: describeIssues(parsed.error) };
@@ -137,15 +146,15 @@ export async function readBaseline(zitaDir: string): Promise<BaselineRead> {
   try {
     text = await readFile(file, "utf8");
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    return code === "ENOENT" ? { kind: "missing", file } : { kind: "invalid", file, problem: `cannot be read (${code ?? String(error)})` };
+    const code = error instanceof Error && "code" in error ? String(error.code) : String(error);
+    return code === "ENOENT" ? { kind: "missing", file } : { kind: "invalid", file, problem: `cannot be read (${code})` };
   }
   const sides = conflictSides(text);
   if (sides === null) {
     const read = parse(text);
     return "problem" in read ? { kind: "invalid", file, problem: read.problem } : { kind: "valid", file, baseline: read.baseline };
   }
-  const [ours, theirs] = sides.map(parse) as [ReturnType<typeof parse>, ReturnType<typeof parse>];
+  const [ours, theirs] = [parse(sides[0]), parse(sides[1])];
   if ("problem" in ours) return { kind: "invalid", file, problem: `merge conflict markers, and our side is not a baseline: ${ours.problem}` };
   if ("problem" in theirs) return { kind: "invalid", file, problem: `merge conflict markers, and their side is not a baseline: ${theirs.problem}` };
   return { kind: "conflicted", file, sides: [ours.baseline, theirs.baseline] };
@@ -164,12 +173,9 @@ export function baselineWarning(read: BaselineRead): string | null {
   }
 }
 
-const sameEntry = (left: Pick<BaselineEntry, "file" | "subjectHash">, right: Pick<BaselineEntry, "file" | "subjectHash">) =>
-  left.file === right.file && left.subjectHash === right.subjectHash;
-
 /** The entry of `section` with the same identity as `entry`, or undefined. */
 export function entryOf(section: BaselineSection, entry: Pick<BaselineEntry, "file" | "subjectHash">): BaselineEntry | undefined {
-  return section.entries.find((known) => sameEntry(known, entry));
+  return section.entries.find((known) => entryKey(known) === entryKey(entry));
 }
 
 /**
@@ -198,15 +204,17 @@ export function bothSidesHave(ours: Baseline, theirs: Baseline, current: Readonl
   return { version: 1, checks };
 }
 
+/** Strings by code point: the same order on every machine, whatever its locale. */
+export const compareText = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
+
 /** Check IDs in a stable order: by prefix, then by number. */
 export function compareCheckIds(left: string, right: string): number {
   const [leftPrefix = "", leftNumber = "0"] = left.split("-");
   const [rightPrefix = "", rightNumber = "0"] = right.split("-");
-  return leftPrefix.localeCompare(rightPrefix) || Number(leftNumber) - Number(rightNumber);
+  return compareText(leftPrefix, rightPrefix) || Number(leftNumber) - Number(rightNumber);
 }
 
-const compareEntries = (left: BaselineEntry, right: BaselineEntry) =>
-  left.file.localeCompare(right.file) || left.subjectHash.localeCompare(right.subjectHash);
+const compareEntries = (left: BaselineEntry, right: BaselineEntry) => compareText(left.file, right.file) || compareText(left.subjectHash, right.subjectHash);
 
 /** The file's text: checks sorted, each with its commit and fingerprint, then its entries sorted, one per line. */
 export function formatBaseline(baseline: Baseline): string {
@@ -245,7 +253,7 @@ export async function writeBaseline(zitaDir: string, baseline: Baseline): Promis
 const CHECK_VERSIONS: Readonly<Record<string, number>> = {};
 
 /** The version of the linter zita brings, which lint findings depend on. */
-const LINT_ENGINE_VERSION = (createRequire(import.meta.url)("@biomejs/wasm-nodejs/package.json") as { version: string }).version;
+const LINT_ENGINE_VERSION = z.object({ version: z.string() }).parse(createRequire(import.meta.url)("@biomejs/wasm-nodejs/package.json")).version;
 
 /** What a check's findings depend on besides the code: what its fingerprint is made of. */
 export interface Definitions {
@@ -253,6 +261,8 @@ export interface Definitions {
   rules: readonly Rule[];
   lint: readonly LintRule[];
   thresholds: Thresholds;
+  /** The repo's library names, which the code scans read. */
+  settings: CodeSettings;
 }
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
@@ -261,31 +271,25 @@ const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(valu
  * A fingerprint of a check's definition: zita's version of the check, the
  * repo's rules and lint rules on its ID with their options (and the linter's
  * version when it has any), the thresholds it reads and the role map. A
- * recorded check whose fingerprint changed is stale.
+ * recorded check whose fingerprint changed is stale. The repo's library
+ * names, which change what the code scans find, count for every check.
  */
-export function fingerprintOf(check: string, { roles, rules, lint, thresholds }: Definitions): string {
-  const ownLint = lint.filter((rule) => rule.check.id === check).toSorted((left, right) => left.name.localeCompare(right.name));
+export function fingerprintOf(check: string, { roles, rules, lint, thresholds, settings }: Definitions): string {
+  const ownLint = lint.filter((rule) => rule.check.id === check).toSorted((left, right) => compareText(left.name, right.name));
   return hash({
     check,
     version: CHECK_VERSIONS[check] ?? 1,
     rules: rules
       .filter((rule) => rule.check.id === check)
-      .toSorted((left, right) => left.id.localeCompare(right.id))
+      .toSorted((left, right) => compareText(left.id, right.id))
       .map((rule) => [rule.id, rule.language, rule.roles, rule.exceptRoles, rule.exceptPaths, rule.matcher]),
     lint: ownLint.map((rule) => [rule.name, rule.roles, rule.exceptRoles, rule.options ?? null]),
     linter: ownLint.length > 0 ? LINT_ENGINE_VERSION : null,
     thresholds: THRESHOLDS.filter((threshold) => threshold.checks.includes(check)).map((threshold) => [threshold.name, thresholds[threshold.name]]),
     roles: hash([roles.projects, roles.unread]),
+    settings,
   });
 }
-
-/** An entry's ID: its finding's ID, which `zita baseline --add` takes and the gates show. */
-export function entryId(check: string, entry: Pick<BaselineEntry, "file" | "subjectHash">): string {
-  const identity: Identity = { check, file: entry.file, subjectHash: entry.subjectHash };
-  return findingId(identity);
-}
-
-const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? "" : "s"}`;
 
 /** How many findings a section holds: each entry's count. */
 export function findingCount(section: BaselineSection): number {
@@ -302,8 +306,9 @@ export function describeBaseline(read: BaselineRead, current: (check: string) =>
     case "missing":
       return [`Baseline: none. \`zita baseline\` records what is wrong today, in ${read.file}.`];
     case "invalid":
+      return [`Baseline: ${read.file} is invalid: ${read.problem}. It counts as no baseline.`];
     case "conflicted":
-      return [baselineWarning(read)!.replace(/^zita: /, "Baseline: ")];
+      return [`Baseline: ${read.file} has merge conflict markers. It counts as no baseline until \`zita baseline --shrink\` settles it.`];
     case "valid":
       break;
   }
@@ -316,8 +321,8 @@ export function describeBaseline(read: BaselineRead, current: (check: string) =>
     const stale = section.fingerprint === current(check) ? "" : `; stale: its definition changed since it was recorded, \`zita baseline --check ${check}\` records it again`;
     const zero = count === 0 ? "; nothing left: it can be made blocking" : "";
     lines.push(`- ${check} ${name}: ${plural(count, "finding")} in ${plural(new Set(section.entries.map((entry) => entry.file)).size, "file")}${zero}${stale}`);
-    for (const entry of section.entries.filter((known) => known.reason !== undefined))
-      lines.push(`    added ${entryId(check, entry)} (${entry.file || "no file"}): “${entry.reason!}”`);
+    for (const { file, subjectHash, reason } of section.entries)
+      if (reason !== undefined) lines.push(`    added ${findingId({ check, file, subjectHash })} (${fileLabel(file)}): “${reason}”`);
   }
   return lines;
 }

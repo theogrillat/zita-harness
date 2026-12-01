@@ -22,6 +22,7 @@ import { repoHome } from "./home.ts";
 import { DISPUTES_USAGE, readDisputesArgs, runDisputes } from "./disputes-command.ts";
 import { baselineWarning, describeBaseline, fingerprintOf, readBaseline } from "./baseline.ts";
 import { readBaselineArgs, runBaseline } from "./baseline-command.ts";
+import { readDefinitions } from "./baseline-run.ts";
 import { summarizeFindings } from "./findings-summary.ts";
 import { listRepoFiles, readRoleMap, roleMapWarning } from "./roles.ts";
 import reviews, { type ReviewHandle } from "./reviews/index.ts";
@@ -266,7 +267,7 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       stack,
     );
     const baseline = await readBaseline(status.zitaDir);
-    const definitions = { roles, rules: (await loadRules(status.zitaDir)).rules, lint: (await loadLint(status.zitaDir)).rules, thresholds: (await readThresholds(status.zitaDir)).values };
+    const definitions = await readDefinitions(status.zitaDir);
     const baselineLines = describeBaseline(baseline, (check) => fingerprintOf(check, definitions));
     const hooks = describeHooks(await readHooks(ctx.cwd), CLI_FILE);
     const flagged = report.flagged || hooks.flagged || baselineWarning(baseline) !== null;
@@ -370,9 +371,9 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
         }
         case "baseline": {
           // A slash command: only the developer types it, so it is not refused here as it is in the agent's shell.
-          const request = readBaselineArgs(rest.filter((arg) => arg !== ""));
+          const request = readBaselineArgs(rest.filter((arg) => arg !== ""), "/zita");
           if ("problem" in request) {
-            say(ctx, request.problem.replace("zita baseline", "/zita baseline"), "error");
+            say(ctx, request.problem, "error");
             return;
           }
           say(ctx, "zita: recording the baseline; every applied check runs over the whole repo.", "info");
