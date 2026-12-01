@@ -99,40 +99,52 @@ function fakeRuff(file: string, version: string): void {
 }
 
 describe("finding ruff", () => {
-  test("looks in the repo's .venv, then venv, then $VIRTUAL_ENV, then PATH", async () => {
+  test("runs the command the repo names: a path from the repo's folder, an absolute path, or a program on PATH", async () => {
     const root = makeDir();
-    const virtual = makeDir();
     const onPath = makeDir();
-    fakeRuff(join(onPath, "ruff"), "0.0.4");
-    const env = { PATH: onPath, VIRTUAL_ENV: virtual };
-    expect(await findRuff(root, env)).toEqual({ command: join(onPath, "ruff"), version: "0.0.4" });
-    fakeRuff(join(virtual, "bin/ruff"), "0.0.3");
-    expect((await findRuff(root, env))?.version).toBe("0.0.3");
-    fakeRuff(join(root, "venv/bin/ruff"), "0.0.2");
-    expect((await findRuff(root, env))?.version).toBe("0.0.2");
     fakeRuff(join(root, ".venv/bin/ruff"), "0.0.1");
-    expect((await findRuff(root, env))?.version).toBe("0.0.1");
-    expect(await findRuff(makeDir(), { PATH: "" })).toBeNull();
+    fakeRuff(join(onPath, "ruff"), "0.0.2");
+    const env = { PATH: onPath };
+    expect(await findRuff(root, ".venv/bin/ruff", env)).toEqual({ command: join(root, ".venv/bin/ruff"), version: "0.0.1" });
+    expect((await findRuff(root, join(root, ".venv/bin/ruff"), env))?.version).toBe("0.0.1");
+    expect(await findRuff(root, "ruff", env)).toEqual({ command: join(onPath, "ruff"), version: "0.0.2" });
+    // Nothing is guessed: a command that is not there, or not ruff, finds nothing.
+    expect(await findRuff(root, "venv/bin/ruff", env)).toBeNull();
+    expect(await findRuff(root, "ruff", { PATH: "" })).toBeNull();
+    chmodSync(write(root, "bin/other", "#!/bin/sh\necho 'other 1.0'\n"), 0o755);
+    expect(await findRuff(root, "bin/other", env)).toBeNull();
   });
 });
 
-const ruffMapping = (rules: Record<string, unknown>) => JSON.stringify({ rules });
+/** A lint.json with `rules`, and ruff at `.venv/bin/ruff` from the repo's folder unless `ruff` says otherwise (`null` leaves it unset). */
+const ruffMapping = (rules: Record<string, unknown>, ruff: unknown = { command: ".venv/bin/ruff" }) =>
+  JSON.stringify(ruff === null ? { rules } : { rules, ruff });
 
 describe("the lint reader with ruff entries", () => {
-  test("with no ruff, the entries load unchecked and are off, and the session's warning says where zita looked", async () => {
+  test("with ruff not set, the entries load unchecked and are off, \"not set in .zita/\"; a bad setting or a missing ruff says why", async () => {
     const root = makeRepo();
-    write(root, ".zita/lint.json", ruffMapping({ S113: { linter: "ruff", check: "PRD-1" }, noConsole: { check: "PRD-14" }, s113: { linter: "ruff", check: "PRD-1" } }));
+    const rules = { S113: { linter: "ruff", check: "PRD-1" }, noConsole: { check: "PRD-14" }, s113: { linter: "ruff", check: "PRD-1" } };
+    write(root, ".zita/lint.json", ruffMapping(rules, null));
     const set = await loadLint(join(root, ".zita"), { env: { PATH: "" } });
-    expect(set.ruff).toEqual({ kind: "unavailable", reason: "ruff not found" });
+    expect(set.ruff).toEqual({ kind: "unavailable", reason: "not set in .zita/: ruff.command in lint.json" });
     expect(set.rules.map((rule) => `${rule.linter} ${rule.name}`)).toEqual(["ruff S113", "biome noConsole"]);
     expect(set.refused).toEqual([{ rule: "s113", problem: "not a ruff rule code: write the rule's code, such as S113" }]);
     expect(lintWarning(set)).toBe(
       [
         `zita: 1 lint rule in ${join(root, ".zita/lint.json")} refused; it does not run:`,
         "- s113: not a ruff rule code: write the rule's code, such as S113",
-        "zita: ruff not found (looked in .venv/bin, venv/bin, $VIRTUAL_ENV/bin and PATH): S113 is off.",
+        "zita: ruff is not set (not set in .zita/: ruff.command in lint.json): S113 is off.",
       ].join("\n"),
     );
+    write(root, ".zita/lint.json", ruffMapping(rules, { command: "", extra: 1 }));
+    expect((await loadLint(join(root, ".zita"), { env: { PATH: "" } })).ruff).toEqual({
+      kind: "unavailable",
+      reason: 'ruff in lint.json is invalid: command: must name the command; extra: Unrecognized key: "extra"',
+    });
+    write(root, ".zita/lint.json", ruffMapping(rules));
+    const missing = await loadLint(join(root, ".zita"), { env: { PATH: "" } });
+    expect(missing.ruff).toEqual({ kind: "unavailable", reason: "ruff not found at .venv/bin/ruff" });
+    expect(lintWarning(missing)).toContain("zita: ruff cannot run (ruff not found at .venv/bin/ruff): S113 is off.");
   });
 
   test("looks for no ruff when nothing names it, and refuses a linter it does not know", async () => {
