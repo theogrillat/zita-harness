@@ -482,7 +482,7 @@ These checks need only git and the role map. Each runs only when its ID is `appl
 | FEA-3 | core and platform lines changed along with a feature | no | feature |
 | FEA-8 | a file inside a project's root that plays no role | yes | |
 | FEA-9 | files a new feature changed outside itself and the registries | no | feature |
-| PRD-18 | a dependency added to a `package.json` (workspace and file versions left out), or to a `pyproject.toml` (`[project]` dependencies and optional dependencies, `[dependency-groups]`, Poetry's dependency tables; `python` and local paths left out) or a `requirements*.txt` (options and paths left out); Python names compare as pip does, so `Foo_Bar` is `foo-bar`. Lockfiles are not read | no | |
+| PRD-18 | a dependency added to a `package.json` (workspace and file versions left out), or to a `pyproject.toml` (`[project]` dependencies and optional dependencies, `[dependency-groups]`, Poetry's dependency tables; `python`, local paths and the project itself left out) or a requirements file, `requirements*.txt` or `requirements/*.txt` (options, paths and URLs left out); Python names compare as pip does, so `Foo_Bar` is `foo-bar`. Lockfiles are not read | no | |
 | SIM-4 | a suppression comment added to a file that plays a role | no | |
 | TST-10 | a feature, per project, with no test outside its domain, actions and adapters | yes | feature, test |
 | TST-6 | a test deleted while its code stays, assertions removed, a test switched off or focused; an edit to a test runner's config (non-blocking) | yes | test |

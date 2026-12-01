@@ -48,5 +48,10 @@ export function isCodeFile(path: string): boolean {
  * that run the repo's JavaScript tests keep to `isCodeFile`.
  */
 export function isSourceFile(path: string): boolean {
-  return isCodeFile(path) || (/\.py$/.test(path) && !GENERATED.test(path));
+  return isCodeFile(path) || isPythonFile(path);
+}
+
+/** Python source, generated files and stubs (`.pyi`) left out. */
+export function isPythonFile(path: string): boolean {
+  return /\.py$/.test(path) && !GENERATED.test(path);
 }
