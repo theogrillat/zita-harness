@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { ALIGN_SKILL, CLI_FILE, prepareAlignment, refreshOnboarding } from "./align.ts";
 import { describeChecks } from "./check-table.ts";
 import { projectsNotTypeScript } from "./code-scans/typescript.ts";
-import { CONFIG_FILE } from "./config.ts";
+import { CONFIG_FILE, readConfig } from "./config.ts";
+import { DISPUTE_BRIEF, disputeJudgeModel } from "./judged/dispute-judge.ts";
 import { ONBOARDING_FILE } from "./onboarding.ts";
 import { refusalForCall, refusalMessage } from "./guard.ts";
 import { hookSkipForCall, hookSkipMessage } from "./hook-guard.ts";
@@ -64,6 +65,11 @@ type ActiveStatus = Extract<ZitaStatus, { state: "active" }>;
 
 /** Events after which the session, and so maybe its repo, has changed. Only `session_start` warns. */
 const SESSION_STARTS = new Set(["session_start", "session_tree", "session_switch", "session_branch"]);
+
+/** The session's model as `provider/model`, or null when it has none. */
+function sessionModel(ctx: ExtensionContext): string | null {
+  return ctx.model === undefined ? null : `${ctx.model.provider}/${ctx.model.id}`;
+}
 
 function say(ctx: ExtensionContext, message: string, level: Level): void {
   if (ctx.hasUI) ctx.ui.notify(message, level);
@@ -446,9 +452,14 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[], zones: Se
       stateDir: () => repoHome(active().gitRoot),
       typeCheck: () => desk.typeCheck(),
       court: (ctx) => ({
-        judge: piJudge({ host: hostOf(ctx), cwd: ctx.cwd, model: ctx.model === undefined ? null : `${ctx.model.provider}/${ctx.model.id}` }),
+        judge: piJudge({ host: hostOf(ctx), cwd: ctx.cwd, model: sessionModel(ctx) }),
         judgements: fileJudgements(),
       }),
+      disputeCourt: async (ctx) => {
+        const config = await readConfig(active().zitaDir);
+        const model = disputeJudgeModel(config.ok ? config.config.judge?.model : undefined, sessionModel(ctx));
+        return { judge: piJudge({ host: hostOf(ctx), cwd: ctx.cwd, model }, DISPUTE_BRIEF), judgements: fileJudgements() };
+      },
       zoneSessions: () => zones.sessions(),
     },
     desk,

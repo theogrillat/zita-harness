@@ -23,10 +23,20 @@ const CodeSchema = z.strictObject({
   matchCalls: Names,
 });
 
+/**
+ * The judge that settles open disputes at turn end. `model` is `current` (the
+ * session's model) or a `provider/model` id, in place of zita's default, as
+ * for a reviewer.
+ */
+const JudgeSchema = z.strictObject({
+  model: z.string().refine((value) => value.trim().length > 0, { message: "must not be blank" }),
+});
+
 /** Strict schema for `.zita/zita.json`. Unknown keys are rejected. */
 export const ConfigSchema = z.strictObject({
   version: z.literal(1),
   code: CodeSchema.optional(),
+  judge: JudgeSchema.optional(),
 });
 
 export type ZitaConfig = z.infer<typeof ConfigSchema>;
