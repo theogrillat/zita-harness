@@ -309,11 +309,11 @@ describe("onboarding.md", () => {
     );
     const web = { language: "typescript", typeConfig: "tsconfig.json", tests: { command: ["bin/test", "{junit}"] } };
     expect(await stage({ version: 1, projects: { web: { ...web, manifests: [], installed: [] }, api: { language: "python", manifests: [], installed: [".venv"] } }, files: { lockfiles: [] } })).toBe(
-      "- The stack: done: 2 projects (web typescript, api python); not set: projects.api.tests",
+      "- The stack: done: 2 projects (web typescript, api python); not set: projects.api.tests, projects.api.types",
     );
     // The manifests, the installed folders and the lockfiles are listed while a project zita reads, or the repo, does not say them.
     expect(await stage({ version: 1, projects: { web, api: { language: "python", manifests: [] } } })).toBe(
-      "- The stack: done: 2 projects (web typescript, api python); not set: projects.api.tests, projects.web.manifests, projects.web.installed, projects.api.installed, files.lockfiles",
+      "- The stack: done: 2 projects (web typescript, api python); not set: projects.api.tests, projects.api.types, projects.web.manifests, projects.web.installed, projects.api.installed, files.lockfiles",
     );
     // An empty entry marks a project the developer has looked at, in a language zita does not read: the stage is done, and the language is still listed.
     expect(await stage({ version: 1, projects: { web: { language: "typescript", typeConfig: "tsconfig.json", manifests: [], installed: [] }, api: {} }, files: { lockfiles: [] } })).toBe(

@@ -6,7 +6,9 @@
  * zita's own checks (the turn-end, commit and push checks, the code scans and
  * the type check) are off when a role they need is not mapped, when their
  * tool cannot run here, or when `.zita/stack.json` does not say the code they
- * read is TypeScript (or, for the checks that read it, Python). The
+ * read is TypeScript (or, for the checks that read it, Python). The type
+ * check is also off in a project a command checks when the stack names no
+ * command for it, or its program is not on this machine. The
  * repo's reviewers, rules and lint rules are off when none of their roles is
  * mapped.
  */
@@ -22,6 +24,7 @@ import type { Stack } from "./stack.ts";
 import type { Off, StagesHere } from "./turn-end/findings.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
 import { TYPE_CHECK } from "./type-check.ts";
+import { typeCheckReach, type LocatedTypeCommand } from "./type-command.ts";
 
 /** One thing that would enforce a check ID here. */
 export interface Enforcer {
@@ -55,6 +58,8 @@ export interface Surroundings {
   narrowed?: ReadonlyMap<string, StagesHere>;
   /** The repo's stack: which role-map projects are TypeScript or Python, and what each is read with. */
   stack: Stack;
+  /** The projects a command type-checks, as found on this machine; left out, they are read as the stack names them. */
+  typeCommands?: readonly LocatedTypeCommand[];
 }
 
 const roleOff = (missing: readonly Role[]) => `role not mapped (needs ${missing.join(", ")})`;
@@ -89,7 +94,11 @@ export function gatherEvidence(where: Surroundings): Evidence[] {
       const skips = skipNotes(reach, stack);
       if (reach.off === null && skips.length > 0) partly = `the code scan skips ${skips.join("; ")}`;
     }
-    if (check.id === TYPE_CHECK.id) zita("type check", noTypeScript);
+    if (check.id === TYPE_CHECK.id) {
+      const reach = typeCheckReach(stack, roles, where.typeCommands);
+      zita("type check", reach.off);
+      if (reach.off === null && reach.skips.length > 0) partly = `the type check is off in ${reach.skips.join("; ")}`;
+    }
 
     for (const [index, reviewer] of (where.reviewers ?? []).entries()) {
       if (reviewer.checks.includes(check.id))

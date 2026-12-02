@@ -34,6 +34,7 @@ import { fileJudgements } from "./judged/judgements.ts";
 import { piJudge } from "./judged/pi-judge.ts";
 import { hostOf } from "./reviews/host.ts";
 import { TYPE_CHECK, typedProblems, typeScriptFor } from "./type-check.ts";
+import { shownTypeCommands } from "./type-command.ts";
 import { narrowedChecks, unavailableChecks } from "./turn-end/run.ts";
 import { PACKAGE_ROOT } from "./tools.ts";
 import { readThresholds, thresholdsWarning } from "./thresholds.ts";
@@ -259,7 +260,14 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       await loadLint(status.zitaDir),
       stack,
       reviewCommands.disputes(),
-      runs.has(TYPE_CHECK.id) ? { own: typeScriptFor(null).origin, projects: reviewCommands.typeProjects(), problems: typedProblems(roles.base, typedProjects(stack, roles)) } : null,
+      runs.has(TYPE_CHECK.id)
+        ? {
+            own: typeScriptFor(null).origin,
+            projects: reviewCommands.typeProjects(),
+            problems: typedProblems(roles.base, typedProjects(stack, roles)),
+            commands: await shownTypeCommands({ stack, roles, env: process.env }),
+          }
+        : null,
       unavailable,
       await readThresholds(status.zitaDir),
       zoneViews,
