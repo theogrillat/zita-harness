@@ -1,6 +1,5 @@
-import { Node, type SourceFile } from "ts-morph";
-import { productionFiles } from "../../code-scans/code.ts";
-import { changedProductionFiles, excerpt } from "../evidence.ts";
+import { type ModelFile, productionModel } from "../../code-scans/model.ts";
+import { excerptOf } from "../evidence.ts";
 import type { Candidate, JudgedCheck } from "../judge.ts";
 
 /** Words too common in function names to say anything about what a function does. */
@@ -28,23 +27,14 @@ const COMMON_WORDS = new Set([
 
 interface NamedFunction {
   name: string;
-  node: Node;
+  path: string;
+  line: number;
+  text: string;
 }
 
-/** The functions a file declares at its top level, by declaration or by assignment. */
-function topLevelFunctions(file: SourceFile): NamedFunction[] {
-  const declared = file.getFunctions().flatMap((fn) => {
-    const name = fn.getName();
-    return name === undefined ? [] : [{ name, node: fn as Node }];
-  });
-  const assigned = file
-    .getVariableDeclarations()
-    .filter((variable) => {
-      const value = variable.getInitializer();
-      return value !== undefined && (Node.isArrowFunction(value) || Node.isFunctionExpression(value));
-    })
-    .map((variable) => ({ name: variable.getName(), node: variable as Node }));
-  return [...declared, ...assigned];
+/** The functions a file declares at its top level, by definition or by assignment. */
+function topLevelFunctions(file: ModelFile): NamedFunction[] {
+  return file.functions.flatMap((fn) => (fn.name === null || fn.topLevel === null ? [] : [{ name: fn.name, path: file.path, ...fn.topLevel }]));
 }
 
 /** The words of a camelCase or snake_case name that carry meaning. */
@@ -76,12 +66,16 @@ export const reuseWhatExistsCheck: JudgedCheck = {
   roles: [],
   candidates(code, repo, limits) {
     const isNew = (fn: NamedFunction): boolean => {
-      const path = code.pathOf(fn.node);
-      const addedLine = repo.addedLines.some((added) => added.path === path && added.line === fn.node.getStartLineNumber());
-      return addedLine && repo.readAtBase(path)?.includes(fn.name) !== true;
+      const addedLine = repo.addedLines.some((added) => added.path === fn.path && added.line === fn.line);
+      return addedLine && repo.readAtBase(fn.path)?.includes(fn.name) !== true;
     };
-    const added = changedProductionFiles(code, repo).flatMap(topLevelFunctions).filter(isNew);
-    const existing = productionFiles(code)
+    const changed = new Set(repo.changedFiles.filter((file) => file.kind !== "deleted").map((file) => file.path));
+    const production = productionModel(code);
+    const added = production
+      .filter((file) => changed.has(file.path))
+      .flatMap(topLevelFunctions)
+      .filter(isNew);
+    const existing = production
       .flatMap(topLevelFunctions)
       .filter((fn) => !isNew(fn));
     return added.flatMap((fn): Candidate[] => {
@@ -90,15 +84,15 @@ export const reuseWhatExistsCheck: JudgedCheck = {
         .filter(({ score }) => score >= limits["reuse-name-similarity-min"])
         .toSorted((first, second) => second.score - first.score);
       if (closest === undefined) return [];
-      const otherPath = code.pathOf(closest.other.node);
+      const otherPath = closest.other.path;
       return [
         {
           summary: `${fn.name} is new, and ${closest.other.name} in ${otherPath} has a similar name`,
           criterion:
             "Reuse what exists. The first function is new; the second already existed. It is a violation when the new function does the same job as the existing one, so the new code could have called the existing function, perhaps after a small change to it. Similar names for different jobs are fine.",
-          evidence: [excerpt(`New function, in ${code.pathOf(fn.node)}`, fn.node), excerpt(`Existing function, in ${otherPath}`, closest.other.node)].join("\n\n"),
-          file: code.pathOf(fn.node),
-          line: fn.node.getStartLineNumber(),
+          evidence: [excerptOf(`New function, in ${fn.path}`, fn.text), excerptOf(`Existing function, in ${otherPath}`, closest.other.text)].join("\n\n"),
+          file: fn.path,
+          line: fn.line,
           fix: "design-doctrine › Reuse before you write",
         },
       ];

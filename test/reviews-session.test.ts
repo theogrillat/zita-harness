@@ -1,4 +1,4 @@
-import { cpSync, existsSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -860,10 +860,11 @@ describe("ruff lint from .zita/lint.json", () => {
   const pythonRoles = [{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }];
   const rules = { S113: { linter: "ruff", check: "PRD-1" }, noConsole: { check: "PRD-14" } };
   const request = 'import requests\n\n\ndef load(url):\n    return requests.get(url)\n';
+  const PYTHON_APP = JSON.stringify({ version: 1, projects: { app: { language: "python" } } });
 
   test.skipIf(ruff === null)("an edit to a Python file gets the mapped ruff rule's finding, held until decided, and shown as the same card as Biome's", async () => {
     // The repo says where its ruff is; here, its virtual environment holds the machine's ruff.
-    const root = zitaRepo({ "lint.json": JSON.stringify({ rules, ruff: { command: ".venv/bin/ruff" } }) });
+    const root = zitaRepo({ "lint.json": JSON.stringify({ rules, ruff: { command: ".venv/bin/ruff" } }), "stack.json": PYTHON_APP });
     writeRoles(root, pythonRoles);
     write(root, ".venv/bin/.keep", "");
     symlinkSync(ruff!, join(root, ".venv/bin/ruff"));
@@ -889,6 +890,20 @@ describe("ruff lint from .zita/lint.json", () => {
 
     await pi.command("status");
     expect(pi.notifications.at(-1)!.message.split("\n").find((line) => line.startsWith("PRD-1 "))).toMatch(/lint S113 \(blocks\)$/);
+  });
+
+  test("with no .zita/stack.json, ruff reads no project, and the session start and /zita status say what is not set", async () => {
+    // A ruff that says its version and knows S113.
+    const listed = JSON.stringify([{ code: "S113", status: { Stable: {} } }]);
+    const root = zitaRepo({ "lint.json": JSON.stringify({ rules, ruff: { command: ".venv/bin/ruff" } }) });
+    writeRoles(root, pythonRoles);
+    chmodSync(write(root, ".venv/bin/ruff", `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "ruff 9.9.9"; else echo '${listed}'; fi\n`), 0o755);
+    const NOT_SET = "not set in .zita/stack.json: projects.<p>.language (run the stack stage of /zita align-harness)";
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    expect(pi.notifications).toEqual([{ level: "warning", message: `zita: ruff reads no project (${NOT_SET}): S113 is off.` }]);
+    await pi.command("status");
+    expect(pi.notifications.at(-1)!.message.split("\n").find((line) => line.startsWith("PRD-1 "))).toContain(`lint S113 (off: ${NOT_SET})`);
   });
 
   test("with ruff not set in .zita/, its rules are off with the reason, nothing is guessed, and Biome's still run", async () => {

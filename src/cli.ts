@@ -42,7 +42,7 @@ import { fileURLToPath } from "node:url";
 import { flagLint, flagRules, previewApplied, skillChecks } from "./applied-preview.ts";
 import { gatherEvidence, type Evidence } from "./check-evidence.ts";
 import { CHECKS } from "./checks.ts";
-import { readStack } from "./stack.ts";
+import { projectsNamed, readStack } from "./stack.ts";
 import { projectsNotTypeScript } from "./code-scans/typescript.ts";
 import { readDisputesArgs, runDisputes, type DisputesRequest } from "./disputes-command.ts";
 import { FINDINGS_USAGE, summarizeFindings } from "./findings-summary.ts";
@@ -219,11 +219,12 @@ export async function previewStatuses(cwd: string, file: string, { out, err }: O
 
 /** The evidence for every check ID in this repo, with `enforcers` as the repo's reviewers, rules and lint. */
 async function evidenceHere(gitRoot: string, zitaDir: string, roles: RoleMap, files: readonly string[], enforcers: RepoEnforcers): Promise<Evidence[]> {
+  const stack = await readStack(zitaDir, roles);
   const where = {
     base: roles.base,
     gitRoot,
     roles,
-    stack: await readStack(zitaDir, roles),
+    stack,
     applied: new Set(CHECKS.map((check) => check.id)),
     env: process.env,
     packageRoot: PACKAGE_ROOT,
@@ -234,6 +235,7 @@ async function evidenceHere(gitRoot: string, zitaDir: string, roles: RoleMap, fi
     unavailable: await unavailableChecks(where),
     narrowed: await narrowedChecks(where),
     notTypeScript: projectsNotTypeScript(roles),
+    python: projectsNamed(stack, "python"),
     hasTsConfig: files.some((path) => basename(path) === "tsconfig.json"),
   });
 }

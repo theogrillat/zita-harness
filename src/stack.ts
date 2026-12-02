@@ -1,11 +1,13 @@
 /**
  * The repo's stack, read from `.zita/stack.json`: what zita cannot guess
- * about a repo's projects (their language, their commands), keyed by the
- * role map's project names.
+ * about a repo's projects (their language, their commands) and its code (the
+ * names of its test idioms), keyed by the role map's project names.
  *
  * `readStack` is the one reader. It never throws and never turns zita off:
  * a missing file gives no settings, an invalid one is named, and a bad entry
- * is flagged and ignored while the others hold.
+ * (an unknown key, a project roles.json does not name, a value of the wrong
+ * kind) is flagged and ignored while the others hold. Nothing is guessed
+ * without it.
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -68,6 +70,32 @@ export type ProjectTests = Readonly<z.infer<typeof TestsSchema>>;
 
 // ---- end projects.<p>.tests ----
 
+// ---- code (TECH-371): the names of the repo's test idioms, read by the checks that parse its code ----
+const Names = z.array(z.string().min(1), { error: () => "must be a list of names" });
+
+const CODE_KEYS = {
+  /** In Python, the name prefixes of a test function, at the top level or in a class: `test`. */
+  testCalls: Names,
+  /** The method-name prefixes of an assertion call, `self.assertEqual(…)`. */
+  assertCalls: Names,
+  /** The method-name prefixes of an assertion on the calls a fake recorded, `mock.assert_called_once()`. */
+  callAssertions: Names,
+  /** The attributes a fake records its calls in, `mock.call_count`: an assertion that reads one checks calls. */
+  callRecords: Names,
+  /** The calls that, used as `with <call>:`, assert the code under them raises, `pytest.raises`. */
+  raisesCalls: Names,
+} as const;
+
+export type CodeKey = keyof typeof CODE_KEYS;
+const isCodeKey = (key: string): key is CodeKey => Object.hasOwn(CODE_KEYS, key);
+// ---- end code ----
+
+/** The keys of one project's entry. Other tickets add theirs here. */
+const PROJECT_KEYS = new Set(["language", "tests"]);
+
+/** The top-level sections of the file. */
+const SECTIONS = new Set(["version", "projects", "code"]);
+
 /** What one project of the role map says about itself. Other tickets add their keys here. */
 export interface StackProject {
   language: Language | null;
@@ -82,26 +110,34 @@ export interface Stack {
   problem: string | null;
   /** The settings per role-map project, by name. */
   projects: ReadonlyMap<string, StackProject>;
+  /** The names of the repo's idioms (TECH-371), each list there only when the file sets it validly. */
+  code: Readonly<Partial<Record<CodeKey, readonly string[]>>>;
   /** Entries flagged and ignored, each with why. */
   flags: readonly string[];
 }
 
-const FileSchema = z.object({
+const FileSchema = z.looseObject({
   version: z.literal(1, { error: () => "must be 1" }),
   projects: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  code: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** Reads `<zitaDir>/stack.json` against the role map's projects. Never throws. */
 export async function readStack(zitaDir: string, roles: RoleMap): Promise<Stack> {
   const file = join(zitaDir, STACK_FILE);
-  const empty = (problem: string): Stack => ({ file, problem, projects: new Map(), flags: [] });
   let text: string;
   try {
     text = await readFile(file, "utf8");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    return empty(code === "ENOENT" ? "missing" : `cannot be read (${code ?? String(error)})`);
+    return { ...emptyStack(zitaDir), problem: code === "ENOENT" ? "missing" : `cannot be read (${code ?? String(error)})` };
   }
+  return parseStack(text, roles, file);
+}
+
+/** Reads `text` as the stack of a repo mapped by `roles`. Never throws. */
+export function parseStack(text: string, roles: RoleMap, file: string = STACK_FILE): Stack {
+  const empty = (problem: string): Stack => ({ file, problem, projects: new Map(), code: {}, flags: [] });
   let data: unknown;
   try {
     data = JSON.parse(text);
@@ -110,14 +146,17 @@ export async function readStack(zitaDir: string, roles: RoleMap): Promise<Stack>
   }
   const parsed = FileSchema.safeParse(data);
   if (!parsed.success) return empty(parsed.error.issues.map((issue) => `${issue.path.join(".") || "file"}: ${issue.message}`).join("; "));
+  const flags = Object.keys(parsed.data)
+    .filter((key) => !SECTIONS.has(key))
+    .map((key) => `${key}: not a section zita knows`);
   const known = new Set(roles.projects.map((project) => project.name));
   const projects = new Map<string, StackProject>();
-  const flags: string[] = [];
   for (const [name, entry] of Object.entries(parsed.data.projects ?? {})) {
     if (!known.has(name)) {
       flags.push(`projects.${name}: no project of that name in roles.json`);
       continue;
     }
+    for (const key of Object.keys(entry).filter((field) => !PROJECT_KEYS.has(field))) flags.push(`projects.${name}.${key}: not a setting zita knows`);
     let language: Language | null = null;
     if (entry["language"] !== undefined) {
       const read = LanguageSchema.safeParse(entry["language"]);
@@ -133,24 +172,37 @@ export async function readStack(zitaDir: string, roles: RoleMap): Promise<Stack>
     }
     projects.set(name, { language, tests });
   }
-  return { file, problem: null, projects, flags };
+  // code (TECH-371)
+  const code: Partial<Record<CodeKey, readonly string[]>> = {};
+  for (const [key, value] of Object.entries(parsed.data.code ?? {})) {
+    if (!isCodeKey(key)) {
+      flags.push(`code.${key}: not a setting zita knows`);
+      continue;
+    }
+    const read = CODE_KEYS[key].safeParse(value);
+    if (read.success) code[key] = read.data;
+    else flags.push(`code.${key}: ${read.error.issues[0]?.message ?? "invalid"}`);
+  }
+  return { file, problem: null, projects, code, flags };
 }
 
-/** Which projects a language's tools read: every one (no stack file), the named ones, or none, with why. */
-export type LanguageScope = { kind: "every project" } | { kind: "projects"; names: ReadonlySet<string> } | { kind: "off"; reason: string };
+/** Which projects a language's tools read: the ones the stack names, or none, with why. */
+export type LanguageScope = { kind: "projects"; names: ReadonlySet<string> } | { kind: "off"; reason: string };
 
 /**
- * The projects `stack` says are in `language`. With no stack file, every
- * project is read; with an invalid one, or none in `language`, none is, and
+ * The projects `stack` says are in `language`. Nothing is guessed: with no
+ * stack file, an invalid one, or no project in `language`, none is read, and
  * the reason says why.
  */
 export function projectsIn(stack: Stack, language: Language): LanguageScope {
-  if (stack.problem === "missing") return { kind: "every project" };
-  if (stack.problem !== null) return { kind: "off", reason: `${STACK_FILE} is invalid: ${stack.problem}` };
-  const names = new Set([...stack.projects].filter(([, project]) => project.language === language).map(([name]) => name));
-  return names.size > 0
-    ? { kind: "projects", names }
-    : { kind: "off", reason: `not set in .zita/${STACK_FILE}: no project's language is ${language} (${STACK_STAGE})` };
+  if (stack.problem !== null && stack.problem !== "missing") return { kind: "off", reason: `${STACK_FILE} is invalid: ${stack.problem}` };
+  const names = projectsNamed(stack, language);
+  return names.length > 0 ? { kind: "projects", names: new Set(names) } : { kind: "off", reason: notSet("projects.<p>.language").reason };
+}
+
+/** The projects the stack names as `language`, and only those: none without a stack file. */
+export function projectsNamed(stack: Stack, language: Language): string[] {
+  return [...stack.projects].filter(([, project]) => project.language === language).map(([name]) => name);
 }
 
 // ---- what /zita status shows (TECH-368) ----
@@ -159,7 +211,7 @@ export function projectsIn(stack: Stack, language: Language): LanguageScope {
 export const notSet = (key: string) => ({ tag: `not set in .zita/${STACK_FILE}: ${key}`, reason: `not set in .zita/${STACK_FILE}: ${key} (${STACK_STAGE})` });
 
 /** No settings: what a repo with no `stack.json` has. */
-export const emptyStack = (zitaDir: string): Stack => ({ file: join(zitaDir, STACK_FILE), problem: "missing", projects: new Map(), flags: [] });
+export const emptyStack = (zitaDir: string): Stack => ({ file: join(zitaDir, STACK_FILE), problem: "missing", projects: new Map(), code: {}, flags: [] });
 
 /** Why the file is invalid, or null when it was read or is missing. */
 const invalid = (stack: Stack): string | null =>

@@ -41,8 +41,21 @@ export const ConfigSchema = z.strictObject({
 
 export type ZitaConfig = z.infer<typeof ConfigSchema>;
 
-/** The repo's library names for the code scans, every list present. */
-export type CodeSettings = Readonly<z.infer<typeof CodeSchema>>;
+/** How the repo's Python is read, from `.zita/stack.json`: its Python projects, and the names of its test idioms. */
+export interface PythonCode {
+  projects: readonly string[];
+  idioms: PythonIdioms;
+}
+
+/** The names a Python reader needs; a list the stack leaves out is empty. */
+export type PythonIdioms = Readonly<Record<"testCalls" | "assertCalls" | "callAssertions" | "callRecords" | "raisesCalls", readonly string[]>>;
+
+/**
+ * The repo's library names for the code scans, every list present. `python`
+ * comes from `.zita/stack.json` when it names a Python project; without it,
+ * no file is read as Python.
+ */
+export type CodeSettings = Readonly<z.infer<typeof CodeSchema>> & { readonly python?: PythonCode };
 
 /** The code settings of a config, an absent list read as empty. */
 export function codeSettings(config: ZitaConfig | null): CodeSettings {

@@ -131,7 +131,7 @@ describe("BLD-2 the affected tests pass", () => {
 
 /** A stack whose projects of pigen's role map run `tests`. */
 function stackOf(tests: Readonly<Record<string, ProjectTests>>): Stack {
-  return { file: "stack.json", problem: null, flags: [], projects: new Map(Object.entries(tests).map(([name, project]) => [name, { language: null, tests: project }])) };
+  return { file: "stack.json", problem: null, flags: [], code: {}, projects: new Map(Object.entries(tests).map(([name, project]) => [name, { language: null, tests: project }])) };
 }
 const reportsOf = (args: readonly string[]) => dirname(args.find((arg) => arg.startsWith("--junit="))!.slice("--junit=".length));
 

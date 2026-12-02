@@ -1,19 +1,6 @@
-import { type CallExpression, Node, SyntaxKind } from "ts-morph";
-import { type CodeScan, findingAt, testFiles } from "../code.ts";
+import type { CodeScan } from "../code.ts";
+import { findingIn, testModel } from "../model.ts";
 import { scopeOf } from "../scope.ts";
-
-const TEST_CALL = /^(it|test)\b/;
-
-/** The body of each it(...) or test(...) in a file. */
-function testBodies(calls: readonly CallExpression[]): { call: CallExpression; statements: Node[] }[] {
-  return calls
-    .filter((call) => TEST_CALL.test(call.getExpression().getText()))
-    .flatMap((call) => {
-      const callback = call.getArguments().at(-1);
-      const body = Node.isArrowFunction(callback) || Node.isFunctionExpression(callback) ? callback.getBody() : undefined;
-      return Node.isBlock(body) ? [{ call, statements: body.getStatements() }] : [];
-    });
-}
 
 /** Changed tests that are long, or spend most of their length on setup. */
 export const smallTestsScan: CodeScan = {
@@ -22,23 +9,24 @@ export const smallTestsScan: CodeScan = {
   blocking: false,
   run(code, repo, limits) {
     const scope = scopeOf("TST-13", code, repo);
-    return testFiles(code)
-      .filter(scope.judges)
-      .flatMap((file) => testBodies(file.getDescendantsOfKind(SyntaxKind.CallExpression)))
-      .filter(({ call }) => scope.reports(call))
-      .flatMap(({ call, statements }) => {
-        const lines = call.getEndLineNumber() - call.getStartLineNumber() + 1;
-        const firstAssertion = statements.findIndex((statement) => statement.getText().includes("expect("));
-        const setup = firstAssertion === -1 ? statements.length : firstAssertion;
-        return lines > limits["test-lines-max"] || setup > limits["test-setup-statements-max"]
-          ? [
-              findingAt(code, call, {
-                blocking: false,
-                message: `this test is ${String(lines)} lines with ${String(setup)} statements before its first assertion. A test that needs this much setup is telling you the code is hard to reach: move shared setup into a named builder, or simplify what it tests`,
-                fix: "testing › Readable tests",
-              }),
-            ]
-          : [];
-      });
+    return testModel(code)
+      .filter((file) => scope.judgesPath(file.path))
+      .flatMap((file) =>
+        file.tests
+          .filter((test) => scope.reportsAt(file.path, test.line))
+          .flatMap((test) => {
+            const lines = test.endLine - test.line + 1;
+            const setup = test.firstAssertion ?? test.statements;
+            return lines > limits["test-lines-max"] || setup > limits["test-setup-statements-max"]
+              ? [
+                  findingIn(file, test.line, {
+                    blocking: false,
+                    message: `this test is ${String(lines)} lines with ${String(setup)} statements before its first assertion. A test that needs this much setup is telling you the code is hard to reach: move shared setup into a named builder, or simplify what it tests`,
+                    fix: "testing › Readable tests",
+                  }),
+                ]
+              : [];
+          }),
+      );
   },
 };
