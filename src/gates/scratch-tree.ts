@@ -51,19 +51,25 @@ async function linkAs(target: string, path: string): Promise<void> {
   }
 }
 
-/** What the folder `path` holds at its top: a link, a program. Neither for a file, or a folder that cannot be read. */
-async function holds(path: string): Promise<{ links: boolean; programs: boolean }> {
-  let links = false;
-  let programs = false;
+/** Whether the folder `path` holds a link at its top. Not so for a file, or a folder that cannot be read. */
+async function holdsLinks(path: string): Promise<boolean> {
+  try {
+    return (await readdir(path, { withFileTypes: true })).some((entry) => entry.isSymbolicLink());
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the folder `path` holds a program at its top: a file that can be run. */
+async function holdsPrograms(path: string): Promise<boolean> {
   try {
     for (const entry of await readdir(path, { withFileTypes: true })) {
-      if (entry.isSymbolicLink()) links = true;
-      else if (!programs && entry.isFile()) programs = ((await lstat(join(path, entry.name))).mode & EXECUTABLE) !== 0;
+      if (entry.isFile() && ((await lstat(join(path, entry.name))).mode & EXECUTABLE) !== 0) return true;
     }
   } catch {
     // Not a folder: it holds nothing.
   }
-  return { links, programs };
+  return false;
 }
 
 /**
@@ -79,38 +85,37 @@ async function place(source: string, target: string, pointed: string[]): Promise
     const written = await readlink(source);
     pointed.push(resolve(dirname(source), written));
     await linkAs(written, target);
-  } else if (stat.isDirectory() && (await holds(source)).links) {
+  } else if (stat.isDirectory() && (await holdsLinks(source))) {
     await mkdir(target, { recursive: true });
     for (const name of await readdir(source)) await place(join(source, name), join(target, name), pointed);
   } else await linkAs(source, target);
+}
+
+/** An entry of an installed folder not placed yet, with where it would go in the copy. */
+interface Waiting {
+  source: string;
+  target: string;
 }
 
 /**
  * Gives the copy one installed folder. Its entries are placed one by one
  * (`place`). An entry at its top whose name starts with a dot is left out,
  * since a tool keeps its cache there and the copy must not share it, unless
- * the entry holds links or programs, or a link of the folder points into it:
- * then the packages need it.
+ * the entry holds links or programs, or a link points into it: then the
+ * packages need it. Which entries a link points into is known only once every
+ * installed folder is read, so those that hold neither are returned, waiting.
  */
-async function linkFolder(from: string, to: string): Promise<void> {
+async function linkFolder(from: string, to: string, pointed: string[]): Promise<Waiting[]> {
   await mkdir(to, { recursive: true });
-  const pointed: string[] = [];
-  const dotted: string[] = [];
+  const waiting: Waiting[] = [];
   for (const name of await readdir(from)) {
-    if (name.startsWith(".")) dotted.push(name);
-    else await place(join(from, name), join(to, name), pointed);
-  }
-  const others: string[] = [];
-  for (const name of dotted) {
     const source = join(from, name);
-    const held = (await lstat(source)).isSymbolicLink() ? { links: false, programs: false } : await holds(source);
-    if (held.links || held.programs) await place(source, join(to, name), pointed);
-    else others.push(name);
+    const target = join(to, name);
+    if (!name.startsWith(".")) await place(source, target, pointed);
+    else if (!(await lstat(source)).isSymbolicLink() && ((await holdsLinks(source)) || (await holdsPrograms(source)))) await place(source, target, pointed);
+    else waiting.push({ source, target });
   }
-  for (const name of others) {
-    const source = join(from, name);
-    if (pointed.some((target) => target === source || target.startsWith(`${source}${sep}`))) await place(source, join(to, name), pointed);
-  }
+  return waiting;
 }
 
 /**
@@ -120,7 +125,8 @@ async function linkFolder(from: string, to: string): Promise<void> {
  */
 export function installedIn(gitRoot: string, base: string, stack: Stack, roles: RoleMap): string[] {
   const inside = relative(realpathSync(gitRoot), realpathSync(base));
-  return installedFolders(stack, roles)
+  // While no project says where its packages are installed, nothing is linked: none is looked for by name.
+  return (installedFolders(stack, roles) ?? [])
     .map((folder) => normalize(join(inside, folder)))
     .filter((folder) => folder !== "." && !isAbsolute(folder) && folder !== ".." && !folder.startsWith(`..${sep}`));
 }
@@ -131,6 +137,9 @@ export function installedIn(gitRoot: string, base: string, stack: Stack, roles: 
  * One that is not on this machine is skipped.
  */
 export async function linkInstalled(gitRoot: string, root: string, folders: readonly string[]): Promise<void> {
+  // Where the links of every folder point: a package of one folder is often a link into a store another holds.
+  const pointed: string[] = [];
+  const waiting: Waiting[] = [];
   for (const folder of folders) {
     const from = join(gitRoot, folder);
     let stat;
@@ -142,7 +151,10 @@ export async function linkInstalled(gitRoot: string, root: string, folders: read
     await mkdir(dirname(join(root, folder)), { recursive: true });
     // An installed folder that is itself a link (a monorepo tool, or a test) is copied as the link.
     if (stat.isSymbolicLink()) await linkAs(await readlink(from), join(root, folder));
-    else if (stat.isDirectory()) await linkFolder(from, join(root, folder));
+    else if (stat.isDirectory()) waiting.push(...(await linkFolder(from, join(root, folder), pointed)));
+  }
+  for (const { source, target } of waiting) {
+    if (pointed.some((to) => to === source || to.startsWith(`${source}${sep}`))) await place(source, target, pointed);
   }
 }
 

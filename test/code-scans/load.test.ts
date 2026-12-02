@@ -161,7 +161,7 @@ describe("which code the scans read", () => {
   });
 
   test("follows no import into a folder the stack lists as installed, and knows no such folder by its name", async () => {
-    const typeOf = async (installed: string[]) => {
+    const typeOf = async (installed: string[] | undefined) => {
       const root = makeRepo();
       write(root, ".zita/zita.json", '{"version":1}');
       write(root, ".zita/roles.json", JSON.stringify({ projects: [{ name: "app", root: ".", roles: { core: { include: ["src/**"] } } }] }));
@@ -177,8 +177,10 @@ describe("which code the scans read", () => {
 
     // Listed: the package is left unread, so its types are not known.
     expect(await typeOf(["node_modules"])).toBe("any");
-    // Not listed: nothing says the folder holds packages, and it is read as the repo's own code.
+    // The project says it installs nothing: the folder is not one of packages, and is read as the repo's own code.
     expect(await typeOf([])).toBe("number");
+    // No project says: a package of the repo cannot be told from an outside one, so none the compiler finds through a package folder is read.
+    expect(await typeOf(undefined)).toBe("any");
   });
 
   test("types each file with its own project's settings", async () => {

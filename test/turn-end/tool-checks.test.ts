@@ -4,7 +4,7 @@
  * scans, with its folder rules replaced by roles.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { SKILLS } from "../../src/skills.ts";
@@ -22,7 +22,7 @@ import { runChecks, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
 import { inScanScope } from "../../src/turn-end/toolbox.ts";
 import { linesUnreachableByDesign } from "../../src/turn-end/unreachable.ts";
 import { makeDir, write } from "../helpers.ts";
-import { fakeRepo, pigen, pigenMap } from "./fake-repo.ts";
+import { fakeRepo, mapOf, pigen, pigenMap } from "./fake-repo.ts";
 import { fakeTools } from "./fake-tools.ts";
 
 const CLOCK = "apps/web/src/common/clock.ts";
@@ -266,6 +266,18 @@ describe("the repo's test commands", () => {
     expect(run.unavailable).toEqual([{ check: "TST-1", reason: expect.stringMatching(/^this check runs the repo's node_modules\/\.bin\/vitest/) }]);
   });
 
+  test("a gate that runs vitest on a copy is off, naming the setting, while no project lists its installed folders: the copy would hold no vitest", async () => {
+    const root = makeDir("zita-vitest-");
+    chmodSync(write(root, "node_modules/.bin/vitest", "#!/bin/sh\n"), 0o755);
+    const run = (stack: Stack) => runChecks(fakeRepo({ head: { [CLOCK]: "b" } }), fakeTools({ roles: pigenMap(), base: root, stage: "push", stack, applied: ["TST-1"] }), checksOf("TST-1"));
+    const notSet = "not set in .zita/stack.json: projects.<p>.installed (run the stack stage of /zita align-harness)";
+
+    // No stack.json, or one whose entries say nothing of the project: nothing is linked by its name.
+    expect((await run(emptyStack("/no-zita"))).unavailable).toEqual([{ check: "TST-1", reason: notSet }]);
+    expect((await run(parseStack(JSON.stringify({ version: 1, projects: { web: {} } }), pigenMap()))).unavailable).toEqual([{ check: "TST-1", reason: notSet }]);
+    expect((await run(parseStack(JSON.stringify({ version: 1, projects: { web: { installed: ["../node_modules"] } } }), pigenMap()))).unavailable).toEqual([]);
+  });
+
   test("a gate that works on a copy of the tree is off, naming the setting, while a project the stack reads does not list its installed folders", async () => {
     const root = stackRepo();
     const run = (stack: Stack) => runChecks(fakeRepo({ head: { [PY]: "x" } }), fakeTools({ roles: pigenMap(), base: root, stage: "push", stack, applied: ["TST-21"] }), checksOf("TST-21"));
@@ -457,10 +469,34 @@ describe("SIM-1 no dead code", () => {
     ]);
   });
 
+  test("a manifest above the folder holding .zita/ is the outermost one: knip runs from its folder, and each file is still reported from the folder holding .zita/", async () => {
+    const repo = makeDir("zita-knip-above-");
+    const base = join(repo, "app");
+    const roles = { ...mapOf([{ name: "app", root: ".", roles: {} }]), base };
+    const stack = parseStack(JSON.stringify({ version: 1, projects: { app: npm("package.json", "../package.json") } }), roles);
+    const tools = fakeTools({
+      roles,
+      stack,
+      base,
+      applied: ["SIM-1"],
+      packageRoot: ZITA,
+      exec: () => ({ stdout: JSON.stringify({ issues: [{ file: "app/src/clock.ts", exports: [{ name: "now" }] }, { file: "package.json", dependencies: [{ name: "left-pad" }] }] }) }),
+    });
+
+    const run = await runChecks(fakeRepo({ head: { "a.ts": "x" } }), tools, checksOf("SIM-1"));
+
+    expect(tools.calls.map((call) => call.cwd)).toEqual([repo]);
+    expect(run.findings.map((found) => found.file)).toEqual(["src/clock.ts", "../package.json"]);
+  });
+
   test("is off with no npm manifest listed: knip reads the code from one, and zita looks for none", async () => {
-    const unset = await knipRun({ server: { language: "typescript" } });
+    const none = await knipRun({});
+    expect(none.run.unavailable).toEqual([{ check: "SIM-1", reason: "not set in .zita/stack.json: projects.<p>.manifests (run the stack stage of /zita align-harness)" }]);
+
+    // A project the stack reads that does not list its manifests is named.
+    const unset = await knipRun({ server: { language: "typescript" }, web: { manifests: [] } });
     expect(unset.folders).toEqual([]);
-    expect(unset.run.unavailable).toEqual([{ check: "SIM-1", reason: "not set in .zita/stack.json: projects.<p>.manifests (run the stack stage of /zita align-harness)" }]);
+    expect(unset.run.unavailable).toEqual([{ check: "SIM-1", reason: "not set in .zita/stack.json: projects.server.manifests (run the stack stage of /zita align-harness)" }]);
 
     const python = await knipRun({ server: { manifests: [{ path: "pyproject.toml", format: "pep621" }] }, web: { manifests: [] } });
     expect(python.folders).toEqual([]);
@@ -604,12 +640,42 @@ describe("the import graph, its walls read from roles", () => {
     };
 
     const listed = await optionsWith({ installed: ["../node_modules", "../../../vendor/pkgs"] });
-    const notFollowed = (path: string) => (listed.doNotFollow?.path ?? []).some((pattern) => new RegExp(pattern).test(path));
+    const notFollowed = (options: typeof listed) => (path: string) => (options.doNotFollow?.path ?? []).some((pattern) => new RegExp(pattern).test(path));
     const paths = ["apps/server/node_modules/zod/index.js", "vendor/pkgs/x.js", "node_modules/zod/index.js", "apps/server/node_modules.ts", "packages/ui/dist/a.js", "apps/server/src/a.gen.ts"];
-    expect(paths.filter(notFollowed)).toEqual(["apps/server/node_modules/zod/index.js", "vendor/pkgs/x.js"]);
+    expect(paths.filter(notFollowed(listed))).toEqual(["apps/server/node_modules/zod/index.js", "vendor/pkgs/x.js"]);
     // Generated and built files are left out by the role map's unread list, after the graph is read.
     expect(listed).not.toHaveProperty("exclude");
     expect(await optionsWith({ installed: [] })).not.toHaveProperty("doNotFollow");
+  });
+
+  test("an installed folder that is a link is not followed into where it points either: the graph is read by real paths", async () => {
+    const repo = makeDir("zita-graph-link-");
+    const base = join(repo, "checkout");
+    write(repo, "shared/node_modules/zod/index.js", "");
+    mkdirSync(join(base, "apps/server"), { recursive: true });
+    symlinkSync(join(repo, "shared/node_modules"), join(base, "apps/server/node_modules"));
+    let config = "";
+    const roles = { ...pigenMap(), base };
+    const tools = fakeTools({
+      roles,
+      stack: parseStack(JSON.stringify({ version: 1, projects: { server: { language: "typescript", typeConfig: "../tsconfig.json", installed: ["../node_modules"] } } }), roles),
+      base,
+      applied: ["FEA-1"],
+      packageRoot: ZITA,
+      exec: (call) => {
+        config = readFileSync(call.args[3] ?? "", "utf8");
+        return { stdout: JSON.stringify({ modules: [] }) };
+      },
+    });
+
+    await runChecks(fakeRepo({ head: { "a.ts": "x" } }), tools, checksOf("FEA-1"));
+
+    const patterns = (JSON.parse(config.slice("module.exports = ".length, config.lastIndexOf(";"))) as { options: { doNotFollow: { path: string[] } } }).options.doNotFollow.path;
+    const notFollowed = (path: string) => patterns.some((pattern) => new RegExp(pattern).test(path));
+    expect(["apps/server/node_modules/zod/index.js", "../shared/node_modules/zod/index.js", "../shared/src/a.ts"].filter(notFollowed)).toEqual([
+      "apps/server/node_modules/zod/index.js",
+      "../shared/node_modules/zod/index.js",
+    ]);
   });
 
   test("the graph checks are off, naming the setting, while a TypeScript project they read does not list its installed folders: every import into its packages would be followed", async () => {

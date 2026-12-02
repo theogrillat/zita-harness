@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { countStatuses, isNotDecided, type Manifest } from "./manifest.ts";
 import { ROLE_IDS, type RoleMap } from "./roles.ts";
 import type { Applied } from "./skills.ts";
-import { missingSetting, STACK_FILE, type Stack } from "./stack.ts";
+import { missingSetting, readProjects, STACK_FILE, type Stack } from "./stack.ts";
 import { showValue, type ThresholdSet } from "./thresholds.ts";
 
 /** The progress file inside `.zita/`. */
@@ -69,12 +69,13 @@ function stackStage(stack: Stack, roles: RoleMap): string {
   const entry = (name: string) => stack.projects.get(name);
   const looked = (name: string) => entry(name) !== undefined && entry(name)?.language === null;
   const needed = names.filter((name) => !looked(name)).flatMap((name) => missingSetting(stack, name) ?? []);
+  const read = readProjects(stack, roles);
   const optional = [
     ...names.filter(looked).map((name) => `projects.${name}.language`),
     ...names.filter((name) => (entry(name)?.tests ?? null) === null).map((name) => `projects.${name}.tests`),
-    // The package managers' files (TECH-377): asked of the projects zita reads.
-    ...names.filter((name) => !looked(name) && (entry(name)?.manifests ?? null) === null).map((name) => `projects.${name}.manifests`),
-    ...names.filter((name) => !looked(name) && (entry(name)?.installed ?? null) === null).map((name) => `projects.${name}.installed`),
+    // The package managers' files (TECH-377): asked of the projects the stack reads, as the checks ask them.
+    ...read.filter((name) => (entry(name)?.manifests ?? null) === null).map((name) => `projects.${name}.manifests`),
+    ...read.filter((name) => (entry(name)?.installed ?? null) === null).map((name) => `projects.${name}.installed`),
     ...(stack.files.lockfiles === null ? ["files.lockfiles"] : []),
   ];
   const flags = stack.flags.length === 0 ? [] : [`${plural(stack.flags.length, "entry", "entries")} flagged and ignored`];

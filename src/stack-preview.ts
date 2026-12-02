@@ -11,11 +11,11 @@
  * before the stack is written.
  */
 import { stat } from "node:fs/promises";
-import { join, posix } from "node:path";
+import { join } from "node:path";
 import { IDIOMS } from "./code-scans/python.ts";
 import { matchesGlob } from "./globs.ts";
 import { placeOf, type Project, type RoleMap } from "./roles.ts";
-import { STACK_FILE, typedProjects, UNSET_PROJECT, type Stack, type StackProject, type TypedProject } from "./stack.ts";
+import { fromBase, notSet as settingNotSet, STACK_FILE, typedProjects, UNSET_PROJECT, type Stack, type StackProject, type TypedProject } from "./stack.ts";
 import { locateProgram } from "./turn-end/test-runner.ts";
 import { isTypeScriptFile, TypeCheck, typeScriptFor } from "./type-check.ts";
 
@@ -80,27 +80,30 @@ async function testLines(base: string, project: Project, entry: StackProject, en
   return { lines, notSet: [] };
 }
 
+/** A list left out, said as `/zita status` and the gates say it, with what that turns off and how to say the repo has none. */
+const leftOut = (key: string, turnsOff: string) => `  ${settingNotSet(key).reason}: ${turnsOff}`;
+
 /** A project's manifests, each with its format, or that it is not a file of the repo; and its installed folders, each with whether it is there. */
 async function packageLines(base: string, project: Project, entry: StackProject, files: ReadonlySet<string>): Promise<{ lines: string[]; flagged: boolean; notSet: string[] }> {
   const lines: string[] = [];
   const notSet: string[] = [];
   let flagged = false;
-  const fromBase = (path: string) => posix.normalize(posix.join(project.root, path));
+  const inRepo = (path: string) => fromBase(project.root, path);
   if (entry.manifests === null) {
-    lines.push("  manifests: not set: no new dependency of this project is reported (PRD-18), and no dead code is looked for from a manifest of its own (SIM-1)");
+    lines.push(leftOut(`projects.${project.name}.manifests`, "no new dependency of this project is reported (PRD-18), and no dead code is looked for from a manifest of its own (SIM-1); write [] when it has no manifest"));
     notSet.push(`projects.${project.name}.manifests`);
   } else if (entry.manifests.length === 0) lines.push("  manifests: none listed: the project has no manifest");
   for (const manifest of entry.manifests ?? []) {
-    const found = files.has(fromBase(manifest.path));
+    const found = files.has(inRepo(manifest.path));
     if (!found) flagged = true;
-    lines.push(found ? `  manifests ${manifest.path}: ${manifest.format}` : `! manifests ${manifest.path}: ${fromBase(manifest.path)} is not a file of the repo`);
+    lines.push(found ? `  manifests ${manifest.path}: ${manifest.format}` : `! manifests ${manifest.path}: ${inRepo(manifest.path)} is not a file of the repo`);
   }
   if (entry.installed === null) {
-    lines.push("  installed: not set: the push gates that work on a copy of the tree are off, and the import graph of a TypeScript project; write [] when nothing is installed");
+    lines.push(leftOut(`projects.${project.name}.installed`, "the push gates that work on a copy of the tree are off, and the import graph of a TypeScript project; write [] when it installs nothing"));
     notSet.push(`projects.${project.name}.installed`);
   } else if (entry.installed.length === 0) lines.push("  installed: none listed: the project installs nothing");
   for (const folder of entry.installed ?? []) {
-    const there = await stat(join(base, fromBase(folder))).then((found) => found.isDirectory(), () => false);
+    const there = await stat(join(base, inRepo(folder))).then((found) => found.isDirectory(), () => false);
     lines.push(`  installed ${folder}: ${there ? "found" : "not on this machine: nothing is linked from it"}`);
   }
   return { lines, flagged, notSet };
@@ -109,7 +112,7 @@ async function packageLines(base: string, project: Project, entry: StackProject,
 /** The lockfile globs, each with the files it matches. */
 function fileLines(stack: Stack, files: readonly string[]): { lines: string[]; notSet: string[] } {
   const { lockfiles } = stack.files;
-  if (lockfiles === null) return { lines: ["  files.lockfiles: not set: the size of a change is not measured (CTX-1); write [] when the repo has no lockfile"], notSet: ["files.lockfiles"] };
+  if (lockfiles === null) return { lines: [leftOut("files.lockfiles", "the size of a change is not measured (CTX-1); write [] when the repo has no lockfile")], notSet: ["files.lockfiles"] };
   if (lockfiles.length === 0) return { lines: ["  files.lockfiles: none listed: the repo has no lockfile"], notSet: [] };
   const count = (glob: string) => files.filter((file) => matchesGlob(file, glob)).length;
   return { lines: lockfiles.map((glob) => `  files.lockfiles ${glob}: ${count(glob) === 0 ? "matches no file" : plural(count(glob), "file")}`), notSet: [] };

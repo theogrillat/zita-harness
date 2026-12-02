@@ -58,9 +58,12 @@ const WEB = {
   tests: { command: ["bin/test", "--junit={junit}"] },
 };
 
-/** What the preview says of a project that lists no manifest, and of one that does not say where its packages are installed. */
-const MANIFESTS_NOT_SET = "  manifests: not set: no new dependency of this project is reported (PRD-18), and no dead code is looked for from a manifest of its own (SIM-1)";
-const INSTALLED_NOT_SET = "  installed: not set: the push gates that work on a copy of the tree are off, and the import graph of a TypeScript project; write [] when nothing is installed";
+/** What the preview says of a project that lists no manifest, and of one that does not say where its packages are installed: the setting as `/zita status` and the gates name it, then what it turns off. */
+const STAGE = "(run the stack stage of /zita align-harness)";
+const manifestsNotSet = (project: string) =>
+  `  not set in .zita/stack.json: projects.${project}.manifests ${STAGE}: no new dependency of this project is reported (PRD-18), and no dead code is looked for from a manifest of its own (SIM-1); write [] when it has no manifest`;
+const installedNotSet = (project: string) =>
+  `  not set in .zita/stack.json: projects.${project}.installed ${STAGE}: the push gates that work on a copy of the tree are off, and the import graph of a TypeScript project; write [] when it installs nothing`;
 
 describe("zita stack", () => {
   test("previews a proposed stack from outside the repo, read against the role map's projects, and writes nothing", () => {
@@ -80,18 +83,18 @@ describe("zita stack", () => {
       `  types.compiler: not set: zita's own TypeScript ${OWN} checks it`,
       `  tests.command: bin/test --junit={junit} (program at ${join(root, "web/bin/test")})`,
       "  tests.related: not set: the full suite runs, at push only",
-      MANIFESTS_NOT_SET,
-      INSTALLED_NOT_SET,
+      manifestsNotSet("web"),
+      installedNotSet("web"),
       "",
       "Project api (api): language python",
       "  tests: not set: zita runs no tests for this project",
-      MANIFESTS_NOT_SET,
-      INSTALLED_NOT_SET,
+      manifestsNotSet("api"),
+      installedNotSet("api"),
       "",
       "Project tools (tools): language not set: no check that parses code reads this project",
       "  tests: not set: zita runs no tests for this project",
-      MANIFESTS_NOT_SET,
-      INSTALLED_NOT_SET,
+      manifestsNotSet("tools"),
+      installedNotSet("tools"),
       "",
       "Code idioms, read in the Python projects (api):",
       "  code.testCalls: test",
@@ -101,7 +104,7 @@ describe("zita stack", () => {
       "  code.raisesCalls: not set: the checks that read Python find nothing it would name",
       "",
       "Files:",
-      "  files.lockfiles: not set: the size of a change is not measured (CTX-1); write [] when the repo has no lockfile",
+      "  not set in .zita/stack.json: files.lockfiles (run the stack stage of /zita align-harness): the size of a change is not measured (CTX-1); write [] when the repo has no lockfile",
       "",
       "Not set (14): projects.web.manifests, projects.web.installed, projects.api.tests, projects.api.manifests, projects.api.installed, projects.tools.language, projects.tools.tests, projects.tools.manifests, projects.tools.installed, code.assertCalls, code.callAssertions, code.callRecords, code.raisesCalls, files.lockfiles. Each turns off the checks that read it; /zita status says which.",
       "Nothing to fix: zita would read .zita/stack.json as shown.",
@@ -361,7 +364,8 @@ describe("manifests, installed and files.lockfiles in stack.json", () => {
       "projects.api.installed: 0: must be a path from the project's root",
     ]);
     expect(manifestsOf(stack, roles)).toEqual([]);
-    expect(installedFolders(stack, roles)).toEqual([]);
+    // No project says where its packages are installed: that is not an empty list.
+    expect(installedFolders(stack, roles)).toBeNull();
   });
 
   test("files.lockfiles lists globs from the folder holding .zita/", () => {

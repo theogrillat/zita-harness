@@ -56,7 +56,9 @@ export type PythonIdioms = Readonly<Record<"testCalls" | "assertCalls" | "callAs
  * and `typescript` come from `.zita/stack.json`: the projects it says are in
  * each language. Without one, no file is read in that language. `installed`
  * comes from it too: the folders it says packages are installed in, from the
- * folder holding `.zita/`, which the scans follow no import into.
+ * folder holding `.zita/`, which the scans follow no import into. It is absent
+ * while no project says, which is not an empty list: the scans then cannot
+ * tell a package of the repo from an outside one.
  */
 export type CodeSettings = Readonly<z.infer<typeof CodeSchema>> & {
   readonly python?: PythonCode;

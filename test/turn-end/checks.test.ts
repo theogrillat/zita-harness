@@ -358,6 +358,10 @@ describe("PRD-18 new dependencies", () => {
     expect((await run({})).unavailable).toEqual([{ check: "PRD-18", reason: "not set in .zita/stack.json: projects.<p>.manifests (run the stack stage of /zita align-harness)" }]);
     expect(await run({ projects: { web: { manifests: [] } } })).toMatchObject({ ran: ["PRD-18"], unavailable: [], findings: [] });
     expect((await run(WEB_MANIFESTS)).findings).toMatchObject([{ check: "PRD-18", file: "apps/web/package.json" }]);
+    // A project the stack reads that does not list its manifests is named: a package added there would go unseen.
+    expect((await run({ projects: { ...WEB_MANIFESTS.projects, server: { language: "typescript" }, packages: { tests: { command: ["bin/test", "{junit}"] } } } })).unavailable).toEqual([
+      { check: "PRD-18", reason: "not set in .zita/stack.json: projects.server.manifests, projects.packages.manifests (run the stack stage of /zita align-harness)" },
+    ]);
   });
 
   test("says nothing about a manifest that does not parse", () => {

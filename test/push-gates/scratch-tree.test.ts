@@ -104,6 +104,21 @@ describe("the copy of the working tree", () => {
     });
   });
 
+  test("a store that one installed folder holds is kept when only the links of another installed folder point into it", async () => {
+    // The folder at the top is listed first, and holds nothing but the store and a cache.
+    const { base, tools } = repo({ web: ["../node_modules", "node_modules"] });
+    write(base, "node_modules/.store/zod@3/index.js", "module.exports = 1;\n");
+    write(base, "node_modules/.cache/state.json", "{}\n");
+    link(base, "web/node_modules/zod", "../../node_modules/.store/zod@3");
+
+    await withScratchTree(tools(), (tree) => {
+      expect(readFileSync(join(tree.base, "web/node_modules/zod/index.js"), "utf8")).toBe("module.exports = 1;\n");
+      expect(readlinkSync(join(tree.base, "node_modules/.store"))).toBe(join(base, "node_modules/.store"));
+      expect(existsSync(join(tree.base, "node_modules/.cache"))).toBe(false);
+      return Promise.resolve();
+    });
+  });
+
   test("a virtual environment works the same way: its programs are found in the copy, beside its own marker file and its packages", async () => {
     const { base, tools } = repo({ api: [".venv"] });
     write(base, "api/.venv/pyvenv.cfg", "home = /usr/bin\n");

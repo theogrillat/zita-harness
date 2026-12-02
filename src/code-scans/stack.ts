@@ -10,12 +10,12 @@ import { withTypeScript } from "./typescript.ts";
 
 /**
  * The code settings with the stack's TypeScript and Python projects, and the
- * folders it says packages are installed in. Without a project in a language,
- * no file is read in that language.
+ * folders it says packages are installed in, when a project says. Without a
+ * project in a language, no file is read in that language.
  */
 export function withStack(settings: CodeSettings, stack: Stack, roles: RoleMap): CodeSettings {
   const installed = installedFolders(stack, roles);
-  return { ...withPython(withTypeScript(settings, stack, roles), stack), ...(installed.length === 0 ? {} : { installed }) };
+  return { ...withPython(withTypeScript(settings, stack, roles), stack), ...(installed === null ? {} : { installed }) };
 }
 
 /** Where the stack lets the checks read: the projects it leaves unread as TypeScript, and the ones it says are Python. */

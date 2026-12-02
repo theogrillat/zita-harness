@@ -133,13 +133,18 @@ export function codeOf(files: readonly SourceFile[], base: string, layout: Layou
  * the repo's code, and parsing every dependency's types would cost seconds on
  * each run. The repo's own files are those under `base` and outside
  * `installed`, the folders the stack says packages are installed in (from
- * `base`): no folder is known by its name.
+ * `base`): no folder is known by its name. While no project says where its
+ * packages are installed (`installed` is null), a package of the repo linked
+ * into such a folder cannot be told from an outside one, so no import the
+ * compiler finds through a package folder is followed.
  */
-function resolverFor(base: string, projects: TypeScriptProjects, typedPackages: ReadonlySet<string>, installed: readonly string[]) {
-  const folders = installed.map((folder) => folder.split("/").join(sep));
-  const own = (file: string) => {
-    const path = relative(base, file);
-    return path !== "" && !path.startsWith("..") && !folders.some((folder) => path === folder || path.startsWith(`${folder}${sep}`));
+function resolverFor(base: string, projects: TypeScriptProjects, typedPackages: ReadonlySet<string>, installed: readonly string[] | null) {
+  const folders = installed?.map((folder) => folder.split("/").join(sep)) ?? null;
+  const own = (resolved: ts.ResolvedModuleFull) => {
+    const path = relative(base, resolved.resolvedFileName);
+    if (path === "" || path.startsWith("..")) return false;
+    if (folders === null) return resolved.isExternalLibraryImport !== true;
+    return !folders.some((folder) => path === folder || path.startsWith(`${folder}${sep}`));
   };
   return (moduleResolutionHost: ts.ModuleResolutionHost, getCompilerOptions: () => ts.CompilerOptions) => ({
     resolveModuleNames: (moduleNames: string[], containingFile: string) =>
@@ -149,7 +154,7 @@ function resolverFor(base: string, projects: TypeScriptProjects, typedPackages: 
         if (resolved === undefined) return undefined;
         // A relative import is followed wherever it sits: inside a typed package, its files import each other.
         if (typedPackages.has(moduleName) || moduleName.startsWith(".")) return resolved;
-        return own(resolved.resolvedFileName) ? { ...resolved, isExternalLibraryImport: false } : undefined;
+        return own(resolved) ? { ...resolved, isExternalLibraryImport: false } : undefined;
       }),
   });
 }
@@ -183,7 +188,7 @@ export function loadCode(base: string, paths: readonly string[], layout: Layout,
   const root = realpathSync(base);
   const projects = new TypeScriptProjects(root, typeScriptProjects(settings), layout);
   const typedPackages = new Set(settings.typedPackages);
-  const resolver = resolverFor(root, projects, typedPackages, settings.installed ?? []);
+  const resolver = resolverFor(root, projects, typedPackages, settings.installed ?? null);
   const programs = new Map<string, { project: Project; files: string[] }>();
   for (const path of paths.filter((file) => isJudged(layout, file))) {
     const file = resolve(join(root, path));

@@ -114,7 +114,7 @@ const isCodeKey = (key: string): key is CodeKey => Object.hasOwn(CODE_KEYS, key)
 // ---- projects.<p>.manifests, projects.<p>.installed and files.lockfiles (TECH-377): the files of the repo's package managers ----
 
 /** The formats zita reads a dependency manifest in. */
-export const MANIFEST_FORMATS = ["npm", "pep621", "poetry", "requirements"] as const;
+const MANIFEST_FORMATS = ["npm", "pep621", "poetry", "requirements"] as const;
 export type ManifestFormat = (typeof MANIFEST_FORMATS)[number];
 
 const ManifestSchema = z.strictObject({
@@ -129,16 +129,13 @@ export type ProjectManifest = Readonly<z.infer<typeof ManifestSchema>>;
 const InstalledSchema = z.array(FromRoot, { error: () => `must be a list of folders, each a path from the project's root` });
 
 const FROM_BASE = "must be a list of globs from the folder holding .zita/";
-const FILES_KEYS = {
-  /** The files a package manager writes to pin versions: not written by hand, so not size, and a change to one can break any project's types. */
-  lockfiles: z.array(z.string().refine(validRelativeGlob), { error: () => FROM_BASE }),
-} as const;
+const LockfilesSchema = z.array(z.string().refine(validRelativeGlob), { error: () => FROM_BASE });
 
-type FilesKey = keyof typeof FILES_KEYS;
-const isFilesKey = (key: string): key is FilesKey => Object.hasOwn(FILES_KEYS, key);
-
-/** The repo's file lists, each null when the file does not set it validly. */
-export type StackFiles = Readonly<Record<FilesKey, readonly string[] | null>>;
+/** The repo's file lists. */
+export interface StackFiles {
+  /** The files a package manager writes to pin versions: not written by hand, so not size, and a change to one can break any project's types. Null when not set or invalid. */
+  readonly lockfiles: readonly string[] | null;
+}
 
 /** No file list: what a repo that sets none has. */
 const NO_FILES: StackFiles = { lockfiles: null };
@@ -160,17 +157,11 @@ function readPackages(name: string, entry: Record<string, unknown>, flags: strin
 
 /** The `files` section; an unknown key or an invalid list is flagged and ignored. */
 function readFiles(section: Record<string, unknown>, flags: string[]): StackFiles {
-  const files: Record<FilesKey, readonly string[] | null> = { ...NO_FILES };
-  for (const [key, value] of Object.entries(section)) {
-    if (!isFilesKey(key)) {
-      flags.push(`files.${key}: not a setting zita knows`);
-      continue;
-    }
-    const read = FILES_KEYS[key].safeParse(value);
-    if (read.success) files[key] = read.data;
-    else flags.push(`files.${key}: ${FROM_BASE}`);
-  }
-  return files;
+  const { lockfiles, ...others } = section;
+  const read = lockfiles === undefined ? null : LockfilesSchema.safeParse(lockfiles);
+  if (read?.success === false) flags.push(`files.lockfiles: ${FROM_BASE}`);
+  for (const key of Object.keys(others)) flags.push(`files.${key}: not a setting zita knows`);
+  return read?.success === true ? { lockfiles: read.data } : NO_FILES;
 }
 
 /** A manifest the stack lists, with its path from the folder holding `.zita/`, `/`-separated. */
@@ -182,7 +173,7 @@ export interface ListedManifest {
 }
 
 /** `path`, written from a project's root, from the folder holding `.zita/`. */
-const fromBase = (root: string, path: string) => posix.normalize(posix.join(root, path)).replace(/\/+$/, "");
+export const fromBase = (root: string, path: string) => posix.normalize(posix.join(root, path)).replace(/\/+$/, "");
 
 /**
  * The manifests the stack lists, in the role map's order, each once: one two
@@ -199,9 +190,17 @@ export function manifestsOf(stack: Stack, roles: RoleMap): ListedManifest[] {
   return [...listed.values()];
 }
 
-/** The folders the stack says packages are installed in, from the folder holding `.zita/`, each once, in the role map's order. */
-export function installedFolders(stack: Stack, roles: RoleMap): string[] {
-  return [...new Set(roles.projects.flatMap((project) => (stack.projects.get(project.name)?.installed ?? []).map((folder) => fromBase(project.root, folder))))];
+/**
+ * The folders the stack says packages are installed in, from the folder
+ * holding `.zita/`, each once, in the role map's order. Null when no project
+ * says: that is not the same as a project that says it installs nothing.
+ */
+export function installedFolders(stack: Stack, roles: RoleMap): string[] | null {
+  const listed = roles.projects.flatMap((project) => {
+    const folders = stack.projects.get(project.name)?.installed ?? null;
+    return folders === null ? [] : [folders.map((folder) => fromBase(project.root, folder))];
+  });
+  return listed.length === 0 ? null : [...new Set(listed.flat())];
 }
 
 /** Whether `path`, from the folder holding `.zita/`, is a lockfile the stack lists. With no list, no file is one. */
@@ -224,13 +223,15 @@ export function readProjects(stack: Stack, roles: RoleMap): string[] {
 }
 
 /**
- * Why a check that needs to know where the packages of `projects` are
- * installed is off: those that do not say, by name. Null when each lists its
- * folders; an empty list says the project installs nothing.
+ * Why a check that reads the list `key` of `projects` is off: those that do
+ * not set it, by name. With no such project, it is off while no project of
+ * the stack sets it at all. Null otherwise: an empty list is an answer, which
+ * says the project has no manifest, or installs nothing.
  */
-export function installedOff(stack: Stack, projects: readonly string[]): { tag: string; reason: string } | null {
-  const unset = projects.filter((name) => (stack.projects.get(name)?.installed ?? null) === null);
-  return unset.length === 0 ? null : notSet(unset.map((name) => `projects.${name}.installed`).join(", "));
+export function notListed(stack: Stack, key: "manifests" | "installed", projects: readonly string[]): { tag: string; reason: string } | null {
+  const unset = projects.filter((name) => (stack.projects.get(name)?.[key] ?? null) === null);
+  if (unset.length > 0) return settingOff(stack, unset.map((name) => `projects.${name}.${key}`).join(", "));
+  return projects.length > 0 || [...stack.projects.values()].some((project) => project[key] !== null) ? null : settingOff(stack, `projects.<p>.${key}`);
 }
 
 /** A project's manifests and installed folders, and the repo's lockfiles, as `/zita status` lists them. */

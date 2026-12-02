@@ -10,7 +10,7 @@ import type { Repo } from "../turn-end/repo.ts";
 import { readJUnit, type TestCase } from "../turn-end/test-reports.ts";
 import { readWritten } from "../turn-end/test-runner.ts";
 import type { Toolbox, Where } from "../turn-end/toolbox.ts";
-import { installedOff, readProjects } from "../stack.ts";
+import { notListed, readProjects } from "../stack.ts";
 import { locateInRepo } from "../tools.ts";
 import type { ScratchTree } from "./scratch-tree.ts";
 
@@ -55,12 +55,12 @@ export async function runVitestIn(tree: ScratchTree, tools: Toolbox, args: reado
 
 /**
  * Why a gate cannot work on a copy of the tree, or null: a project the stack
- * reads does not say where its packages are installed
+ * reads, or every project, does not say where its packages are installed
  * (`projects.<p>.installed`), so the copy would hold none of them and every
  * test in it would fail. Nothing is looked for by name.
  */
 export function noInstalled(where: Pick<Where, "stack" | "roles">): Off | null {
-  return installedOff(where.stack, readProjects(where.stack, where.roles));
+  return notListed(where.stack, "installed", readProjects(where.stack, where.roles));
 }
 
 /**
