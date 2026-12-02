@@ -4,12 +4,12 @@ import { codeCheckIds, loadCodeChecks, runCodeChecks } from "./code-checks.ts";
 import { withDisputes } from "./disputes.ts";
 import type { CheckFinding } from "./findings.ts";
 import { baseCommit, gitRepo } from "./git-repo.ts";
-import { sortByBaseline, type BaseRunner } from "./ratchet.ts";
+import { sortByBaseline, withoutBaseline, type BaseRunner } from "./ratchet.ts";
 import { fingerprintOf } from "./repeat.ts";
 import type { Repo } from "./repo.ts";
 import { withToolbox } from "./toolbox.ts";
 import { CHECK_FAILED, checksOf, failedFinding, runChecks, type CheckRun, type Stage } from "./run.ts";
-import { fingerprintOf as definitionOf, readBaseline } from "../baseline.ts";
+import { fingerprintOf as definitionOf, readBaseline, type Baseline } from "../baseline.ts";
 import { readDefinitions } from "../baseline-run.ts";
 import type { BlockingOverrides } from "../blocking.ts";
 import { loadCode as loadFromDisk, type Code } from "../code-scans/code.ts";
@@ -128,7 +128,8 @@ export interface StageContext {
  * At most ten findings per rule and file, and per file for the type check,
  * in the order they came: those on lines the change added first. With a
  * baseline the rules, lint and type check give every finding, so that an old
- * one never hides a new one; this is the same limit, on what is left.
+ * one never hides a new one; this is the same limit, on what the baseline
+ * leaves.
  */
 function capped(findings: readonly CheckFinding[]): CheckFinding[] {
   const seen = new Map<string, number>();
@@ -256,18 +257,16 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
       await runCodeChecks(change, roles, code, types, baseline.kind === "valid" ? Number.POSITIVE_INFINITY : MAX_RULE_FINDINGS),
     );
   }
-  // A check's fingerprint is read only when the baseline is used.
-  let definitions: Awaited<ReturnType<typeof readDefinitions>> | null = null;
-  if (baseline.kind === "valid") definitions = await readDefinitions(zitaDir);
-  const fingerprint = (check: string) => (definitions === null ? "" : definitionOf(check, definitions));
-  const sorted = await sortByBaseline(withOverrides(withoutUnreadFindings(run, roles), manifest.overrides), {
-    read: baseline,
-    fingerprint,
-    repo: change,
-    atBase: context.atBase ?? baseRunner({ gitRoot, zitaDir, stateDir, commit: () => baseCommit(gitRoot), fingerprint }),
-  });
+  const found = withOverrides(withoutUnreadFindings(run, roles), manifest.overrides);
+  const sort = async (held: Baseline): Promise<CheckRun> => {
+    const definitions = await readDefinitions(zitaDir);
+    const fingerprint = (check: string) => definitionOf(check, definitions);
+    const atBase = context.atBase ?? baseRunner({ gitRoot, zitaDir, stateDir, commit: () => baseCommit(gitRoot), fingerprint });
+    const sorted = await sortByBaseline(found, { baseline: held, fingerprint, repo: change, atBase });
+    return { ...sorted, findings: capped(sorted.findings) };
+  };
   return {
-    run: await withDisputes(stateDir, { ...sorted, findings: capped(sorted.findings) }, stage),
+    run: await withDisputes(stateDir, baseline.kind === "valid" ? await sort(baseline.baseline) : withoutBaseline(found, baseline), stage),
     size: changeSize(change),
     fingerprint: fingerprintOf(change),
   };

@@ -787,6 +787,27 @@ fixtures:
     expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", findings: 0, baseline: { stale: ["DAT-6"] } });
   });
 
+  test("drift and an unrecorded check's findings go to the developer, never to the agent, and do not send it back", async () => {
+    const { root, pi } = await recorded();
+    // A teammate merged a cast without zita, and a check was applied after the recording.
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "DAT-6": { status: "applied" }, "DES-20": { status: "applied" } } }));
+    commitAll(root);
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const c = 1;\n`);
+    write(root, "src/utils.ts", "export const u = 1;\n");
+
+    expect(await pi.stop()).toBeUndefined();
+
+    const shown = pi.notifications.at(-1)!;
+    expect(shown.level).toBe("info");
+    expect(shown.message).toContain("zita: drift, never blocking (1 finding).");
+    expect(shown.message).toContain("`other as Item`");
+    expect(shown.message).toContain("zita: not recorded in the baseline, never blocking (1 finding: DES-20).");
+    expect(shown.message).not.toContain("input as Order");
+    expect(pi.sent).toEqual([]);
+    expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", findings: 0, baseline: { counts: [{ check: "DAT-6", old: 1, new: 0, drift: 1 }], notRecorded: ["DES-20"], baseRunFailed: [] } });
+  });
+
   test("with no baseline every finding counts as new, and the developer is told so beside what blocks", async () => {
     const { root, pi } = await recorded();
     gitIn(root, "rm", "-q", ".zita/baseline.json");

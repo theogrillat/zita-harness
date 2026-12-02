@@ -3,9 +3,9 @@
  * a fake repo with a fake baseline and a fake run on the base commit.
  */
 import { describe, expect, test } from "vitest";
-import type { Baseline, BaselineEntry, BaselineRead } from "../../src/baseline.ts";
+import type { Baseline, BaselineEntry } from "../../src/baseline.ts";
 import { flaggedCode, measured, named, subjectKey, type CheckFinding, type Subject } from "../../src/turn-end/findings.ts";
-import { sortByBaseline, type AtBase, type BaseFinding } from "../../src/turn-end/ratchet.ts";
+import { describeNoBaseline, describeSorted, sortByBaseline, withoutBaseline, type AtBase, type BaseFinding } from "../../src/turn-end/ratchet.ts";
 import { CHECK_FAILED, type CheckRun } from "../../src/turn-end/run.ts";
 import { fakeRepo } from "./fake-repo.ts";
 
@@ -21,12 +21,11 @@ const entry = (file: string, subject: Subject, count = 1, reason?: string): Base
 });
 
 /** A valid baseline with these entries per check, each check recorded with its current definition. */
-function baselineOf(checks: Record<string, BaselineEntry[]>, fingerprints: Record<string, string> = {}): BaselineRead {
-  const baseline: Baseline = {
+function baselineOf(checks: Record<string, BaselineEntry[]>, fingerprints: Record<string, string> = {}): Baseline {
+  return {
     version: 1,
     checks: Object.fromEntries(Object.entries(checks).map(([check, entries]) => [check, { commit: null, fingerprint: fingerprints[check] ?? CURRENT, entries }])),
   };
-  return { kind: "valid", file: "/repo/.zita/baseline.json", baseline };
 }
 
 /** A blind cast a rule flags: its subject is the cast, not its line. */
@@ -80,7 +79,7 @@ describe("a finding that matches an entry holding at the base commit", () => {
     const base = baseRun();
 
     const run = await sortByBaseline(runOf(cast("src/orders.ts", "input as Order", 1)), {
-      read: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
+      baseline: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
       fingerprint,
       repo,
       atBase: base.atBase,
@@ -97,7 +96,7 @@ describe("a finding that matches an entry holding at the base commit", () => {
     const repo = fakeRepo({ base: { "src/orders.ts": OLD }, head: { "src/orders.ts": "// a note\nexport const a =\n    input   as   Order;\n" } });
 
     const run = await sortByBaseline(runOf(cast("src/orders.ts", "input   as   Order", 3)), {
-      read: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
+      baseline: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
       fingerprint,
       repo,
       atBase: baseRun().atBase,
@@ -114,7 +113,7 @@ describe("a finding the change made", () => {
     const fresh = cast("src/orders.ts", "other as Item", 2);
 
     const run = await sortByBaseline(runOf(cast("src/orders.ts", "input as Order", 1), fresh), {
-      read: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
+      baseline: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
       fingerprint,
       repo,
       atBase: base.atBase,
@@ -132,7 +131,7 @@ describe("a finding the change made", () => {
     const second = cast("src/orders.ts", "input as Order", 3);
 
     const run = await sortByBaseline(runOf(cast("src/orders.ts", "input as Order", 1), second), {
-      read: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
+      baseline: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
       fingerprint,
       repo,
       atBase: base.atBase,
@@ -151,7 +150,7 @@ describe("a finding the change made", () => {
     const rewritten = cast("src/items.ts", "(raw) as Item", 1);
 
     const run = await sortByBaseline(runOf(moved, rewritten), {
-      read: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order")), entry("src/items.ts", flaggedCode("raw as Item"))] }),
+      baseline: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order")), entry("src/items.ts", flaggedCode("raw as Item"))] }),
       fingerprint,
       repo,
       atBase: baseRun().atBase,
@@ -165,7 +164,7 @@ describe("a finding the change made", () => {
     const back = cast("src/orders.ts", "input as Order", 1);
 
     const run = await sortByBaseline(runOf(back), {
-      read: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
+      baseline: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
       fingerprint,
       repo,
       atBase: baseRun().atBase,
@@ -180,7 +179,7 @@ describe("a finding the change made", () => {
     const moved = { ...repo, addedLines: [{ path: "src/orders.ts", line: 2, text: OLD.trim() }], removedLines: [{ path: "src/orders.ts", line: 1, text: OLD.trim() }] };
 
     const run = await sortByBaseline(runOf(cast("src/orders.ts", "input as Order", 2)), {
-      read: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
+      baseline: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
       fingerprint,
       repo: moved,
       atBase: baseRun().atBase,
@@ -199,7 +198,7 @@ describe("a finding that is in neither", () => {
     const merged = cast("src/orders.ts", "other as Item", 2);
 
     const run = await sortByBaseline(runOf(cast("src/orders.ts", "input as Order", 1), merged), {
-      read: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
+      baseline: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
       fingerprint,
       repo,
       atBase: base.atBase,
@@ -217,7 +216,7 @@ describe("a finding that is in neither", () => {
     const broken: CheckFinding = { check: "BLD-1", blocking: true, source: "types", by: "type check", file: "src/orders.ts", line: 1, subject: flaggedCode("a"), message: "No type errors: TS2322" };
     const base = baseRun({ "BLD-1": [] });
 
-    const run = await sortByBaseline(runOf(broken), { read: baselineOf({ "BLD-1": [] }), fingerprint, repo, atBase: base.atBase });
+    const run = await sortByBaseline(runOf(broken), { baseline: baselineOf({ "BLD-1": [] }), fingerprint, repo, atBase: base.atBase });
 
     expect(run.findings).toEqual([broken]);
     expect(base.asked).toEqual(["BLD-1"]);
@@ -230,7 +229,7 @@ describe("a finding that is in neither", () => {
     const unknown = cast("src/orders.ts", "other as Item", 2);
 
     const run = await sortByBaseline(runOf(cast("src/orders.ts", "input as Order", 1), unknown), {
-      read: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
+      baseline: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }),
       fingerprint,
       repo,
       atBase: base.atBase,
@@ -248,7 +247,7 @@ describe("an entry a person added, with its reason", () => {
     const base = baseRun();
 
     const run = await sortByBaseline(runOf(cast("src/orders.ts", "input as Order", 2)), {
-      read: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"), 1, "the vendor types it as any")] }),
+      baseline: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"), 1, "the vendor types it as any")] }),
       fingerprint,
       repo,
       atBase: base.atBase,
@@ -264,7 +263,7 @@ describe("an entry a person added, with its reason", () => {
     const second = cast("src/orders.ts", "input as Order", 3);
 
     const run = await sortByBaseline(runOf(cast("src/orders.ts", "input as Order", 2), second), {
-      read: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"), 1, "the vendor types it as any")] }),
+      baseline: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"), 1, "the vendor types it as any")] }),
       fingerprint,
       repo,
       atBase: baseRun().atBase,
@@ -282,7 +281,7 @@ describe("a check the baseline cannot sort", () => {
     const base = baseRun();
 
     const run = await sortByBaseline(runOf(...findings), {
-      read: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }, { "DAT-6": "0".repeat(16) }),
+      baseline: baselineOf({ "DAT-6": [entry("src/orders.ts", flaggedCode("input as Order"))] }, { "DAT-6": "0".repeat(16) }),
       fingerprint,
       repo,
       atBase: base.atBase,
@@ -295,7 +294,7 @@ describe("a check the baseline cannot sort", () => {
   });
 
   test("with no section in the baseline: every finding is shown and none blocks", async () => {
-    const run = await sortByBaseline(runOf(...findings), { read: baselineOf({ "DES-20": [] }), fingerprint, repo, atBase: baseRun().atBase });
+    const run = await sortByBaseline(runOf(...findings), { baseline: baselineOf({ "DES-20": [] }), fingerprint, repo, atBase: baseRun().atBase });
 
     expect(run.findings).toEqual([]);
     expect(sorted(run).shown).toEqual(findings.map((finding) => ({ why: "not-recorded", finding: { ...finding, blocking: false } })));
@@ -305,14 +304,15 @@ describe("a check the baseline cannot sort", () => {
     ["missing", { kind: "missing", file: "/repo/.zita/baseline.json" }],
     ["invalid", { kind: "invalid", file: "/repo/.zita/baseline.json", problem: "not valid JSON" }],
     ["conflicted", { kind: "conflicted", file: "/repo/.zita/baseline.json", sides: [{ version: 1, checks: {} }, { version: 1, checks: {} }] }],
-  ] as const)("with a %s baseline nothing is sorted: every finding counts as new", async (_kind, read) => {
-    const base = baseRun();
-
-    const run = await sortByBaseline(runOf(...findings), { read, fingerprint, repo, atBase: base.atBase });
+  ] as const)("with a %s baseline nothing is sorted: every finding counts as new, and a person is told why", (kind, read) => {
+    const run = withoutBaseline(runOf(...findings), read);
 
     expect(run.findings).toEqual(findings);
     expect(run.baseline).toEqual({ kind: "none", read });
-    expect(base.asked).toEqual([]);
+    expect(describeSorted(run.baseline)).toEqual([]);
+    const why = { missing: "there is no /repo/.zita/baseline.json", invalid: "/repo/.zita/baseline.json is invalid (not valid JSON)", conflicted: "/repo/.zita/baseline.json has merge conflict markers" }[kind];
+    const fix = kind === "conflicted" ? "`zita baseline --shrink` settles it." : "`zita baseline` records what is already wrong.";
+    expect(describeNoBaseline(run.baseline)).toBe(`No baseline: ${why}, so every finding counts as new. ${fix}`);
   });
 });
 
@@ -328,7 +328,7 @@ describe("findings a baseline never records", () => {
     ];
 
     const run = await sortByBaseline(runOf(...kept), {
-      read: baselineOf({ "TST-8": [entry("src/orders.ts", measured("new statements not run", 2))] }),
+      baseline: baselineOf({ "TST-8": [entry("src/orders.ts", measured("new statements not run", 2))] }),
       fingerprint,
       repo,
       atBase: baseRun().atBase,
@@ -342,7 +342,7 @@ describe("findings a baseline never records", () => {
     const repo = fakeRepo({ base: { "src/a.test.ts": "test.skip('x', () => {});\n" }, head: { "src/a.test.ts": "test.skip('x', () => {});\n// more\n" } });
     const skipped: CheckFinding = { check: "TST-6", blocking: true, source: "lint", by: "noSkippedTests", file: "src/a.test.ts", line: 1, subject: flaggedCode("test.skip"), message: "skipped" };
 
-    const run = await sortByBaseline(runOf(skipped), { read: baselineOf({ "TST-6": [entry("src/a.test.ts", flaggedCode("test.skip"))] }), fingerprint, repo, atBase: baseRun().atBase });
+    const run = await sortByBaseline(runOf(skipped), { baseline: baselineOf({ "TST-6": [entry("src/a.test.ts", flaggedCode("test.skip"))] }), fingerprint, repo, atBase: baseRun().atBase });
 
     expect(run.findings).toEqual([]);
   });
@@ -354,7 +354,7 @@ describe("a measure", () => {
   const sortWith = (now: number, recorded: number | null, there: number | null) => {
     const base = baseRun({ "TST-11": there === null ? [] : [atBaseOf(measured("total", there), "src/price.ts")] });
     return sortByBaseline(runOf(complexity(now)), {
-      read: baselineOf({ "TST-11": recorded === null ? [] : [entry("src/price.ts", measured("total", recorded))] }),
+      baseline: baselineOf({ "TST-11": recorded === null ? [] : [entry("src/price.ts", measured("total", recorded))] }),
       fingerprint,
       repo,
       atBase: base.atBase,
@@ -404,15 +404,15 @@ describe("a measure", () => {
   test("in a file the change added: new, and nothing runs on the base commit", async () => {
     const added = fakeRepo({ base: {}, head: { "src/price.ts": "export function total() {}\n" } });
     const base = baseRun();
-    const run = await sortByBaseline(runOf(complexity(30)), { read: baselineOf({ "TST-11": [] }), fingerprint, repo: added, atBase: base.atBase });
+    const run = await sortByBaseline(runOf(complexity(30)), { baseline: baselineOf({ "TST-11": [] }), fingerprint, repo: added, atBase: base.atBase });
     expect(run.findings).toEqual([complexity(30)]);
     expect(base.asked).toEqual([]);
   });
 
   test("when the base commit could not be measured: old if the baseline holds this value, else new", async () => {
     const failed = { "TST-11": { kind: "failed", reason: "no dependencies there" } } as const;
-    const held = await sortByBaseline(runOf(complexity(30)), { read: baselineOf({ "TST-11": [entry("src/price.ts", measured("total", 30))] }), fingerprint, repo, atBase: baseRun(failed).atBase });
-    const other = await sortByBaseline(runOf(complexity(31)), { read: baselineOf({ "TST-11": [entry("src/price.ts", measured("total", 30))] }), fingerprint, repo, atBase: baseRun(failed).atBase });
+    const held = await sortByBaseline(runOf(complexity(30)), { baseline: baselineOf({ "TST-11": [entry("src/price.ts", measured("total", 30))] }), fingerprint, repo, atBase: baseRun(failed).atBase });
+    const other = await sortByBaseline(runOf(complexity(31)), { baseline: baselineOf({ "TST-11": [entry("src/price.ts", measured("total", 30))] }), fingerprint, repo, atBase: baseRun(failed).atBase });
     expect(held.findings).toEqual([]);
     expect(other.findings).toEqual([complexity(31)]);
     expect(sorted(other).baseRunFailed).toEqual([{ check: "TST-11", reason: "no dependencies there" }]);
@@ -427,7 +427,7 @@ describe("a whole-repo finding", () => {
     const repo = fakeRepo({ base: { "src/a.ts": "export const legacy = 1;\n" }, head: { "src/a.ts": "export const legacy = 1;\nexport const used = 2;\n" } });
     const base = baseRun();
 
-    const run = await sortByBaseline(runOf(unused("src/a.ts", "legacy")), { read: baselineOf({ "SIM-1": [entry("src/a.ts", named("exports", "legacy"))] }), fingerprint, repo, atBase: base.atBase });
+    const run = await sortByBaseline(runOf(unused("src/a.ts", "legacy")), { baseline: baselineOf({ "SIM-1": [entry("src/a.ts", named("exports", "legacy"))] }), fingerprint, repo, atBase: base.atBase });
 
     expect(run.findings).toEqual([]);
     expect(base.asked).toEqual([]);
@@ -437,7 +437,7 @@ describe("a whole-repo finding", () => {
     const repo = fakeRepo({ base: {}, head: { "src/a.ts": "export const fresh = 1;\n" } });
     const base = baseRun();
 
-    const run = await sortByBaseline(runOf(unused("src/a.ts", "fresh")), { read: baselineOf({ "SIM-1": [] }), fingerprint, repo, atBase: base.atBase });
+    const run = await sortByBaseline(runOf(unused("src/a.ts", "fresh")), { baseline: baselineOf({ "SIM-1": [] }), fingerprint, repo, atBase: base.atBase });
 
     expect(run.findings).toEqual([unused("src/a.ts", "fresh")]);
     expect(base.asked).toEqual([]);
@@ -447,7 +447,7 @@ describe("a whole-repo finding", () => {
     const repo = fakeRepo({ base: { "src/a.ts": "export const a = 1;\n" }, head: { "src/a.ts": "import './b';\nexport const a = 1;\n", "src/b.ts": "export const b = 1;\n" } });
     const base = baseRun();
 
-    const run = await sortByBaseline(runOf(wall("src/a.ts", "src/b.ts")), { read: baselineOf({ "FEA-1": [] }), fingerprint, repo, atBase: base.atBase });
+    const run = await sortByBaseline(runOf(wall("src/a.ts", "src/b.ts")), { baseline: baselineOf({ "FEA-1": [] }), fingerprint, repo, atBase: base.atBase });
 
     expect(run.findings).toEqual([wall("src/a.ts", "src/b.ts")]);
     expect(base.asked).toEqual([]);
@@ -457,7 +457,7 @@ describe("a whole-repo finding", () => {
     const repo = fakeRepo({ base: { "src/a.ts": "export const merged = 1;\n" }, head: { "src/a.ts": "export const merged = 1;\nexport const fresh = 2;\n" } });
     const base = baseRun({ "SIM-1": [atBaseOf(named("exports", "merged"), "src/a.ts")] });
 
-    const run = await sortByBaseline(runOf(unused("src/a.ts", "merged"), unused("src/a.ts", "fresh")), { read: baselineOf({ "SIM-1": [] }), fingerprint, repo, atBase: base.atBase });
+    const run = await sortByBaseline(runOf(unused("src/a.ts", "merged"), unused("src/a.ts", "fresh")), { baseline: baselineOf({ "SIM-1": [] }), fingerprint, repo, atBase: base.atBase });
 
     expect(run.findings).toEqual([unused("src/a.ts", "fresh")]);
     expect(sorted(run).shown).toEqual([{ why: "drift", finding: { ...unused("src/a.ts", "merged"), blocking: false } }]);
@@ -468,9 +468,57 @@ describe("a whole-repo finding", () => {
     const repo = fakeRepo({ base: { "src/a.ts": "export const kept = 1;\n" }, head: { "src/a.ts": "export const kept = 1;\nexport const legacy = 2;\n" } });
     const base = baseRun({ "SIM-1": [] });
 
-    const run = await sortByBaseline(runOf(unused("src/a.ts", "legacy")), { read: baselineOf({ "SIM-1": [entry("src/a.ts", named("exports", "legacy"))] }), fingerprint, repo, atBase: base.atBase });
+    const run = await sortByBaseline(runOf(unused("src/a.ts", "legacy")), { baseline: baselineOf({ "SIM-1": [entry("src/a.ts", named("exports", "legacy"))] }), fingerprint, repo, atBase: base.atBase });
 
     expect(run.findings).toEqual([unused("src/a.ts", "legacy")]);
     expect(base.asked).toEqual(["SIM-1"]);
+  });
+});
+
+describe("a file no test runs (TST-8's finding a baseline records)", () => {
+  const untested = (file: string): CheckFinding => ({ check: "TST-8", blocking: true, file, subject: named("no test runs this file"), message: "no test runs this file" });
+
+  test("is sorted like any whole-repo finding: old when recorded and still there, new in a file the change added", async () => {
+    const repo = fakeRepo({ base: { "src/old.ts": "export const a = () => 1;\n" }, head: { "src/old.ts": "export const a = () => 2;\n", "src/fresh.ts": "export const b = () => 1;\n" } });
+
+    const run = await sortByBaseline(runOf(untested("src/old.ts"), untested("src/fresh.ts")), {
+      baseline: baselineOf({ "TST-8": [entry("src/old.ts", named("no test runs this file"))] }),
+      fingerprint,
+      repo,
+      atBase: baseRun().atBase,
+    });
+
+    expect(run.findings).toEqual([untested("src/fresh.ts")]);
+    expect(sorted(run).counts).toEqual([{ check: "TST-8", old: 1, new: 1, drift: 0 }]);
+  });
+});
+
+describe("what a person is told", () => {
+  test("each case has its own block: ten findings listed, then how many more; a check that could not run on the base commit, with why", async () => {
+    const lines = Array.from({ length: 12 }, (_, index) => `export const v${String(index)} = raw as T${String(index)};`);
+    const text = `${lines.join("\n")}\n`;
+    const repo = fakeRepo({ base: { "src/many.ts": text, "src/utils.ts": "export const u = 1;\n", "src/a.ts": "export const dead = 1;\n" }, head: { "src/many.ts": `${text}// touched\n`, "src/utils.ts": "export const u = 1;\n", "src/a.ts": "export const dead = 1;\n" } });
+    const casts = lines.map((_, index) => cast("src/many.ts", `raw as T${String(index)}`, index + 1));
+    const vague: CheckFinding = { check: "DES-20", blocking: true, file: "src/utils.ts", subject: named("utils.ts"), message: "a file with this name collects unrelated functions" };
+    const dead: CheckFinding = { check: "SIM-1", blocking: true, file: "src/a.ts", subject: named("exports", "dead"), message: "export dead is used nowhere else" };
+    const base = baseRun({
+      "DAT-6": casts.map((finding) => atBaseOf(finding.subject, "src/many.ts")),
+      "SIM-1": { kind: "failed", reason: "knip is missing from the copy" },
+    });
+
+    const run = await sortByBaseline(runOf(...casts, vague, dead), { baseline: baselineOf({ "DAT-6": [], "SIM-1": [] }), fingerprint, repo, atBase: base.atBase });
+
+    // Nothing of the twelve casts blocks; the dead export does: its check could not run on the base commit.
+    expect(run.findings).toEqual([dead]);
+    const [drift, unrecorded, failed, ...rest] = describeSorted(run.baseline);
+    expect(rest).toEqual([]);
+    expect(drift!.split("\n")).toHaveLength(12);
+    expect(drift).toMatch(/^zita: drift, never blocking \(12 findings\)\. They reached the default branch after the baseline was recorded\. Fix one, or record it with `zita baseline --add <id> --reason <text>`:\n- DAT-6 · No blind casts \(`raw as T0`\) \(src\/many\.ts:1\) \[[0-9a-f]{8}\]\n/);
+    expect(drift!.split("\n").at(-1)).toBe("- and 2 more");
+    expect(unrecorded).toMatch(/^zita: not recorded in the baseline, never blocking \(1 finding: DES-20\)\. The baseline has no section for the check\. `zita baseline --check <ID>` records it:\n- DES-20 · a file with this name collects unrelated functions \(src\/utils\.ts\) \[[0-9a-f]{8}\]$/);
+    expect(failed).toBe(
+      "zita: 1 check could not run on the base commit, so drift cannot be told from new there: what the baseline does not hold counts as new. `zita baseline --add <id> --reason <text>` records one finding:\n- SIM-1: knip is missing from the copy",
+    );
+    expect(describeNoBaseline(run.baseline)).toBeNull();
   });
 });
