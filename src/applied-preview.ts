@@ -210,12 +210,14 @@ export function previewApplied(sources: AppliedSources): AppliedPreview {
   const ownRules = rules.rules.filter((rule) => ids.has(rule.check.id));
   const ownLint = lint.rules.filter((rule) => ids.has(rule.check.id));
   const lintFlags = "error" in flags.lint ? null : flags.lint;
+  /** The rules and lint rules that flag the repo's code for `id`, and whether its lint rules are left out because lint could not run. */
   const against = (id: string) => {
-    const places = [
-      ...ownRules.filter((rule) => rule.check.id === id).map((rule) => ({ name: `rule ${rule.id}`, flagged: flags.rules.get(rule.id) })),
-      ...ownLint.filter((rule) => rule.check.id === id).map((rule) => ({ name: `lint ${rule.name}`, flagged: lintFlags?.get(rule.name) })),
-    ];
-    return places.map((entry) => ({ name: entry.name, places: entry.flagged?.places ?? 0 })).filter((entry) => entry.places > 0);
+    const idLint = ownLint.filter((rule) => rule.check.id === id);
+    const flaggedBy = [
+      ...ownRules.filter((rule) => rule.check.id === id).map((rule) => ({ name: `rule ${rule.id}`, places: flags.rules.get(rule.id)?.places ?? 0 })),
+      ...(lintFlags === null ? [] : idLint.map((rule) => ({ name: `lint ${rule.name}`, places: lintFlags.get(rule.name)?.places ?? 0 }))),
+    ].filter((by) => by.places > 0);
+    return { flaggedBy, lintNotCounted: lintFlags === null && idLint.length > 0 };
   };
 
   // The check IDs.
@@ -229,13 +231,16 @@ export function previewApplied(sources: AppliedSources): AppliedPreview {
     if (row.reason !== null) lines.push(`    reason: ${row.reason}`);
     const entry = byId.get(row.check.id);
     if (entry !== undefined) lines.push(`    evidence: ${describeEvidence(entry)}`);
-    const flaggedBy = against(row.check.id);
+    const { flaggedBy, lintNotCounted } = against(row.check.id);
     if (flaggedBy.length > 0) {
       const where = flaggedBy.map((by) => `${by.name}: ${plural(by.places, "place")}`).join(", ");
       lines.push(`    the repo goes against it today: ${where}`);
       goesAgainst.push(`${row.check.id}: ${where}`);
       // Old code never holds an applied status back: a person records it in the baseline.
-      if (row.status === "applied") lines.push(`    applied; ${plural(flaggedBy.reduce((sum, by) => sum + by.places, 0), "place goes", "places go")} into the baseline`);
+      if (row.status === "applied") {
+        const count = plural(flaggedBy.reduce((sum, by) => sum + by.places, 0), "place goes", "places go");
+        lines.push(lintNotCounted ? `    applied; at least ${count} into the baseline (lint could not run: its lint rules are not counted)` : `    applied; ${count} into the baseline`);
+      }
     }
     const problem = entry === undefined ? null : disagreement(row, entry);
     if (problem !== null) {
