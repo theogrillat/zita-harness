@@ -30,7 +30,7 @@ Then look at the repo: its projects, their languages, how their tests run. Write
 The alignment runs in stages, in this order. Each stage can be run alone, and run again later.
 
 1. **The role map**: which paths of each project play which of zita's roles.
-2. **The stack**: what zita must know about each project's stack and does not guess, in `.zita/stack.json`: its language, what its code is read with, how its tests run.
+2. **The stack**: what zita must know about each project's stack and does not guess, in `.zita/stack.json`: its language, what its code is read with, how its tests run, its manifests and the folders its packages are installed in, and the repo's lockfiles.
 3. **The check statuses**: a status and a reason for every check ID in `.zita/checks.json`.
 4. **Applied text and rules**: one skill at a time, how its paradigm is carried out in this repo.
 
@@ -70,7 +70,7 @@ The roles are fixed. A repo cannot add one, rename one, or stretch one to cover 
 
 ```json
 {
-  "unread": ["**/*.gen.ts", "packages/ui/src/vendor/**"],
+  "unread": ["**/*.gen.ts", "**/dist/**", "packages/ui/src/vendor/**"],
   "projects": [
     {
       "name": "server",
@@ -93,13 +93,13 @@ The roles are fixed. A repo cannot add one, rename one, or stretch one to cover 
 - `<feature>` appears at most once per pattern, alone in its segment or with plain text around it (`features/<feature>/**`, `wire/<feature>.ts`). Features can sit at the top of a project (`<feature>/**`): then exclude the folders that are not features.
 - A file can play several roles: a feature's action plays `feature` and `action`; a test inside a feature plays `feature` and `test`.
 - Nothing is inferred. `core` is a pattern like any other, usually "everything else in the app" (`**` minus the other folders).
-- `unread` (optional, at the top, one list per repo) holds globs relative to the folder holding `.zita/`: the generated and vendored files no check reads. A file on it plays no role, sits in no project, and FEA-8 does not flag it.
+- `unread` (optional, at the top, one list per repo) holds globs relative to the folder holding `.zita/`: the generated, built and vendored files no check reads. A file on it plays no role, sits in no project, and FEA-8 does not flag it. It is the only place that says which files are generated or built: zita knows none by its name, so a generated file or a build folder left off the list is read like any other file.
 
 ### How to map
 
 The checks read the map in a fixed way. Map so that they read the repo right, and keep the map as plain as the layout.
 
-- **Roles add up.** A file plays every role its place gives it. A test in a domain folder is `domain` and `test`; a fake of an adapter, kept with the adapters, is an `adapter`. The checks that must not read tests or fakes skip them through those roles. Do not exclude tests, fakes or generated files from the role of the folder they sit in: a file inside a project that plays no role is flagged every time a change touches it (FEA-8). Generated and vendored files go on the map's `unread` list instead: no check reads them, and FEA-8 does not flag them.
+- **Roles add up.** A file plays every role its place gives it. A test in a domain folder is `domain` and `test`; a fake of an adapter, kept with the adapters, is an `adapter`. The checks that must not read tests or fakes skip them through those roles. Do not exclude tests, fakes or generated files from the role of the folder they sit in: a file inside a project that plays no role is flagged every time a change touches it (FEA-8). Generated, built and vendored files go on the map's `unread` list instead: no check reads them, and FEA-8 does not flag them.
 - **Map by folder.** A pattern names folders, and at most a file-name convention the repo keeps everywhere (`*.test.ts`, `routes.ts`). Do not pick single files by reading them. A file that sits in the wrong folder for what it does is a gap to name, not a pattern to write.
 - **One project per app, one for the packages.** An app's source folder is a project. The packages under one folder are one project, rooted at that folder, with a pattern per package where their roles differ. A `**` pattern there also covers each package's config files, so FEA-8 has nothing to flag.
 - **Wire types play `wire-types`, never `feature`.** When the files are named after features, capture the name (`protocol/src/<feature>.ts`): the checks then count each with its feature. If a shared file there (an index, a helper) is captured too, keep the capture and name it as a gap. Marked `feature`, a wire file would make every feature that imports it look like it reaches into another feature.
@@ -109,7 +109,7 @@ The checks read the map in a fixed way. Map so that they read the repo right, an
 
 ### Read the repo
 
-List the files with `git ls-files`, and look at the layout of each project: where its source lives, how it is split, where its tests sit. Open a few files where a folder's name does not say what it holds. Look for features (folders named after what the product does, each holding its own screens, routes or use cases), for the place that lists them, for code shared across them, and for code with no product knowledge at all.
+List the files with `git ls-files`, and look at the layout of each project: where its source lives, how it is split, where its tests sit. Find what is generated or built: files a tool writes (their header says so, or a script or a config names them as its output), and build output folders, on disk or named in the build scripts and the ignore file. Open a few files where a folder's name does not say what it holds. Look for features (folders named after what the product does, each holding its own screens, routes or use cases), for the place that lists them, for code shared across them, and for code with no product knowledge at all.
 
 ### Propose
 
@@ -119,7 +119,7 @@ Fix the proposal until it is valid. A pattern that matches no file is a mistake,
 
 1. The projects, and for each role its patterns, how many files play it and two or three example files. For `feature`, the features found.
 2. The files that play no role, and the folders in no project. Say what they are (config, scripts) and why they are left out.
-3. The paths on the `unread` list and the files they match. Say what they are (generated, vendored) and why no check should read them.
+3. The paths on the `unread` list and the files they match. Say what they are (generated, built, vendored) and why no check should read them. Tell the developer that generated and built output goes on this list and nowhere else: zita leaves no file out by its name, so whatever is missing from it is read, measured and flagged as code someone wrote. Ask whether anything generated or built is missing.
 4. The roles you left unmapped, and the checks that turns off, as the preview lists them.
 5. What you were unsure of, as questions.
 
@@ -129,7 +129,7 @@ Rules for the proposal:
 
 - Map what is there. A role the repo does not have yet stays unmapped: do not point it at the nearest folder to switch a check on. Say which checks stay off until the repo grows that role.
 - Never suggest bending zita's roles to the repo: no role means something other than its definition here. Where a folder mixes roles (product code inside a `utils/`, an adapter inside a feature's UI), map it for what most of it is and name the mix as a gap the alignment will close; do not change the code in this run.
-- Leave out what no check should read: config files and scripts stay outside the projects; generated and vendored code goes on the `unread` list (globs relative to the folder holding `.zita/`, such as `**/*.gen.ts`). Say so.
+- Leave out what no check should read: config files and scripts stay outside the projects; generated, built and vendored code goes on the `unread` list (globs relative to the folder holding `.zita/`, such as `**/*.gen.ts` or `**/dist/**`). List build output even when git ignores it: the import graph can still reach it. Say so.
 
 ### Correct
 
@@ -153,7 +153,7 @@ When the map already exists, start from it: run the preview on `.zita/roles.json
 
 ## Stage 2: the stack
 
-The stack lives in `.zita/stack.json`. It holds what zita must know about each project and never guesses from the files it finds: its language, what its code is read with, how its tests run, and the names its test idioms use. It is keyed by the role map's project names, so the role map is written first.
+The stack lives in `.zita/stack.json`. It holds what zita must know about each project and never guesses from the files it finds: its language, what its code is read with, how its tests run, its dependency manifests and the folders its packages are installed in, the repo's lockfiles, and the names its test idioms use. It is keyed by the role map's project names, so the role map is written first.
 
 A setting left out turns off the checks that need it, and `/zita status` says `not set in .zita/stack.json: <key>`. That is the right outcome when the repo does not have the thing. Never write a guess to switch a check on.
 
@@ -167,21 +167,26 @@ A setting left out turns off the checks that need it, and `/zita status` says `n
       "language": "typescript",
       "typeConfig": ["tsconfig.json", "tsconfig.test.json"],
       "types": { "compiler": "node_modules/typescript" },
-      "tests": { "command": ["..."], "related": ["..."], "shuffle": ["..."] }
+      "tests": { "command": ["..."], "related": ["..."], "shuffle": ["..."] },
+      "manifests": [{ "path": "package.json", "format": "npm" }],
+      "installed": ["node_modules"]
     },
     "api": {
       "language": "python",
-      "tests": { "command": ["..."] }
+      "tests": { "command": ["..."] },
+      "manifests": [{ "path": "pyproject.toml", "format": "pep621" }],
+      "installed": [".venv"]
     }
   },
-  "code": { "testCalls": ["test"], "raisesCalls": ["pytest.raises"] }
+  "code": { "testCalls": ["test"], "raisesCalls": ["pytest.raises"] },
+  "files": { "lockfiles": ["package-lock.json", "api/uv.lock"] }
 }
 ```
 
 - `version` is 1.
 - Every key under `projects` is a project's name in `.zita/roles.json`. Another name is flagged and ignored; so is a key zita does not know, or a value of the wrong kind. The rest of the file still holds.
 - Every path under a project is written from that project's root (the role map's `root`), never from the repo's folder. For a project rooted at `apps/web/src`, a config in `apps/web/` is `../tsconfig.json`.
-- The stage writes every key the repo has an answer for: each project's `language`; `typeConfig` and `types.compiler` for a TypeScript project; `tests`; and the `code` lists. The command of a linter the repo brings goes in `lint.json` (see [Python lint](#python-lint)).
+- The stage writes every key the repo has an answer for: each project's `language`; `typeConfig` and `types.compiler` for a TypeScript project; `tests`; `manifests` and `installed`; `files.lockfiles`; and the `code` lists. The command of a linter the repo brings goes in `lint.json` (see [Python lint](#python-lint)).
 
 ### Languages
 
@@ -218,6 +223,30 @@ zita names no test runner. For each project, it runs the commands in `projects.<
 
 Show the developer each command and why, run it once if they agree, check the reports land where the placeholders say, and only then write it. The stack preview says whether each program is found, and so does the tool check in the next run.
 
+### Manifests, installed folders and lockfiles
+
+zita knows no file or folder of a package manager by its name: no manifest, no lockfile, no folder of installed packages. Propose the three lists from what the repo holds, never from what is usual for its stack: the tracked files (`git ls-files`) for the manifests and the lockfiles, and the folders on disk for what is installed.
+
+- `projects.<project>.manifests`: each file that declares the project's dependencies, with its `path` from the project's root and its `format`. Find them in `git ls-files`, and open each one to pick its format:
+  - `npm`: a JSON manifest with `dependencies` and `devDependencies`.
+  - `pep621`: a TOML manifest whose packages are in `[project]` (dependencies, optional dependencies) and `[dependency-groups]`.
+  - `poetry`: a TOML manifest with Poetry's own tables (`[tool.poetry.dependencies]` and its groups); the standard tables are read too.
+  - `requirements`: one requirement per line, whatever the file is called.
+
+  List every manifest a person edits to add a package: in a workspace, the one at the top and the one of each package, each under the project whose root holds it or sits nearest (a path may climb with `../`). One listed by two projects is read once. A manifest in a format zita does not read is left out: say so, and that PRD-18 does not see its packages.
+- `projects.<project>.installed`: the folders the project's packages and tools are installed in, from its root. Look on disk, not in git, which ignores them: the folder beside each manifest that the package manager fills, a virtual environment, any folder the test or lint commands take their programs from. In a workspace, list the folder at the top and the one beside each package's manifest when it exists. Check each against the commands you wrote: every program a test command or `lint.json` names with a path must sit in a listed folder, or the copies the gates work on will not have it.
+- `files.lockfiles`: the files a package manager writes to pin versions, as globs from the folder holding `.zita/`. Find them in `git ls-files`, beside the manifests; write a path, or a glob when each package has its own (`**/uv.lock`).
+
+An empty list is an answer, and a key left out is not. Write `[]` when the project has no manifest, installs nothing, or the repo has no lockfile: the checks then run. Leave a key out only when you could not tell, and say what it turns off:
+
+- a project with a `language` or `tests` and no `manifests`: PRD-18 is off, naming the project. SIM-1 needs an `npm` manifest: knip runs from the folder of each one listed, and from the top one alone when the others sit under it; with none listed it is off.
+- a project with a `language` or `tests` and no `installed`: FEA-4, TST-1, TST-7, DES-1 and TST-21 are off, and the import graph (FEA-1, FEA-6, FEA-7, ARC-1) while a TypeScript project it reads has none. The run on the base commit links only what is listed, so a tool in an ignored folder cannot run there, and what its check finds counts as new. While no project lists its folders, the code scans read no package of the repo through the folder it is linked into.
+- no `files.lockfiles`: CTX-1 is off.
+
+A repo aligned before these keys existed has none of them: its `/zita status` shows those checks `off: not set in .zita/stack.json: <key>`. Run this part of the stage for it and write the three lists.
+
+The preview shows each manifest with its format (a listed manifest that is not a file of the repo is marked `!`), each installed folder with whether it is on this machine, and each lockfile glob with the number of files it matches. A glob that matches no file, or a folder that is not found, is a mistake or a checkout with nothing installed: say which.
+
 ### Python lint
 
 ruff's rules read only the projects whose `language` is `python`.
@@ -238,21 +267,22 @@ Write only what the repo's tests use. A list left out turns off what reads it; s
 
 ### Read the repo
 
-For each project of the role map, read its manifests and tool configs, its scripts, its CI steps and a few of its tests: enough to say its language, which configs its code is compiled with, where its compiler and its test runner are installed, and how its tests are run and written. Use what the repo runs itself, not what is usual for its stack.
+For each project of the role map, read its manifests and tool configs, its scripts, its CI steps and a few of its tests: enough to say its language, which configs its code is compiled with, where its compiler and its test runner are installed, and how its tests are run and written. List the tracked files (`git ls-files`) for the manifests and the lockfiles, and the folders on disk, ignored ones included, for where packages are installed. Use what the repo runs itself, not what is usual for its stack.
 
 ### Propose
 
-Write the whole file to a file outside the repo (in the system's temporary folder, never in `.zita/`). When `.zita/stack.json` exists, start from a copy of it. Then run the stack preview given in the message on it. The preview reads it through the same schema as `.zita/stack.json`, against the projects of `.zita/roles.json`. It shows, per project, its language, each compiler config with the number of files it includes, the files no config includes, the compiler, and each test command with whether its program is found; then the idiom names, the entries zita would ignore, and every setting left out.
+Write the whole file to a file outside the repo (in the system's temporary folder, never in `.zita/`). When `.zita/stack.json` exists, start from a copy of it. Then run the stack preview given in the message on it. The preview reads it through the same schema as `.zita/stack.json`, against the projects of `.zita/roles.json`. It shows, per project, its language, each compiler config with the number of files it includes, the files no config includes, the compiler, each test command with whether its program is found, each manifest with its format and each installed folder with whether it is found; then the idiom names, each lockfile glob with the files it matches, the entries zita would ignore, and every setting left out with what that turns off.
 
-Fix the proposal until no line is marked `!`: an entry zita would ignore, a config it cannot read, a compiler that does not load. A setting listed as not set is not an error: write it when the repo has an answer, and otherwise leave it out and say what it turns off.
+Fix the proposal until no line is marked `!`: an entry zita would ignore, a config it cannot read, a compiler that does not load, a listed manifest that is not a file of the repo. A setting listed as not set is not an error: write it when the repo has an answer, and otherwise leave it out and say what it turns off.
 
 Then show the developer, in your own words and with the preview's facts:
 
 1. Each project: its language and what told you. For a TypeScript project, its configs with the files each includes, the files none includes, and its compiler.
 2. Each test command and why (see [Tests](#tests)). Run it once if the developer agrees, and check the reports land where the placeholders say.
-3. The idiom names, and where ruff is.
-4. What you left out, and the checks that turns off.
-5. What you were unsure of, as questions.
+3. Each manifest and its format, each installed folder, and the lockfiles, with where you found them (see [Manifests, installed folders and lockfiles](#manifests-installed-folders-and-lockfiles)).
+4. The idiom names, and where ruff is.
+5. What you left out, and the checks that turns off.
+6. What you were unsure of, as questions.
 
 Then stop and wait for the developer.
 
@@ -266,7 +296,7 @@ Only once the developer has agreed, copy the agreed file to `.zita/stack.json`, 
 
 Then update the notes in `onboarding.md`:
 
-- Under Decisions: each project's language; the configs each TypeScript project is read with, and the files left unread on purpose; each setting left out, and why.
+- Under Decisions: each project's language; the configs each TypeScript project is read with, and the files left unread on purpose; each project's manifests and installed folders, and the lockfiles; each setting left out, and why.
 - Remove the open questions the stack answered.
 - Under Next steps: the stack is done; the next stage is the check statuses. Add one line per setting to write later ("write `projects.<project>.tests` once the project has tests").
 
@@ -274,7 +304,7 @@ zita updates the stage in the generated part when your turn ends.
 
 ### Run again
 
-When the stack already exists, start from it: run the preview on `.zita/stack.json` and show what no longer fits (a project the role map added or renamed, a config that moved, a program that is no longer found). Propose the changes in a file outside the repo, as above, and write only once the developer has agreed.
+When the stack already exists, start from it: run the preview on `.zita/stack.json` and show what no longer fits (a project the role map added or renamed, a config that moved, a program that is no longer found, a manifest or a lockfile that was added or removed, a setting an update of zita now reads and the file does not have). Propose the changes in a file outside the repo, as above, and write only once the developer has agreed.
 
 ## Stage 3: the check statuses
 

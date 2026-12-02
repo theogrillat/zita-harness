@@ -6,7 +6,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
@@ -20,12 +20,12 @@ const globalConfig = join(home, "gitconfig");
 writeFileSync(globalConfig, "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n");
 const env = { ...process.env, ZITA_HOME: home, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" };
 
-function run(command: string, args: readonly string[], cwd: string) {
-  const result = spawnSync(command, args, { cwd, encoding: "utf8", env });
+function run(command: string, args: readonly string[], cwd: string, extra: NodeJS.ProcessEnv = {}) {
+  const result = spawnSync(command, args, { cwd, encoding: "utf8", env: { ...env, ...extra } });
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 const git = (cwd: string, ...args: string[]) => run("git", args, cwd);
-const zita = (cwd: string, args: string[]) => run(process.execPath, [CLI, ...args], cwd);
+const zita = (cwd: string, args: string[], extra: NodeJS.ProcessEnv = {}) => run(process.execPath, [CLI, ...args], cwd, extra);
 
 /** A small app: features under `src/features/`, registries under `src/app/`, shared code under `src/core/`. */
 const PROJECT = {
@@ -39,7 +39,7 @@ const PROJECT = {
   },
 };
 
-/** A committed repo with zita on, `checks` applied, zita's node_modules standing in for the repo's. */
+/** A committed repo with zita on, `checks` applied, zita's node_modules standing in for the repo's, which the stack lists as installed. */
 function zitaRepo(checks: string[], files: Record<string, string>): string {
   const root = makeDir();
   git(root, "init", "-q");
@@ -47,7 +47,7 @@ function zitaRepo(checks: string[], files: Record<string, string>): string {
   write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, { status: "applied" }])) }));
   writeRoles(root, [PROJECT]);
   // The repo's own compiler: zita's install, linked below, stands in for it.
-  write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { language: "typescript", typeConfig: "tsconfig.json", types: { compiler: "node_modules/typescript" } } } }));
+  write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { language: "typescript", typeConfig: "tsconfig.json", types: { compiler: "node_modules/typescript" }, installed: ["node_modules"] } } }));
   write(root, ".gitignore", "node_modules\n");
   write(root, "package.json", JSON.stringify({ type: "module", devDependencies: { vitest: "*", typescript: "*" } }));
   write(
@@ -123,7 +123,7 @@ describe("FEA-4 delete the feature, at push", () => {
       "tools/compiler/package.json": JSON.stringify({ name: "typescript", version: "0.0.0", bin: { tsc: "tsc.js" } }),
       "tools/compiler/tsc.js": 'console.log("src/app/app.ts(1,1): error TS9999: the named compiler ran");\nprocess.exit(1);\n',
     });
-    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { language: "typescript", typeConfig: "tsconfig.json", types: { compiler: "tools/compiler" } } } }));
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { language: "typescript", typeConfig: "tsconfig.json", types: { compiler: "tools/compiler" }, installed: ["node_modules"] } } }));
     write(root, "src/features/health/health.ts", 'export function health(): string {\n  return "fine";\n}\n');
 
     const { code, stderr } = zita(root, ["check", "push"]);
@@ -160,5 +160,59 @@ describe("TST-7 planted bugs, at push", () => {
     expect(stderr).toContain("(src/core/limits.ts) → testing › A test must be able to fail");
     expect(code).toBe(1);
     expect(snapshot(root)).toEqual(before);
+  });
+});
+
+describe("the copy a push gate works on, for a project whose tools sit in a virtual environment", () => {
+  /**
+   * A project whose tests run with a program in `.venv/`, a folder git
+   * ignores, as a Python project's runner does. The program writes where it
+   * ran and where it was found to the file `RAN` names, then a passing report.
+   */
+  function venvRepo(installed: string[] | undefined): string {
+    const root = makeDir();
+    git(root, "init", "-q");
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "TST-21": { status: "applied" } } }));
+    writeRoles(root, [{ name: "api", root: "api", roles: { core: { include: ["app/**"] }, test: { include: ["tests/**"] } } }]);
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { api: { language: "python", tests: { command: [".venv/bin/run-tests", "{junit}"] }, installed } } }));
+    write(root, ".gitignore", ".venv\n");
+    write(root, "api/app/clock.py", "def tick():\n    return 1\n");
+    git(root, "add", ".");
+    expect(git(root, "commit", "-qm", "start", "--no-verify").code).toBe(0);
+    const report = '<testsuites><testsuite name="s"><testcase classname="tests.test_clock" name="test_ticks" time="0.001"/></testsuite></testsuites>';
+    chmodSync(write(root, "api/.venv/bin/run-tests", `#!/bin/sh\necho "$(pwd -P) $0" >> "$RAN"\nprintf '%s' '${report}' > "$1"\n`), 0o755);
+    write(root, "api/app/clock.py", "def tick():\n    return 2\n");
+    return root;
+  }
+
+  test("a virtual environment the stack lists as installed is in the copy: the reruns find their program there, and run it there", () => {
+    const root = venvRepo([".venv"]);
+    const ran = join(makeDir("zita-ran-"), "ran.txt");
+
+    const { code, stdout, stderr } = zita(root, ["check", "push"], { RAN: ran });
+
+    expect(`${stdout}${stderr}`).not.toContain("did not run");
+    expect(code).toBe(0);
+    const runs = readFileSync(ran, "utf8").trim().split("\n").map((line) => line.split(" "));
+    // Three reruns, each in the copy of the project, with the program the copy holds.
+    expect(runs).toHaveLength(3);
+    for (const [cwd = "", program = ""] of runs) {
+      expect(cwd).toMatch(/\/tree-[^/]+\/api$/);
+      expect(cwd.startsWith(root)).toBe(false);
+      expect(program).toBe(`${cwd}/.venv/bin/run-tests`);
+    }
+  });
+
+  test("while the project does not list its installed folders, the gate does not run, and the push says which setting to write", () => {
+    const root = venvRepo(undefined);
+    const ran = join(makeDir("zita-ran-"), "ran.txt");
+
+    const { code, stdout, stderr } = zita(root, ["check", "push"], { RAN: ran });
+
+    expect(code).toBe(0);
+    expect(`${stdout}${stderr}`).toContain(
+      "zita: 1 check did not run at this push:\n- TST-21: not set in .zita/stack.json: projects.api.installed (run the stack stage of /zita align-harness)",
+    );
   });
 });

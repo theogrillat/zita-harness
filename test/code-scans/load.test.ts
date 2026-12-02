@@ -160,6 +160,29 @@ describe("which code the scans read", () => {
     expect(main.getVariableDeclarationOrThrow("count").getType().getText()).toBe("number");
   });
 
+  test("follows no import into a folder the stack lists as installed, and knows no such folder by its name", async () => {
+    const typeOf = async (installed: string[] | undefined) => {
+      const root = makeRepo();
+      write(root, ".zita/zita.json", '{"version":1}');
+      write(root, ".zita/roles.json", JSON.stringify({ projects: [{ name: "app", root: ".", roles: { core: { include: ["src/**"] } } }] }));
+      write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { language: "typescript", typeConfig: "tsconfig.json", installed } } }));
+      write(root, "tsconfig.json", tsconfig({ strict: true, module: "esnext", moduleResolution: "bundler" }));
+      write(root, "node_modules/dep/package.json", '{"name":"dep","types":"index.d.ts"}');
+      write(root, "node_modules/dep/index.d.ts", "export declare const limit: number;\n");
+      write(root, "src/a.ts", 'import { limit } from "dep";\nexport const n = limit;\n');
+      const { roles, settings } = await read(root);
+      const [file] = loadCode(root, ["src/a.ts"], layoutOf(roles), settings).files;
+      return file?.getVariableDeclarationOrThrow("n").getType().getText();
+    };
+
+    // Listed: the package is left unread, so its types are not known.
+    expect(await typeOf(["node_modules"])).toBe("any");
+    // The project says it installs nothing: the folder is not one of packages, and is read as the repo's own code.
+    expect(await typeOf([])).toBe("number");
+    // No project says: a package of the repo cannot be told from an outside one, so none the compiler finds through a package folder is read.
+    expect(await typeOf(undefined)).toBe("any");
+  });
+
   test("types each file with its own project's settings", async () => {
     const root = makeRepo();
     write(root, ".zita/roles.json", JSON.stringify({ projects: [{ name: "app", root: ".", roles: { core: { include: ["src/**"] } } }] }));

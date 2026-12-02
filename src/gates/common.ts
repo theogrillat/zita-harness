@@ -10,6 +10,7 @@ import type { Repo } from "../turn-end/repo.ts";
 import { readJUnit, type TestCase } from "../turn-end/test-reports.ts";
 import { readWritten } from "../turn-end/test-runner.ts";
 import type { Toolbox, Where } from "../turn-end/toolbox.ts";
+import { notListed, readProjects } from "../stack.ts";
 import { locateInRepo } from "../tools.ts";
 import type { ScratchTree } from "./scratch-tree.ts";
 
@@ -53,12 +54,23 @@ export async function runVitestIn(tree: ScratchTree, tools: Toolbox, args: reado
 }
 
 /**
- * Why a gate that runs the tests with vitest cannot run here, or null. These
- * gates do not read `.zita/stack.json` yet: they run the repo's
- * `node_modules/.bin/vitest`, and are off, not missing a tool, without one.
+ * Why a gate cannot work on a copy of the tree, or null: a project the stack
+ * reads, or every project, does not say where its packages are installed
+ * (`projects.<p>.installed`), so the copy would hold none of them and every
+ * test in it would fail. Nothing is looked for by name.
+ */
+export function noInstalled(where: Pick<Where, "stack" | "roles">): Off | null {
+  return notListed(where.stack, "installed", readProjects(where.stack, where.roles));
+}
+
+/**
+ * Why a gate that runs the tests with vitest, on a copy of the tree, cannot
+ * run here, or null. These gates do not read the stack's test commands yet:
+ * they run the repo's `node_modules/.bin/vitest`, and are off, not missing a
+ * tool, without one. With one, they need the copy's installed folders.
  */
 export async function noRunner(where: Where): Promise<Off | null> {
-  if ((await locateInRepo("vitest", where.base, where.gitRoot)) !== null) return null;
+  if ((await locateInRepo("vitest", where.base, where.gitRoot)) !== null) return noInstalled(where);
   return {
     tag: "vitest only for now",
     reason: "this check runs the repo's node_modules/.bin/vitest, the only runner it reads for now, and finds none: it does not read .zita/stack.json yet",

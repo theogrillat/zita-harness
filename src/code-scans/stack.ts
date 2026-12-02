@@ -4,13 +4,18 @@
  */
 import type { CodeSettings } from "../config.ts";
 import type { RoleMap } from "../roles.ts";
-import { notTypeScript, projectsNamed, typedProjects, type Stack } from "../stack.ts";
+import { installedFolders, notTypeScript, projectsNamed, typedProjects, type Stack } from "../stack.ts";
 import { type Reach, reachOf, withPython } from "./python.ts";
 import { withTypeScript } from "./typescript.ts";
 
-/** The code settings with the stack's TypeScript and Python projects. Without them, no file is read in that language. */
+/**
+ * The code settings with the stack's TypeScript and Python projects, and the
+ * folders it says packages are installed in, when a project says. Without a
+ * project in a language, no file is read in that language.
+ */
 export function withStack(settings: CodeSettings, stack: Stack, roles: RoleMap): CodeSettings {
-  return withPython(withTypeScript(settings, stack, roles), stack);
+  const installed = installedFolders(stack, roles);
+  return { ...withPython(withTypeScript(settings, stack, roles), stack), ...(installed === null ? {} : { installed }) };
 }
 
 /** Where the stack lets the checks read: the projects it leaves unread as TypeScript, and the ones it says are Python. */

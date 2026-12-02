@@ -2,7 +2,7 @@ import { named, type Found, type TurnEndCheck } from "../turn-end/findings.ts";
 import { runnerOff } from "../turn-end/checks/tests.ts";
 import { runProject, testProjects } from "../turn-end/test-runner.ts";
 import type { TestCase } from "../turn-end/test-reports.ts";
-import { oneAtATime, PUSH } from "./common.ts";
+import { noInstalled, oneAtATime, PUSH } from "./common.ts";
 import { withScratchTree } from "./scratch-tree.ts";
 
 type Outcome = Pick<TestCase, "file" | "name" | "status">;
@@ -34,13 +34,14 @@ export function flakyTests(runs: readonly (readonly Outcome[])[]): Found[] {
  * those the change affects, or the full suite of a project that cannot pick
  * them. Each rerun is shuffled with the project's shuffle arguments; without
  * them, it keeps the runner's order and still catches a test that depends on
- * time.
+ * time. Off while a project the stack reads does not list its installed
+ * folders: the copy would hold none of its packages.
  */
 export const flakyTestsCheck: TurnEndCheck = {
   id: "TST-21",
   roles: [],
   stages: PUSH,
-  unavailable: runnerOff,
+  unavailable: async (where) => (await runnerOff(where)) ?? noInstalled(where),
   async run(repo, layout, tools) {
     return oneAtATime(tools, () =>
       withScratchTree(tools, async (tree) => {

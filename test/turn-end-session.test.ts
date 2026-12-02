@@ -13,7 +13,7 @@ import { CODE_SCANS } from "../src/code-scans/run.ts";
 import { JUDGED_CHECKS } from "../src/judged/run.ts";
 import { checkChange } from "../src/turn-end/check-change.ts";
 import { checksOf, GIT_CHECKS } from "../src/turn-end/run.ts";
-import { allApplied, makeDir, makeRepo, noModel, write, writeAllApplied, writeRoles, writeTypeScript, writeVitestTests } from "./helpers.ts";
+import { allApplied, makeDir, makeRepo, NO_LOCKFILES_STACK, noModel, write, writeAllApplied, writeRoles, writeTypeScript, writeVitestTests } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
 vi.mock("@typesafe-ai/sdk", async (importOriginal) => ({
@@ -131,12 +131,13 @@ function commitAll(root: string): void {
   gitIn(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base");
 }
 
-/** A repo with `.zita/` committed, every check applied, and domain code under `src/`. */
+/** A repo with `.zita/` committed, every check applied, a stack that says it has no lockfile, and domain code under `src/`. */
 function repoWithZita(): string {
   const root = makeRepo();
   write(root, ".zita/zita.json", '{"version":1}');
   writeAllApplied(root);
   writeRoles(root);
+  write(root, ".zita/stack.json", NO_LOCKFILES_STACK);
   write(root, "src/start.ts", "export const start = 1;\n");
   commitAll(root);
   return root;

@@ -54,9 +54,17 @@ export type PythonIdioms = Readonly<Record<"testCalls" | "assertCalls" | "callAs
 /**
  * The repo's library names for the code scans, every list present. `python`
  * and `typescript` come from `.zita/stack.json`: the projects it says are in
- * each language. Without one, no file is read in that language.
+ * each language. Without one, no file is read in that language. `installed`
+ * comes from it too: the folders it says packages are installed in, from the
+ * folder holding `.zita/`, which the scans follow no import into. It is absent
+ * while no project says, which is not an empty list: the scans then cannot
+ * tell a package of the repo from an outside one.
  */
-export type CodeSettings = Readonly<z.infer<typeof CodeSchema>> & { readonly python?: PythonCode; readonly typescript?: readonly TypedProject[] };
+export type CodeSettings = Readonly<z.infer<typeof CodeSchema>> & {
+  readonly python?: PythonCode;
+  readonly typescript?: readonly TypedProject[];
+  readonly installed?: readonly string[];
+};
 
 /** The code settings of a config, an absent list read as empty. */
 export function codeSettings(config: ZitaConfig | null): CodeSettings {
