@@ -182,12 +182,13 @@ describe("in a session", () => {
     expect(ctx.notifications.at(-1)!.message).toContain("zita is active");
   });
 
-  test("/zita status shows each check's count, the reasons a person gave, and a stale check", async () => {
+  test("/zita status shows each check's count, the reasons a person gave, a stale check and an unrecorded one, and what each does at the gates", async () => {
     const root = activeRepo();
     const { commands } = loadExtension(zita);
     const ctx = makeContext(root);
     await commands.get("zita")!("status", ctx);
     expect(ctx.notifications.at(-1)!.message).toContain("Baseline: none. `zita baseline` records what is wrong today");
+    expect(ctx.notifications.at(-1)!.message).toContain("Until then every finding counts as new at the gates.");
 
     await commands.get("zita")!("baseline", ctx);
     const recorded = JSON.parse(readFileSync(join(root, ".zita/baseline.json"), "utf8")) as Baseline;
@@ -195,12 +196,28 @@ describe("in a session", () => {
     write(root, ".zita/baseline.json", formatBaseline({ version: 1, checks: { "DAT-6": { ...recorded.checks["DAT-6"]!, entries: [added] } } }));
     await commands.get("zita")!("status", ctx);
     const status = ctx.notifications.at(-1)!.message;
+    expect(status).toContain("(1 check). At the gates a finding it holds stays quiet, one the change made is flagged, and one that reached the default branch since (drift) is shown and never blocks:");
     expect(status).toContain("- DAT-6 No blind casts: 1 finding in 1 file\n");
+    expect(status).not.toContain("Not recorded (");
     expect(status).toContain(`    added ${findingId({ check: "DAT-6", ...added })} (src/orders.ts): “the vendor types it as any”`);
 
     // A changed rule changes the check's definition: it is stale until recorded again.
     write(root, ".zita/rules/casts.yml", castRule.replace("kind: as_expression", "kind: as_expression\n  not:\n    pattern: $V as const"));
     await commands.get("zita")!("status", ctx);
-    expect(ctx.notifications.at(-1)!.message).toContain("stale: its definition changed since it was recorded, `zita baseline --check DAT-6` records it again");
+    expect(ctx.notifications.at(-1)!.message).toContain(
+      "stale: its definition changed since it was recorded, `zita baseline --check DAT-6` records it again; until then its findings are shown and never block",
+    );
+
+    // A check applied after the recording has no section: it never blocks until it is recorded. A check a baseline leaves out is not listed.
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "DAT-6": { status: "applied" }, "DES-20": { status: "applied" }, "CTX-1": { status: "applied" } } }));
+    await commands.get("zita")!("status", ctx);
+    expect(ctx.notifications.at(-1)!.message).toContain(
+      "Not recorded (1 applied check): their findings are shown and never block until `zita baseline --check <ID>` records them:\n- DES-20 Names that say what it does",
+    );
+
+    // An invalid file is no baseline.
+    write(root, ".zita/baseline.json", "{ nope");
+    await commands.get("zita")!("status", ctx);
+    expect(ctx.notifications.at(-1)!.message).toMatch(/Baseline: .*baseline\.json is invalid: .*It counts as no baseline\. `zita baseline` records it again\. Until then every finding counts as new at the gates\./);
   });
 });

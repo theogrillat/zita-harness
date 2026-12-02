@@ -1,0 +1,156 @@
+/**
+ * The run on the base commit, on temporary git repos: the checks run on a
+ * copy of that commit with the `.zita/` of the working tree, and what they
+ * find is kept by base commit and by the check's fingerprint.
+ */
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import { BASE_RUN_FILE, baseRunner, withBaseTree } from "../../src/turn-end/base-run.ts";
+import { flaggedCode, subjectKey } from "../../src/turn-end/findings.ts";
+import { makeDir, write, writeRoles } from "../helpers.ts";
+
+const git = (root: string, ...args: string[]) =>
+  execFileSync("git", ["-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { encoding: "utf8" }).trim();
+
+const castRule = (matcher = "kind: as_expression") => `id: no-blind-casts
+check: DAT-6
+roles: [domain]
+language: TypeScript
+message: A cast tells the compiler to stop checking.
+rule:
+  ${matcher}
+fixtures:
+  invalid:
+    - const user = input as User;
+  valid:
+    - const user = parse(input);
+`;
+
+/** A repo whose `.zita/` sits in `inside` (the git root when empty), with one cast committed. Returns where a run reads. */
+function repo(inside = "") {
+  const gitRoot = makeDir();
+  git(gitRoot, "init", "-q");
+  const base = join(gitRoot, inside);
+  write(base, ".zita/zita.json", '{"version":1}');
+  write(base, ".zita/checks.json", JSON.stringify({ checks: { "DAT-6": { status: "applied" }, "SIM-1": { status: "applied" } } }));
+  write(base, ".zita/rules/casts.yml", castRule());
+  writeRoles(base);
+  write(base, "src/orders.ts", "export const a = input as Order;\n");
+  git(gitRoot, "add", "-A");
+  git(gitRoot, "commit", "-qm", "start");
+  return { gitRoot, base, zitaDir: join(base, ".zita"), stateDir: makeDir("zita-state-"), commit: git(gitRoot, "rev-parse", "HEAD") };
+}
+
+const hashOf = (code: string) => subjectKey(flaggedCode(code));
+
+describe("the run on the base commit", () => {
+  test("finds what the check finds there, not what the working tree holds now, and leaves the checkout alone", async () => {
+    const place = repo();
+    // The working tree moved on: the base commit did not.
+    write(place.base, "src/orders.ts", "export const a = input as Order;\nexport const b = other as Item;\n");
+    const before = git(place.gitRoot, "status", "--porcelain");
+    const run = baseRunner({ ...place, commit: () => place.commit, fingerprint: () => "f1" });
+
+    const answers = await run(["DAT-6"]);
+
+    expect(answers.get("DAT-6")).toEqual({ kind: "ran", findings: [{ file: "src/orders.ts", subjectHash: hashOf("input as Order"), count: 1 }] });
+    expect(git(place.gitRoot, "status", "--porcelain")).toBe(before);
+    expect(git(place.gitRoot, "worktree", "list").split("\n")).toHaveLength(1);
+    // The copy is gone; only what the check found is kept.
+    expect(readdirSync(place.stateDir)).toEqual([BASE_RUN_FILE]);
+  });
+
+  test("runs with the .zita/ of the working tree: the definitions of today on the code of then", async () => {
+    const place = repo();
+    write(place.base, "src/orders.ts", "export const a = input satisfies Order;\n");
+    git(place.gitRoot, "add", "-A");
+    git(place.gitRoot, "commit", "-qm", "satisfies");
+    const commit = git(place.gitRoot, "rev-parse", "HEAD");
+    // Not committed: the rule now flags `satisfies`, which the base commit's own rule does not.
+    write(place.base, ".zita/rules/casts.yml", castRule("kind: satisfies_expression"));
+
+    const answers = await baseRunner({ ...place, commit: () => commit, fingerprint: () => "f1" })(["DAT-6"]);
+
+    expect(answers.get("DAT-6")).toEqual({ kind: "ran", findings: [{ file: "src/orders.ts", subjectHash: hashOf("input satisfies Order"), count: 1 }] });
+  });
+
+  test("works where .zita/ sits below the git root: paths are relative to its folder", async () => {
+    const place = repo("apps/web");
+
+    const answers = await baseRunner({ ...place, commit: () => place.commit, fingerprint: () => "f1" })(["DAT-6"]);
+
+    expect(answers.get("DAT-6")).toEqual({ kind: "ran", findings: [{ file: "src/orders.ts", subjectHash: hashOf("input as Order"), count: 1 }] });
+  });
+
+  test("a check runs there once per base commit and fingerprint: the next ask reads what was kept", async () => {
+    const place = repo();
+    const run = (fingerprint: string, commit = place.commit) => baseRunner({ ...place, commit: () => commit, fingerprint: () => fingerprint })(["DAT-6"]);
+    await run("f1");
+    const file = join(place.stateDir, BASE_RUN_FILE);
+    const kept = JSON.parse(readFileSync(file, "utf8")) as { commit: string; checks: Record<string, { fingerprint: string; findings: { count: number }[] }> };
+    expect(kept).toMatchObject({ version: 1, commit: place.commit, checks: { "DAT-6": { fingerprint: "f1" } } });
+    // A mark no run would write shows which answers are read from the file.
+    kept.checks["DAT-6"]!.findings[0]!.count = 7;
+    writeFileSync(file, JSON.stringify(kept));
+
+    expect((await run("f1")).get("DAT-6")).toMatchObject({ kind: "ran", findings: [{ count: 7 }] });
+    // Another definition of the check, or another base commit: it runs again.
+    expect((await run("f2")).get("DAT-6")).toMatchObject({ kind: "ran", findings: [{ count: 1 }] });
+    writeFileSync(file, JSON.stringify(kept));
+    write(place.base, "src/more.ts", "export const m = 1;\n");
+    git(place.gitRoot, "add", "-A");
+    git(place.gitRoot, "commit", "-qm", "more");
+    expect((await run("f1", git(place.gitRoot, "rev-parse", "HEAD"))).get("DAT-6")).toMatchObject({ kind: "ran", findings: [{ count: 1 }] });
+  });
+
+  test("a check that cannot run there fails with its reason, and is not kept: the next gate tries again", async () => {
+    const place = repo();
+    const run = baseRunner({ ...place, commit: () => place.commit, fingerprint: () => "f1" });
+
+    const answers = await run(["SIM-1", "DAT-6"]);
+
+    // The dead-code check needs a package manifest in the folder holding .zita/, and the base commit has none.
+    expect(answers.get("SIM-1")).toEqual({ kind: "failed", reason: expect.stringContaining("there is no package.json in ") });
+    expect(answers.get("DAT-6")).toMatchObject({ kind: "ran" });
+    const kept = JSON.parse(readFileSync(join(place.stateDir, BASE_RUN_FILE), "utf8")) as { checks: Record<string, unknown> };
+    expect(Object.keys(kept.checks)).toEqual(["DAT-6"]);
+  });
+
+  test("a base commit that cannot be read or copied fails every check asked for, with the reason", async () => {
+    const place = repo();
+    const unreadable = baseRunner({
+      ...place,
+      commit: () => {
+        throw new Error("git merge-base failed");
+      },
+      fingerprint: () => "f1",
+    });
+    const missing = baseRunner({ ...place, commit: () => "0".repeat(40), fingerprint: () => "f1" });
+
+    expect((await unreadable(["DAT-6"])).get("DAT-6")).toEqual({ kind: "failed", reason: "the base commit could not be read (git merge-base failed)" });
+    expect((await missing(["DAT-6"])).get("DAT-6")).toEqual({ kind: "failed", reason: expect.stringContaining("the copy of the base commit could not be checked (git read-tree failed") });
+    // Nothing is left behind, and nothing is kept.
+    expect(readdirSync(place.stateDir)).toEqual([]);
+  });
+});
+
+describe("a copy of the base commit", () => {
+  test("holds that commit's files and the working tree's installed packages, linked", async () => {
+    const place = repo();
+    write(place.base, "package.json", '{"name":"app"}');
+    git(place.gitRoot, "add", "-A");
+    git(place.gitRoot, "commit", "-qm", "manifest");
+    const commit = git(place.gitRoot, "rev-parse", "HEAD");
+    write(place.base, "node_modules/left-pad/index.js", "module.exports = 1;\n");
+    write(place.base, "src/orders.ts", "changed since\n");
+
+    await withBaseTree(place, commit, (copy) => {
+      expect(readFileSync(join(copy.gitRoot, "src/orders.ts"), "utf8")).toBe("export const a = input as Order;\n");
+      expect(readFileSync(join(copy.gitRoot, "node_modules/left-pad/index.js"), "utf8")).toBe("module.exports = 1;\n");
+      expect(existsSync(join(copy.zitaDir, "rules/casts.yml"))).toBe(true);
+      return Promise.resolve();
+    });
+  });
+});
