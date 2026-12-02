@@ -1,4 +1,4 @@
-import type { GitCheck } from "../findings.ts";
+import { named, type GitCheck } from "../findings.ts";
 import { isPythonFile } from "../report.ts";
 
 /** An exported function in JavaScript or TypeScript: `export function f` or `export const f = (`. */
@@ -37,6 +37,7 @@ export const domainHasUnitTestsCheck: GitCheck = {
           .filter(({ name }) => !namesInTestsBeside.has(name))
           .map(({ name, line }) => ({
             blocking: true,
+            subject: named(name),
             message: `domain function ${name} has no unit test beside it. The pure core is where fast, exact tests are cheapest: cover its rules there`,
             file: path,
             line,

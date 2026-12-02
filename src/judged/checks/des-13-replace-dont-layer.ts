@@ -2,6 +2,7 @@ import { Node, type SourceFile } from "ts-morph";
 import { productionFiles } from "../../code-scans/code.ts";
 import { excerpt } from "../evidence.ts";
 import type { Candidate, JudgedCheck } from "../judge.ts";
+import { named } from "../../turn-end/findings.ts";
 
 /** The files a file imports from, each with the names it imports. Type-only imports are left out. */
 function importsOf(file: SourceFile): Map<SourceFile, Set<string>> {
@@ -76,6 +77,7 @@ export const replaceDontLayerCheck: JudgedCheck = {
                 ].join("\n\n"),
                 file: path,
                 line: 1,
+                subject: named(targetPath),
                 fix: "design-doctrine › Replace, don't layer",
               },
             ];

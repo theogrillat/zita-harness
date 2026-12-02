@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Found, TurnEndCheck } from "../findings.ts";
+import { flaggedCode, named, subjectKey, type Found, type TurnEndCheck } from "../findings.ts";
 import { readReport } from "../report.ts";
 import { inScanScope } from "../toolbox.ts";
 import { missingMachineTool, OPENGREP, OPENGREP_RULES } from "../../tools.ts";
@@ -10,7 +10,7 @@ const ReportSchema = z.looseObject({
       check_id: z.string(),
       path: z.string(),
       start: z.looseObject({ line: z.number() }),
-      extra: z.looseObject({ message: z.string(), severity: z.string() }),
+      extra: z.looseObject({ message: z.string(), severity: z.string(), lines: z.string().optional() }),
     }),
   ),
 });
@@ -21,10 +21,24 @@ export function readSecurity(text: string): SecurityReport {
   return readReport("opengrep", text, ReportSchema);
 }
 
-/** PRD-17: each security rule that matched. An error-level rule blocks; the others are reported. */
-export function securityFindings(report: SecurityReport): Found[] {
+/**
+ * The code a rule matched: as the report gives it, else the matched line read
+ * from the file, else the rule's message when the file cannot be read.
+ */
+function matchedCode(result: SecurityReport["results"][number], read: (path: string) => string | null): string {
+  return result.extra.lines ?? read(result.path)?.split("\n")[result.start.line - 1] ?? result.extra.message;
+}
+
+/**
+ * PRD-17: each security rule that matched. An error-level rule blocks; the
+ * others are reported. `read` gives a file's text, for the matched line when
+ * the report leaves out the matched code.
+ */
+export function securityFindings(report: SecurityReport, read: (path: string) => string | null): Found[] {
   return report.results.map((result) => ({
     blocking: result.extra.severity === "ERROR",
+    // The rule and the matched code, hashed with its whitespace stripped.
+    subject: named(result.check_id, subjectKey(flaggedCode(matchedCode(result, read)))),
     message: `${result.extra.message.trim()} [${result.check_id.split(".").at(-1) ?? result.check_id}]`,
     file: result.path,
     line: result.start.line,
@@ -54,6 +68,6 @@ export const securityCheck: TurnEndCheck = {
       tools.base,
     );
     if (run.error !== undefined) throw new Error(`opengrep did not start: ${run.error}`);
-    return inScanScope(securityFindings(readSecurity(run.stdout.trim() === "" ? run.stderr : run.stdout)), repo);
+    return inScanScope(securityFindings(readSecurity(run.stdout.trim() === "" ? run.stderr : run.stdout), (path) => repo.read(path)), repo);
   },
 };

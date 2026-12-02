@@ -1,4 +1,5 @@
 import { Node, type Project, type SourceFile } from "ts-morph";
+import { measured } from "../../turn-end/findings.ts";
 import type { Repo } from "../../turn-end/repo.ts";
 import { type CodeScan, findingAt, isShared, productionFiles, scratchProgram } from "../code.ts";
 import { scopeOf } from "../scope.ts";
@@ -53,6 +54,7 @@ export const interfaceCostScan: CodeScan = {
           : [
               findingAt(code, file, {
                 blocking: false,
+                subject: measured(code.pathOf(file), totalCost(cost)),
                 message: `interface cost ${String(totalCost(cost))} (${was}): ${String(cost.exports)} exports, ${String(cost.parameters)} parameters, ${String(cost.flags)} boolean flags. Shared code earns each one by hiding more than it asks`,
                 fix: "deep-modules › Depth",
               }),

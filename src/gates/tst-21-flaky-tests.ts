@@ -1,4 +1,4 @@
-import type { Found, TurnEndCheck } from "../turn-end/findings.ts";
+import { named, type Found, type TurnEndCheck } from "../turn-end/findings.ts";
 import { runnerOff } from "../turn-end/checks/tests.ts";
 import { runProject, testProjects } from "../turn-end/test-runner.ts";
 import type { TestCase } from "../turn-end/test-reports.ts";
@@ -19,6 +19,7 @@ export function flakyTests(runs: readonly (readonly Outcome[])[]): Found[] {
       ? [
           {
             blocking: true,
+            subject: named(test.name),
             message: `this test passed ${String(passed)} times and failed ${String(failed)} times on the same code: ${test.name}. It depends on order, time or something another test left behind: give it its own inputs and a clock it controls`,
             ...(test.file === null ? {} : { file: test.file }),
             fix: "testing › Isolation and speed",

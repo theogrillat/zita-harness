@@ -9,7 +9,7 @@ import { ConfigSchema } from "../../src/config.ts";
 import { memoryJudgements } from "../../src/judged/judgements.ts";
 import type { Judge, Question } from "../../src/judged/judge.ts";
 import { disputeId, keyOf, readDisputes, recordDispute, settleDispute, withDisputes } from "../../src/turn-end/disputes.ts";
-import type { CheckFinding } from "../../src/turn-end/findings.ts";
+import { flaggedCode, type CheckFinding } from "../../src/turn-end/findings.ts";
 import { failedFinding, type CheckRun } from "../../src/turn-end/run.ts";
 import { makeDir, write } from "../helpers.ts";
 
@@ -21,7 +21,7 @@ const cast: CheckFinding = {
   line: 2,
   source: "rule",
   by: "no-blind-casts",
-  quote: "input as User",
+  subject: flaggedCode("input as User"),
   fix: "choose-the-right-state › Only legal states",
 };
 

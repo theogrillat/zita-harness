@@ -1,4 +1,4 @@
-import type { GitCheck } from "../findings.ts";
+import { named, type GitCheck } from "../findings.ts";
 
 /**
  * When a change adds a feature, the files it touched outside that feature and
@@ -17,6 +17,7 @@ export const plugInCostCheck: GitCheck = {
     if (outside.length === 0) return [];
     return newFeatures.map((feature) => ({
       blocking: false,
+      subject: named(feature),
       message: `new feature "${feature}" came with ${String(outside.length)} files changed outside its folders and the registries: ${outside.join(", ")}`,
       fix: "feature-slices › Wired in one place",
     }));

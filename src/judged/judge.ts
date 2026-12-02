@@ -11,7 +11,7 @@
  */
 import { createHash } from "node:crypto";
 import type { Code } from "../code-scans/code.ts";
-import type { CheckFinding } from "../turn-end/findings.ts";
+import type { CheckFinding, Subject } from "../turn-end/findings.ts";
 import type { Repo } from "../turn-end/repo.ts";
 import type { Role } from "../roles.ts";
 import type { Thresholds } from "../thresholds.ts";
@@ -56,6 +56,8 @@ export interface Candidate extends Question {
   summary: string;
   file: string;
   line?: number;
+  /** What it is about, which never names its line: with the check and the file, the finding's identity. */
+  subject: Subject;
   /** Where the fix is, when the judge was given no sections or picked none of them. */
   fix: string;
 }
@@ -119,6 +121,7 @@ function findingOf(candidate: CheckedCandidate, verdict: Verdict, fresh: boolean
     blocking: false,
     message: `${candidate.summary}. ${verdict.reason}`,
     file: candidate.file,
+    subject: candidate.subject,
     ...(candidate.line === undefined ? {} : { line: candidate.line }),
     fix: fixOf(candidate, verdict),
     judged: fresh ? "new" : "known",

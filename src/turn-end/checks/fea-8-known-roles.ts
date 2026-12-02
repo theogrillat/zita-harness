@@ -1,4 +1,5 @@
-import type { GitCheck } from "../findings.ts";
+import { basename } from "node:path";
+import { named, type GitCheck } from "../findings.ts";
 
 /**
  * Every file inside a project's root plays a role, so its path says which
@@ -16,6 +17,7 @@ export const knownRolesCheck: GitCheck = {
       })
       .map((file) => ({
         blocking: true,
+        subject: named(basename(file)),
         message: "this file plays no role in its project. Name it and place it by what it is, so its path says which rules apply",
         file,
         fix: "feature-slices › One shape for every feature",

@@ -1,4 +1,4 @@
-import type { GitCheck } from "../findings.ts";
+import { measured, type GitCheck } from "../findings.ts";
 
 /** Core and platform lines changed by a change that also touches a feature. Tests left out. */
 export const coreChurnCheck: GitCheck = {
@@ -13,6 +13,7 @@ export const coreChurnCheck: GitCheck = {
     return [
       {
         blocking: false,
+        subject: measured("core and platform lines", lines),
         message: `this feature change also changed ${String(lines)} core or platform lines: ${shared.map((file) => file.path).join(", ")}`,
         fix: "feature-slices › Shared on the third use",
       },

@@ -1,6 +1,6 @@
 import { join, relative } from "node:path";
 import { z } from "zod";
-import type { Found, TurnEndCheck } from "../findings.ts";
+import { flaggedCode, named, subjectKey, type Found, type TurnEndCheck } from "../findings.ts";
 import type { Layout } from "../layout.ts";
 import { isSourceFile, readReport, readReportFile } from "../report.ts";
 import { inScanScope } from "../toolbox.ts";
@@ -40,6 +40,8 @@ export function copyPaste(duplicates: readonly Duplicate[], layout: Layout): Fou
     return [
       {
         blocking: true,
+        // Both files and the copied code, its whitespace stripped and hashed: not where either copy starts.
+        subject: named(duplicate.firstFile.name, duplicate.secondFile.name, subjectKey(flaggedCode(duplicate.fragment))),
         message: acrossFeatures
           ? `these ${String(duplicate.lines)} lines now exist in ${String(copies.size)} features. On the third use, move them to shared code and call that`
           : `these ${String(duplicate.lines)} lines are a copy of ${duplicate.firstFile.name}:${String(duplicate.firstFile.start)}. Call the first one, or extract what both need`,

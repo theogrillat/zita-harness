@@ -2,6 +2,7 @@ import { Node, type SourceFile, SyntaxKind } from "ts-morph";
 import { type Code, isShared } from "../../code-scans/code.ts";
 import { changedProductionFiles, excerpt } from "../evidence.ts";
 import type { Candidate, JudgedCheck } from "../judge.ts";
+import { named } from "../../turn-end/findings.ts";
 
 const MAX_WORDS_LISTED = 5;
 
@@ -100,6 +101,7 @@ export const featureInSharedCodeCheck: JudgedCheck = {
               evidence: excerpt(`Shared file, ${path}`, file),
               file: path,
               line: first.getStartLineNumber(),
+              subject: named(feature),
               fix: "deep-modules › General stays general",
             },
           ];

@@ -6,6 +6,7 @@
  * driven through the command seam in `test/push-gates-command.test.ts`.
  */
 import { describe, expect, test } from "vitest";
+import { measured } from "../../src/turn-end/findings.ts";
 import type { Code } from "../../src/code-scans/code.ts";
 import { reasonsToChangeGate } from "../../src/gates/des-15-reasons-to-change.ts";
 import { hotspotsGate } from "../../src/gates/des-22-hotspots.ts";
@@ -72,6 +73,7 @@ describe("TST-7 would a bug make a test fail", () => {
     expect(missedBugs(report, new Map([[FILE, new Set([2, 3, 4])]]), MIN_SCORE)).toEqual([
       {
         blocking: true,
+        subject: measured(FILE, 2),
         file: FILE,
         message:
           "2 of the 3 bugs planted in the new lines break no test (33% caught, 80% needed): line 3 EqualityOperator → `>=`; line 4 EqualityOperator → `false`. Add the case whose expected value each one changes",
@@ -148,7 +150,7 @@ describe("DES-1 lots of work, small interface", () => {
     const report = { files: { [FILE]: { mutants: [mutant(1, "Killed"), mutant(2, "Killed"), mutant(3, "Timeout"), mutant(4, "Survived")] } } };
 
     expect(depths(report, new Map([[FILE, 2]]))).toEqual([
-      { blocking: false, file: FILE, message: "depth 1.5: tests catch 3 planted bugs through an interface that costs 2", fix: "deep-modules › Depth" },
+      { blocking: false, subject: measured(FILE, 1.5), file: FILE, message: "depth 1.5: tests catch 3 planted bugs through an interface that costs 2", fix: "deep-modules › Depth" },
     ]);
   });
 });

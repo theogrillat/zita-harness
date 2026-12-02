@@ -6,7 +6,7 @@
  *
  * It holds what the ported scans read, and grows with the next scan ported.
  */
-import type { Found } from "../turn-end/findings.ts";
+import { flaggedCode, type Found, type Subject } from "../turn-end/findings.ts";
 import type { Code } from "./code.ts";
 
 export type Language = "typescript" | "python";
@@ -18,6 +18,8 @@ export interface ModelFile {
   language: Language;
   /** The line its code starts on, after any leading comments: where a finding on the whole file is placed. */
   line: number;
+  /** Its text, one entry per line: line 1 first. What a finding on a line flags. */
+  lines: readonly string[];
   /** One path through the whole file, plus one for each place it can branch. */
   complexity: number;
   imports: readonly Import[];
@@ -84,7 +86,12 @@ export function testModel(code: Code): ModelFile[] {
   return code.model.filter((file) => code.layout.plays(file.path, "test"));
 }
 
-/** A finding placed on a line of a file. */
-export function findingIn(file: ModelFile, line: number, finding: Omit<Found, "file" | "line">): Found {
-  return { ...finding, file: file.path, line };
+/** The text of a line of a file; empty past its end. */
+export function lineIn(file: ModelFile, line: number): string {
+  return file.lines[line - 1] ?? "";
+}
+
+/** A finding placed on a line of a file. Its subject is that line's code unless the finding gives its own, such as a measure. */
+export function findingIn(file: ModelFile, line: number, finding: Omit<Found, "file" | "line" | "subject"> & { subject?: Subject }): Found {
+  return { subject: flaggedCode(lineIn(file, line)), ...finding, file: file.path, line };
 }
