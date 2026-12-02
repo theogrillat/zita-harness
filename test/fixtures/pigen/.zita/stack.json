@@ -3,6 +3,10 @@
   "projects": {
     "server": {
       "language": "typescript",
+      "typeConfig": "../tsconfig.json",
+      "types": {
+        "compiler": "../../../node_modules/typescript"
+      },
       "tests": {
         "command": [
           "../../../node_modules/.bin/vitest",
@@ -37,6 +41,10 @@
     },
     "web": {
       "language": "typescript",
+      "typeConfig": "../tsconfig.json",
+      "types": {
+        "compiler": "../../../node_modules/typescript"
+      },
       "tests": {
         "command": [
           "../../../node_modules/.bin/vitest",
@@ -71,6 +79,14 @@
     },
     "packages": {
       "language": "typescript",
+      "typeConfig": [
+        "catalog/tsconfig.json",
+        "protocol/tsconfig.json",
+        "ui/tsconfig.json"
+      ],
+      "types": {
+        "compiler": "../node_modules/typescript"
+      },
       "tests": {
         "command": [
           "../node_modules/.bin/vitest",

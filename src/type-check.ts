@@ -1,19 +1,24 @@
 /**
  * The per-edit type check (BLD-1): the type errors in the file an edit touched.
  *
- * A TypeScript project is the nearest `tsconfig.json` above the file that
+ * Nothing is guessed from the files: `.zita/stack.json` says which role-map
+ * projects are TypeScript, and names the compiler configs each is read with
+ * (`typeConfig`) and the compiler package to load (`types.compiler`). A file's
+ * TypeScript project is the first config named for its role-map project that
  * includes it, following its project references. Each project is checked with
- * its own compiler settings and, when the project has it installed, its own
- * TypeScript; zita's bundled one is the fallback. The project's typed program
- * is loaded on the first edit in it and kept for the session, so a later check
- * only rereads what changed. A file that no project includes is skipped.
+ * its own compiler settings and the compiler the stack names for it; zita's
+ * own is used when it names none. The project's typed program is loaded on the
+ * first edit in it and kept for the session, so a later check only rereads
+ * what changed. A file that no named config includes is skipped.
  */
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, extname, join, relative, resolve, sep } from "node:path";
+import { dirname, extname, relative, resolve, sep } from "node:path";
 import type * as TS from "typescript";
 import { findCheck, type CheckDefinition } from "./checks.ts";
+import { placeOf, type RoleMap } from "./roles.ts";
+import { typeConfigsFor, type TypedProject } from "./stack.ts";
 
 type TypeScript = typeof TS;
 
@@ -33,14 +38,12 @@ export function isTypeScriptFile(file: string): boolean {
   return EXTENSIONS.has(extname(file).toLowerCase()) && !file.endsWith(".d.ts");
 }
 
-/** Which TypeScript checks a project. */
-export interface TypeScriptOrigin {
-  version: string;
-  /** The folder the `typescript` package was loaded from. */
-  path: string;
-  /** `project` when resolved from the project's own dependencies, `zita` for zita's bundled one. */
-  from: "project" | "zita";
-}
+/** Which TypeScript checks a project, and the folder its package was loaded from. */
+export type TypeScriptOrigin =
+  /** The package the project's `types.compiler` names. */
+  | { from: "project"; version: string; path: string }
+  /** zita's own. `unloadable` is the package `types.compiler` names, when it could not be loaded; null when none is named. */
+  | { from: "zita"; version: string; path: string; unloadable: string | null };
 
 interface Loaded {
   ts: TypeScript;
@@ -49,40 +52,43 @@ interface Loaded {
   registry: TS.DocumentRegistry;
 }
 
-/** Each TypeScript loaded in this process, by where it came from and its entry file. */
-const modules = new Map<string, Loaded>();
+/** The folder of zita's own TypeScript package. */
+const OWN = dirname(createRequire(import.meta.url).resolve("typescript/package.json"));
 
-function load(entry: string, from: TypeScriptOrigin["from"]): Loaded | null {
-  const known = modules.get(`${from}:${entry}`);
+/** Each TypeScript package loaded in this process, by its folder. One that did not load is tried again: it may be installed since. */
+const packages = new Map<string, { ts: TypeScript; registry: TS.DocumentRegistry }>();
+
+function load(folder: string): { ts: TypeScript; registry: TS.DocumentRegistry } | null {
+  const known = packages.get(folder);
   if (known !== undefined) return known;
   try {
-    const ts = createRequire(import.meta.url)(entry) as TypeScript;
+    const ts = createRequire(import.meta.url)(folder) as TypeScript;
     if (typeof ts.createLanguageService !== "function" || typeof ts.version !== "string") return null;
-    let path = dirname(entry);
-    while (!existsSync(join(path, "package.json")) && dirname(path) !== path) path = dirname(path);
-    const loaded = { ts, origin: { version: ts.version, path, from }, registry: ts.createDocumentRegistry() };
-    modules.set(`${from}:${entry}`, loaded);
+    const loaded = { ts, registry: ts.createDocumentRegistry() };
+    packages.set(folder, loaded);
     return loaded;
   } catch {
+    // Not a package that loads: the caller falls back.
     return null;
   }
 }
 
-/** The TypeScript for a project in `dir`: the project's own when it resolves from there, else zita's. */
-export function typeScriptFor(dir: string): Loaded {
-  try {
-    const entry = createRequire(join(dir, "package.json")).resolve("typescript");
-    const own = load(entry, "project");
-    if (own !== null) return own;
-  } catch {
-    // The project has no TypeScript of its own.
-  }
-  return load(createRequire(import.meta.url).resolve("typescript"), "zita")!;
+/**
+ * The TypeScript a project is checked with: the package in the folder
+ * `compiler` (the project's `types.compiler`) when it loads, else zita's own.
+ */
+export function typeScriptFor(compiler: string | null): Loaded {
+  const named = compiler === null ? null : load(resolve(compiler));
+  if (compiler !== null && named !== null) return { ...named, origin: { from: "project", version: named.ts.version, path: resolve(compiler) } };
+  const own = load(OWN)!;
+  return { ...own, origin: { from: "zita", version: own.ts.version, path: OWN, unloadable: compiler } };
 }
 
 /** How `/zita status` names a TypeScript. */
 export function describeOrigin(origin: TypeScriptOrigin): string {
-  return `TypeScript ${origin.version} (${origin.from === "project" ? "the project's" : "zita's own: the project has none"}, ${origin.path})`;
+  if (origin.from === "project") return `TypeScript ${origin.version} (the project's types.compiler, ${origin.path})`;
+  const why = origin.unloadable === null ? "no types.compiler set" : `types.compiler ${origin.unloadable} could not be loaded`;
+  return `TypeScript ${origin.version} (zita's own: ${why}, ${origin.path})`;
 }
 
 /** One type error in the checked file. */
@@ -98,7 +104,7 @@ export interface TypeError {
 
 /** What a project looks like to `/zita status`. */
 export interface ProjectInfo {
-  /** The project's `tsconfig.json`. */
+  /** The project's compiler config. */
   config: string;
   typescript: TypeScriptOrigin;
   files: number;
@@ -155,19 +161,34 @@ function diskVersion(file: string): string {
 }
 
 /**
- * The session's TypeScript projects under `base`. Each is loaded on the first
- * check of a file in it and kept until `dispose`.
+ * The session's TypeScript projects: the configs the stack names for the role
+ * map's projects, and the projects those reference. Each is loaded on the
+ * first check of a file in it and kept until `dispose`.
  */
 export class TypeCheck {
   private readonly projects = new Map<string, Project>();
   private readonly configs = new Map<string, TS.ParsedCommandLine | null>();
   /** The files each read config includes, resolved. */
   private readonly members = new Map<string, ReadonlySet<string>>();
+  /** The compiler package each config is read with, by config: the one named for its project, or for the project that references it; null for zita's own. */
+  private readonly compilers = new Map<string, string | null>();
 
   private readonly base: string;
+  private readonly roles: RoleMap;
+  private readonly typed: readonly TypedProject[];
+  /** Every config the stack names, resolved, in the role map's order. */
+  readonly named: readonly string[];
 
-  constructor(base: string) {
-    this.base = base;
+  constructor(roles: RoleMap, typed: readonly TypedProject[]) {
+    this.base = roles.base;
+    this.roles = roles;
+    this.typed = typed;
+    for (const project of typed)
+      for (const config of project.configs) {
+        const file = resolve(this.base, config);
+        if (!this.compilers.has(file)) this.compilers.set(file, project.compiler === null ? null : resolve(this.base, project.compiler));
+      }
+    this.named = [...this.compilers.keys()];
   }
 
   /** The projects loaded so far, in load order. */
@@ -183,9 +204,20 @@ export class TypeCheck {
     this.members.clear();
   }
 
+  /** The configs `file` may be read with, in the order they are tried: those the stack names for its role-map project. */
+  private candidates(file: string): string[] {
+    const path = relative(this.base, file).split(sep).join("/");
+    return typeConfigsFor(this.typed, placeOf(this.roles, path).project).map((config) => resolve(this.base, config));
+  }
+
+  /** The TypeScript `config` is read with. */
+  private compilerOf(config: string): Loaded {
+    return this.projects.get(config)?.loaded ?? typeScriptFor(this.compilers.get(config) ?? null);
+  }
+
   /**
    * The type errors in `file` (absolute) when its text is `source`. `null`
-   * when the file is not TypeScript or no project under the base includes it.
+   * when the file is not TypeScript or no config named for it includes it.
    */
   check(file: string, source: string): TypeCheckResult | null {
     if (!isTypeScriptFile(file) || !this.inside(file)) return null;
@@ -209,14 +241,23 @@ export class TypeCheck {
   }
 
   /**
-   * The `tsconfig.json` of the project holding `file` (absolute): the one the
-   * per-edit check would use. For a file that no longer exists, the nearest
-   * `tsconfig.json` above it under the base. `null` when there is none.
+   * The configs of the projects holding `file` (absolute): the one the
+   * per-edit check would use. For a file that no longer exists, every config
+   * named for its role-map project, or, for a file in no project, the named
+   * configs in a folder above it. Empty when there is none.
    */
-  projectOf(file: string): string | null {
-    if (!this.inside(file)) return null;
-    if (existsSync(file)) return isTypeScriptFile(file) ? this.configFor(file) : null;
-    return this.configsAbove(file)[0] ?? null;
+  projectsOf(file: string): string[] {
+    if (!this.inside(file)) return [];
+    if (existsSync(file)) return isTypeScriptFile(file) ? [this.configFor(file)].flatMap((config) => config ?? []) : [];
+    const path = relative(this.base, file).split(sep).join("/");
+    const candidates = this.candidates(file);
+    if (placeOf(this.roles, path).project !== null) return candidates;
+    return candidates.filter((config) => !relative(dirname(config), file).startsWith(".."));
+  }
+
+  /** How many files `config` includes; `null` when it cannot be read. */
+  filesIn(config: string): number | null {
+    return this.parse(resolve(config), false)?.fileNames.length ?? null;
   }
 
   /** `configs` and every project they reference, at any depth, that exists. */
@@ -268,10 +309,10 @@ export class TypeCheck {
     return path !== "" && !path.startsWith(`..${sep}`) && path !== ".." && !path.split(sep).includes(".zita");
   }
 
-  /** The tsconfig, read with the TypeScript of its folder; `null` when it cannot be read. `fresh` reads it again. */
+  /** The config, read with its project's TypeScript; `null` when it cannot be read. `fresh` reads it again. */
   private parse(config: string, fresh: boolean): TS.ParsedCommandLine | null {
     if (!fresh && this.configs.has(config)) return this.configs.get(config)!;
-    const { ts } = this.projects.get(config)?.loaded ?? typeScriptFor(dirname(config));
+    const { ts } = this.compilerOf(config);
     let parsed: TS.ParsedCommandLine | null = null;
     try {
       parsed = ts.getParsedCommandLineOfConfigFile(config, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => undefined }) ?? null;
@@ -310,29 +351,19 @@ export class TypeCheck {
     return null;
   }
 
-  /** The projects a read config references, resolved, that exist. */
+  /** The projects a read config references, resolved, that exist. A referenced project is read with the compiler of the one that references it, unless the stack names it too. */
   private references(config: string): string[] {
     const parsed = this.configs.get(config);
-    const ts = this.projects.get(config)?.loaded.ts ?? typeScriptFor(dirname(config)).ts;
-    return (parsed?.projectReferences ?? []).map((reference) => resolve(ts.resolveProjectReferencePath(reference))).filter((target) => existsSync(target));
+    const { ts } = this.compilerOf(config);
+    const targets = (parsed?.projectReferences ?? []).map((reference) => resolve(ts.resolveProjectReferencePath(reference))).filter((target) => existsSync(target));
+    for (const target of targets) if (!this.compilers.has(target)) this.compilers.set(target, this.compilers.get(config) ?? null);
+    return targets;
   }
 
-  /** Every `tsconfig.json` in the folders from `file`'s up to the base, nearest first. */
-  private configsAbove(file: string): string[] {
-    const found: string[] = [];
-    let dir = dirname(file);
-    for (;;) {
-      const config = join(dir, "tsconfig.json");
-      if (existsSync(config)) found.push(config);
-      if (dir === this.base || dirname(dir) === dir || relative(this.base, dir).startsWith("..")) return found;
-      dir = dirname(dir);
-    }
-  }
-
-  /** The nearest `tsconfig.json` above `file`, up to the base, that includes it or references a project that does. */
+  /** The first config named for `file` that includes it or references a project that does. */
   private configFor(file: string): string | null {
     const seen = new Set<string>();
-    for (const config of this.configsAbove(file)) {
+    for (const config of this.candidates(file)) {
       const found = this.holder(config, file, seen);
       if (found !== null) return found;
     }
@@ -343,7 +374,7 @@ export class TypeCheck {
     const parsed = this.parse(config, false);
     if (parsed === null) return null;
     const started = performance.now();
-    const loaded = typeScriptFor(dirname(config));
+    const loaded = this.compilerOf(config);
     const { ts } = loaded;
     const overlay = new Map<string, { text: string; version: string }>();
     /** The config as last read: a new file it includes joins the program. */

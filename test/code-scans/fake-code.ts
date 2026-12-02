@@ -6,7 +6,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Project, ts } from "ts-morph";
 import { type Code, codeOf, isJudged } from "../../src/code-scans/code.ts";
-import { isJudgedPython, isPythonSource, withPython } from "../../src/code-scans/python.ts";
+import { isJudgedPython, isPythonSource } from "../../src/code-scans/python.ts";
+import { withStack } from "../../src/code-scans/stack.ts";
 import type { RoleMap } from "../../src/roles.ts";
 import { parseStack } from "../../src/stack.ts";
 import { readPython } from "../../src/code-scans/read-python.ts";
@@ -27,7 +28,7 @@ export const PYTHON_STACK = readFileSync(join(import.meta.dirname, "..", "fixtur
 
 /** Code settings with the Python fixture's stack, read against `roles`. */
 export function pythonSettings(roles: RoleMap): CodeSettings {
-  return withPython(codeSettings(null), parseStack(PYTHON_STACK, roles));
+  return withStack(codeSettings(null), parseStack(PYTHON_STACK, roles), roles);
 }
 
 /**

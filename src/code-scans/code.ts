@@ -3,9 +3,10 @@
  * the language-neutral model (`model.ts`) the ported scans read.
  *
  * The scans judge the TypeScript files that play a role in the role map, and
- * the Python files that do, under a Python project. Python is read into the
- * model only: it has no typed program. Each TypeScript
- * file is typed with the settings of its own TypeScript project. Projects that
+ * the Python files that do, each under a project `.zita/stack.json` gives that
+ * language. Python is read into the model only: it has no typed program. Each
+ * TypeScript file is typed with the settings of its own TypeScript project,
+ * among the configs the stack names (`typeConfig`). Projects that
  * type code the same way share one program, so a scan follows a call or a type
  * from any of their files to any other. A name is matched across programs by
  * where it is declared.
@@ -23,7 +24,7 @@ import type { ModelFile } from "./model.ts";
 import { isJudgedPython } from "./python.ts";
 import { readPython } from "./read-python.ts";
 import { readTypeScript } from "./read-typescript.ts";
-import { isTypeScriptSource, TypeScriptProjects, typingKey } from "./typescript.ts";
+import { isTypeScriptSource, TypeScriptProjects, typeScriptProjects, typingKey } from "./typescript.ts";
 
 /** The parsed code a scan reads. Paths are relative to the role map's base. */
 export interface Code {
@@ -171,12 +172,13 @@ function missingTypedPackages(project: Project, typedPackages: ReadonlySet<strin
 
 /**
  * Parses the judged files of `paths` (relative to `base`) from disk, each with
- * its own TypeScript project's settings. A file no `tsconfig.json` includes is
- * not TypeScript to the scans and is left out.
+ * its own TypeScript project's settings. A file that no config the stack names
+ * for its role-map project includes is not TypeScript to the scans and is left
+ * out.
  */
 export function loadCode(base: string, paths: readonly string[], layout: Layout, settings: CodeSettings): Code {
   const root = realpathSync(base);
-  const projects = new TypeScriptProjects(root);
+  const projects = new TypeScriptProjects(root, typeScriptProjects(settings), layout);
   const typedPackages = new Set(settings.typedPackages);
   const resolver = resolverFor(root, projects, typedPackages);
   const programs = new Map<string, { project: Project; files: string[] }>();

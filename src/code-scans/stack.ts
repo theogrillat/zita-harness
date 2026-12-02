@@ -1,0 +1,46 @@
+/**
+ * What the code scans take from `.zita/stack.json`: which role-map projects
+ * are TypeScript or Python, and what each is read with.
+ */
+import type { CodeSettings } from "../config.ts";
+import type { RoleMap } from "../roles.ts";
+import { notTypeScript, type Stack } from "../stack.ts";
+import { codeSettings } from "../config.ts";
+import { pythonProjects, type Reach, reachOf, withPython } from "./python.ts";
+import { projectsNotTypeScript, withTypeScript } from "./typescript.ts";
+
+/** The code settings with the stack's TypeScript and Python projects. Without them, no file is read in that language. */
+export function withStack(settings: CodeSettings, stack: Stack, roles: RoleMap): CodeSettings {
+  return withPython(withTypeScript(settings, stack, roles), stack);
+}
+
+/** Where the stack lets the checks read: the projects it leaves unread as TypeScript, and the ones it says are Python. */
+export interface Languages {
+  projects: number;
+  notTypeScript: readonly string[];
+  python: readonly string[];
+}
+
+/** Which role-map projects the stack leaves unread as TypeScript, and which it says are Python. */
+export function languagesOf(stack: Stack, roles: RoleMap): Languages {
+  const read = withStack(codeSettings(null), stack, roles);
+  return { projects: roles.projects.length, notTypeScript: projectsNotTypeScript(roles, read), python: pythonProjects(read) };
+}
+
+/** Where check `id` reads among the projects. */
+export function reachIn(id: string, languages: Languages): Reach {
+  return reachOf(id, languages.projects, languages.notTypeScript, languages.python);
+}
+
+/**
+ * Why a check that reads only TypeScript, such as the type check, reads
+ * nothing here: the stack settings to write, or that the projects are Python.
+ * Null when the stack names a TypeScript project.
+ */
+export function typeScriptOff(stack: Stack, roles: RoleMap): string | null {
+  const languages = languagesOf(stack, roles);
+  if (languages.notTypeScript.length < languages.projects) return null;
+  if (languages.projects === 0) return "no project in roles.json";
+  const unset = languages.notTypeScript.filter((project) => !languages.python.includes(project));
+  return unset.length > 0 ? notTypeScript(stack, unset).tag : "not read in Python yet";
+}

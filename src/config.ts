@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import type { TypedProject } from "./stack.ts";
 
 /** The one file zita reads from a repo's `.zita/` directory. */
 export const CONFIG_FILE = "zita.json";
@@ -52,10 +53,10 @@ export type PythonIdioms = Readonly<Record<"testCalls" | "assertCalls" | "callAs
 
 /**
  * The repo's library names for the code scans, every list present. `python`
- * comes from `.zita/stack.json` when it names a Python project; without it,
- * no file is read as Python.
+ * and `typescript` come from `.zita/stack.json`: the projects it says are in
+ * each language. Without one, no file is read in that language.
  */
-export type CodeSettings = Readonly<z.infer<typeof CodeSchema>> & { readonly python?: PythonCode };
+export type CodeSettings = Readonly<z.infer<typeof CodeSchema>> & { readonly python?: PythonCode; readonly typescript?: readonly TypedProject[] };
 
 /** The code settings of a config, an absent list read as empty. */
 export function codeSettings(config: ZitaConfig | null): CodeSettings {
