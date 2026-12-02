@@ -89,7 +89,7 @@ describe("zita applied", () => {
     write(copy, "rules/functional-core/arc-16.yml", ARC_16_RULE);
     write(copy, "lint.json", JSON.stringify({ rules: { noConsole: { check: "ARC-16", roles: ["domain"], exceptRoles: ["test"] } } }));
     write(copy, "reviewers.json", JSON.stringify({ reviewers: { declarative: { note: "The declarative forms here are map and reduce." } } }));
-    write(copy, "checks.json", manifest({ "ARC-16": { status: "pending", reason: "the repo goes against the paradigm: age.ts reads the clock" } }));
+    write(copy, "checks.json", manifest({ "ARC-16": { status: "applied", reason: "rule arc-16-no-clock-in-domain and lint noConsole" } }));
     const before = listFiles(root);
 
     const { code, stdout } = run(join(root, "src"), "applied", "functional-core", copy);
@@ -97,11 +97,15 @@ describe("zita applied", () => {
     expect(stdout).toContain(`functional-core: the applied part in ${copy}, against the repo at ${root}.`);
     expect(stdout).toContain(`Paradigm: ${paradigmFile("functional-core")} (zita's; never changed by the alignment)`);
     expect(stdout).toContain(`Applied text: ${join(copy, "skills/functional-core.md")}: valid, 1 line, trigger words: domain folder.`);
-    expect(stdout).toContain("  ARC-16 Pure domain: pending\n");
+    expect(stdout).toContain("  ARC-16 Pure domain: applied\n");
     expect(stdout).toContain(
       "    evidence: rule arc-16-no-clock-in-domain [TypeScript] (can run), lint noConsole (can run); zita has no check of its own for it\n",
     );
-    expect(stdout).toContain("    the repo goes against it today: rule arc-16-no-clock-in-domain: 1 place, lint noConsole: 1 place\n");
+    // Applied with old code against it: the places are counted for the baseline, and nothing is set against the evidence.
+    expect(stdout).toContain(
+      "    the repo goes against it today: rule arc-16-no-clock-in-domain: 1 place, lint noConsole: 1 place\n    applied; 2 places go into the baseline\n",
+    );
+    expect(stdout).not.toContain("    ! ");
     expect(stdout).toContain("  ok    arc-16-no-clock-in-domain (ARC-16) [TypeScript]: roles: domain; except: test\n");
     expect(stdout).toContain("      fixtures: 1 invalid example and 1 valid example, each behaves\n");
     // The test file plays domain and test: the rule's exceptRoles keep it out.
@@ -112,25 +116,37 @@ describe("zita applied", () => {
     expect(stdout).toContain("  ui-text-in-core (ARC-17): can run;");
     expect(stdout).toContain("    note: none yet\n");
     expect(stdout).toContain("Where the repo goes against these IDs today (1):\n- ARC-16: rule arc-16-no-clock-in-domain: 1 place, lint noConsole: 1 place\n");
-    expect(stdout).toContain(`${String(skillChecks(SKILLS.find((skill) => skill.name === "functional-core")!).length)} check IDs: 0 applied,`);
+    expect(stdout).toContain(`${String(skillChecks(SKILLS.find((skill) => skill.name === "functional-core")!).length)} check IDs: 1 applied,`);
     expect(stdout).toContain("Nothing would be refused or flagged.");
     expect(listFiles(root)).toEqual(before);
   });
 
-  test("an ID set applied while the repo goes against it is set against the evidence", () => {
+  test("an ID applied while its rule flags the repo's code is not flagged: it exits 0 and prints how many places go into the baseline", () => {
     const root = repo();
     const copy = copyOf(root);
     write(copy, "rules/functional-core/arc-16.yml", ARC_16_RULE);
     write(copy, "checks.json", manifest({ "ARC-16": { status: "applied", reason: "rule arc-16-no-clock-in-domain" } }));
     const { code, stdout } = run(root, "applied", "functional-core", copy);
     expect(code).toBe(0);
-    expect(stdout).toContain(
-      "    ! applied, but the repo goes against it today: make it pending, with where, until the code is fixed; if something else already enforced it, ask the developer.\n",
-    );
-    expect(stdout).toContain("Status against evidence (1):\n- ARC-16: applied, but the repo goes against it today");
+    expect(stdout).toContain("    the repo goes against it today: rule arc-16-no-clock-in-domain: 1 place\n    applied; 1 place goes into the baseline\n");
+    expect(stdout).not.toContain("    ! ");
+    expect(stdout).not.toContain("Status against evidence");
+    expect(stdout).toContain("Nothing would be refused or flagged.");
   });
 
-  test("once the code is fixed, the rule flags nothing and the ID can be applied", () => {
+  test("an ID that is not applied shows where the repo goes against it, and no baseline count: only applied checks are recorded", () => {
+    const root = repo();
+    const copy = copyOf(root);
+    write(copy, "rules/functional-core/arc-16.yml", ARC_16_RULE);
+    write(copy, "checks.json", manifest({ "ARC-16": { status: "pending", reason: "not decided yet: proposed applied, rule arc-16-no-clock-in-domain" } }));
+    const { code, stdout } = run(root, "applied", "functional-core", copy);
+    expect(code).toBe(0);
+    expect(stdout).toContain("  ARC-16 Pure domain: pending, not decided yet\n");
+    expect(stdout).toContain("    the repo goes against it today: rule arc-16-no-clock-in-domain: 1 place\n");
+    expect(stdout).not.toContain("into the baseline");
+  });
+
+  test("an applied ID whose rule flags nothing in the repo puts nothing into the baseline", () => {
     const root = repo();
     write(root, "src/domain/age.ts", "export function age(born: Date, now: Date): number {\n  return now.getTime() - born.getTime();\n}\n");
     write(root, ".zita/rules/functional-core/arc-16.yml", ARC_16_RULE);
@@ -141,6 +157,7 @@ describe("zita applied", () => {
     expect(stdout).toContain("      in the repo today: flags nothing\n");
     expect(stdout).toContain("Where the repo goes against these IDs today (0):\n  nowhere a rule or lint rule here can see\n");
     expect(stdout).not.toContain("    ! ");
+    expect(stdout).not.toContain("into the baseline");
     expect(stdout).toContain(`Applied text: ${join(root, ".zita/skills/functional-core.md")} does not exist yet: the skill is served as its paradigm alone.`);
   });
 

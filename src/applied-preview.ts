@@ -9,7 +9,8 @@
  * (a copy holding a proposal, or `.zita/` itself), and the role map from the
  * repo's own `.zita/`. For each rule it runs the fixtures, and for each rule
  * and lint rule it shows where the repo's code is flagged today: where the
- * repo goes against the paradigm.
+ * repo goes against the paradigm. That never holds a status back: an applied
+ * ID shows how many of those places go into the baseline.
  *
  * `zita applied <skill> [dir]` prints it.
  */
@@ -189,9 +190,10 @@ function appliedLines(sources: AppliedSources): { lines: string[]; problem: stri
 /**
  * The preview of one skill's applied part. Per check ID of the skill: its
  * status and reason, the evidence (with the folder's enforcers), where the
- * repo's code is flagged today, and a `!` line where the status and the
- * evidence disagree. Then the reviewers, rules and lint rules on those IDs,
- * each rule with its fixtures run.
+ * repo's code is flagged today (for an applied ID, with how many places go
+ * into the baseline), and a `!` line where the status and the evidence
+ * disagree. Then the reviewers, rules and lint rules on those IDs, each rule
+ * with its fixtures run.
  */
 export function previewApplied(sources: AppliedSources): AppliedPreview {
   const { skill, dir, roles, manifest, rules, lint, flags } = sources;
@@ -212,8 +214,8 @@ export function previewApplied(sources: AppliedSources): AppliedPreview {
     const places = [
       ...ownRules.filter((rule) => rule.check.id === id).map((rule) => ({ name: `rule ${rule.id}`, flagged: flags.rules.get(rule.id) })),
       ...ownLint.filter((rule) => rule.check.id === id).map((rule) => ({ name: `lint ${rule.name}`, flagged: lintFlags?.get(rule.name) })),
-    ].filter((entry) => (entry.flagged?.places ?? 0) > 0);
-    return places.map((entry) => `${entry.name}: ${plural(entry.flagged!.places, "place")}`);
+    ];
+    return places.map((entry) => ({ name: entry.name, places: entry.flagged?.places ?? 0 })).filter((entry) => entry.places > 0);
   };
 
   // The check IDs.
@@ -229,14 +231,13 @@ export function previewApplied(sources: AppliedSources): AppliedPreview {
     if (entry !== undefined) lines.push(`    evidence: ${describeEvidence(entry)}`);
     const flaggedBy = against(row.check.id);
     if (flaggedBy.length > 0) {
-      lines.push(`    the repo goes against it today: ${flaggedBy.join(", ")}`);
-      goesAgainst.push(`${row.check.id}: ${flaggedBy.join(", ")}`);
+      const where = flaggedBy.map((by) => `${by.name}: ${plural(by.places, "place")}`).join(", ");
+      lines.push(`    the repo goes against it today: ${where}`);
+      goesAgainst.push(`${row.check.id}: ${where}`);
+      // Old code never holds an applied status back: a person records it in the baseline.
+      if (row.status === "applied") lines.push(`    applied; ${plural(flaggedBy.reduce((sum, by) => sum + by.places, 0), "place goes", "places go")} into the baseline`);
     }
-    const problem =
-      (entry === undefined ? null : disagreement(row, entry)) ??
-      (row.status === "applied" && flaggedBy.length > 0
-        ? "applied, but the repo goes against it today: make it pending, with where, until the code is fixed; if something else already enforced it, ask the developer."
-        : null);
+    const problem = entry === undefined ? null : disagreement(row, entry);
     if (problem !== null) {
       lines.push(`    ! ${problem}`);
       disagreements.push(`${row.check.id}: ${problem}`);
