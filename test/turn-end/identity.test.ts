@@ -16,6 +16,7 @@ import { outputsNotCallsScan } from "../../src/code-scans/scans/tst-14-outputs-n
 import { depths } from "../../src/gates/mutation.ts";
 import { reuseWhatExistsCheck } from "../../src/judged/checks/sim-6-reuse-what-exists.ts";
 import { loadRules } from "../../src/rules.ts";
+import { emptyStack } from "../../src/stack.ts";
 import { DEFAULT_THRESHOLDS } from "../../src/thresholds.ts";
 import { vagueFileNamesCheck } from "../../src/turn-end/checks/des-20-vague-file-names.ts";
 import { featureGrowthCheck } from "../../src/turn-end/checks/fea-10-feature-growth.ts";
@@ -146,7 +147,7 @@ describe("rules at a gate", () => {
     const { rules } = await loadRules(join(root, ".zita"));
     const roles = mapOf([{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }]);
     const find = async (source: string) => {
-      const run = await runCodeChecks(fakeRepo({ head: { "src/user.ts": source } }), roles, { rules, lint: [], ruff: null, lintOff: [], types: { kind: "not applied" } });
+      const run = await runCodeChecks(fakeRepo({ head: { "src/user.ts": source } }), roles, { rules, lint: [], ruff: null, lintOff: [], types: { kind: "not applied" }, stack: emptyStack(join(root, ".zita")) });
       return run.findings.map(identityOf);
     };
     const [first] = await find("const user = input as User;");

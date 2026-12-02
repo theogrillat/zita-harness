@@ -4,7 +4,7 @@
  * find is kept by base commit and by the check's fingerprint.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { BASE_RUN_FILE, baseRunner, withBaseTree } from "../../src/turn-end/base-run.ts";
@@ -143,8 +143,8 @@ describe("the run on the base commit", () => {
 
     const answers = await run(["SIM-1", "DAT-6"]);
 
-    // The dead-code check needs a package manifest in the folder holding .zita/, and the base commit has none.
-    expect(answers.get("SIM-1")).toEqual({ kind: "failed", reason: expect.stringContaining("there is no package.json in ") });
+    // The dead-code check reads the code from a manifest the stack lists, and it lists none.
+    expect(answers.get("SIM-1")).toEqual({ kind: "failed", reason: "not set in .zita/stack.json: projects.<p>.manifests (run the stack stage of /zita align-harness)" });
     expect(answers.get("DAT-6")).toMatchObject({ kind: "ran" });
     const kept = JSON.parse(readFileSync(join(place.stateDir, BASE_RUN_FILE), "utf8")) as { checks: Record<string, unknown> };
     expect(Object.keys(kept.checks)).toEqual(["DAT-6"]);
@@ -169,20 +169,70 @@ describe("the run on the base commit", () => {
 });
 
 describe("a copy of the base commit", () => {
-  test("holds that commit's files and the working tree's installed packages, linked", async () => {
+  test("holds that commit's files and the folders the working tree's stack lists as installed, linked; a folder it does not list is not there", async () => {
     const place = repo();
-    write(place.base, "package.json", '{"name":"app"}');
+    write(place.base, ".gitignore", "node_modules\n.venv\nvendor\n");
     git(place.gitRoot, "add", "-A");
-    git(place.gitRoot, "commit", "-qm", "manifest");
+    git(place.gitRoot, "commit", "-qm", "ignore");
     const commit = git(place.gitRoot, "rev-parse", "HEAD");
+    // Written since the base commit, and not committed: the copy reads the .zita/ of the working tree.
+    write(place.base, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { installed: ["node_modules", ".venv"] } } }));
     write(place.base, "node_modules/left-pad/index.js", "module.exports = 1;\n");
+    write(place.base, ".venv/lib/site/pytest.py", "run = 1\n");
+    write(place.base, "vendor/tool.js", "run();\n");
     write(place.base, "src/orders.ts", "changed since\n");
 
     await withBaseTree(place, commit, (copy) => {
       expect(readFileSync(join(copy.gitRoot, "src/orders.ts"), "utf8")).toBe("export const a = input as Order;\n");
       expect(readFileSync(join(copy.gitRoot, "node_modules/left-pad/index.js"), "utf8")).toBe("module.exports = 1;\n");
+      expect(readFileSync(join(copy.gitRoot, ".venv/lib/site/pytest.py"), "utf8")).toBe("run = 1\n");
+      expect(existsSync(join(copy.gitRoot, "vendor"))).toBe(false);
       expect(existsSync(join(copy.zitaDir, "rules/casts.yml"))).toBe(true);
       return Promise.resolve();
     });
+  });
+
+  test("with no installed folder listed, none is linked: nothing is found by its name", async () => {
+    const place = repo();
+    write(place.base, "package.json", '{"name":"app"}');
+    git(place.gitRoot, "add", "-A");
+    git(place.gitRoot, "commit", "-qm", "manifest");
+    write(place.base, "node_modules/left-pad/index.js", "module.exports = 1;\n");
+
+    await withBaseTree(place, git(place.gitRoot, "rev-parse", "HEAD"), (copy) => {
+      expect(existsSync(join(copy.gitRoot, "node_modules"))).toBe(false);
+      return Promise.resolve();
+    });
+  });
+});
+
+describe("a tool in an installed folder that is not node_modules", () => {
+  /** A project whose tests run with a program in `.venv/`, a folder git ignores: it reports one failed test. */
+  function venvRepo(installed: string[] | undefined) {
+    const place = repo();
+    write(place.base, ".gitignore", ".venv\n");
+    git(place.gitRoot, "add", "-A");
+    git(place.gitRoot, "commit", "-qm", "ignore");
+    write(place.base, ".zita/checks.json", JSON.stringify({ checks: { "BLD-2": { status: "applied" } } }));
+    write(place.base, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { language: "python", tests: { command: [".venv/bin/run-tests", "{junit}"] }, installed } } }));
+    const report = '<testsuites><testsuite name="s"><testcase classname="tests.test_orders" name="test_total" time="0.001"><failure message="assert 1 == 2">x</failure></testcase></testsuite></testsuites>';
+    chmodSync(write(place.base, ".venv/bin/run-tests", `#!/bin/sh\nprintf '%s' '${report}' > "$1"\n`), 0o755);
+    return { ...place, commit: git(place.gitRoot, "rev-parse", "HEAD") };
+  }
+
+  test("runs on the base commit once the stack lists the folder: the tests of a project whose runner sits in a virtual environment", async () => {
+    const place = venvRepo([".venv"]);
+
+    const answers = await baseRunner({ ...place, commit: () => place.commit, fingerprint: () => "f1" })(["BLD-2"]);
+
+    expect(answers.get("BLD-2")).toMatchObject({ kind: "ran", findings: [{ file: "", count: 1 }] });
+  });
+
+  test("is not in the copy while the folder is not listed: the check could not run there, and says which program is missing", async () => {
+    const place = venvRepo(undefined);
+
+    const answers = await baseRunner({ ...place, commit: () => place.commit, fingerprint: () => "f1" })(["BLD-2"]);
+
+    expect(answers.get("BLD-2")).toEqual({ kind: "failed", reason: expect.stringContaining("the test command of app: its program .venv/bin/run-tests is not found at ") });
   });
 });

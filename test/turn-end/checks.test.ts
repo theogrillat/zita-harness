@@ -22,8 +22,25 @@ import { frontDoorTestCheck } from "../../src/turn-end/checks/tst-10-front-door-
 import { weakenedSuiteCheck } from "../../src/turn-end/checks/tst-6-weakened-suite.ts";
 import { domainHasUnitTestsCheck } from "../../src/turn-end/checks/tst-9-domain-has-unit-tests.ts";
 import { layoutOf } from "../../src/turn-end/layout.ts";
-import { GIT_CHECKS, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
-import { fakeRepo, mapOf, pigen } from "./fake-repo.ts";
+import { GIT_CHECKS, runChecks, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
+import type { RoleMap } from "../../src/roles.ts";
+import { parseStack } from "../../src/stack.ts";
+import { fakeRepo, mapOf, pigen, pigenMap } from "./fake-repo.ts";
+import { fakeTools } from "./fake-tools.ts";
+
+/** What a check reads of the stack: `stack`, as `.zita/stack.json` would hold it, read against `roles`. */
+function listing(stack: object, roles: RoleMap = pigenMap()) {
+  return { roles, stack: parseStack(JSON.stringify({ version: 1, ...stack }), roles) };
+}
+
+/** A Python project `api` rooted at `backend`, which lists `manifests`, paths from that root. */
+function backend(...manifests: [path: string, format: string][]) {
+  const roles = mapOf([{ name: "api", root: "backend", roles: { core: { include: ["**"] } } }]);
+  return listing({ projects: { api: { manifests: manifests.map(([path, format]) => ({ path, format })) } } }, roles);
+}
+
+/** pigen's web app, which lists its own manifest and the workspace's. */
+const WEB_MANIFESTS = { projects: { web: { manifests: [{ path: "../package.json", format: "npm" }, { path: "../../../package.json", format: "npm" }] } } };
 
 describe("the turn-end checks", () => {
   test("are the twelve that need only git and paths, the eleven that run a tool, then the nine push gates, each a check ID zita defines", () => {
@@ -84,7 +101,7 @@ describe("the turn-end checks", () => {
         "vitest.config.ts": "b",
       },
     });
-    const fixes = GIT_CHECKS.flatMap((check) => check.run(repo, pigen()).flatMap((found) => found.fix ?? []));
+    const fixes = GIT_CHECKS.flatMap((check) => check.run(repo, pigen(), listing(WEB_MANIFESTS)).flatMap((found) => found.fix ?? []));
     expect(fixes.length).toBeGreaterThan(5);
     for (const fix of new Set(fixes)) {
       const [skill = "", section = ""] = fix.split(" › ");
@@ -96,20 +113,39 @@ describe("the turn-end checks", () => {
 });
 
 describe("CTX-1 change size", () => {
-  test("counts changed files and lines, leaving out lockfiles and generated files", () => {
+  test("counts changed files and lines, leaving out the lockfiles .zita/stack.json lists", () => {
     const repo = fakeRepo({
       base: { "apps/web/src/a.ts": "one" },
       head: {
         "apps/web/src/a.ts": "one\ntwo",
         "apps/web/src/b.ts": "three",
         "bun.lock": "lots",
-        "apps/web/package-lock.json": "lots",
-        "apps/web/src/app/route-tree.gen.ts": "generated",
+        "backend/uv.lock": "lots\nmore",
       },
     });
+    const listed = listing({ files: { lockfiles: ["bun.lock", "**/uv.lock"] } });
 
-    expect(changeSize(repo)).toEqual({ files: 2, lines: 2 });
-    expect(changeSizeCheck.run(repo, pigen())).toEqual([{ blocking: false, subject: measured("change", 2), message: "2 lines changed in 2 files" }]);
+    expect(changeSize(repo, listed.stack)).toEqual({ files: 2, lines: 2 });
+    expect(changeSizeCheck.run(repo, pigen(), listed)).toEqual([{ blocking: false, subject: measured("change", 2), message: "2 lines changed in 2 files" }]);
+  });
+
+  test("knows no lockfile by its name: one the stack does not list counts like any file", () => {
+    const repo = fakeRepo({ head: { "apps/web/src/a.ts": "one", "bun.lock": "lots", "backend/uv.lock": "lots\nmore" } });
+
+    expect(changeSize(repo, listing({ files: { lockfiles: ["bun.lock"] } }).stack)).toEqual({ files: 2, lines: 3 });
+    expect(changeSize(repo, listing({ files: { lockfiles: [] } }).stack)).toEqual({ files: 3, lines: 4 });
+  });
+
+  test("is off, naming the setting, while files.lockfiles is not set; an empty list says the repo has none and turns it on", async () => {
+    const repo = fakeRepo({ head: { "apps/web/src/a.ts": "one", "bun.lock": "lots" } });
+    const run = (stack: object) => runChecks(repo, fakeTools({ ...listing(stack), applied: ["CTX-1"] }), [changeSizeCheck]);
+
+    expect(await run({})).toMatchObject({
+      ran: [],
+      unavailable: [{ check: "CTX-1", reason: "not set in .zita/stack.json: files.lockfiles (run the stack stage of /zita align-harness)" }],
+    });
+    expect((await run({ files: { lockfiles: [] } })).findings).toMatchObject([{ check: "CTX-1", message: "2 lines changed in 2 files" }]);
+    expect((await run({ files: { lockfiles: ["bun.lock"] } })).findings).toMatchObject([{ check: "CTX-1", message: "1 lines changed in 1 files" }]);
   });
 });
 
@@ -282,7 +318,7 @@ describe("PRD-18 new dependencies", () => {
       },
     });
 
-    expect(newDependenciesCheck.run(repo, pigen())).toMatchObject([
+    expect(newDependenciesCheck.run(repo, pigen(), listing(WEB_MANIFESTS))).toMatchObject([
       {
         blocking: false,
         file: "apps/web/package.json",
@@ -292,10 +328,42 @@ describe("PRD-18 new dependencies", () => {
     ]);
   });
 
+  test("reads only the manifests .zita/stack.json lists: a package added to an unlisted one is not reported", () => {
+    const repo = fakeRepo({
+      head: {
+        "apps/web/package.json": '{"dependencies":{"sonner":"2"}}',
+        "apps/server/package.json": '{"dependencies":{"hono":"4"}}',
+        "tools/pyproject.toml": '[project]\ndependencies = ["httpx"]\n',
+      },
+    });
+
+    expect(newDependenciesCheck.run(repo, pigen(), listing(WEB_MANIFESTS)).map((found) => [found.file, found.message.split(".")[0]])).toEqual([
+      ["apps/web/package.json", "new dependency sonner"],
+    ]);
+  });
+
+  test("reads a manifest in the format the stack gives it, whatever its name", () => {
+    const repo = fakeRepo({ head: { "backend/deps/prod.in": "celery>=5\n", "backend/deps.toml": '[project]\ndependencies = ["httpx"]\n' } });
+
+    expect(newDependenciesCheck.run(repo, pigen(), backend(["deps/prod.in", "requirements"], ["deps.toml", "pep621"])).map((found) => [found.file, found.message.split(".")[0]])).toEqual([
+      ["backend/deps/prod.in", "new dependency celery"],
+      ["backend/deps.toml", "new dependency httpx"],
+    ]);
+  });
+
+  test("is off, naming the setting, while no project lists its manifests; a project that lists none turns it on", async () => {
+    const repo = fakeRepo({ head: { "apps/web/package.json": '{"dependencies":{"sonner":"2"}}' } });
+    const run = (stack: object) => runChecks(repo, fakeTools({ ...listing(stack), applied: ["PRD-18"] }), [newDependenciesCheck]);
+
+    expect((await run({})).unavailable).toEqual([{ check: "PRD-18", reason: "not set in .zita/stack.json: projects.<p>.manifests (run the stack stage of /zita align-harness)" }]);
+    expect(await run({ projects: { web: { manifests: [] } } })).toMatchObject({ ran: ["PRD-18"], unavailable: [], findings: [] });
+    expect((await run(WEB_MANIFESTS)).findings).toMatchObject([{ check: "PRD-18", file: "apps/web/package.json" }]);
+  });
+
   test("says nothing about a manifest that does not parse", () => {
     const repo = fakeRepo({ head: { "package.json": "{ nope" } });
 
-    expect(newDependenciesCheck.run(repo, pigen())).toEqual([]);
+    expect(newDependenciesCheck.run(repo, pigen(), listing(WEB_MANIFESTS))).toEqual([]);
   });
 
   test("reports packages a change adds to a pyproject.toml, in every section that lists them", () => {
@@ -327,9 +395,13 @@ describe("PRD-18 new dependencies", () => {
       },
     });
 
-    expect(newDependenciesCheck.run(repo, pigen()).map((found) => [found.file, found.message.split(".")[0]])).toEqual(
+    const added = (format: string) => newDependenciesCheck.run(repo, pigen(), backend(["pyproject.toml", format])).map((found) => [found.file, found.message.split(".")[0]]);
+
+    // Poetry reads the standard tables and its own.
+    expect(added("poetry")).toEqual(
       ["httpx", "mkdocs", "pytest", "ruff", "pydantic", "pytest-cov", "black"].map((name) => ["backend/pyproject.toml", `new dependency ${name}`]),
     );
+    expect(added("pep621")).toEqual(["httpx", "mkdocs", "pytest", "ruff"].map((name) => ["backend/pyproject.toml", `new dependency ${name}`]));
   });
 
   test("reports packages a change adds to a requirements file, options and local paths left out", () => {
@@ -342,7 +414,7 @@ describe("PRD-18 new dependencies", () => {
       },
     });
 
-    expect(newDependenciesCheck.run(repo, pigen())).toMatchObject([
+    expect(newDependenciesCheck.run(repo, pigen(), backend(["../requirements.txt", "requirements"], ["../requirements-dev.txt", "requirements"]))).toMatchObject([
       { blocking: false, file: "requirements.txt", message: expect.stringMatching(/^new dependency celery\./) },
       { blocking: false, file: "requirements-dev.txt", message: expect.stringMatching(/^new dependency pytest\./) },
     ]);
@@ -356,13 +428,14 @@ describe("PRD-18 new dependencies", () => {
       },
     });
 
-    expect(newDependenciesCheck.run(repo, pigen())).toMatchObject([{ file: "requirements/base.txt", message: expect.stringMatching(/^new dependency attrs\./) }]);
+    const listed = backend(["../pyproject.toml", "pep621"], ["../requirements/base.txt", "requirements"]);
+    expect(newDependenciesCheck.run(repo, pigen(), listed)).toMatchObject([{ file: "requirements/base.txt", message: expect.stringMatching(/^new dependency attrs\./) }]);
   });
 
   test("says nothing about a pyproject.toml that does not parse", () => {
     const repo = fakeRepo({ head: { "pyproject.toml": "[project\ndependencies = [" } });
 
-    expect(newDependenciesCheck.run(repo, pigen())).toEqual([]);
+    expect(newDependenciesCheck.run(repo, pigen(), backend(["../pyproject.toml", "pep621"]))).toEqual([]);
   });
 });
 

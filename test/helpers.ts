@@ -103,13 +103,24 @@ export function allApplied(): Record<string, { status: string; reason?: string }
   return Object.fromEntries(CHECKS.map((check) => [check.id, { status: "applied" }]));
 }
 
+/** The `files` section of a repo that has no lockfile: with it, the change's size (CTX-1) is measured. */
+const NO_LOCKFILES = { lockfiles: [] };
+
+/** The text of a `.zita/stack.json` that says only that the repo has no lockfile. */
+export const NO_LOCKFILES_STACK = JSON.stringify({ version: 1, files: NO_LOCKFILES });
+
 /**
  * The text of a `.zita/stack.json` that says each project is TypeScript and
  * names the compiler configs it is read with, as paths from the project's
- * root. By default one project `app`, read with `tsconfig.json` at its root.
+ * root, and that the repo has no lockfile. By default one project `app`, read
+ * with `tsconfig.json` at its root.
  */
 export function typeScriptStack(projects: Record<string, string | string[]> = { app: "tsconfig.json" }): string {
-  return JSON.stringify({ version: 1, projects: Object.fromEntries(Object.entries(projects).map(([name, typeConfig]) => [name, { language: "typescript", typeConfig }])) });
+  return JSON.stringify({
+    version: 1,
+    projects: Object.fromEntries(Object.entries(projects).map(([name, typeConfig]) => [name, { language: "typescript", typeConfig }])),
+    files: NO_LOCKFILES,
+  });
 }
 
 /** Writes `.zita/stack.json` as `typeScriptStack` gives it. */
@@ -134,7 +145,11 @@ export function writeVitestTests(root: string, project = "app"): string {
   };
   const at = (args: string[]) => ["node_modules/.bin/vitest", ...args.slice(1)];
   const { command, related, shuffle } = pigen.projects.packages.tests;
-  return write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { [project]: { language: "typescript", typeConfig: "tsconfig.json", tests: { command: at(command), related: at(related), shuffle } } } }));
+  return write(
+    root,
+    ".zita/stack.json",
+    JSON.stringify({ version: 1, projects: { [project]: { language: "typescript", typeConfig: "tsconfig.json", tests: { command: at(command), related: at(related), shuffle } } }, files: NO_LOCKFILES }),
+  );
 }
 
 /**

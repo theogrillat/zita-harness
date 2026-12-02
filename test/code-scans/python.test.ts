@@ -18,7 +18,7 @@ import { smallTestsScan } from "../../src/code-scans/scans/tst-13-small-tests.ts
 import { outputsNotCallsScan } from "../../src/code-scans/scans/tst-14-outputs-not-calls.ts";
 import { describeEvidence, gatherEvidence } from "../../src/check-evidence.ts";
 import { codeSettings } from "../../src/config.ts";
-import { parseStack, readStack } from "../../src/stack.ts";
+import { parseStack, readStack, UNSET_PROJECT } from "../../src/stack.ts";
 import { withStack } from "../../src/code-scans/stack.ts";
 import { hotspotsGate } from "../../src/gates/des-22-hotspots.ts";
 import { zitaWith } from "../../src/index.ts";
@@ -284,8 +284,8 @@ describe("running on a repo with a Python project", () => {
     );
     expect(stack.projects).toEqual(
       new Map([
-        ["api", { language: "python", typeConfig: null, compiler: null, tests: null }],
-        ["web", { language: null, typeConfig: null, compiler: null, tests: null }],
+        ["api", { ...UNSET_PROJECT, language: "python" }],
+        ["web", UNSET_PROJECT],
       ]),
     );
     expect(stack.code).toEqual({ testCalls: ["test"] });

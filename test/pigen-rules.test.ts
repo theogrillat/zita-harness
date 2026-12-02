@@ -32,6 +32,8 @@ const ALL_APPLIED: ReadonlySet<string> = new Set(CHECKS.map((check) => check.id)
 
 /** pigen's harness skips these for every rule (`scan-rules.ts`); zita lists them in the role map as paths no check reads. */
 const SKIPPED_BY_PIGEN = ["**/*.gen.ts", "packages/ui/src/components/ui/**"];
+/** Built output, which pigen's import-graph config left out by name: the role map now says so, since zita names no folder. */
+const BUILT = ["**/dist/**"];
 
 const roleMap = () => readRoleMap(PIGEN_ZITA);
 
@@ -77,7 +79,7 @@ describe("pigen's rules in .zita/", () => {
   });
 
   test("the role map lists the generated and vendored files pigen's harness skips as read by no check", async () => {
-    expect((await roleMap()).unread).toEqual(SKIPPED_BY_PIGEN);
+    expect((await roleMap()).unread).toEqual([...SKIPPED_BY_PIGEN, ...BUILT]);
   });
 
   test("no rule runs on a generated or vendored file", async () => {
