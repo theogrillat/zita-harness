@@ -1,6 +1,7 @@
 /**
  * The code scans: the checks that read the parsed code. They run when a turn
- * ends, at commit and at push, on the role-map projects that are TypeScript.
+ * ends, at commit and at push, on the role-map projects `.zita/stack.json`
+ * says are TypeScript (and, for the scans that read it, Python).
  * The code is parsed once per run and shared by every scan.
  */
 import type { CodeSettings } from "../config.ts";
@@ -63,7 +64,7 @@ export interface CodeRun {
   ran: string[];
   /** The applied IDs whose scan needs a role no project maps. */
   roleNotMapped: string[];
-  /** The role-map projects the scans skipped because they are not TypeScript, and the IDs that turns off there. */
+  /** The role-map projects the scans skipped because the stack names no language they read for them, and the IDs that turns off there. */
   notTypeScript: { projects: string[]; checks: string[] };
   /** The Python projects (not TypeScript) skipped by the scans that do not read Python yet, and those IDs. */
   notReadInPython?: { projects: string[]; checks: string[] };
@@ -80,7 +81,7 @@ export interface Reading {
 
 /** Where the code scans or judged checks `ids` read the role-map projects. */
 export function readingOf(roles: RoleMap, ids: readonly string[], settings: CodeSettings): Reading {
-  const notTypeScript = projectsNotTypeScript(roles);
+  const notTypeScript = projectsNotTypeScript(roles, settings);
   const python = pythonProjects(settings);
   const reaches = ids.map((id) => ({ id, reach: reachOf(id, roles.projects.length, notTypeScript, python) }));
   // A project that is neither is skipped by every check, as before Python was read.

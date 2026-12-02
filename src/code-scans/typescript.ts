@@ -1,43 +1,41 @@
 /**
  * Which code is TypeScript, and the compiler settings it is built with.
  *
- * A role-map project is TypeScript when a `tsconfig.json` sits at its root or
- * in a folder above it, up to the folder holding `.zita/`. A file is read with
- * the settings of its own TypeScript project: the nearest `tsconfig.json`
- * above it that includes it, or a project that one references.
+ * A role-map project is TypeScript when `.zita/stack.json` says so
+ * (`projects.<project>.language`) and names the compiler config to read it
+ * with (`projects.<project>.typeConfig`). Nothing is guessed from the files.
+ * A file is read with the settings of its own TypeScript project: the first
+ * config its role-map project names that includes it, or a project that one
+ * references.
  */
 import { existsSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import { ts } from "ts-morph";
+import type { CodeSettings } from "../config.ts";
 import type { RoleMap } from "../roles.ts";
-
-const CONFIG = "tsconfig.json";
+import { typeConfigsFor, typedProjects, type Stack, type TypedProject } from "../stack.ts";
+import type { Layout } from "../turn-end/layout.ts";
 
 /** Whether the code scans parse `path`: TypeScript source, not a declaration file. */
 export function isTypeScriptSource(path: string): boolean {
   return /\.(ts|tsx|mts|cts)$/.test(path) && !/\.d\.[mc]?ts$/.test(path);
 }
 
-function isInside(base: string, dir: string): boolean {
-  const path = relative(base, dir);
-  return path === "" || (!path.startsWith(`..${sep}`) && path !== "..");
+/** The code settings with the stack's TypeScript projects, when it names any. */
+export function withTypeScript(settings: CodeSettings, stack: Stack, roles: RoleMap): CodeSettings {
+  const typescript = typedProjects(stack, roles);
+  return typescript.length === 0 ? settings : { ...settings, typescript };
 }
 
-/** The folders from `dir` up to `base`, nearest first. Empty when `dir` is outside `base`. */
-function foldersUpTo(base: string, dir: string): string[] {
-  const folders: string[] = [];
-  for (let at = dir; isInside(base, at); at = dirname(at)) {
-    folders.push(at);
-    if (at === base || dirname(at) === at) break;
-  }
-  return folders;
+/** The role-map projects the stack says are TypeScript, with the configs it names. */
+export function typeScriptProjects(settings: CodeSettings): readonly TypedProject[] {
+  return settings.typescript ?? [];
 }
 
-/** The role-map projects that are not TypeScript: no `tsconfig.json` from their root up to the map's base. */
-export function projectsNotTypeScript(map: RoleMap): string[] {
-  return map.projects
-    .filter((project) => !foldersUpTo(map.base, resolve(map.base, project.root)).some((dir) => existsSync(join(dir, CONFIG))))
-    .map((project) => project.name);
+/** The role-map projects that are not read as TypeScript: the stack gives them no `language: "typescript"`, or no `typeConfig`. */
+export function projectsNotTypeScript(map: RoleMap, settings: CodeSettings): string[] {
+  const typed = new Set(typeScriptProjects(settings).map((project) => project.name));
+  return map.projects.filter((project) => !typed.has(project.name)).map((project) => project.name);
 }
 
 /** A TypeScript project as the scans read it: its config and the settings it builds with. */
@@ -51,14 +49,27 @@ interface ReadConfig {
   members: ReadonlySet<string>;
 }
 
-/** Finds the TypeScript project of each file under `base`, reading each config once. */
+/**
+ * Finds the TypeScript project of each file under `base`, among the configs
+ * the stack names for the file's role-map project, reading each config once.
+ */
 export class TypeScriptProjects {
   private readonly configs = new Map<string, ReadConfig | null>();
   private readonly holders = new Map<string, TypeScriptProject | null>();
   private readonly base: string;
+  private readonly typed: readonly TypedProject[];
+  private readonly layout: Layout;
 
-  constructor(base: string) {
+  constructor(base: string, typed: readonly TypedProject[], layout: Layout) {
     this.base = base;
+    this.typed = typed;
+    this.layout = layout;
+  }
+
+  /** The configs `file` may be read with, in the order they are tried: those of its role-map project. */
+  private candidates(file: string): string[] {
+    const path = relative(this.base, file).split(sep).join("/");
+    return typeConfigsFor(this.typed, this.layout.placeOf(path).project).map((config) => resolve(this.base, config));
   }
 
   private read(config: string): ReadConfig | null {
@@ -89,15 +100,14 @@ export class TypeScriptProjects {
     return null;
   }
 
-  /** The project that builds `file` (absolute), or null when no config under the base includes it. */
+  /** The project that builds `file` (absolute), or null when no config named for it includes it. */
   projectOf(file: string): TypeScriptProject | null {
     const target = resolve(file);
     if (!this.holders.has(target)) {
       const seen = new Set<string>();
       let found: TypeScriptProject | null = null;
-      for (const dir of foldersUpTo(this.base, dirname(target))) {
-        const config = join(dir, CONFIG);
-        found = existsSync(config) ? this.holder(config, target, seen) : null;
+      for (const config of this.candidates(target)) {
+        found = this.holder(config, target, seen);
         if (found !== null) break;
       }
       this.holders.set(target, found);
@@ -105,13 +115,13 @@ export class TypeScriptProjects {
     return this.holders.get(target) ?? null;
   }
 
-  /** The settings that resolve `file`'s imports: its project's, else its nearest config's. */
+  /** The settings that resolve `file`'s imports: its project's, else those of the first config named for it that can be read. */
   optionsNear(file: string): ts.CompilerOptions | null {
     const own = this.projectOf(file);
     if (own !== null) return own.options;
-    for (const dir of foldersUpTo(this.base, dirname(resolve(file)))) {
-      const config = join(dir, CONFIG);
-      if (existsSync(config)) return this.read(config)?.parsed.options ?? null;
+    for (const config of this.candidates(resolve(file))) {
+      const entry = this.read(config);
+      if (entry !== null) return entry.parsed.options;
     }
     return null;
   }

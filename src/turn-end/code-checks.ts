@@ -7,8 +7,9 @@
  * gate (turn end, commit, push) runs these again on the change itself, with
  * the same rule reader and lint mapping. Rules and lint read the files the
  * change touched. The type check reads the whole project of each changed
- * file, and every project when the change touches a shared package, a
- * compiler config or a lockfile. The LLM reviewers never run here.
+ * file, among the configs `.zita/stack.json` names, and every one of them when
+ * the change touches a shared package, a compiler config or a lockfile. The
+ * LLM reviewers never run here.
  */
 import { basename, dirname, join, relative } from "node:path";
 import { flaggedCode, named, type CheckFinding, type CodeSource } from "./findings.ts";
@@ -18,7 +19,9 @@ import { blocks } from "../blocking.ts";
 import { lintKey, LintEngine, lintOff, lintRoleNotMapped, loadLint, matchingLint, ruffOf, type LintRule, type Ruff } from "../lint.ts";
 import { findMatches, loadRules, matchingRules, MAX_RULE_FINDINGS, ruleRoleNotMapped, type Rule } from "../rules.ts";
 import type { RoleMap } from "../roles.ts";
-import { TYPE_CHECK, TypeCheck } from "../type-check.ts";
+import { typeScriptOff } from "../code-scans/stack.ts";
+import { readStack, typedProjects, type Stack, type TypedProject } from "../stack.ts";
+import { isTypeScriptFile, TYPE_CHECK, TypeCheck } from "../type-check.ts";
 
 /** What runs again at a gate: the applied rules and lint rules whose roles are mapped and linter found, and whether BLD-1 is applied. */
 export interface CodeChecks {
@@ -28,12 +31,13 @@ export interface CodeChecks {
   ruff: Ruff | null;
   /** The applied lint rules whose roles are mapped but whose linter is unavailable, with why. */
   lintOff: readonly { rule: LintRule; reason: string }[];
-  types: boolean;
+  /** Whether BLD-1 is applied, and what it reads: the projects the stack says are TypeScript, or why it reads none. */
+  types: { kind: "not applied" } | { kind: "off"; reason: string } | { kind: "on"; projects: readonly TypedProject[] };
 }
 
 /** Reads the repo's rules and lint mapping through the per-edit readers, keeping what may run. */
 export async function loadCodeChecks(zitaDir: string, roles: RoleMap, applied: ReadonlySet<string>): Promise<CodeChecks> {
-  const [ruleSet, lintSet] = await Promise.all([loadRules(zitaDir), loadLint(zitaDir)]);
+  const [ruleSet, lintSet, stack] = await Promise.all([loadRules(zitaDir), loadLint(zitaDir), readStack(zitaDir, roles)]);
   // One pass: each eligible lint rule either runs or is off with its linter's reason.
   const lint: LintRule[] = [];
   const off: { rule: LintRule; reason: string }[] = [];
@@ -48,14 +52,20 @@ export async function loadCodeChecks(zitaDir: string, roles: RoleMap, applied: R
     lint,
     ruff: ruffOf(lintSet),
     lintOff: off,
-    types: applied.has(TYPE_CHECK.id),
+    types: typesOf(applied.has(TYPE_CHECK.id), stack, roles),
   };
 }
 
-/** The check IDs the rules, lint and type check may report under, a lint rule whose linter is unavailable included: it reports that it did not run. */
+function typesOf(applied: boolean, stack: Stack, roles: RoleMap): CodeChecks["types"] {
+  if (!applied) return { kind: "not applied" };
+  const off = typeScriptOff(stack, roles);
+  return off === null ? { kind: "on", projects: typedProjects(stack, roles) } : { kind: "off", reason: off };
+}
+
+/** The check IDs the rules, lint and type check may report under; a lint rule whose linter is unavailable, and a type check with no project to read, included: they report that they did not run. */
 export function codeCheckIds(checks: CodeChecks): string[] {
   const lint = [...checks.lint, ...checks.lintOff.map(({ rule }) => rule)];
-  return [...new Set([...checks.rules, ...lint].map((rule) => rule.check.id)), ...(checks.types ? [TYPE_CHECK.id] : [])];
+  return [...new Set([...checks.rules, ...lint].map((rule) => rule.check.id)), ...(checks.types.kind === "not applied" ? [] : [TYPE_CHECK.id])];
 }
 
 /** A hit before it is a finding: where, and the flagged code. */
@@ -155,22 +165,24 @@ function within(path: string, dir: string): boolean {
 
 /**
  * The projects the type check reads: the project of each changed file, and
- * every project when the change touches a lockfile, a compiler config, a
- * package another one depends on, or a project another references.
+ * every project the stack names (with those they reference) when the change
+ * touches a lockfile, a compiler config, a package another one depends on, or
+ * a project another references.
  */
 function projectsToCheck(repo: Repo, base: string, types: TypeCheck): string[] {
-  const all = types.withReferences(repo.files.filter((path) => basename(path) === "tsconfig.json").map((path) => join(base, path)));
+  const all = types.withReferences(types.named);
   const shared = sharedPackages(repo);
   const changed = repo.changedFiles.map((file) => file.path);
-  const own = new Set(changed.flatMap((path) => types.projectOf(join(base, path)) ?? []));
+  const own = new Set(changed.flatMap((path) => types.projectsOf(join(base, path))));
   const everything =
     changed.some((path) => LOCKFILES.has(basename(path)) || COMPILER_CONFIG.test(basename(path)) || shared.some((dir) => within(path, dir))) ||
     [...own].some((config) => types.referencedBy(config, all).length > 0);
   return everything ? [...new Set([...all, ...own])] : [...own];
 }
 
-function typeFindings(repo: Repo, base: string, given: TypeCheck | undefined, ran: Set<string>, limit: number): CheckFinding[] {
-  const types = given ?? new TypeCheck(base);
+function typeFindings(repo: Repo, roles: RoleMap, projects: readonly TypedProject[], given: TypeCheck | undefined, ran: Set<string>, limit: number): CheckFinding[] {
+  const { base } = roles;
+  const types = given ?? new TypeCheck(roles, projects);
   try {
     const added = (path: string) => new Set(repo.addedLines.filter((line) => line.path === path).map((line) => line.line));
     return projectsToCheck(repo, base, types).flatMap((config) => {
@@ -222,8 +234,12 @@ export async function runCodeChecks(repo: Repo, roles: RoleMap, checks: CodeChec
   };
   if (checks.rules.length > 0) await guard("rule", checks.rules.map((rule) => rule.check.id), () => ruleFindings(repo, roles, checks.rules, ran, limit));
   if (checks.lint.length > 0) await guard("lint", checks.lint.map((rule) => rule.check.id), () => lintFindings(repo, roles, checks, ran, limit));
-  if (checks.types) await guard("types", [TYPE_CHECK.id], () => typeFindings(repo, roles.base, types, ran, limit));
-  return { ran: [...ran], roleNotMapped: [], unavailable: unavailableLint(repo, roles, checks.lintOff), findings };
+  const typed = checks.types;
+  if (typed.kind === "on") await guard("types", [TYPE_CHECK.id], () => typeFindings(repo, roles, typed.projects, types, ran, limit));
+  // A type check with no project to read says so when the change touched a file it would have read.
+  const typesOff = typed.kind === "off" && repo.changedFiles.some((file) => file.kind !== "deleted" && isTypeScriptFile(file.path));
+  const unavailable = [...unavailableLint(repo, roles, checks.lintOff), ...(typesOff ? [{ check: TYPE_CHECK.id, reason: `type check: ${typed.reason}` }] : [])];
+  return { ran: [...ran], roleNotMapped: [], unavailable, findings };
 }
 
 /** The lint rules that would have read a file the change touched but whose linter is unavailable: said, never silently skipped. */

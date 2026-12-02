@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { ALIGN_SKILL_FILE, APPLIED_COMMAND, CLI_FILE, ROLES_COMMAND, STATUSES_COMMAND, TEST_RULES_COMMAND } from "../src/align.ts";
+import { ALIGN_SKILL_FILE, APPLIED_COMMAND, CLI_FILE, ROLES_COMMAND, STACK_COMMAND, STATUSES_COMMAND, TEST_RULES_COMMAND } from "../src/align.ts";
 import { CHECKS } from "../src/checks.ts";
 import zita, { OPENED_MESSAGE } from "../src/index.ts";
 import { checkTools, describeTools, type Machine } from "../src/machine.ts";
@@ -112,6 +112,17 @@ describe("/zita align-harness", () => {
     expect(prompt).toContain("```sh\n" + `${ROLES_COMMAND} <map.json>` + "\n```");
   });
 
+  test("gives the skill the command that previews a stack, pointing at the built zita, and the skill has a stack stage between the role map and the statuses", async () => {
+    const root = activeRepo();
+    const { sent } = await runZita(root, "align-harness");
+    const prompt = sent[0]!.content as string;
+    expect(STACK_COMMAND).toBe(`${JSON.stringify(process.execPath)} ${JSON.stringify(CLI_FILE)} stack`);
+    expect(prompt).toContain("## The stack preview\n\n");
+    expect(prompt).toContain("```sh\n" + `${STACK_COMMAND} <stack.json>` + "\n```");
+    const stages = [...prompt.matchAll(/^## (Stage \d: .+)$/gm)].map((match) => match[1]);
+    expect(stages).toEqual(["Stage 1: the role map", "Stage 2: the stack", "Stage 3: the check statuses", "Stage 4: applied text and rules"]);
+  });
+
   test("gives the skill the command that previews check statuses, pointing at the built zita", async () => {
     const root = activeRepo();
     const { sent } = await runZita(root, "align-harness");
@@ -131,7 +142,7 @@ describe("/zita align-harness", () => {
     expect(prompt).toContain("```sh\n" + `${APPLIED_COMMAND} <skill> <proposal-dir>` + "\n```");
     expect(prompt).toContain("## The fixture command\n\n");
     expect(prompt).toContain("```sh\n" + TEST_RULES_COMMAND + "\n```");
-    expect(prompt).toContain("## Stage 3: applied text and rules");
+    expect(prompt).toContain("## Stage 4: applied text and rules");
   });
 
   test("the skill proposes applied for a check the repo goes against, and its last stage asks the developer to type /zita baseline", async () => {
@@ -243,6 +254,7 @@ describe("onboarding.md", () => {
         "### Stages",
         "",
         "- Role map: done: 1 project, 2 of 11 roles mapped (not mapped: feature, registry, core, platform, action, adapter, edge, wire-types, ui-kit)",
+        "- The stack: not started: stack.json is missing",
         `- Check statuses: not done: ${String(CHECKS.length - 6)} IDs have no status, 2 other flags`,
         `- Applied text: in progress: 1 of ${String(SKILLS.length)} skills have an applied file`,
         "",
@@ -274,6 +286,28 @@ describe("onboarding.md", () => {
         "",
         GENERATED_END,
       ].join("\n"),
+    );
+  });
+
+  test("shows the stack stage: not done while a project has no language or a TypeScript one no typeConfig, or an entry is ignored; done otherwise, with what is left out", async () => {
+    const root = activeRepo();
+    writeRoles(root, [
+      { name: "web", root: "web", roles: { domain: { include: ["src/**"] } } },
+      { name: "api", root: "api", roles: { domain: { include: ["app/**"] } } },
+    ]);
+    const stage = async (stack: unknown) => {
+      write(root, ".zita/stack.json", typeof stack === "string" ? stack : JSON.stringify(stack));
+      await runZita(root, "onboarding");
+      return onboardingOf(root).split("\n").find((line) => line.startsWith("- The stack: "));
+    };
+
+    expect(await stage("{ nope")).toMatch(/^- The stack: not done: stack\.json is invalid \(not valid JSON/);
+    expect(await stage({ version: 1, projects: { web: { language: "typescript" } } })).toBe("- The stack: not done: not set: projects.api.language, projects.web.typeConfig");
+    expect(await stage({ version: 1, projects: { web: { language: "typescript", typeConfig: "tsconfig.json" }, api: { language: "python", runner: "pytest" } } })).toBe(
+      "- The stack: not done: 1 entry flagged and ignored",
+    );
+    expect(await stage({ version: 1, projects: { web: { language: "typescript", typeConfig: "tsconfig.json", tests: { command: ["bin/test", "{junit}"] } }, api: { language: "python" } } })).toBe(
+      "- The stack: done: 2 projects (web typescript, api python); not set: projects.api.tests",
     );
   });
 
@@ -398,7 +432,7 @@ describe("tool check", () => {
   /** The settings of a repo whose one test command runs `program`. */
   const testsOf = (base: string, program: string) => ({
     base,
-    stack: { file: "stack.json", problem: null, flags: [], code: {}, projects: new Map([["unit", { language: null, tests: { command: [program, "{junit}"] } }]]) },
+    stack: { file: "stack.json", problem: null, flags: [], code: {}, projects: new Map([["unit", { language: null, typeConfig: null, compiler: null, tests: { command: [program, "{junit}"] } }]]) },
     roles: mapOf([{ name: "unit", root: ".", roles: {} }]),
   });
 

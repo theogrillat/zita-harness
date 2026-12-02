@@ -8,7 +8,6 @@ import type {
 import { join } from "node:path";
 import { ALIGN_SKILL, CLI_FILE, prepareAlignment, refreshOnboarding } from "./align.ts";
 import { describeChecks } from "./check-table.ts";
-import { projectsNotTypeScript } from "./code-scans/typescript.ts";
 import { CONFIG_FILE, readConfig } from "./config.ts";
 import { DISPUTE_BRIEF, disputeJudgeModel } from "./judged/dispute-judge.ts";
 import { ONBOARDING_FILE } from "./onboarding.ts";
@@ -38,7 +37,7 @@ import { TYPE_CHECK, typeScriptFor } from "./type-check.ts";
 import { narrowedChecks, unavailableChecks } from "./turn-end/run.ts";
 import { PACKAGE_ROOT } from "./tools.ts";
 import { readThresholds, thresholdsWarning } from "./thresholds.ts";
-import { readStack, stackWarning } from "./stack.ts";
+import { readStack, stackWarning, typedProjects } from "./stack.ts";
 import { describeShadow, describeSkill, describeStatus, resolveStatus, type ZitaStatus } from "./status.ts";
 import { SessionZones } from "./session-zones.ts";
 import { describeZones, isZone, runnable, ZONES, type Zone } from "./zones.ts";
@@ -258,14 +257,13 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       await listRepoFiles(roles.base),
       await loadRules(status.zitaDir),
       await loadLint(status.zitaDir),
+      stack,
       reviewCommands.disputes(),
-      runs.has(TYPE_CHECK.id) ? { base: typeScriptFor(roles.base).origin, projects: reviewCommands.typeProjects() } : null,
+      runs.has(TYPE_CHECK.id) ? { own: typeScriptFor(null).origin, projects: reviewCommands.typeProjects() } : null,
       unavailable,
-      projectsNotTypeScript(roles),
       await readThresholds(status.zitaDir),
       zoneViews,
       await narrowedChecks(where),
-      stack,
     );
     const baseline = await readBaseline(status.zitaDir);
     const definitions = await readDefinitions(status.zitaDir);
@@ -461,6 +459,10 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[], zones: Se
     appliedChecks: async () => (await readManifest(active().zitaDir)).applied,
     blockingOverrides: async () => (await readManifest(active().zitaDir)).overrides,
     roleMap: () => readRoleMap(active().zitaDir),
+    typescript: async () => {
+      const roles = await readRoleMap(active().zitaDir);
+      return typedProjects(await readStack(active().zitaDir, roles), roles);
+    },
     rules: () => loadRules(active().zitaDir),
     lint: () => loadLint(active().zitaDir),
     reviewers: () => loadReviewers(active().zitaDir, cores),

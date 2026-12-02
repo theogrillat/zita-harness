@@ -10,7 +10,7 @@
  * without it.
  */
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, posix } from "node:path";
 import { z } from "zod";
 import type { RoleMap } from "./roles.ts";
 
@@ -26,6 +26,26 @@ const LANGUAGES = ["typescript", "python"] as const;
 export type Language = (typeof LANGUAGES)[number];
 const LanguageSchema = z.enum(LANGUAGES, { error: () => `must be ${LANGUAGES.join(" or ")}` });
 // ---- end projects.<p>.language ----
+
+// ---- projects.<p>.typeConfig and types.compiler (TECH-375): what a TypeScript project is read with ----
+
+/** A path from the project's root, as its test commands are. */
+const FROM_ROOT = "must be a path from the project's root";
+const FromRoot = z.string({ error: () => FROM_ROOT }).refine((path) => path !== "" && !isAbsolute(path), { message: FROM_ROOT });
+
+/** The compiler configs a TypeScript project is read with: one path, or several, tried in the order written. */
+const TypeConfigSchema = z
+  .union([FromRoot, z.array(FromRoot).min(1, { error: () => `${FROM_ROOT}, or a list of them` })], { error: () => `${FROM_ROOT}, or a list of them` })
+  .transform((value) => (typeof value === "string" ? [value] : value));
+
+const TypesSchema = z.strictObject({
+  /** The folder of the compiler package to load, in place of zita's own. */
+  compiler: FromRoot.optional(),
+});
+
+/** The language these two settings are read for. */
+const TYPED: Language = "typescript";
+// ---- end projects.<p>.typeConfig and types.compiler ----
 
 // ---- projects.<p>.tests (TECH-368) ----
 
@@ -91,7 +111,7 @@ const isCodeKey = (key: string): key is CodeKey => Object.hasOwn(CODE_KEYS, key)
 // ---- end code ----
 
 /** The keys of one project's entry. Other tickets add theirs here. */
-const PROJECT_KEYS = new Set(["language", "tests"]);
+const PROJECT_KEYS = new Set(["language", "typeConfig", "types", "tests"]);
 
 /** The top-level sections of the file. */
 const SECTIONS = new Set(["version", "projects", "code"]);
@@ -99,6 +119,10 @@ const SECTIONS = new Set(["version", "projects", "code"]);
 /** What one project of the role map says about itself. Other tickets add their keys here. */
 export interface StackProject {
   language: Language | null;
+  /** A TypeScript project's compiler configs, as paths from its root, in the order they are tried; null when not set or invalid. */
+  typeConfig: readonly string[] | null;
+  /** The folder of a TypeScript project's own compiler package, from its root; null when not set or invalid: zita's own is used. */
+  compiler: string | null;
   /** The project's test commands (TECH-368); null when not set or invalid. */
   tests: ProjectTests | null;
 }
@@ -123,14 +147,18 @@ const FileSchema = z.looseObject({
 });
 
 /** Reads `<zitaDir>/stack.json` against the role map's projects. Never throws. */
-export async function readStack(zitaDir: string, roles: RoleMap): Promise<Stack> {
-  const file = join(zitaDir, STACK_FILE);
+export function readStack(zitaDir: string, roles: RoleMap): Promise<Stack> {
+  return readStackFile(join(zitaDir, STACK_FILE), roles);
+}
+
+/** Reads `file`, a proposal anywhere on the machine or `.zita/stack.json` itself, as the stack of a repo mapped by `roles`. Never throws. */
+export async function readStackFile(file: string, roles: RoleMap): Promise<Stack> {
   let text: string;
   try {
     text = await readFile(file, "utf8");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    return { ...emptyStack(zitaDir), problem: code === "ENOENT" ? "missing" : `cannot be read (${code ?? String(error)})` };
+    return { file, problem: code === "ENOENT" ? "missing" : `cannot be read (${code ?? String(error)})`, projects: new Map(), code: {}, flags: [] };
   }
   return parseStack(text, roles, file);
 }
@@ -170,7 +198,7 @@ export function parseStack(text: string, roles: RoleMap, file: string = STACK_FI
       if (read.success) tests = read.data;
       else flags.push(`projects.${name}.tests: ${read.error.issues.map((issue) => `${issue.path.join(".") || "tests"}: ${issue.message}`).join("; ")}`);
     }
-    projects.set(name, { language, tests });
+    projects.set(name, { language, ...readTyped(name, entry, language, flags), tests });
   }
   // code (TECH-371)
   const code: Partial<Record<CodeKey, readonly string[]>> = {};
@@ -184,6 +212,69 @@ export function parseStack(text: string, roles: RoleMap, file: string = STACK_FI
     else flags.push(`code.${key}: ${read.error.issues[0]?.message ?? "invalid"}`);
   }
   return { file, problem: null, projects, code, flags };
+}
+
+/** One project's `typeConfig` and `types.compiler`; set for another language, or invalid, they are flagged and ignored. */
+function readTyped(name: string, entry: Record<string, unknown>, language: Language | null, flags: string[]): Pick<StackProject, "typeConfig" | "compiler"> {
+  const elsewhere = language !== null && language !== TYPED;
+  const refuse = (key: string) => flags.push(`projects.${name}.${key}: read only when language is ${TYPED}`);
+  let typeConfig: readonly string[] | null = null;
+  if (entry["typeConfig"] !== undefined) {
+    const read = TypeConfigSchema.safeParse(entry["typeConfig"]);
+    if (!read.success) flags.push(`projects.${name}.typeConfig: ${read.error.issues[0]?.message ?? "invalid"}`);
+    else if (elsewhere) refuse("typeConfig");
+    else typeConfig = read.data;
+  }
+  let compiler: string | null = null;
+  if (entry["types"] !== undefined) {
+    const read = TypesSchema.safeParse(entry["types"]);
+    if (!read.success) flags.push(`projects.${name}.types: ${read.error.issues.map((issue) => `${issue.path.join(".") || "types"}: ${issue.message}`).join("; ")}`);
+    else if (read.data.compiler !== undefined && elsewhere) refuse("types.compiler");
+    else compiler = read.data.compiler ?? null;
+  }
+  return { typeConfig, compiler };
+}
+
+/**
+ * A role-map project the stack says is TypeScript, with what it is read with:
+ * paths from the folder holding `.zita/`, `/`-separated.
+ */
+export interface TypedProject {
+  name: string;
+  /** Its compiler configs, in the order they are tried. */
+  configs: readonly string[];
+  /** The folder of its own compiler package, or null: zita's own. */
+  compiler: string | null;
+}
+
+/**
+ * The projects of `roles` the stack says are TypeScript and names a config
+ * for, in the role map's order. Nothing is guessed from the files: a project
+ * with no `language`, or no `typeConfig`, is not one.
+ */
+export function typedProjects(stack: Stack, roles: RoleMap): TypedProject[] {
+  return roles.projects.flatMap((project) => {
+    const entry = stack.projects.get(project.name);
+    if (entry === undefined || entry.language !== TYPED || entry.typeConfig === null) return [];
+    const fromBase = (path: string) => posix.normalize(posix.join(project.root, path));
+    return [{ name: project.name, configs: entry.typeConfig.map(fromBase), compiler: entry.compiler === null ? null : fromBase(entry.compiler) }];
+  });
+}
+
+/**
+ * The configs a file is read with, in the order they are tried, given the
+ * role-map project it sits in: that project's, or every project's for a file
+ * in no project (a config file beside a project's root, say).
+ */
+export function typeConfigsFor(typed: readonly TypedProject[], project: string | null): readonly string[] {
+  if (project === null) return [...new Set(typed.flatMap((each) => each.configs))];
+  return typed.find((each) => each.name === project)?.configs ?? [];
+}
+
+/** Why `projects` are not read as TypeScript: the settings to write, or that the file is invalid. */
+export function notTypeScript(stack: Stack, projects: readonly string[]): { tag: string; reason: string } {
+  if (invalid(stack) !== null) return { tag: `${STACK_FILE} is invalid`, reason: `${STACK_FILE} is invalid: ${stack.problem ?? ""}` };
+  return notSet(projects.map((name) => `projects.${name}.${stack.projects.get(name)?.language === TYPED ? "typeConfig" : "language"}`).join(", "));
 }
 
 /** Which projects a language's tools read: the ones the stack names, or none, with why. */
@@ -217,6 +308,13 @@ export const emptyStack = (zitaDir: string): Stack => ({ file: join(zitaDir, STA
 const invalid = (stack: Stack): string | null =>
   stack.problem === null || stack.problem === "missing" ? null : `${stack.file} is invalid: ${stack.problem}. None of its settings apply.`;
 
+/** A TypeScript project's configs and compiler, as `/zita status` lists them; nothing for another language. */
+function typedText(project: StackProject): string {
+  if (project.language !== TYPED) return "";
+  const configs = project.typeConfig === null ? "typeConfig not set" : `typeConfig ${project.typeConfig.join(", ")}`;
+  return `; ${configs}; types.compiler ${project.compiler ?? "not set (zita's own)"}`;
+}
+
 /** The lines `/zita status` shows for the stack: each project's settings, then the flags. */
 export function describeStack(stack: Stack): string[] {
   const problem = invalid(stack);
@@ -229,7 +327,7 @@ export function describeStack(stack: Stack): string[] {
       tests === null
         ? "no tests"
         : `tests ${tests.command.join(" ")}${tests.related === undefined ? " (the full suite, at push only)" : `; related ${tests.related.join(" ")} (at turn end and push)`}`;
-    lines.push(`- ${name}: language ${project.language ?? "not set"}; ${testsText}`);
+    lines.push(`- ${name}: language ${project.language ?? "not set"}${typedText(project)}; ${testsText}`);
   }
   for (const flag of stack.flags) lines.push(`- ${flag}: ignored`);
   return lines;

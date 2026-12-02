@@ -15,7 +15,7 @@ import { deadCode, readKnip } from "../../src/turn-end/checks/sim-1-dead-code.ts
 import { copyPaste, copyScope, readCopies } from "../../src/turn-end/checks/sim-5-copy-paste.ts";
 import { changedCode, failedTests, testTimings, uncoveredNewLines } from "../../src/turn-end/checks/tests.ts";
 import { readJUnit, readLcov } from "../../src/turn-end/test-reports.ts";
-import type { ProjectTests, Stack } from "../../src/stack.ts";
+import { parseStack, type ProjectTests, type Stack } from "../../src/stack.ts";
 import { flaggedCode, measured, named, subjectKey, type Found } from "../../src/turn-end/findings.ts";
 import { runChecks, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
 import { inScanScope } from "../../src/turn-end/toolbox.ts";
@@ -133,7 +133,7 @@ describe("BLD-2 the affected tests pass", () => {
 
 /** A stack whose projects of pigen's role map run `tests`. */
 function stackOf(tests: Readonly<Record<string, ProjectTests>>): Stack {
-  return { file: "stack.json", problem: null, flags: [], code: {}, projects: new Map(Object.entries(tests).map(([name, project]) => [name, { language: null, tests: project }])) };
+  return { file: "stack.json", problem: null, flags: [], code: {}, projects: new Map(Object.entries(tests).map(([name, project]) => [name, { language: null, typeConfig: null, compiler: null, tests: project }])) };
 }
 const reportsOf = (args: readonly string[]) => dirname(args.find((arg) => arg.startsWith("--junit="))!.slice("--junit=".length));
 
@@ -478,12 +478,23 @@ describe("the import graph, its walls read from roles", () => {
     ]);
   });
 
-  test("reads each project with dependency-cruiser from the folder holding .zita/, with the nearest tsconfig, and one reading serves the four checks", async () => {
+  test("reads each project with dependency-cruiser from the folder holding .zita/, with the first config the stack names for it, and one reading serves the four checks", async () => {
     const base = makeDir("zita-graph-");
-    write(base, "apps/server/tsconfig.json", "{}");
-    write(base, "tsconfig.json", "{}");
+    // A tsconfig.json nobody names is not picked up: web has no typeConfig, so it is read without one.
+    write(base, "apps/web/tsconfig.json", "{}");
     const tools = fakeTools({
       roles: pigenMap(),
+      stack: parseStack(
+        JSON.stringify({
+          version: 1,
+          projects: {
+            server: { language: "typescript", typeConfig: "../tsconfig.json" },
+            web: { language: "typescript" },
+            packages: { language: "typescript", typeConfig: ["ui/tsconfig.json", "protocol/tsconfig.json"] },
+          },
+        }),
+        pigenMap(),
+      ),
       base,
       applied: ["FEA-1", "FEA-6", "ARC-1", "FEA-7"],
       packageRoot: ZITA,
@@ -498,10 +509,10 @@ describe("the import graph, its walls read from roles", () => {
 
     const run = await runChecks(fakeRepo({ head: { "a.ts": "x" } }), tools, checksOf("FEA-1", "FEA-6", "ARC-1", "FEA-7"));
 
-    expect(tools.calls.map((call) => [call.cwd, call.args[1], call.args.slice(-4, -2)])).toEqual([
+    expect(tools.calls.map((call) => [call.cwd, call.args[1], call.args.slice(4, -2)])).toEqual([
       [base, "apps/server/src", ["--ts-config", "apps/server/tsconfig.json"]],
-      [base, "apps/web/src", ["--ts-config", "tsconfig.json"]],
-      [base, "packages", ["--ts-config", "tsconfig.json"]],
+      [base, "apps/web/src", []],
+      [base, "packages", ["--ts-config", "packages/ui/tsconfig.json"]],
     ]);
     expect(run.findings.map((found) => found.check)).toEqual(["FEA-1", "FEA-6"]);
   });

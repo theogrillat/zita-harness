@@ -31,6 +31,9 @@ const cliCommand = (command: string) => `${JSON.stringify(process.execPath)} ${J
 /** The shell command the skill runs to preview a role map, ready to take the map's path. */
 export const ROLES_COMMAND = cliCommand("roles");
 
+/** The shell command the skill runs to preview a stack, ready to take the stack's path. */
+export const STACK_COMMAND = cliCommand("stack");
+
 /** The shell command the skill runs to preview check statuses, ready to take the manifest's path. */
 export const STATUSES_COMMAND = cliCommand("statuses");
 
@@ -46,7 +49,7 @@ export async function refreshOnboarding(zitaDir: string) {
   const manifest = await readManifest(zitaDir);
   const skills = [];
   for (const skill of SKILLS) skills.push({ name: skill.name, applied: await readApplied(zitaDir, skill) });
-  return writeOnboarding(zitaDir, { roles, manifest, skills, thresholds: await readThresholds(zitaDir) });
+  return writeOnboarding(zitaDir, { roles, stack: await readStack(zitaDir, roles), manifest, skills, thresholds: await readThresholds(zitaDir) });
 }
 
 /** What `/zita align-harness` found and did before handing over to the skill. */
@@ -79,6 +82,14 @@ async function composePrompt(args: string, tools: string, onboarding: { file: st
     "",
     "```sh",
     `${ROLES_COMMAND} <map.json>`,
+    "```",
+    "",
+    "## The stack preview",
+    "",
+    "Run it from the repo, with the stack's path: it reads the stack through the same schema as `.zita/stack.json`, against the projects of `.zita/roles.json`, and writes nothing. It shows each project's language, the compiler configs it is read with and how many files each includes, its compiler and its test commands, the entries zita would ignore, and what is not set. It exits 1 while an entry would be ignored or a config or compiler it names cannot be read.",
+    "",
+    "```sh",
+    `${STACK_COMMAND} <stack.json>`,
     "```",
     "",
     "## The check-status preview",

@@ -46,6 +46,8 @@ function zitaRepo(checks: string[], files: Record<string, string>): string {
   write(root, ".zita/zita.json", '{"version":1}');
   write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, { status: "applied" }])) }));
   writeRoles(root, [PROJECT]);
+  // The repo's own compiler: zita's install, linked below, stands in for it.
+  write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { language: "typescript", typeConfig: "tsconfig.json", types: { compiler: "node_modules/typescript" } } } }));
   write(root, ".gitignore", "node_modules\n");
   write(root, "package.json", JSON.stringify({ type: "module", devDependencies: { vitest: "*", typescript: "*" } }));
   write(

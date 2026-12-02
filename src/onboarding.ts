@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { countStatuses, isNotDecided, type Manifest } from "./manifest.ts";
 import { ROLE_IDS, type RoleMap } from "./roles.ts";
 import type { Applied } from "./skills.ts";
+import { STACK_FILE, type Stack } from "./stack.ts";
 import { showValue, type ThresholdSet } from "./thresholds.ts";
 
 /** The progress file inside `.zita/`. */
@@ -37,6 +38,8 @@ export const INITIAL_NOTES = [
 /** What the generated part is built from. */
 export interface OnboardingFacts {
   roles: RoleMap;
+  /** The repo's stack, read against the role map's projects. */
+  stack: Stack;
   manifest: Manifest;
   /** Each skill zita serves and what the repo's applied file holds. */
   skills: readonly { name: string; applied: Applied }[];
@@ -51,6 +54,31 @@ function roleStage(map: RoleMap): string {
   const unmapped = ROLE_IDS.filter((role) => !map.mapped.has(role));
   const left = unmapped.length === 0 ? "" : ` (not mapped: ${unmapped.join(", ")})`;
   return `done: ${plural(map.projects.length, "project", "projects")}, ${String(map.mapped.size)} of ${String(ROLE_IDS.length)} roles mapped${left}`;
+}
+
+/**
+ * The stack stage: done once every project of the role map has a language,
+ * every TypeScript project names its compiler config, and nothing is flagged.
+ * What is still not set is listed either way.
+ */
+function stackStage(stack: Stack, roles: RoleMap): string {
+  if (stack.problem === "missing") return `not started: ${STACK_FILE} is missing`;
+  if (stack.problem !== null) return `not done: ${STACK_FILE} is invalid (${stack.problem})`;
+  const names = roles.projects.map((project) => project.name);
+  const entry = (name: string) => stack.projects.get(name);
+  const needed = [
+    ...names.filter((name) => (entry(name)?.language ?? null) === null).map((name) => `projects.${name}.language`),
+    ...names.filter((name) => entry(name)?.language === "typescript" && entry(name)?.typeConfig === null).map((name) => `projects.${name}.typeConfig`),
+  ];
+  const optional = names.filter((name) => (entry(name)?.tests ?? null) === null).map((name) => `projects.${name}.tests`);
+  const flags = stack.flags.length === 0 ? [] : [`${plural(stack.flags.length, "entry", "entries")} flagged and ignored`];
+  const languages = names.flatMap((name) => {
+    const language = entry(name)?.language ?? null;
+    return language === null ? [] : [`${name} ${language}`];
+  });
+  if (needed.length > 0 || flags.length > 0) return `not done: ${[...(needed.length > 0 ? [`not set: ${needed.join(", ")}`] : []), ...flags].join("; ")}`;
+  const left = optional.length === 0 ? "" : `; not set: ${optional.join(", ")}`;
+  return `done: ${plural(names.length, "project", "projects")}${languages.length === 0 ? "" : ` (${languages.join(", ")})`}${left}`;
 }
 
 function overrideLines(manifest: Manifest): string[] {
@@ -106,7 +134,7 @@ function skillName(skill: OnboardingFacts["skills"][number]): string {
 
 /** The part zita writes, markers included. Built only from `.zita/`, so the same repo always gives the same text. */
 export function generatedPart(facts: OnboardingFacts): string {
-  const { roles, manifest, skills, thresholds } = facts;
+  const { roles, stack, manifest, skills, thresholds } = facts;
   const counts = countStatuses(manifest);
   const withFile = skills.filter((skill) => skill.applied.kind === "applied");
   const without = skills.filter((skill) => skill.applied.kind !== "applied");
@@ -118,6 +146,7 @@ export function generatedPart(facts: OnboardingFacts): string {
     "### Stages",
     "",
     `- Role map: ${roleStage(roles)}`,
+    `- The stack: ${stackStage(stack, roles)}`,
     `- Check statuses: ${statusStage(manifest)}`,
     `- Applied text: ${appliedStage(skills)}`,
     "",
