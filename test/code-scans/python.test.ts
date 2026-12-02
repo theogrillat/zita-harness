@@ -18,7 +18,8 @@ import { smallTestsScan } from "../../src/code-scans/scans/tst-13-small-tests.ts
 import { outputsNotCallsScan } from "../../src/code-scans/scans/tst-14-outputs-not-calls.ts";
 import { describeEvidence, gatherEvidence } from "../../src/check-evidence.ts";
 import { codeSettings } from "../../src/config.ts";
-import { parseStack } from "../../src/stack.ts";
+import { parseStack, readStack } from "../../src/stack.ts";
+import { withStack } from "../../src/code-scans/stack.ts";
 import { hotspotsGate } from "../../src/gates/des-22-hotspots.ts";
 import { zitaWith } from "../../src/index.ts";
 import { reuseWhatExistsCheck } from "../../src/judged/checks/sim-6-reuse-what-exists.ts";
@@ -235,11 +236,20 @@ describe("SIM-6 on Python", () => {
   });
 });
 
-/** A repo with a TypeScript project `web` and a Python project `api`, its stack the Python fixture's. */
+/** The Python fixture's stack, with a project `web` in TypeScript, read with the `tsconfig.json` at its root. */
+const WEB_AND_API_STACK = JSON.stringify({
+  ...(JSON.parse(PYTHON_STACK) as Record<string, unknown>),
+  projects: { web: { language: "typescript", typeConfig: "tsconfig.json" }, api: { language: "python" } },
+});
+
+/** The code settings the stack of the repo at `root` gives. */
+const stackSettings = async (root: string, roles: RoleMap) => withStack(NO_NAMES, await readStack(join(root, ".zita"), roles), roles);
+
+/** A repo with a TypeScript project `web` and a Python project `api`, its stack the Python fixture's with `web` added. */
 async function webAndApi(): Promise<{ root: string; roles: RoleMap; files: string[] }> {
   const root = makeRepo();
   write(root, ".zita/zita.json", '{"version":1}');
-  write(root, ".zita/stack.json", PYTHON_STACK);
+  write(root, ".zita/stack.json", WEB_AND_API_STACK);
   write(
     root,
     ".zita/roles.json",
@@ -272,7 +282,12 @@ describe("running on a repo with a Python project", () => {
       JSON.stringify({ version: 1, projects: { api: { language: "python" }, web: { language: "cobol" }, gone: { language: "python" } }, code: { testCalls: ["test"], raisesCalls: "pytest.raises", other: [] } }),
       roles,
     );
-    expect(stack.projects).toEqual(new Map([["api", { language: "python", tests: null }], ["web", { language: null, tests: null }]]));
+    expect(stack.projects).toEqual(
+      new Map([
+        ["api", { language: "python", typeConfig: null, compiler: null, tests: null }],
+        ["web", { language: null, typeConfig: null, compiler: null, tests: null }],
+      ]),
+    );
     expect(stack.code).toEqual({ testCalls: ["test"] });
     expect(stack.flags).toEqual([
       "projects.web.language: must be typescript or python",
@@ -285,14 +300,16 @@ describe("running on a repo with a Python project", () => {
 
   test("reads the Python files of a Python project into the model beside the TypeScript", async () => {
     const { root, roles, files } = await webAndApi();
-    const code = loadCode(root, [...files, "loose.py"], layoutOf(roles), pythonSettings(roles));
+    const code = loadCode(root, [...files, "loose.py"], layoutOf(roles), await stackSettings(root, roles));
     expect(code.model.map((file) => `${file.language} ${file.path}`)).toEqual(["typescript web/src/clock.ts", "python api/app/clock.py", "python api/tests/test_clock.py"]);
-    expect(loadCode(root, files, layoutOf(roles), NO_NAMES).model.map((file) => file.path)).toEqual(["web/src/clock.ts"]);
+    // Each language is read only where the stack names it: the Python fixture's stack names no TypeScript project.
+    expect(loadCode(root, files, layoutOf(roles), pythonSettings(roles)).model.map((file) => file.path)).toEqual(["api/app/clock.py", "api/tests/test_clock.py"]);
+    expect(loadCode(root, files, layoutOf(roles), NO_NAMES).model).toEqual([]);
   });
 
   test("runs the scans that read Python on it, and names the ones that skip it", async () => {
     const { root, roles, files } = await webAndApi();
-    const run = runCodeScans(onDisk(root, files), roles, new Set(["TST-13", "DES-3"]), pythonSettings(roles), failedFinding);
+    const run = runCodeScans(onDisk(root, files), roles, new Set(["TST-13", "DES-3"]), await stackSettings(root, roles), failedFinding);
 
     expect(run.ran).toEqual(["DES-3", "TST-13"]);
     expect(run.notTypeScript).toEqual({ projects: [], checks: [] });
@@ -329,7 +346,7 @@ describe("a gate on a repo with a Python project", () => {
     rmSync(join(root, ".zita/stack.json"));
     const without = await check();
     expect(without?.findings).toEqual([]);
-    expect(without?.notTypeScript).toEqual({ projects: ["api"], checks: ["TST-13"] });
+    expect(without?.notTypeScript).toEqual({ projects: ["web", "api"], checks: ["TST-13"] });
   });
 });
 
@@ -349,7 +366,7 @@ describe("/zita status with a Python project", () => {
     expect(text).toContain(
       "Python (projects.<project>.language in .zita/stack.json): api. The checks that read Python are TST-14, TST-13, TST-11, DES-22, SIM-6; these applied checks are not read in Python yet, so they skip its Python files: DES-3.",
     );
-    expect(text).not.toContain("Not TypeScript");
+    expect(text).not.toContain("Not read as TypeScript");
   });
 
   test("without a stack, reads no Python and says what is not set; a bad entry is flagged and ignored", async () => {
@@ -367,7 +384,7 @@ describe("/zita status with a Python project", () => {
     expect(unset).toContain(
       "Python: no project is read as Python. not set in .zita/stack.json: projects.<project>.language (run the stack stage of /zita align-harness), for web, api.",
     );
-    expect(unset).toContain("code scan (does not block; off in api: not TypeScript)");
+    expect(unset).toContain("code scan (off: not set in .zita/stack.json: projects.web.language, projects.api.language)");
 
     write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { api: { language: "python", runner: 1 } }, code: { testCalls: ["test"] } }));
     const partly = await status();
@@ -382,12 +399,13 @@ describe("/zita status with a Python project", () => {
       { name: "web", root: "web", roles: { core: { include: ["**"] } } },
       { name: "api", root: "api", roles: { core: { include: ["**"] } } },
     ]);
-    const where = { roles, reviewers: null, rules: null, lint: null, unavailable: new Map(), notTypeScript: ["api"], python: ["api"], hasTsConfig: true };
+    const stackOf = (web: unknown) => parseStack(JSON.stringify({ version: 1, projects: { web, api: { language: "python" } } }), roles);
+    const where = { roles, reviewers: null, rules: null, lint: null, unavailable: new Map(), stack: stackOf({ language: "typescript", typeConfig: "tsconfig.json" }) };
     const evidence = (id: string) => describeEvidence(gatherEvidence(where).find((entry) => entry.check.id === id)!);
     expect(evidence("DES-6")).toBe("code scan (can run); the code scan skips api: not read in Python yet");
     expect(evidence("TST-11")).toBe("code scan (can run)");
     expect(evidence("TST-13")).toBe("code scan (off: role not mapped (needs test))");
-    expect(describeEvidence(gatherEvidence({ ...where, notTypeScript: ["web", "api"] }).find((entry) => entry.check.id === "DES-6")!)).toBe(
+    expect(describeEvidence(gatherEvidence({ ...where, stack: stackOf({}) }).find((entry) => entry.check.id === "DES-6")!)).toBe(
       "code scan (off: not read in Python yet)",
     );
   });

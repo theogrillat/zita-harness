@@ -7,7 +7,7 @@ import { coreText, REVIEWER_CORES, type ReviewerCore } from "../src/reviewer-cor
 import { repoHome } from "../src/home.ts";
 import { which } from "../src/tools.ts";
 import { DISPUTE_JUDGE_MODEL } from "../src/judged/dispute-judge.ts";
-import { allApplied, makeDir, makeRepo, noModel, until, write, writeAllApplied, writeRoles, writeZitaHooks } from "./helpers.ts";
+import { allApplied, makeDir, makeRepo, noModel, until, write, writeAllApplied, writeRoles, writeTypeScript, writeZitaHooks } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
 const service = vi.hoisted(() => vi.fn(() => Promise.reject(new Error("outside model service is offline in tests"))));
@@ -1290,12 +1290,20 @@ describe("/zita subcommands", () => {
 });
 
 describe("type errors on each edit", () => {
-  /** A repo with zita on, every ID applied but for `checks`, the default role map and a strict TypeScript project over `src/` and `scripts/`. */
-  const typedRepo = (checks?: Record<string, unknown>, tsconfig: unknown = { compilerOptions: { strict: true, noEmit: true, types: [] }, include: ["src", "scripts"] }) => {
+  /**
+   * A repo with zita on, every ID applied but for `checks`, the default role map and a strict TypeScript project over
+   * `src/` and `scripts/`, which the stack names. `stack` is the project's entry in `.zita/stack.json`; null writes none.
+   */
+  const typedRepo = (
+    checks?: Record<string, unknown>,
+    tsconfig: unknown = { compilerOptions: { strict: true, noEmit: true, types: [] }, include: ["src", "scripts"] },
+    stack: unknown = { language: "typescript", typeConfig: "tsconfig.json" },
+  ) => {
     const root = makeRepo();
     write(root, ".zita/zita.json", '{"version":1}');
     write(root, ".zita/checks.json", JSON.stringify({ checks: { ...allApplied(), ...checks } }));
     writeRoles(root);
+    if (stack !== null) write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: stack } }));
     if (tsconfig !== null) write(root, "tsconfig.json", JSON.stringify(tsconfig));
     write(root, "src/age.ts", "export function age(born: number): number {\n  return 2026 - born;\n}\n");
     return root;
@@ -1373,7 +1381,7 @@ describe("type errors on each edit", () => {
     const text = await status(pi);
     const projects = text.split("\n").filter((line) => line.startsWith("- tsconfig.json: "));
     expect(projects).toHaveLength(1);
-    expect(projects[0]).toMatch(/TypeScript [\d.]+ \(zita's own: the project has none, .*\), 3 files, loaded once in [\d.]+ s, 2 checks, last [\d.]+ s$/);
+    expect(projects[0]).toMatch(/TypeScript [\d.]+ \(zita's own: no types\.compiler set, .*\), 3 files, loaded once in [\d.]+ s, 2 checks, last [\d.]+ s$/);
     expect(text.split("\n").find((line) => line.startsWith("BLD-1 "))).toMatch(/type check \(blocks\)$/);
 
     // The memory is released when the session ends.
@@ -1383,9 +1391,13 @@ describe("type errors on each edit", () => {
     expect(await status(again)).toContain("No TypeScript project loaded in this session yet");
   });
 
-  test("a project is checked with its own TypeScript when it has one, and its own settings", async () => {
+  test("a project is checked with the TypeScript its types.compiler names, and its own settings", async () => {
     // Without strict, an implicit any is no error in this project.
-    const root = typedRepo(undefined, { compilerOptions: { strict: false, noEmit: true, types: [] }, include: ["src"] });
+    const root = typedRepo(
+      undefined,
+      { compilerOptions: { strict: false, noEmit: true, types: [] }, include: ["src"] },
+      { language: "typescript", typeConfig: "tsconfig.json", types: { compiler: "node_modules/typescript" } },
+    );
     const real = createRequire(import.meta.url).resolve("typescript");
     write(root, "node_modules/typescript/package.json", JSON.stringify({ name: "typescript", version: "5.9.9-repo", main: "index.js" }));
     write(root, "node_modules/typescript/index.js", `module.exports = { ...require(${JSON.stringify(real)}), version: "5.9.9-repo" };\n`);
@@ -1396,19 +1408,86 @@ describe("type errors on each edit", () => {
     await settle();
     expect(pi.sent).toEqual([]);
     const text = await status(pi);
-    expect(text).toContain(`Type check (BLD-1): TypeScript 5.9.9-repo (the project's, ${join(root, "node_modules/typescript")}) at ${root}`);
-    expect(text).toMatch(/- tsconfig\.json: TypeScript 5\.9\.9-repo \(the project's, .*\), 2 files, loaded once/);
+    expect(text).toMatch(/Type check \(BLD-1\): each project is read with the configs its typeConfig names in \.zita\/stack\.json, and checked with the TypeScript its types\.compiler names, else zita's own \(TypeScript [\d.]+, .*\)\./);
+    expect(text).toContain(`- tsconfig.json: TypeScript 5.9.9-repo (the project's types.compiler, ${join(root, "node_modules/typescript")}), 2 files, loaded once`);
+    expect(text).toContain("- app: language typescript; typeConfig tsconfig.json; types.compiler node_modules/typescript; no tests");
   });
 
-  test("a project that is not TypeScript is skipped, and so is every file while BLD-1 is not applied", async () => {
-    const plain = typedRepo(undefined, null);
+  test("a TypeScript in node_modules is not used unless types.compiler names it; one that does not load falls back to zita's own, and the status says so", async () => {
+    const withPackage = (stack: unknown) => {
+      const root = typedRepo(undefined, undefined, stack);
+      write(root, "node_modules/typescript/package.json", JSON.stringify({ name: "typescript", version: "5.9.9-repo", main: "index.js" }));
+      write(root, "node_modules/typescript/index.js", 'throw new Error("never loaded");\n');
+      return root;
+    };
+    const checked = async (root: string) => {
+      const pi = session(root);
+      await pi.emit("session_start", { type: "session_start", reason: "startup" });
+      write(root, "src/bad.ts", "export const n: number = 'x';\n");
+      await edit(pi, "src/bad.ts");
+      await until(() => expect(pi.sent).toHaveLength(1));
+      return (await status(pi)).split("\n").find((line) => line.startsWith("- tsconfig.json: "));
+    };
+
+    expect(await checked(withPackage({ language: "typescript", typeConfig: "tsconfig.json" }))).toMatch(/TypeScript [\d.]+ \(zita's own: no types\.compiler set, /);
+    const named = withPackage({ language: "typescript", typeConfig: "tsconfig.json", types: { compiler: "node_modules/typescript" } });
+    expect(await checked(named)).toContain(`(zita's own: types.compiler ${join(named, "node_modules/typescript")} could not be loaded, `);
+  });
+
+  test("/zita status says, before any edit, a compiler the stack names that does not load and a config it names that is not there", async () => {
+    const root = typedRepo(undefined, undefined, { language: "typescript", typeConfig: ["tsconfig.json", "tsconfig.test.json"], types: { compiler: "vendor/typescript" } });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+
+    const text = await status(pi);
+
+    expect(text).toContain("- app: typeConfig tsconfig.test.json is not found: nothing is read with it. Fix it in .zita/stack.json.");
+    expect(text).toContain("- app: types.compiler vendor/typescript could not be loaded: zita's own TypeScript checks the project. Install it, or fix it in .zita/stack.json.");
+    expect(pi.notifications.at(-1)!.level).toBe("warning");
+  });
+
+  test("the project is the config typeConfig names, wherever it sits and whatever its name; a tsconfig.json nobody names is not read", async () => {
+    const root = typedRepo(undefined, { compilerOptions: { strict: false, noEmit: true, types: [] }, include: ["src"] }, { language: "typescript", typeConfig: "config/tsconfig.strict.json" });
+    write(root, "config/tsconfig.strict.json", JSON.stringify({ compilerOptions: { strict: true, noEmit: true, types: [] }, include: ["../src"] }));
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    // An implicit any: an error under the named config, none under the tsconfig.json at the root.
+    write(root, "src/loose.ts", "export function twice(value) {\n  return value * 2;\n}\n");
+    await edit(pi, "src/loose.ts");
+    await until(() => expect(pi.sent).toHaveLength(1));
+    expect(pi.sent[0]!.content).toMatch(/src\/loose\.ts:1 BLD-1 No type errors/);
+    expect(pi.sent[0]!.content).toMatch(/TS7006: .* \(TypeScript [\d.]+, config\/tsconfig\.strict\.json\./);
+    expect((await status(pi)).split("\n").filter((line) => /^- .*tsconfig.*: TypeScript/.test(line))).toMatchObject([expect.stringMatching(/^- config\/tsconfig\.strict\.json: /)]);
+  });
+
+  test("with several configs named, a file is checked with the first one that includes it", async () => {
+    const root = typedRepo(
+      undefined,
+      { compilerOptions: { strict: true, noEmit: true, types: [] }, include: ["src"], exclude: ["**/*.test.ts"] },
+      { language: "typescript", typeConfig: ["tsconfig.json", "tsconfig.test.json"] },
+    );
+    write(root, "tsconfig.test.json", JSON.stringify({ compilerOptions: { strict: true, noEmit: true, types: [] }, include: ["src/**/*.test.ts"] }));
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/age.test.ts", "export const n: number = 'x';\n");
+    await edit(pi, "src/age.test.ts");
+    await until(() => expect(pi.sent).toHaveLength(1));
+    expect(pi.sent[0]!.content).toMatch(/src\/age\.test\.ts:1 BLD-1 No type errors/);
+    expect(pi.sent[0]!.content).toContain("tsconfig.test.json.");
+  });
+
+  test("a project the stack does not say is TypeScript is skipped, whatever files it holds, and so is every file while BLD-1 is not applied", async () => {
+    // A tsconfig.json at the root, and no stack.json: nothing is guessed from the file.
+    const plain = typedRepo(undefined, undefined, null);
     const pi = session(plain);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(plain, "src/bad.ts", "export const n: number = 'x';\n");
     await edit(pi, "src/bad.ts");
     await settle();
     expect(pi.sent).toEqual([]);
-    expect(await status(pi)).toContain("No TypeScript project loaded in this session yet");
+    const unset = await status(pi);
+    expect(unset.split("\n").find((line) => line.startsWith("BLD-1 "))).toMatch(/type check \(off: not set in \.zita\/stack\.json: projects\.app\.language\)$/);
+    expect(unset).toContain("Not read as TypeScript: app. not set in .zita/stack.json: projects.app.language (run the stack stage of /zita align-harness).");
 
     const pending = typedRepo({ "BLD-1": { status: "pending", reason: "too many errors today" } });
     const off = session(pending);
@@ -1437,6 +1516,7 @@ describe("zones on and off", () => {
     writeRoles(root);
     write(root, ".zita/rules/casts.yml", castRule);
     write(root, ".zita/lint.json", JSON.stringify({ rules: { noConsole: { check: "PRD-14" } } }));
+    writeTypeScript(root);
     write(root, "tsconfig.json", JSON.stringify({ compilerOptions: { strict: true, noEmit: true, types: [] }, include: ["src"] }));
     return root;
   };

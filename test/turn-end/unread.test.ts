@@ -10,7 +10,7 @@ import { delimiter, join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import { measured } from "../../src/turn-end/findings.ts";
 import { checkChange } from "../../src/turn-end/check-change.ts";
-import { makeDir, makeRepo, write } from "../helpers.ts";
+import { makeDir, makeRepo, write, writeTypeScript } from "../helpers.ts";
 
 const APPLIED = ["CTX-1", "DES-20", "FEA-8", "SIM-4", "BLD-1"];
 
@@ -45,6 +45,8 @@ function changedRepo(): string {
   write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(APPLIED.map((id) => [id, { status: "applied" }])) }));
   write(root, ".zita/rules/names.yml", RULE);
   write(root, "tsconfig.json", JSON.stringify({ compilerOptions: { strict: true, noEmit: true }, include: ["src"] }));
+  // The project's root is `src/`: its config sits one folder above.
+  writeTypeScript(root, { app: "../tsconfig.json" });
   write(root, "src/a.ts", "export const a = 1;\n");
   execFileSync("git", ["-C", root, "add", "-A"]);
   execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);

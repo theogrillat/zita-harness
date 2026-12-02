@@ -5,18 +5,20 @@
  *
  * zita's own checks (the turn-end, commit and push checks, the code scans and
  * the type check) are off when a role they need is not mapped, when their
- * tool cannot run here, or when the code they read is not TypeScript (or, for
- * the checks that read it, Python). The
+ * tool cannot run here, or when `.zita/stack.json` does not say the code they
+ * read is TypeScript (or, for the checks that read it, Python). The
  * repo's reviewers, rules and lint rules are off when none of their roles is
  * mapped.
  */
 import { CHECKS, type CheckDefinition } from "./checks.ts";
-import { reachOf, skipNotes } from "./code-scans/python.ts";
+import { reachOff, skipNotes } from "./code-scans/python.ts";
 import { CODE_SCANS } from "./code-scans/run.ts";
+import { languagesOf, reachIn, typeScriptOff } from "./code-scans/stack.ts";
 import { lintOff, lintRoleNotMapped, type LintSet } from "./lint.ts";
 import { roleNotMapped, type ReviewerConfig } from "./reviews/reviewers.ts";
 import { unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 import { ruleRoleNotMapped, type RuleSet } from "./rules.ts";
+import type { Stack } from "./stack.ts";
 import type { Off, StagesHere } from "./turn-end/findings.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
 import { TYPE_CHECK } from "./type-check.ts";
@@ -51,22 +53,17 @@ export interface Surroundings {
   unavailable: ReadonlyMap<string, Off>;
   /** zita's checks that run at fewer stages here, by ID, with those stages and why. */
   narrowed?: ReadonlyMap<string, StagesHere>;
-  /** The role-map projects that are not TypeScript. */
-  notTypeScript: readonly string[];
-  /** The role-map projects that are Python (a project can be TypeScript as well). */
-  python: readonly string[];
-  /** Whether the repo holds a `tsconfig.json` anywhere: the type check has nothing to read without one. */
-  hasTsConfig: boolean;
+  /** The repo's stack: which role-map projects are TypeScript or Python, and what each is read with. */
+  stack: Stack;
 }
 
 const roleOff = (missing: readonly Role[]) => `role not mapped (needs ${missing.join(", ")})`;
 const anyRoleOff = (roles: readonly Role[] | null) => (roles === null ? "role not mapped (needs any role)" : `role not mapped (needs one of ${roles.join(", ")})`);
-const NO_TYPESCRIPT = "no TypeScript project";
-
 /** The evidence for every check ID zita defines, in zita's order. */
 export function gatherEvidence(where: Surroundings): Evidence[] {
-  const { roles } = where;
-  const noTypeScript = roles.projects.length > 0 && where.notTypeScript.length === roles.projects.length;
+  const { roles, stack } = where;
+  const languages = languagesOf(stack, roles);
+  const noTypeScript = typeScriptOff(stack, roles);
   return CHECKS.map((check): Evidence => {
     const enforcers: Enforcer[] = [];
     let partly: string | null = null;
@@ -87,12 +84,12 @@ export function gatherEvidence(where: Surroundings): Evidence[] {
     const scan = CODE_SCANS.find((candidate) => candidate.id === check.id);
     if (scan !== undefined) {
       const missing = unmappedRoles(roles, scan.roles);
-      const reach = reachOf(check.id, roles.projects.length, where.notTypeScript, where.python);
-      zita("code scan", missing.length > 0 ? roleOff(missing) : reach.off);
-      const skips = skipNotes(reach);
+      const reach = reachIn(check.id, languages);
+      zita("code scan", missing.length > 0 ? roleOff(missing) : reachOff(reach, stack));
+      const skips = skipNotes(reach, stack);
       if (reach.off === null && skips.length > 0) partly = `the code scan skips ${skips.join("; ")}`;
     }
-    if (check.id === TYPE_CHECK.id) zita("type check", where.hasTsConfig ? null : "no tsconfig.json in the repo");
+    if (check.id === TYPE_CHECK.id) zita("type check", noTypeScript);
 
     for (const [index, reviewer] of (where.reviewers ?? []).entries()) {
       if (reviewer.checks.includes(check.id))
@@ -106,7 +103,7 @@ export function gatherEvidence(where: Surroundings): Evidence[] {
       for (const rule of lint.rules) {
         if (rule.check.id !== check.id) continue;
         // Biome reads TypeScript; ruff reads Python, and is off when the repo's ruff is unavailable.
-        const off = lintRoleNotMapped(rule, roles) ? anyRoleOff(rule.roles) : rule.linter === "biome" && noTypeScript ? NO_TYPESCRIPT : lintOff(rule, lint);
+        const off = lintRoleNotMapped(rule, roles) ? anyRoleOff(rule.roles) : rule.linter === "biome" && noTypeScript !== null ? noTypeScript : lintOff(rule, lint);
         repo(`lint ${rule.name}`, off);
       }
     return { check, enforcers, partly };

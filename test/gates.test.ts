@@ -4,7 +4,7 @@
  * `zita check` run the built zita on temporary repos.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
@@ -12,7 +12,7 @@ import { flaggedCode, subjectKey } from "../src/turn-end/findings.ts";
 import { repoHome } from "../src/home.ts";
 import { DISPUTES_FILE, recordDispute } from "../src/turn-end/disputes.ts";
 import { FINDINGS_LOG } from "../src/turn-end/log.ts";
-import { makeDir, write, writeRoles } from "./helpers.ts";
+import { makeDir, typeScriptStack, write, writeRoles } from "./helpers.ts";
 
 const CLI = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "dist/cli.js");
 
@@ -197,10 +197,12 @@ const projects = [
   { name: "web", root: "apps/web", roles: { feature: { include: ["src/**"] } } },
   { name: "admin", root: "apps/admin", roles: { feature: { include: ["src/**"] } } },
 ];
+/** The stack: each of the three projects is TypeScript, read with the `tsconfig.json` at its root. */
+const typed = { "stack.json": typeScriptStack({ shared: "tsconfig.json", web: "tsconfig.json", admin: "tsconfig.json" }) };
 
 describe("a type error outside pi", () => {
   test("in a second project, caused by a change to a shared package, stops the commit", () => {
-    const root = zitaRepo(["BLD-1"], {}, twoProjects, projects);
+    const root = zitaRepo(["BLD-1"], typed, twoProjects, projects);
     zita(root, "hooks", "install");
 
     // Only the shared package changes; the error it causes is in the web app.
@@ -214,7 +216,7 @@ describe("a type error outside pi", () => {
   });
 
   test("in a project the change did not touch is not read when nothing shared changed", () => {
-    const root = zitaRepo(["BLD-1"], {}, { ...twoProjects, "apps/admin/src/panel.ts": "export const panel: number = 'one';\n" }, projects);
+    const root = zitaRepo(["BLD-1"], typed, { ...twoProjects, "apps/admin/src/panel.ts": "export const panel: number = 'one';\n" }, projects);
 
     // The web app's own change is fine; the admin app's old error is not part of it.
     write(root, "apps/web/src/cart.ts", 'import { total } from "../../../packages/shared/src/total";\n\nexport const sum: number = total([1, 2, 3]);\n');
@@ -227,8 +229,54 @@ describe("a type error outside pi", () => {
     expect(stderr).toContain("(apps/admin/src/panel.ts:1)");
   });
 
-  test("caught at push, from a commit that skipped the commit check", () => {
+  test("with no stack.json nothing is guessed from the tsconfig files: the commit goes on, and says the type check did not run and which setting is missing", () => {
     const root = zitaRepo(["BLD-1"], {}, twoProjects, projects);
+    write(root, "apps/web/src/cart.ts", 'export const sum: number = "two";\n');
+    git(root, "add", ".");
+
+    const { code, stdout, stderr } = zita(root, "check", "commit");
+
+    expect(code).toBe(0);
+    expect(stdout + stderr).toContain(
+      "zita: 1 check did not run at this commit:\n- BLD-1: type check: not set in .zita/stack.json: projects.shared.language, projects.web.language, projects.admin.language",
+    );
+  });
+
+  test("a project's typeConfig can sit anywhere under any name: the error is found with it, and the tsconfig.json beside the code is not read", () => {
+    const strict = { compilerOptions: { strict: true, noEmit: true }, include: ["../apps/admin/src"] };
+    const loose = { "apps/admin/tsconfig.json": JSON.stringify({ compilerOptions: { strict: false, noEmit: true }, include: ["src"] }), "config/admin.json": JSON.stringify(strict) };
+    const root = zitaRepo(["BLD-1"], { "stack.json": typeScriptStack({ admin: "../../config/admin.json" }) }, { ...twoProjects, ...loose }, projects);
+    // An implicit any: an error under the named config only.
+    write(root, "apps/admin/src/panel.ts", "export function twice(value) {\n  return value * 2;\n}\n");
+    git(root, "add", ".");
+
+    const { code, stderr } = zita(root, "check", "commit");
+
+    expect(code).toBe(1);
+    expect(stderr).toMatch(/- BLD-1 · No type errors: TS7006 .*\(TypeScript [\d.]+, config\/admin\.json\) \(apps\/admin\/src\/panel\.ts:1\)/);
+  });
+
+  test("a change to a config the stack names, whatever its name, reads every project; a named config that is gone stops the commit, saying so", () => {
+    const strict = { compilerOptions: { strict: true, noEmit: true }, include: ["../apps/admin/src"] };
+    const stack = { "stack.json": typeScriptStack({ web: "tsconfig.json", admin: "../../config/admin.json" }) };
+    // The admin app's error is old: a change to the web app alone does not read it.
+    const root = zitaRepo(["BLD-1"], stack, { ...twoProjects, "config/admin.json": JSON.stringify(strict), "apps/admin/src/panel.ts": "export const panel: number = 'one';\n" }, projects);
+    write(root, "apps/web/src/cart.ts", 'import { total } from "../../../packages/shared/src/total";\n\nexport const sum: number = total([1, 2, 3]);\n');
+    expect(zita(root, "check", "commit")).toMatchObject({ code: 0 });
+
+    write(root, "config/admin.json", JSON.stringify({ ...strict, compilerOptions: { ...strict.compilerOptions, noUnusedLocals: true } }));
+    const changed = zita(root, "check", "commit");
+    expect(changed.code).toBe(1);
+    expect(changed.stderr).toContain("(apps/admin/src/panel.ts:1)");
+
+    rmSync(join(root, "config/admin.json"));
+    const gone = zita(root, "check", "commit");
+    expect(gone.code).toBe(1);
+    expect(gone.stderr).toContain("the check itself failed, so it did not run: config/admin.json cannot be read: fix typeConfig in .zita/stack.json");
+  });
+
+  test("caught at push, from a commit that skipped the commit check", () => {
+    const root = zitaRepo(["BLD-1"], typed, twoProjects, projects);
     git(root, "switch", "-qc", "work");
     write(root, "apps/web/src/cart.ts", 'export const sum: number = "two";\n');
     git(root, "add", ".");

@@ -83,25 +83,26 @@ export const BUNDLED_TOOLS: readonly BundledTool[] = [KNIP, DEPENDENCY_CRUISER, 
  * `node_modules`, as Node resolves a dependency. Null when it is not installed.
  */
 export async function locateBundled(tool: BundledTool, packageRoot: string = PACKAGE_ROOT): Promise<string | null> {
-  const binOf = async (manifestFile: string): Promise<string | null> => {
-    try {
-      const manifest = JSON.parse(await readFile(manifestFile, "utf8")) as { bin?: string | Record<string, string> };
-      const script = typeof manifest.bin === "string" ? manifest.bin : manifest.bin?.[tool.bin];
-      return script === undefined ? null : join(dirname(manifestFile), script);
-    } catch {
-      return null;
-    }
-  };
-  const manifest = await findUp(
+  const folder = await findUp(
     packageRoot,
     "/",
-    (dir) => join(dir, "node_modules", tool.package, "package.json"),
-    async (file) => {
-      const script = await binOf(file);
-      return script !== null && (await isReadable(script));
-    },
+    (dir) => join(dir, "node_modules", tool.package),
+    async (dir) => (await binOf(dir, tool.bin)) !== null,
   );
-  return manifest === null ? null : binOf(manifest);
+  return folder === null ? null : binOf(folder, tool.bin);
+}
+
+/** The script the package in `folder` runs as `bin`, as its manifest says; null when the folder holds no such package or the script cannot be read. */
+export async function binOf(folder: string, bin: string): Promise<string | null> {
+  try {
+    const manifest = JSON.parse(await readFile(join(folder, "package.json"), "utf8")) as { bin?: string | Record<string, string> };
+    const script = typeof manifest.bin === "string" ? manifest.bin : manifest.bin?.[bin];
+    if (script === undefined) return null;
+    const file = join(folder, script);
+    return (await isReadable(file)) ? file : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A tool, or a file a tool needs, that must be on the machine. */

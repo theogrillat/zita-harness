@@ -19,7 +19,8 @@ import { readRoleMap, readRoleMapFile, roleMap, type RoleMap } from "../src/role
 import { loadRules, type RuleSet } from "../src/rules.ts";
 import { SKILLS } from "../src/skills.ts";
 import { defaultThresholds } from "../src/thresholds.ts";
-import { allApplied, listFiles, makeDir, makeRepo, write } from "./helpers.ts";
+import { allApplied, allTypeScript, listFiles, makeDir, makeRepo, write } from "./helpers.ts";
+import { emptyStack, parseStack, readStack } from "../src/stack.ts";
 
 const CLI = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "dist/cli.js");
 const fixture = (name: string) => join(import.meta.dirname, "fixtures", name);
@@ -46,12 +47,13 @@ function everyId(changes: Record<string, Entry | null> = {}): Record<string, Ent
 }
 
 function surroundings(roles: RoleMap, overrides: Partial<Surroundings> = {}): Surroundings {
-  return { roles, reviewers: null, rules: null, lint: null, unavailable: new Map(), notTypeScript: [], python: [], hasTsConfig: true, ...overrides };
+  return { roles, reviewers: null, rules: null, lint: null, unavailable: new Map(), stack: allTypeScript(roles), ...overrides };
 }
 
-/** pigen as zita sees it: its role map, rules and lint, every tool present, every project TypeScript. */
+/** pigen as zita sees it: its role map, rules, lint and stack, every tool present, every project TypeScript. */
 async function pigen(): Promise<Surroundings> {
-  return surroundings(await readRoleMap(PIGEN_ZITA), { rules: await loadRules(PIGEN_ZITA), lint: await loadLint(PIGEN_ZITA) });
+  const roles = await readRoleMap(PIGEN_ZITA);
+  return surroundings(roles, { rules: await loadRules(PIGEN_ZITA), lint: await loadLint(PIGEN_ZITA), stack: await readStack(PIGEN_ZITA, roles) });
 }
 
 const evidenceOf = (where: Surroundings, id: string) => gatherEvidence(where).find((entry) => entry.check.id === id)!;
@@ -68,8 +70,8 @@ describe("the evidence for each check ID", () => {
       reviewers: [{ name: "layers", checks: ["ARC-1"], model: "current", prompt: "?", roles: ["domain"] }],
       rules: await loadRules(PIGEN_ZITA),
       lint: await loadLint(PIGEN_ZITA),
-      notTypeScript: ["app"],
-      hasTsConfig: false,
+      // No stack.json: nothing says the project is TypeScript.
+      stack: emptyStack(join(root, ".zita")),
     });
 
     expect(describeEvidence(evidenceOf(where, "FEA-2"))).toBe("turn-end check (can run)");
@@ -79,23 +81,26 @@ describe("the evidence for each check ID", () => {
     );
     expect(describeEvidence(evidenceOf(where, "ARC-16"))).toContain("rule arc-16-pure-domain-imports [TypeScript] (off: role not mapped (needs one of domain))");
     expect(describeEvidence(evidenceOf(where, "ARC-16"))).toMatch(/; zita has no check of its own for it$/);
-    expect(describeEvidence(evidenceOf(where, "DES-6"))).toBe("code scan (off: no TypeScript project)");
-    expect(describeEvidence(evidenceOf(where, "BLD-1"))).toBe("type check (off: no tsconfig.json in the repo)");
+    expect(describeEvidence(evidenceOf(where, "DES-6"))).toBe("code scan (off: not set in .zita/stack.json: projects.app.language)");
+    expect(describeEvidence(evidenceOf(where, "BLD-1"))).toBe("type check (off: not set in .zita/stack.json: projects.app.language)");
     expect(describeEvidence(evidenceOf(where, "ARC-1"))).toMatch(/^push check|^turn-end check/);
     expect(describeEvidence(evidenceOf(where, "ARC-1"))).toContain("reviewer layers (off: role not mapped (needs one of domain))");
-    expect(describeEvidence(evidenceOf(where, "PRD-14"))).toContain("lint noConsole (off: no TypeScript project)");
+    expect(describeEvidence(evidenceOf(where, "PRD-14"))).toContain("lint noConsole (off: not set in .zita/stack.json: projects.app.language)");
     expect(describeEvidence(evidenceOf(where, "DAT-8"))).toBe(
       "nothing enforces it here yet: zita has no check of its own for it, and the repo has no reviewer, rule or lint rule for it",
     );
   });
 
-  test("a code scan says which projects it skips for not being TypeScript", async () => {
+  test("a code scan says which projects it skips, and the stack setting that is missing for each", async () => {
     const roles = roleMap("/repo", [
       { name: "web", root: "web", roles: { domain: { include: ["**"], exclude: [] } } },
       { name: "api", root: "api", roles: { domain: { include: ["**"], exclude: [] } } },
     ]);
-    const entry = evidenceOf(surroundings(roles, { notTypeScript: ["api"] }), "DES-6");
-    expect(describeEvidence(entry)).toBe("code scan (can run); the code scan skips api: not TypeScript");
+    // web is TypeScript with a config; api is TypeScript too, but names no config.
+    const stack = parseStack(JSON.stringify({ version: 1, projects: { web: { language: "typescript", typeConfig: "tsconfig.json" }, api: { language: "typescript" } } }), roles);
+    const entry = evidenceOf(surroundings(roles, { stack }), "DES-6");
+    expect(describeEvidence(entry)).toBe("code scan (can run); the code scan skips api: not set in .zita/stack.json: projects.api.typeConfig");
+    expect(describeEvidence(evidenceOf(surroundings(roles, { stack }), "BLD-1"))).toBe("type check (can run)");
   });
 });
 
@@ -168,7 +173,7 @@ describe("the check-status preview", () => {
       "PRD-2",
       "PRD-15",
     ]);
-    const status = describeChecks(manifest, [], where.roles, [], where.rules!, where.lint!);
+    const status = describeChecks(manifest, [], where.roles, [], where.rules!, where.lint!, where.stack);
     expect(status.flagged).toBe(false);
     expect(status.text).not.toContain("Flagged");
   });
@@ -190,8 +195,9 @@ describe("the check-status preview", () => {
     expect(manifest.rows.every((row) => row.reason !== null)).toBe(true);
 
     const roles = await readRoleMap(PIGEN_ZITA);
-    expect(describeChecks(manifest, [], roles, [], NO_RULES, NO_LINT).flagged).toBe(false);
-    expect(generatedPart({ roles, manifest, skills: [], thresholds: defaultThresholds(PIGEN_ZITA) })).toContain(
+    const stack = await readStack(PIGEN_ZITA, roles);
+    expect(describeChecks(manifest, [], roles, [], NO_RULES, NO_LINT, stack).flagged).toBe(false);
+    expect(generatedPart({ roles, manifest, skills: [], thresholds: defaultThresholds(PIGEN_ZITA), stack })).toContain(
       `- Check statuses: in progress: nothing flagged, ${String(rest.length)} IDs are pending and not decided yet`,
     );
   });
@@ -241,7 +247,8 @@ describe("zita statuses", () => {
     expect(stdout).toContain(`Check statuses from ${file}, beside the evidence in this repo.`);
     expect(stdout).toContain("  TST-9 Core rules have unit tests: applied\n");
     expect(stdout).toContain("    evidence: turn-end check (off: role not mapped (needs domain, test))\n");
-    expect(stdout).toContain("    evidence: code scan (off: no TypeScript project)\n");
+    // No stack.json in this repo: nothing says the project is TypeScript, and the evidence names the setting.
+    expect(stdout).toContain("    evidence: code scan (off: not set in .zita/stack.json: projects.app.language)\n");
     expect(stdout).toContain("/zita status would flag nothing in it.");
     expect(listFiles(root)).toEqual(before);
   });

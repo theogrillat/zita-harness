@@ -3,7 +3,7 @@
  * temporary git repo with a `.zita/`.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import zita from "../src/index.ts";
@@ -13,7 +13,7 @@ import { CODE_SCANS } from "../src/code-scans/run.ts";
 import { JUDGED_CHECKS } from "../src/judged/run.ts";
 import { checkChange } from "../src/turn-end/check-change.ts";
 import { checksOf, GIT_CHECKS } from "../src/turn-end/run.ts";
-import { allApplied, makeDir, makeRepo, noModel, write, writeAllApplied, writeRoles, writeVitestTests } from "./helpers.ts";
+import { allApplied, makeDir, makeRepo, noModel, write, writeAllApplied, writeRoles, writeTypeScript, writeVitestTests } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
 vi.mock("@typesafe-ai/sdk", async (importOriginal) => ({
@@ -223,6 +223,7 @@ function typeScriptRepo(applied: readonly string[], files: Record<string, string
   write(root, ".zita/zita.json", JSON.stringify(config));
   write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(applied.map((id) => [id, { status: "applied" }])) }));
   writeRoles(root);
+  writeTypeScript(root);
   write(root, "tsconfig.json", JSON.stringify({ compilerOptions: { strict: true, noEmit: true }, include: ["src"] }));
   for (const [path, content] of Object.entries(files)) write(root, path, content);
   commitAll(root);
@@ -468,6 +469,23 @@ describe("the judge settles disputes at turn end", () => {
     expect(judge.questions()).toEqual([]);
   });
 
+  test("a stack written during the session is read at turn end: the type check does not go on with the one the session started with", async () => {
+    const root = repoFor(["BLD-1"]);
+    const stack = readFileSync(join(root, ".zita/stack.json"), "utf8");
+    rmSync(join(root, ".zita/stack.json"));
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/count.ts", 'export const count: number = "one";\n');
+    // No stack yet: the type check has no project to read, and nothing blocks.
+    expect(await pi.stop()).toBeUndefined();
+
+    write(root, ".zita/stack.json", stack);
+    write(root, "src/count.ts", 'export const count: number = "two";\n');
+    const back = await pi.stop();
+    expect(back?.continue).toBe(true);
+    expect(back!.entries[0]!.content).toContain("src/count.ts:1 BLD-1 · No type errors: TS2322");
+  });
+
   test("a judge that cannot answer leaves the dispute open, and the developer is told", async () => {
     const root = repoFor(["DAT-6"]);
     const judge = fakeJudge(makeDir("judge-"));
@@ -684,6 +702,8 @@ describe("checks when a turn ends", () => {
     write(root, ".zita/zita.json", '{"version":1}');
     writeAllApplied(root);
     write(root, ".zita/roles.json", readFileSync(join(import.meta.dirname, "fixtures", "pigen", ".zita", "roles.json"), "utf8"));
+    // pigen's stack: every project is TypeScript, and names the configs it is read with.
+    write(root, ".zita/stack.json", readFileSync(join(import.meta.dirname, "fixtures", "pigen", ".zita", "stack.json"), "utf8"));
     commitAll(root);
     const pi = session(root);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
@@ -698,7 +718,7 @@ describe("checks when a turn ends", () => {
     expect(run!.ran!.slice(-parsed.length - 1, -1)).toEqual(parsed);
     // pigen's empty files install no vitest; the secrets scan runs at commit only.
     expect(run!.unavailable!.map((off) => off.check)).toEqual(["BLD-2", "TST-8", "TST-19", "PRD-17"]);
-    // BLD-1 is the type check, run again at the gate: the tree has tsconfig files.
+    // BLD-1 is the type check, run again at the gate: the stack names each project's config.
     expect(run!.ran!.at(-1)).toBe("BLD-1");
     // The secrets scan runs at commit only, and the gates at push only.
     expect([...run!.ran!, ...run!.unavailable!.map((off) => off.check)].toSorted()).toEqual(
