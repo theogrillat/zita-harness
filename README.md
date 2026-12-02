@@ -701,6 +701,8 @@ So flagged code fixed on the default branch and brought back is new, though the 
 
 **The run on the base commit.** What the base files cannot tell is asked of the check itself, run on the base commit: whether a finding the baseline does not hold was already there (drift) or not (new), and a measure's value there. zita makes a copy of the base commit in its folder for the checkout, a git repo of its own that reads the checkout's objects, so the working tree and its git folder are not touched. It puts the working tree's `.zita/` in the copy (today's definitions on the code of then), links the working tree's installed packages as the [push gates](#push-gates)' copy does, runs the checks concerned as `zita baseline` would, and removes the copy. Each check runs there once per base commit and definition: what it found is kept in `base-run.json` in zita's folder for the checkout, by the check's fingerprint, for one base commit at a time, so a checkout that moves to another base commit runs them again. A copy a killed gate left behind is removed by the next run on the base commit, once it is a day old. Most changes need no such run: code that is not in the file at the base commit cannot be drift.
 
+A known limit: the copy runs with the installed packages of the working tree, not those the base commit had. On a branch that changes a dependency, what the new packages break in a file the branch did not touch shows on the copy too, so it is sorted as drift: shown, with its check and file, and not blocking. What the branch breaks in a line or a file it touched is new as usual.
+
 `zita check` and the turn end say which case applies, to the developer and never to the agent; `/zita status` says the first three:
 
 | Case | What happens | What a person does |
