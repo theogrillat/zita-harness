@@ -1,7 +1,8 @@
 import type { RoleMap } from "./roles.ts";
-import { STACK_FILE, type Stack } from "./stack.ts";
+import { STACK_FILE, typeCommandText, type Stack } from "./stack.ts";
 import { locateProgram, NO_TEST_COMMAND, testProjects } from "./turn-end/test-runner.ts";
 import { BUNDLED_TOOLS, locateBundled, MACHINE_TOOLS, PACKAGE_ROOT, which, type BundledTool } from "./tools.ts";
+import { locateTypeCommands, type TypeCommandPlace } from "./type-command.ts";
 
 export { which } from "./tools.ts";
 
@@ -9,7 +10,7 @@ export { which } from "./tools.ts";
 export const MIN_NODE = 24;
 
 /** What kind of thing a tool check looks at. */
-export type ToolKind = "runtime" | "git" | "pi" | "bundled" | "machine" | "key" | "test-runner";
+export type ToolKind = "runtime" | "git" | "pi" | "bundled" | "machine" | "key" | "test-runner" | "type-checker";
 
 /** One line of the tool check. */
 export interface ToolCheck {
@@ -84,11 +85,30 @@ export async function checkTestCommands(base: string, stack: Stack, roles: RoleM
 }
 
 /**
- * The tool check: the runtime, git, pi, the tools zita brings, the tools the
- * machine must have, the model service key, and the repo's test commands.
- * Reads only; runs nothing.
+ * The type commands `.zita/stack.json` gives per project, and whether each
+ * program can be found. A project with none is not listed: `/zita status`
+ * says which setting is missing.
  */
-export async function checkTools(tests: { base: string; stack: Stack; roles: RoleMap }, machine: Machine = thisMachine()): Promise<ToolCheck[]> {
+async function checkTypeCommands(where: TypeCommandPlace): Promise<ToolCheck[]> {
+  return (await locateTypeCommands(where)).flatMap((command): ToolCheck[] => {
+    const name = `types.command of ${command.project.name}`;
+    switch (command.kind) {
+      case "ready":
+        return [ok("type-checker", name, `${typeCommandText(command.command)} (${command.path})`)];
+      case "missing":
+        return [missing("type-checker", name, command.reason, `install it, or fix it in .zita/${STACK_FILE}`)];
+      case "not set":
+        return [];
+    }
+  });
+}
+
+/**
+ * The tool check: the runtime, git, pi, the tools zita brings, the tools the
+ * machine must have, the model service key, and the repo's test and type
+ * commands. Reads only; runs nothing.
+ */
+export async function checkTools(repo: { base: string; stack: Stack; roles: RoleMap }, machine: Machine = thisMachine()): Promise<ToolCheck[]> {
   const { env } = machine;
   const checks: ToolCheck[] = [
     checkRuntime(machine.nodeVersion),
@@ -117,7 +137,8 @@ export async function checkTools(tests: { base: string; stack: Stack; roles: Rol
           `export ${MODEL_SERVICE_KEY}=<key> before starting pi`,
         ),
   );
-  checks.push(...(await checkTestCommands(tests.base, tests.stack, tests.roles, env)));
+  checks.push(...(await checkTestCommands(repo.base, repo.stack, repo.roles, env)));
+  checks.push(...(await checkTypeCommands({ stack: repo.stack, roles: repo.roles, env })));
   return checks;
 }
 

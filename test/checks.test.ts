@@ -277,7 +277,7 @@ describe("/zita status", () => {
     expect(row(unset, "TST-21").at(-1)).toBe("push check (off: not set in .zita/stack.json: projects.app.installed)");
     expect(unset).toContain("- CTX-1: not set in .zita/stack.json: files.lockfiles (run the stack stage of /zita align-harness)");
     expect(unset).toContain("- TST-21: not set in .zita/stack.json: projects.app.installed (run the stack stage of /zita align-harness)");
-    expect(unset).toContain("- app: language python; tests bin/pytest --junitxml={junit} (the full suite, at push only); manifests not set; installed not set");
+    expect(unset).toContain("- app: language python; types not set; tests bin/pytest --junitxml={junit} (the full suite, at push only); manifests not set; installed not set");
     expect(unset).toContain("- files.lockfiles: not set");
 
     const app = { language: "python", tests, manifests: [{ path: "pyproject.toml", format: "pep621" }], installed: [".venv"] };

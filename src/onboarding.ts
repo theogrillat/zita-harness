@@ -4,6 +4,7 @@ import { countStatuses, isNotDecided, type Manifest } from "./manifest.ts";
 import { ROLE_IDS, type RoleMap } from "./roles.ts";
 import type { Applied } from "./skills.ts";
 import { missingSetting, readProjects, STACK_FILE, type Stack } from "./stack.ts";
+import { namedTypeCommands } from "./type-command.ts";
 import { showValue, type ThresholdSet } from "./thresholds.ts";
 
 /** The progress file inside `.zita/`. */
@@ -73,6 +74,8 @@ function stackStage(stack: Stack, roles: RoleMap): string {
   const optional = [
     ...names.filter(looked).map((name) => `projects.${name}.language`),
     ...names.filter((name) => (entry(name)?.tests ?? null) === null).map((name) => `projects.${name}.tests`),
+    // A project a command type-checks, with no command named: BLD-1 is off there.
+    ...namedTypeCommands(stack, roles).flatMap((command) => (command.kind === "not set" ? [command.setting] : [])),
     // The package managers' files (TECH-377): asked of the projects the stack reads, as the checks ask them.
     ...read.filter((name) => (entry(name)?.manifests ?? null) === null).map((name) => `projects.${name}.manifests`),
     ...read.filter((name) => (entry(name)?.installed ?? null) === null).map((name) => `projects.${name}.installed`),
