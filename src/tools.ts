@@ -54,7 +54,7 @@ export async function which(name: string, env: NodeJS.ProcessEnv): Promise<strin
  * when it has a `/`, else looked for on `PATH`. When it cannot run, where it
  * was looked for: `on PATH`, or `at <path>`.
  */
-export async function locateNamed(root: string, named: string, env: NodeJS.ProcessEnv): Promise<{ path: string } | { notFound: string }> {
+export async function locateCommandProgram(root: string, named: string, env: NodeJS.ProcessEnv): Promise<{ path: string } | { notFound: string }> {
   const path = named.includes("/") ? resolve(root, named) : await which(named, env);
   if (path !== null && (await isExecutable(path))) return { path };
   return { notFound: path === null ? "on PATH" : `at ${path}` };
@@ -203,10 +203,10 @@ export interface ToolRun {
   error?: string;
 }
 
-/** Runs a program and waits for it, without blocking pi. */
-export function execTool(file: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env): Promise<ToolRun> {
+/** Runs a program and waits for it, without blocking pi. With `timeoutMs`, a program still running then is killed: its status is null. */
+export function execTool(file: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env, timeoutMs?: number): Promise<ToolRun> {
   return new Promise((done) => {
-    const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }) });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let size = 0;

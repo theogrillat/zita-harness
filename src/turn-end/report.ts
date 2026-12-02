@@ -4,6 +4,11 @@ import type { z } from "zod";
 /** How much of a tool's output an error quotes. */
 export const PREVIEW_LENGTH = 300;
 
+/** What a program that failed printed, for the finding that says its check did not run: why it could not start, else its errors, else its output. */
+export function printedBy(run: { error?: string; stderr: string; stdout: string }): string {
+  return (run.error ?? (run.stderr.trim() || run.stdout)).trim().slice(0, PREVIEW_LENGTH) || "it printed nothing";
+}
+
 /**
  * Reads a tool's JSON report through the schema the check expects. A report
  * that does not parse, or has another shape, throws: the check then says it

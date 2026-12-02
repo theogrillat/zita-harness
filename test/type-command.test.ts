@@ -11,7 +11,7 @@
  * - Session seam: `/zita status`.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -25,7 +25,7 @@ import { parseStack, readStack } from "../src/stack.ts";
 import type { ToolRun } from "../src/tools.ts";
 import { checkChange } from "../src/turn-end/check-change.ts";
 import { flaggedCode, subjectKey } from "../src/turn-end/findings.ts";
-import { locateTypeCommands, namedTypeCommands, runTypeCommand, typeCheckReach, type CommandProject } from "../src/type-command.ts";
+import { locateTypeCommands, namedTypeCommands, runTypeCommand, typeCheckReach, typeCommandsSkipped, type LocatedTypeCommand } from "../src/type-command.ts";
 import { loadExtension, makeContext, makeDir, write, writeZitaHooks } from "./helpers.ts";
 import { fakeRepo, mapOf } from "./turn-end/fake-repo.ts";
 
@@ -51,24 +51,25 @@ const PROJECTS = [
 const roles = mapOf(PROJECTS);
 
 const MYPY = ["bin/mypy", "-O", "json", "{files}"];
+/** That command as the stack reader gives it, and the project it is for. */
+const COMMAND = { checker: "mypy", program: "bin/mypy", args: ["-O", "json", "{files}"] } as const;
+const API = { name: "api", root: "api", language: "python" } as const;
 const stackOf = (api: unknown, web: unknown = {}) => parseStack(JSON.stringify({ version: 1, projects: { web, api } }), roles);
 
 describe("types.checker and types.command in stack.json", () => {
   test("a Python project names mypy and the command that runs it, from its root", () => {
     const stack = stackOf({ language: "python", types: { checker: "mypy", command: MYPY } });
     expect(stack.flags).toEqual([]);
-    expect(stack.projects.get("api")?.typeCommand).toEqual({ checker: "mypy", args: MYPY });
-    expect(namedTypeCommands(stack, roles)).toEqual([{ kind: "named", project: { name: "api", root: "api", language: "python", checker: "mypy", args: MYPY } }]);
+    expect(stack.projects.get("api")?.typeCommand).toEqual(COMMAND);
+    expect(namedTypeCommands(stack, roles)).toEqual([{ kind: "named", project: API, command: COMMAND }]);
   });
 
   test("a Python project with no types has the type check off there, and the reason names the setting", () => {
     const stack = stackOf({ language: "python" });
     expect(stack.flags).toEqual([]);
-    expect(namedTypeCommands(stack, roles)).toEqual([
-      { kind: "off", name: "api", language: "python", off: { tag: "not set in .zita/stack.json: projects.api.types", reason: "not set in .zita/stack.json: projects.api.types (run the stack stage of /zita align-harness)" } },
-    ]);
+    expect(namedTypeCommands(stack, roles)).toEqual([{ kind: "not set", project: API, setting: "projects.api.types" }]);
     // Nothing at all is read: every setting to write is named, in the role map's order.
-    expect(typeCheckReach(stack, roles)).toEqual({ off: "not set in .zita/stack.json: projects.web.language, projects.api.types", skips: [] });
+    expect(typeCheckReach(stack, roles)).toEqual({ off: "not set in .zita/stack.json: projects.web.language, projects.api.types" });
   });
 
   test("a TypeScript project needs no checker: a stack written before the key reads as it did, and `typescript` says the same", () => {
@@ -96,10 +97,17 @@ describe("types.checker and types.command in stack.json", () => {
       expect(stackOf(api).projects.get("api")?.typeCommand).toBeNull();
   });
 
+  test("types is read once: a key zita does not know beside the checker and its command, and none of it is read", () => {
+    const stack = stackOf({ language: "python", types: { checker: "mypy", command: MYPY, cache: ".mypy_cache" } });
+    expect(stack.flags).toEqual(['projects.api.types: types: Unrecognized key: "cache"']);
+    expect(stack.projects.get("api")?.typeCommand).toBeNull();
+  });
+
   test("the command is a list, its program takes no placeholder, and {files} is a whole argument", () => {
     const flagsOf = (command: unknown) => stackOf({ language: "python", types: { checker: "mypy", command } }).flags;
     expect(flagsOf("bin/mypy -O json {files}")).toEqual(["projects.api.types.command: must be a list: the program, then its arguments"]);
     expect(flagsOf([])).toEqual(["projects.api.types.command: must be a list: the program, then its arguments"]);
+    expect(flagsOf(["bin/mypy", 5])).toEqual(["projects.api.types.command: must be a list: the program, then its arguments"]);
     expect(flagsOf(["{files}"])).toEqual(["projects.api.types.command: the program, the first item, takes no placeholder"]);
     expect(flagsOf(["bin/mypy", "--files={files}"])).toEqual(["projects.api.types.command: {files} must be a whole argument: it stands for several files"]);
     // The whole project, with no placeholder, is a command too.
@@ -119,14 +127,15 @@ const CANNED = [
 ].join("\n");
 
 describe("one project's type command, on canned mypy output", () => {
-  const project: CommandProject = { name: "api", root: "api", language: "python", checker: "mypy", args: MYPY };
-  const ready = { kind: "ready", project, program: "/repo/api/bin/mypy" } as const;
+  type Ready = Extract<LocatedTypeCommand, { kind: "ready" }>;
+  const ready: Ready = { kind: "ready", project: API, command: COMMAND, path: "/repo/api/bin/mypy" };
+  const WHOLE = { ...COMMAND, args: ["-O", "json", "."] };
   const A = 'def add(a: int, b: int) -> int:\n    return a + b\n\n\nx: int = "nope"\nadd("a", 1)\nreveal_type(x)\n';
   const B = "from app.a import add\n\n    y: str = add(1, 2)\n";
   const head = { "api/app/a.py": A, "api/app/b.py": B, "api/app/gone.txt": "notes\n" };
 
   /** Runs the command with `printed` in place of the program, and keeps what it was run with. */
-  async function check(repo: ReturnType<typeof fakeRepo>, printed: Partial<ToolRun> = {}, command: typeof ready = ready) {
+  async function check(repo: ReturnType<typeof fakeRepo>, printed: Partial<ToolRun> = {}, command: Ready = ready) {
     const calls: { file: string; args: readonly string[]; cwd: string }[] = [];
     const exec = (file: string, args: readonly string[], cwd: string) => {
       calls.push({ file, args, cwd });
@@ -153,19 +162,19 @@ describe("one project's type command, on canned mypy output", () => {
     expect(calls).toEqual([{ file: "/repo/api/bin/mypy", args: ["-O", "json", "app/a.py", "app/b.py"], cwd: "/repo/api" }]);
   });
 
-  test("{files} is the changed Python files of the project that still exist; with none, nothing runs", async () => {
+  test("{files} is the changed Python files of the project that still exist, stubs included; with none, nothing runs", async () => {
     const base = { ...head, "api/app/old.py": "x = 1\n", "web/src/cart.ts": "export const cart = 1;\n" };
-    const changed = { ...head, "api/app/a.py": `${A}z = 1\n`, "api/app/gone.txt": "more notes\n", "web/src/cart.ts": "export const cart = 2;\n", "web/src/tool.py": "x = 1\n" };
+    const changed = { ...head, "api/app/a.py": `${A}z = 1\n`, "api/app/a.pyi": "z: int\n", "api/app/gone.txt": "more notes\n", "web/src/cart.ts": "export const cart = 2;\n", "web/src/tool.py": "x = 1\n" };
 
     // A deleted file, a file that is not Python and another project's files are not passed.
-    expect((await check(fakeRepo({ base, head: changed }))).calls.map((call) => call.args)).toEqual([["-O", "json", "app/a.py"]]);
+    expect((await check(fakeRepo({ base, head: changed }))).calls.map((call) => call.args)).toEqual([["-O", "json", "app/a.py", "app/a.pyi"]]);
     // Only a text file and a deleted file changed: no Python file to check.
     const none = await check(fakeRepo({ base, head: { ...head, "api/app/gone.txt": "more notes\n", "web/src/cart.ts": "export const cart = 1;\n" } }));
     expect(none).toEqual({ found: null, calls: [] });
   });
 
   test("without {files}, the command runs as written whenever the change touches the project, a deleted file included", async () => {
-    const whole = { ...ready, project: { ...project, args: ["bin/mypy", "-O", "json", "."] } };
+    const whole = { ...ready, command: WHOLE };
     const base = { ...head, "api/app/old.py": "x = 1\n" };
 
     expect((await check(fakeRepo({ base, head }), {}, whole)).calls.map((call) => call.args)).toEqual([["-O", "json", "."]]);
@@ -176,6 +185,27 @@ describe("one project's type command, on canned mypy output", () => {
     const printed = '{"file": "app/a.py", "line": 1, "column": 12, "message": "Invalid syntax", "hint": null, "code": "syntax", "severity": "error"}\n';
     const { found } = await check(fakeRepo({ head: { "api/app/a.py": "def broken(:\n" } }), { status: 2, stdout: printed });
     expect(found).toEqual([{ file: "api/app/a.py", errors: [{ line: 1, code: "syntax", message: "Invalid syntax", quote: "def broken(:" }] }]);
+  });
+
+  test("an error about the whole file has no line: it is placed in the file alone, and its message stands for the flagged code", async () => {
+    const printed = '{"file": "app/a.py", "line": -1, "column": -1, "message": "Source file found twice under different module names", "hint": null, "code": null, "severity": "error"}\n';
+    const { found } = await check(fakeRepo({ head }), { status: 2, stdout: printed });
+    expect(found).toEqual([{ file: "api/app/a.py", errors: [{ line: null, code: null, message: "Source file found twice under different module names", quote: "Source file found twice under different module names" }] }]);
+  });
+
+  test("where the type check is off, a change that would have run the command there says so: a project with no command on a changed Python file, a missing program as its command would have run", () => {
+    const unset: LocatedTypeCommand = { kind: "not set", project: API, setting: "projects.api.types" };
+    const missing: LocatedTypeCommand = { kind: "missing", project: API, command: WHOLE, reason: "its program is not found" };
+    const python = fakeRepo({ base: head, head: { ...head, "api/app/a.py": `${A}z = 1\n` } });
+    const notes = fakeRepo({ base: head, head: { ...head, "api/app/gone.txt": "more notes\n" } });
+    const elsewhere = fakeRepo({ base: head, head: { ...head, "web/src/cart.ts": "export const cart = 2;\n" } });
+
+    expect(typeCommandsSkipped([unset], python, roles)).toEqual(["not set in .zita/stack.json: projects.api.types (run the stack stage of /zita align-harness)"]);
+    expect(typeCommandsSkipped([unset], notes, roles)).toEqual([]);
+    // A command that checks the whole project would have run on any change under its root.
+    expect(typeCommandsSkipped([missing], notes, roles)).toEqual(["its program is not found"]);
+    expect(typeCommandsSkipped([{ ...missing, command: COMMAND }], notes, roles)).toEqual([]);
+    expect(typeCommandsSkipped([unset, missing, ready], elsewhere, roles)).toEqual([]);
   });
 
   test("a clean run reports nothing; nor does a run of notes alone, which mypy ends with status 1", async () => {
@@ -193,6 +223,11 @@ describe("one project's type command, on canned mypy output", () => {
     await expect(check(fakeRepo({ head }), { status: 1, stdout: 'app/a.py:5: error: Incompatible types in assignment  [assignment]\nFound 1 error in 1 file (checked 1 source file)\n' })).rejects.toThrow(
       /failed \(status 1\) and printed no report zita reads: app\/a\.py:5: error: Incompatible types/,
     );
+    // Killed part way: what it printed until then is not the whole report, so no error in it is passed off as all there is.
+    await expect(check(fakeRepo({ head }), { status: null })).rejects.toThrow("the type command of api (mypy) failed (killed) and printed no report zita reads");
+    // A failure that stops mypy says why in an error; with notes alone, it stopped for a reason zita did not read.
+    const note = '{"file": "app/a.py", "line": 2, "column": 4, "message": "a note", "hint": null, "code": "misc", "severity": "note"}\n';
+    await expect(check(fakeRepo({ head }), { status: 2, stdout: note, stderr: "INTERNAL ERROR" })).rejects.toThrow("failed (status 2) and printed no report zita reads: INTERNAL ERROR");
     await expect(check(fakeRepo({ head }), { status: null, stdout: "", stderr: "", error: "spawn EACCES" })).rejects.toThrow("the type command of api (mypy) could not start (spawn EACCES)");
     await expect(check(fakeRepo({ head }), { status: null, stdout: "", stderr: "", error: "spawn E2BIG" })).rejects.toThrow(
       "could not start (spawn E2BIG): the list of files is too long for one command. Leave {files} out, so the command checks the project as it names it",
@@ -204,8 +239,9 @@ describe("one project's type command, on canned mypy output", () => {
  * A script that writes what `mypy -O json` writes: an error on each line that
  * assigns a string to an `int`, with a note under it and a plugin's warning
  * above. It reads the files it is given, or every `.py` file under the folder
- * it runs in. `--version` prints mypy's version line; `--crash` fails as mypy
- * does on an argument it does not know.
+ * it runs in. A line that says `# found twice` gets an error about the whole
+ * file. `--version` prints mypy's version line; `--crash` fails as mypy does
+ * on an argument it does not know.
  */
 const FAKE = write(
   makeDir("fake-mypy-"),
@@ -228,6 +264,10 @@ let errors = 0;
 console.log("warning: a plugin wrote this line");
 for (const file of files)
   readFileSync(file, "utf8").split("\\n").forEach((text, index) => {
+    if (text.includes("# found twice")) {
+      errors += 1;
+      console.log(JSON.stringify({ file, line: -1, column: -1, message: "Source file found twice under different module names", hint: null, code: null, severity: "error" }));
+    }
     if (!/: int = "/.test(text)) return;
     errors += 1;
     const message = 'Incompatible types in assignment (expression has type "str", variable has type "int")';
@@ -303,6 +343,16 @@ describe("a type error in a project a command checks", () => {
     expect(zita(whole, "check", "commit")).toMatchObject({ code: 0 });
   });
 
+  test("an error about the whole file is a finding on the file, with no line and no code", () => {
+    const root = zitaRepo(pythonStack({ checker: "mypy", command: fakeMypy("{files}") }));
+    write(root, "api/app/clock.py", `${CLOCK}# found twice\n`);
+
+    const { code, stderr } = zita(root, "check", "commit");
+
+    expect(code).toBe(1);
+    expect(stderr).toContain("- BLD-1 · No type errors: Source file found twice under different module names (mypy, api) (api/app/clock.py) → quality-check › Fixing, not passing");
+  });
+
   test("at most ten per file, those on changed lines first", () => {
     const eleven = Array.from({ length: 11 }, (_, index) => `old${String(index)}: int = "x"`).join("\n");
     const root = zitaRepo(pythonStack({ checker: "mypy", command: fakeMypy("{files}") }), { "api/app/many.py": `${eleven}\n` });
@@ -332,16 +382,32 @@ describe("a type error in a project a command checks", () => {
     expect(other.stdout + other.stderr).not.toContain("BLD-1");
   });
 
-  test("a command whose program is not on this machine: the type check is off there, the commit says so and goes on, and zita is not asked to find one", () => {
+  test("a command whose program is not on this machine: the type check is off there, the commit says so and goes on; a mypy on PATH is not run in its place", () => {
     const root = zitaRepo(pythonStack({ checker: "mypy", command: [".venv/bin/mypy", "-O", "json", "{files}"] }));
     write(root, "api/app/clock.py", BROKEN);
+    // A mypy that would report the error, first on PATH: the stack names another program, so it is not looked for.
+    const onPath = makeDir("path-");
+    chmodSync(write(onPath, "mypy", `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`), 0o755);
 
-    const { code, stdout, stderr } = zita(root, "check", "commit");
+    const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "check", "commit"], { cwd: root, encoding: "utf8", env: { ...env, PATH: `${onPath}:${process.env["PATH"] ?? ""}` } });
 
-    expect(code).toBe(0);
+    expect(status).toBe(0);
     expect(stdout + stderr).toContain(
       `- BLD-1: type check: the type command of api: its program .venv/bin/mypy is not found at ${join(root, "api/.venv/bin/mypy")}. Install it, or fix it in .zita/stack.json`,
     );
+    expect(stdout + stderr).not.toContain("Incompatible types");
+  });
+
+  test("a Python project with no types runs no mypy, though one is on PATH", () => {
+    const root = zitaRepo(pythonStack(null));
+    write(root, "api/app/clock.py", BROKEN);
+    const onPath = makeDir("path-");
+    chmodSync(write(onPath, "mypy", `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`), 0o755);
+
+    const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "check", "commit"], { cwd: root, encoding: "utf8", env: { ...env, PATH: `${onPath}:${process.env["PATH"] ?? ""}` } });
+
+    expect(status).toBe(0);
+    expect(stdout + stderr).not.toContain("Incompatible types");
   });
 
   test("a command that fails and prints no report zita reads is a blocking finding that says it did not run", () => {
@@ -457,6 +523,11 @@ describe("what is shown of a type command", () => {
       `Checked at turn end, commit and push by the command their types.command names in .zita/stack.json, read as their types.checker says:\n- api: mypy 9.9.9; types.command ${command.join(" ")} (program at ${process.execPath})`,
     );
     expect(message).toContain(`- api: language python; types.checker mypy; types.command ${command.join(" ")}; no tests`);
+
+    // A command that does not say its version is still listed, without one.
+    const silent = write(makeDir("silent-"), "silent.mjs", "");
+    const quiet = await statusOf(zitaRepo(JSON.stringify({ version: 1, projects: { web: {}, api: { language: "python", types: { checker: "mypy", command: [process.execPath, silent, "."] } } } })));
+    expect(quiet.message).toContain(`- api: mypy, version not read (--version did not print it); types.command ${process.execPath} ${silent} . (program at ${process.execPath})`);
   });
 
   test("/zita status says where the type check is off: the setting to write, or the program that is not on this machine, which it flags", async () => {
@@ -473,15 +544,18 @@ describe("what is shown of a type command", () => {
     expect(missing.level).toBe("warning");
   });
 
-  test("zita stack previews the checker with its version and where its program is, and lists a Python project with no types as not set", () => {
-    const command = fakeMypy(".");
+  test("zita stack previews the checker, its command and where its program is, without running the command, and lists a Python project with no types as not set", () => {
+    // A command that would leave a file behind if the preview ran it.
+    const ran = join(makeDir("ran-"), "ran");
+    const command = [process.execPath, write(makeDir("marker-"), "marker.mjs", `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(ran)}, "");\n`), "."];
     const root = zitaRepo(null);
     const proposal = write(makeDir("proposal-"), "stack.json", JSON.stringify({ version: 1, projects: { web: {}, api: { language: "python", types: { checker: "mypy", command } } } }));
 
     const named = zita(root, "stack", proposal);
-    expect(named.stdout).toContain(`Project api (api): language python\n  types.checker mypy 9.9.9; types.command ${command.join(" ")} (program at ${process.execPath})\n`);
+    expect(named.stdout).toContain(`Project api (api): language python\n  types.checker mypy; types.command ${command.join(" ")} (program at ${process.execPath})\n`);
     expect(named.stdout).not.toContain("projects.api.types");
     expect(named.code).toBe(0);
+    expect(existsSync(ran)).toBe(false);
 
     const unset = zita(root, "stack", write(makeDir("proposal-"), "stack.json", pythonStack(null)));
     expect(unset.stdout).toContain("Project api (api): language python\n  types: not set: the type check (BLD-1) skips this project\n");
@@ -490,7 +564,7 @@ describe("what is shown of a type command", () => {
 
     // A program that is not on this machine is said, and is not a mistake in the stack.
     const missing = zita(root, "stack", write(makeDir("proposal-"), "stack.json", pythonStack({ checker: "mypy", command: ["nowhere-mypy", "-O", "json", "."] })));
-    expect(missing.stdout).toContain("  types: the type command of api: its program nowhere-mypy is not found on PATH. Install it, or fix it in .zita/stack.json\n");
+    expect(missing.stdout).toContain("  types.checker mypy; off: the type command of api: its program nowhere-mypy is not found on PATH. Install it, or fix it in .zita/stack.json\n");
     expect(missing.code).toBe(0);
   });
 
@@ -498,11 +572,11 @@ describe("what is shown of a type command", () => {
     const root = zitaRepo(JSON.stringify({ version: 1, projects: { web: { language: "typescript", typeConfig: "tsconfig.json" }, api: { language: "python", types: { checker: "mypy", command: [".venv/bin/mypy", "."] } } } }));
     const map = await readRoleMap(join(root, ".zita"));
     const stack = await readStack(join(root, ".zita"), map);
-    const where = { base: map.base, stack, roles: map, env: process.env };
+    const where = { stack, roles: map, env: process.env };
     const evidence = gatherEvidence({ roles: map, reviewers: null, rules: null, lint: null, unavailable: new Map(), stack, typeCommands: await locateTypeCommands(where) });
 
     expect(describeEvidence(evidence.find((entry) => entry.check.id === "BLD-1")!)).toBe("type check (can run); the type check is off in api: tool missing");
-    const tools = await checkTools(where);
+    const tools = await checkTools({ base: map.base, stack, roles: map });
     expect(tools.filter((tool) => tool.kind === "type-checker")).toEqual([
       { kind: "type-checker", name: "types.command of api", state: "missing", detail: expect.stringContaining("its program .venv/bin/mypy is not found at"), install: "install it, or fix it in .zita/stack.json" },
     ]);
