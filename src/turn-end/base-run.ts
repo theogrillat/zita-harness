@@ -17,7 +17,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { devNull } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -33,6 +33,11 @@ export const BASE_RUN_FILE = "base-run.json";
 
 /** 256 MiB: room for the list of a large tree's files. */
 const MAX_OUTPUT_BYTES = 268_435_456;
+
+/** How the folder of a copy of the base commit starts, in zita's folder for the checkout. */
+const COPY_PREFIX = "base-tree-";
+/** A copy this old was left by a gate that was killed: no run on the base commit lasts a day. */
+const LEFT_BEHIND_MS = 24 * 60 * 60 * 1000;
 
 const FindingSchema = z.strictObject({
   file: z.string(),
@@ -80,12 +85,45 @@ export function baseFindings(findings: readonly CheckFinding[]): BaseFinding[] {
   return [...found.values()];
 }
 
-/** Runs git with no user or system config, so no filter of the machine runs on the copy's files. */
-function git(cwd: string, args: readonly string[]): string {
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
-  const run = spawnSync("git", ["-c", "core.quotePath=false", ...args], { cwd, encoding: "utf8", env, maxBuffer: MAX_OUTPUT_BYTES });
+/** Runs git in `cwd` with the process's environment and `extra`, and returns what it printed. */
+function git(cwd: string, args: readonly string[], extra: NodeJS.ProcessEnv = {}): string {
+  const run = spawnSync("git", ["-c", "core.quotePath=false", ...args], { cwd, encoding: "utf8", env: { ...process.env, ...extra }, maxBuffer: MAX_OUTPUT_BYTES });
   if (run.status !== 0) throw new Error(`git ${args[0] ?? ""} failed: ${run.stderr.trim() || String(run.error ?? "no output")}`);
   return run.stdout;
+}
+
+/** No user or system git config: no filter of the machine runs on the copy's files as they are written. */
+const NO_MACHINE_CONFIG = { GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
+
+/**
+ * Runs `use` without the variables that tie a git command to one repository,
+ * as git lists them (`GIT_DIR`, `GIT_INDEX_FILE` and the like), and puts them
+ * back after. git sets them for a hook, where they name the checkout: with
+ * them, every git command run on the copy would read, and write, the checkout
+ * instead. Outside a hook none is set and nothing changes.
+ */
+async function untied<T>(gitRoot: string, use: () => Promise<T>): Promise<T> {
+  const names = git(gitRoot, ["rev-parse", "--local-env-vars"]).split("\n").filter((name) => name !== "");
+  const kept = names.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]] as const]));
+  for (const [name] of kept) delete process.env[name];
+  try {
+    return await use();
+  } finally {
+    for (const [name, value] of kept) process.env[name] = value;
+  }
+}
+
+/** Removes the copies a killed gate left in `stateDir`. A copy another gate is using now is young, and stays. */
+async function removeLeftBehind(stateDir: string, now = Date.now()): Promise<void> {
+  for (const name of await readdir(stateDir)) {
+    if (!name.startsWith(COPY_PREFIX)) continue;
+    const folder = join(stateDir, name);
+    try {
+      if (now - (await stat(folder)).mtimeMs > LEFT_BEHIND_MS) await rm(folder, { recursive: true, force: true });
+    } catch {
+      // Another gate removed it meanwhile: nothing is left to remove.
+    }
+  }
 }
 
 /**
@@ -97,22 +135,26 @@ function git(cwd: string, args: readonly string[]): string {
  */
 export async function withBaseTree<T>({ gitRoot, zitaDir, stateDir }: BaselinePlace, commit: string, use: (copy: BaselinePlace) => Promise<T>): Promise<T> {
   await mkdir(stateDir, { recursive: true });
-  const root = realpathSync(await mkdtemp(join(stateDir, "base-")));
+  await removeLeftBehind(stateDir);
+  const root = realpathSync(await mkdtemp(join(stateDir, COPY_PREFIX)));
   try {
+    // Read from the checkout first, as the process sees it.
     const format = git(gitRoot, ["rev-parse", "--show-object-format"]).trim();
-    git(root, ["init", "-q", `--object-format=${format}`]);
-    // The copy borrows the repo's objects: nothing is fetched or copied.
     const objects = resolve(gitRoot, git(gitRoot, ["rev-parse", "--git-path", "objects"]).trim());
-    await writeFile(join(root, ".git", "objects", "info", "alternates"), `${objects}\n`);
-    git(root, ["read-tree", commit]);
-    git(root, ["checkout-index", "-a", "-u", "-q"]);
-    const inside = relative(realpathSync(gitRoot), realpathSync(dirname(zitaDir)));
-    const copyZita = join(root, inside, ".zita");
-    await rm(copyZita, { recursive: true, force: true });
-    await mkdir(dirname(copyZita), { recursive: true });
-    await cp(zitaDir, copyZita, { recursive: true });
-    await linkPackages(gitRoot, root, git(root, ["ls-files", "-z"]).split("\0").filter((path) => path !== ""));
-    return await use({ gitRoot: root, zitaDir: copyZita, stateDir });
+    return await untied(gitRoot, async () => {
+      git(root, ["init", "-q", `--object-format=${format}`], NO_MACHINE_CONFIG);
+      // The copy borrows the repo's objects: nothing is fetched or copied.
+      await writeFile(join(root, ".git", "objects", "info", "alternates"), `${objects}\n`);
+      git(root, ["read-tree", commit], NO_MACHINE_CONFIG);
+      git(root, ["checkout-index", "-a", "-u", "-q"], NO_MACHINE_CONFIG);
+      const inside = relative(realpathSync(gitRoot), realpathSync(dirname(zitaDir)));
+      const copyZita = join(root, inside, ".zita");
+      await rm(copyZita, { recursive: true, force: true });
+      await mkdir(dirname(copyZita), { recursive: true });
+      await cp(zitaDir, copyZita, { recursive: true });
+      await linkPackages(gitRoot, root, git(root, ["ls-files", "-z"]).split("\0").filter((path) => path !== ""));
+      return await use({ gitRoot: root, zitaDir: copyZita, stateDir });
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -166,7 +208,7 @@ export function baseRunner(setup: BaseRunSetup): BaseRunner {
         continue;
       }
       const findings = baseFindings(found);
-      ran[check] = { fingerprint: setup.fingerprint(check), findings: findings.map(({ measure, ...finding }) => ({ ...finding, ...(measure === undefined ? {} : { measure }) })) };
+      ran[check] = { fingerprint: setup.fingerprint(check), findings };
       answers.set(check, { kind: "ran", findings });
     }
     // Read again: another gate of this checkout may have written since.

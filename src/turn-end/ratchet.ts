@@ -23,10 +23,9 @@
  * With no valid baseline nothing is sorted: every finding counts as new, as
  * on a repo that never recorded one.
  */
-import { compareCheckIds, entryKey, plural, type BaselineEntry, type BaselineRead } from "../baseline.ts";
+import { compareCheckIds, entryKey, plural, type Baseline, type BaselineEntry, type BaselineRead } from "../baseline.ts";
 // Read inside functions only: `baseline-run.ts` imports the engine, which imports this module.
 import { RECORDED_IDS } from "../baseline-run.ts";
-import { codeCheckIds, type CodeChecks } from "./code-checks.ts";
 import { identityOf, measured, showFinding, subjectKey, type CheckFinding } from "./findings.ts";
 import type { Repo } from "./repo.ts";
 import { CHECK_FAILED, type CheckRun } from "./run.ts";
@@ -37,7 +36,7 @@ export interface BaseFinding {
   file: string;
   subjectHash: string;
   count: number;
-  /** A measure's named thing and its value there. */
+  /** A measure's named thing and its value there. As the kept file reads it back. */
   measure?: { name: string; value: number } | undefined;
 }
 
@@ -64,25 +63,30 @@ export interface SortCount {
   drift: number;
 }
 
+/** A `.zita/baseline.json` that counts as none: missing, invalid, or with merge conflict markers. */
+export type NoBaseline = Exclude<BaselineRead, { kind: "valid" }>;
+
 /** What the baseline did with a run's findings. */
 export type BaselineUse =
   /** No valid baseline: nothing was sorted, every finding counts as new. */
-  | { kind: "none"; read: Exclude<BaselineRead, { kind: "valid" }> }
+  | { kind: "none"; read: NoBaseline }
   | {
       kind: "sorted";
-      /** One line per check with a sorted finding. */
+      /** One line per check with a sorted finding, written once when the run is sorted. */
       counts: readonly SortCount[];
       shown: readonly Shown[];
       /** The checks that could not run on the base commit: there, what the baseline does not hold counts as new. */
       baseRunFailed: readonly { check: string; reason: string }[];
     };
 
+/** What the sorter reads besides the run. */
 export interface SortInputs {
-  read: BaselineRead;
+  baseline: Baseline;
   /** The fingerprint of a check's definition as it is now. */
   fingerprint(check: string): string;
   /** The change: the working tree and the base commit. */
   repo: Repo;
+  /** Asked once, and only for the checks the base files cannot settle. */
   atBase: BaseRunner;
 }
 
@@ -105,25 +109,27 @@ export function isRecorded(finding: CheckFinding): boolean {
   return RECORDED_IDS.has(finding.check) && !aboutTheChange(finding);
 }
 
-/**
- * The applied IDs a baseline records in this repo: zita's recorded checks,
- * and every ID a rule, a lint rule or the type check reports under. One of
- * them with no section in the baseline is not sorted, and never blocks.
- */
-export function recordableIds(applied: ReadonlySet<string>, code: CodeChecks): string[] {
-  const own = new Set(codeCheckIds(code));
-  return [...applied].filter((id) => RECORDED_IDS.has(id) || own.has(id));
-}
-
 const strip = (text: string) => text.replaceAll(/\s+/gu, "");
 
-/** What the sorter reads of the two trees. */
+/** Every folder that holds one of `files`. */
+function foldersOf(files: readonly string[]): Set<string> {
+  const folders = new Set<string>();
+  for (const file of files) {
+    for (let end = file.lastIndexOf("/"); end > 0 && !folders.has(file.slice(0, end)); end = file.lastIndexOf("/", end - 1)) folders.add(file.slice(0, end));
+  }
+  return folders;
+}
+
+/** What the sorter reads of the two trees. Each file is read and stripped once. */
 interface Trees {
-  /** A file's text at the base commit; null when it is not there. */
-  baseText(path: string): string | null;
-  /** Whether a file, or a folder holding files, is at this path at the base commit, or in the working tree. */
-  atBase(path: string): boolean;
-  now(path: string): boolean;
+  /** A file's text now, and at the base commit; null when it is not there. */
+  textNow(path: string): string | null;
+  textAtBase(path: string): string | null;
+  /** A file's text at the base commit with its whitespace stripped; null when it is not there. */
+  strippedAtBase(path: string): string | null;
+  /** Whether a file, or a folder holding files, is at this path in the working tree, and at the base commit. */
+  existsNow(path: string): boolean;
+  existsAtBase(path: string): boolean;
   /** The numbers of the lines the change added to a file. */
   added(path: string): ReadonlySet<number>;
   /** The lines the change removed from a file, whitespace stripped. */
@@ -134,33 +140,38 @@ function treesOf(repo: Repo): Trees {
   const changed = new Set(repo.changedFiles.map((file) => file.path));
   const now = new Set(repo.files);
   const base = new Set(repo.filesAtBase);
-  const texts = new Map<string, string | null>();
-  const folders = new Map<string, boolean>();
-  const holds = (files: ReadonlySet<string>, side: string, path: string): boolean => {
-    if (files.has(path)) return true;
-    const key = `${side}\0${path}`;
-    let known = folders.get(key);
-    if (known === undefined) {
-      known = [...files].some((file) => file.startsWith(`${path}/`));
-      folders.set(key, known);
-    }
-    return known;
+  const [foldersNow, foldersAtBase] = [foldersOf(repo.files), foldersOf(repo.filesAtBase)];
+  const once = <T>(read: (path: string) => T) => {
+    const known = new Map<string, T>();
+    return (path: string): T => {
+      if (!known.has(path)) known.set(path, read(path));
+      return known.get(path) as T;
+    };
   };
+  const textNow = once((path) => repo.read(path));
+  // A file the change did not touch is at the base commit as it is now: no need to ask git for it.
+  const textAtBase = once((path) => (now.has(path) && base.has(path) && !changed.has(path) ? (textNow(path) ?? repo.readAtBase(path)) : repo.readAtBase(path)));
   const added = new Map<string, Set<number>>();
-  for (const line of repo.addedLines) added.set(line.path, (added.get(line.path) ?? new Set()).add(line.line));
+  for (const line of repo.addedLines) {
+    const lines = added.get(line.path) ?? new Set<number>();
+    lines.add(line.line);
+    added.set(line.path, lines);
+  }
   const removed = new Map<string, string[]>();
-  for (const line of repo.removedLines) removed.set(line.path, [...(removed.get(line.path) ?? []), strip(line.text)]);
+  for (const line of repo.removedLines) {
+    const lines = removed.get(line.path) ?? [];
+    lines.push(strip(line.text));
+    removed.set(line.path, lines);
+  }
   return {
-    baseText(path) {
-      if (!texts.has(path)) {
-        // A file the change did not touch is at the base commit as it is now: no need to ask git for it.
-        const same = now.has(path) && base.has(path) && !changed.has(path);
-        texts.set(path, same ? (repo.read(path) ?? repo.readAtBase(path)) : repo.readAtBase(path));
-      }
-      return texts.get(path) ?? null;
-    },
-    atBase: (path) => holds(base, "base", path),
-    now: (path) => holds(now, "now", path),
+    textNow,
+    textAtBase,
+    strippedAtBase: once((path) => {
+      const text = textAtBase(path);
+      return text === null ? null : strip(text);
+    }),
+    existsNow: (path) => now.has(path) || foldersNow.has(path),
+    existsAtBase: (path) => base.has(path) || foldersAtBase.has(path),
     added: (path) => added.get(path) ?? new Set(),
     removed: (path) => removed.get(path) ?? [],
   };
@@ -170,10 +181,10 @@ function treesOf(repo: Repo): Trees {
 type Presence = "there" | "gone" | "unknown";
 
 /** Flagged code: there when the file at the base commit still holds it, whitespace aside. */
-function codePresence(finding: CheckFinding, text: string, trees: Trees): Presence {
+function codePresence(finding: CheckFinding, code: string, trees: Trees): Presence {
   if (finding.file === undefined) return "unknown";
-  const base = trees.baseText(finding.file);
-  return base !== null && strip(base).includes(strip(text)) ? "there" : "gone";
+  const base = trees.strippedAtBase(finding.file);
+  return base !== null && base.includes(strip(code)) ? "there" : "gone";
 }
 
 /**
@@ -182,17 +193,19 @@ function codePresence(finding: CheckFinding, text: string, trees: Trees): Presen
  * and each name the file's text holds now is in its text there too. A name
  * that is new in the text may be the tool's own word, so that case is unknown.
  */
-function namedPresence(finding: CheckFinding, names: readonly string[], repo: Repo, trees: Trees): Presence {
-  const paths = [...(finding.file === undefined ? [] : [finding.file]), ...names].filter((path) => trees.now(path));
-  if (paths.some((path) => !trees.atBase(path))) return "gone";
+function namedPresence(finding: CheckFinding, names: readonly string[], trees: Trees): Presence {
+  const paths = [...(finding.file === undefined ? [] : [finding.file]), ...names].filter((path) => trees.existsNow(path));
+  if (paths.some((path) => !trees.existsAtBase(path))) return "gone";
   if (finding.file === undefined) return "there";
-  const now = repo.read(finding.file);
-  const base = trees.baseText(finding.file);
+  const now = trees.textNow(finding.file);
+  const base = trees.textAtBase(finding.file);
   if (now === null || base === null) return "there";
   return names.every((name) => !now.includes(name) || base.includes(name)) ? "there" : "unknown";
 }
 
-type Place = "old" | "new" | "drift";
+/** Where the sorter puts a finding a baseline records. */
+type Sorting = "old" | "new" | "drift";
+type Put = (finding: CheckFinding, sorting: Sorting) => void;
 
 /** A group of findings that waits for the run on the base commit. */
 interface Pending {
@@ -202,34 +215,31 @@ interface Pending {
 
 function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
   const groups = new Map<string, T[]>();
-  for (const item of items) groups.set(key(item), [...(groups.get(key(item)) ?? []), item]);
+  for (const item of items) {
+    const group = groups.get(key(item));
+    if (group === undefined) groups.set(key(item), [item]);
+    else group.push(item);
+  }
   return groups;
 }
 
-/** Sorts one check's findings against its section. Groups the base files cannot settle are returned as pending. */
-function sortCheck(
-  check: string,
-  findings: readonly CheckFinding[],
-  entries: readonly BaselineEntry[],
-  repo: Repo,
-  trees: Trees,
-  place: (finding: CheckFinding, as: Place) => void,
-): Pending[] {
+/**
+ * Flagged code and whole-repo findings of one check: one group per identity,
+ * sorted by count against its entry. A group the base files cannot settle is
+ * returned as pending.
+ */
+function sortCounted(check: string, findings: readonly CheckFinding[], entries: readonly BaselineEntry[], trees: Trees, put: Put): Pending[] {
   const byKey = new Map(entries.map((entry) => [entryKey(entry), entry]));
   const pending: Pending[] = [];
-
-  // Flagged code and whole-repo findings: one group per identity, sorted by count.
-  const counted = findings.filter((finding) => finding.subject.kind !== "measure");
-  for (const [key, group] of groupBy(counted, (finding) => entryKey(identityOf(finding)))) {
+  for (const [key, group] of groupBy(findings, (finding) => entryKey(identityOf(finding)))) {
     const [first] = group;
     if (first === undefined) continue;
     const entry = byKey.get(key);
-    const count = entry?.count ?? 0;
+    const held = entry?.count ?? 0;
     // A person added it, with a reason: it holds whatever the base commit has.
     const vouched = entry?.reason !== undefined;
     const subject = first.subject;
     // Findings on lines the change added, beyond the lines it removed with the same code, were written by the change.
-    let rest = group;
     let written: CheckFinding[] = [];
     if (subject.kind === "code" && first.file !== undefined) {
       const added = trees.added(first.file);
@@ -237,71 +247,96 @@ function sortCheck(
       const onAdded = group.filter((finding) => finding.line !== undefined && added.has(finding.line));
       const moved = Math.min(onAdded.length, trees.removed(first.file).filter((line) => line.includes(code)).length);
       written = onAdded.slice(moved);
-      rest = group.filter((finding) => !written.includes(finding));
     }
-    /** `there`: how many findings of this identity the check has on the base commit. */
-    const settle = (there: number) => {
-      const old = vouched ? Math.min(rest.length, count) : Math.min(rest.length, count, there);
-      const drift = Math.max(0, Math.min(rest.length, there) - old);
-      rest.forEach((finding, index) => place(finding, index < old ? "old" : index < old + drift ? "drift" : "new"));
-      const covered = vouched ? Math.min(written.length, count - old) : 0;
-      written.forEach((finding, index) => place(finding, index < covered ? "old" : "new"));
+    const rest = group.filter((finding) => !written.includes(finding));
+    /** `onBase`: how many findings of this identity the check has on the base commit. */
+    const settle = (onBase: number) => {
+      const old = vouched ? Math.min(rest.length, held) : Math.min(rest.length, held, onBase);
+      const drift = Math.max(0, Math.min(rest.length, onBase) - old);
+      rest.forEach((finding, index) => {
+        if (index < old) put(finding, "old");
+        else put(finding, index < old + drift ? "drift" : "new");
+      });
+      const covered = vouched ? Math.min(written.length, held - old) : 0;
+      written.forEach((finding, index) => put(finding, index < covered ? "old" : "new"));
     };
-    const presence = subject.kind === "code" ? codePresence(first, subject.text, trees) : subject.kind === "named" ? namedPresence(first, subject.names, repo, trees) : "unknown";
+    const presence = ((): Presence => {
+      switch (subject.kind) {
+        case "code":
+          return codePresence(first, subject.text, trees);
+        case "named":
+          return namedPresence(first, subject.names, trees);
+        case "measure":
+          return "unknown";
+      }
+    })();
     if (rest.length === 0 || presence === "gone") settle(0);
     // The entry covers them all, and the base files say it still holds.
-    else if (rest.length <= count && (vouched || presence === "there")) settle(rest.length);
+    else if (rest.length <= held && (vouched || presence === "there")) settle(rest.length);
     else
       pending.push({
         check,
-        settle: (atBase) =>
+        settle(atBase) {
           // With no run there, what the baseline holds stays old and the rest is new.
-          settle(atBase.kind === "failed" ? Math.min(rest.length, count) : atBase.findings.filter((found) => entryKey(found) === key).reduce((sum, found) => sum + found.count, 0)),
+          if (atBase.kind === "failed") settle(Math.min(rest.length, held));
+          else settle(atBase.findings.filter((found) => entryKey(found) === key).reduce((sum, found) => sum + found.count, 0));
+        },
       });
   }
+  return pending;
+}
 
-  // Measures: one group per named thing, each value compared with its value on the base commit.
-  const left = new Map(entries.map((entry) => [entryKey(entry), entry.count]));
+/**
+ * The measures of one check: one group per named thing, each value compared
+ * with its value on the base commit, which only the run there can give.
+ * Every measure a baseline records is worse when higher.
+ */
+function sortMeasures(check: string, findings: readonly CheckFinding[], entries: readonly BaselineEntry[], trees: Trees, put: Put): Pending[] {
+  const vouched = new Set(entries.filter((entry) => entry.reason !== undefined).map(entryKey));
+  const unused = new Map(entries.map((entry) => [entryKey(entry), entry.count]));
+  /** Uses one of an entry's count; false when none is left. */
   const take = (key: string): boolean => {
-    const count = left.get(key) ?? 0;
-    if (count > 0) left.set(key, count - 1);
+    const count = unused.get(key) ?? 0;
+    if (count > 0) unused.set(key, count - 1);
     return count > 0;
   };
   const measures = findings.flatMap((finding) => (finding.subject.kind === "measure" ? [{ finding, name: finding.subject.name, value: finding.subject.value }] : []));
+  const pending: Pending[] = [];
   for (const group of groupBy(measures, ({ finding, name }) => JSON.stringify([finding.file ?? "", name])).values()) {
     const [first] = group;
     if (first === undefined) continue;
     const file = first.finding.file ?? "";
     const keyAt = (value: number) => entryKey({ file, subjectHash: subjectKey(measured(first.name, value)) });
+    // An entry a person added, with a reason, holds whatever the base commit has.
     const waiting = group.filter(({ finding, value }) => {
-      const vouched = byKey.get(keyAt(value))?.reason !== undefined && take(keyAt(value));
-      if (vouched) place(finding, "old");
-      return !vouched;
+      const covered = vouched.has(keyAt(value)) && take(keyAt(value));
+      if (covered) put(finding, "old");
+      return !covered;
     });
     if (waiting.length === 0) continue;
     // A file that is not at the base commit has no value there.
-    if (first.finding.file !== undefined && trees.now(first.finding.file) && !trees.atBase(first.finding.file)) {
-      for (const { finding } of waiting) place(finding, "new");
+    if (first.finding.file !== undefined && trees.existsNow(first.finding.file) && !trees.existsAtBase(first.finding.file)) {
+      for (const { finding } of waiting) put(finding, "new");
       continue;
     }
     pending.push({
       check,
       settle(atBase) {
         if (atBase.kind === "failed") {
-          for (const { finding, value } of waiting) place(finding, take(keyAt(value)) ? "old" : "new");
+          for (const { finding, value } of waiting) put(finding, take(keyAt(value)) ? "old" : "new");
           return;
         }
-        const there = atBase.findings
-          .flatMap(({ file: at, measure, count }) => (at === file && measure?.name === first.name ? Array.from({ length: count }, () => measure.value) : []))
-          .toSorted((left, right) => right - left);
+        const onBase = atBase.findings
+          .flatMap((found) => (found.file === file && found.measure?.name === first.name ? Array.from({ length: found.count }, () => found.measure?.value ?? 0) : []))
+          .toSorted((one, other) => other - one);
         // Two things of one name in one file are paired worst with worst.
         waiting
-          .toSorted((left, right) => right.value - left.value)
+          .toSorted((one, other) => other.value - one.value)
           .forEach(({ finding, value }, index) => {
-            const before = there[index];
-            // Every measure a baseline records is worse when higher. Worse than at the base commit, or not flagged there: the change made it.
-            if (before === undefined || value > before) place(finding, "new");
-            else place(finding, take(keyAt(value)) || take(keyAt(before)) ? "old" : "drift");
+            const before = onBase[index];
+            // Worse than at the base commit, or not flagged there: the change made it.
+            if (before === undefined || value > before) put(finding, "new");
+            else put(finding, take(keyAt(value)) || take(keyAt(before)) ? "old" : "drift");
           });
       },
     });
@@ -309,50 +344,65 @@ function sortCheck(
   return pending;
 }
 
+/** The run as it is when there is no valid baseline: nothing sorted, every finding counts as new. */
+export function withoutBaseline(run: CheckRun, read: NoBaseline): CheckRun {
+  return { ...run, baseline: { kind: "none", read } };
+}
+
 /**
  * Sorts the run's findings by the baseline. Old findings leave the run; drift
  * and the findings of a stale or unrecorded check leave it too and are kept
  * to be shown; new findings, and those a baseline never records, stay as they
- * are. `atBase` is asked once, for the checks the base files cannot settle.
+ * are.
  */
-export async function sortByBaseline(run: CheckRun, { read, fingerprint, repo, atBase }: SortInputs): Promise<CheckRun> {
-  if (read.kind !== "valid") return { ...run, baseline: { kind: "none", read } };
-  const placed = new Map<CheckFinding, Place | ShownWhy>();
+export async function sortByBaseline(run: CheckRun, { baseline, fingerprint, repo, atBase }: SortInputs): Promise<CheckRun> {
+  const sorted = new Map<CheckFinding, Sorting>();
+  /** The findings of a stale or unrecorded check: out of the run, and not sorted. */
+  const unsorted = new Map<CheckFinding, ShownWhy>();
+  const put: Put = (finding, sorting) => sorted.set(finding, sorting);
   const trees = treesOf(repo);
   const pending: Pending[] = [];
   for (const [check, findings] of groupBy(run.findings.filter(isRecorded), (finding) => finding.check)) {
-    const section = read.baseline.checks[check];
-    if (section === undefined) for (const finding of findings) placed.set(finding, "not-recorded");
-    else if (section.fingerprint !== fingerprint(check)) for (const finding of findings) placed.set(finding, "stale");
-    else pending.push(...sortCheck(check, findings, section.entries, repo, trees, (finding, as) => placed.set(finding, as)));
+    const section = baseline.checks[check];
+    const why: ShownWhy | null = section === undefined ? "not-recorded" : section.fingerprint === fingerprint(check) ? null : "stale";
+    if (section === undefined || why !== null) {
+      for (const finding of findings) unsorted.set(finding, why ?? "not-recorded");
+      continue;
+    }
+    const measures = findings.filter((finding) => finding.subject.kind === "measure");
+    const counted = findings.filter((finding) => finding.subject.kind !== "measure");
+    pending.push(...sortCounted(check, counted, section.entries, trees, put), ...sortMeasures(check, measures, section.entries, trees, put));
   }
   const asked = [...new Set(pending.map((group) => group.check))];
-  const there = asked.length === 0 ? new Map<string, AtBase>() : await atBase(asked);
-  const result = (check: string): AtBase => there.get(check) ?? { kind: "failed", reason: "it did not run there" };
-  for (const group of pending) group.settle(result(group.check));
+  const answers = asked.length === 0 ? new Map<string, AtBase>() : await atBase(asked);
+  const answerFor = (check: string): AtBase => answers.get(check) ?? { kind: "failed", reason: "it did not run there" };
+  for (const group of pending) group.settle(answerFor(group.check));
 
   const counts = new Map<string, SortCount>();
   const shown: Shown[] = [];
+  const show = (finding: CheckFinding, why: ShownWhy) => shown.push({ finding: { ...finding, blocking: false }, why });
+  // In the run's order, so what is shown reads as the run would have.
   for (const finding of run.findings) {
-    const as = placed.get(finding);
-    if (as === undefined) continue;
-    if (as === "old" || as === "new" || as === "drift") {
-      const count = counts.get(finding.check) ?? { check: finding.check, old: 0, new: 0, drift: 0 };
-      count[as] += 1;
-      counts.set(finding.check, count);
-    }
-    if (as !== "old" && as !== "new") shown.push({ finding: { ...finding, blocking: false }, why: as });
+    const why = unsorted.get(finding);
+    if (why !== undefined) show(finding, why);
+    const sorting = sorted.get(finding);
+    if (sorting === undefined) continue;
+    const count = counts.get(finding.check) ?? { check: finding.check, old: 0, new: 0, drift: 0 };
+    count[sorting] += 1;
+    counts.set(finding.check, count);
+    if (sorting === "drift") show(finding, "drift");
   }
   return {
     ...run,
-    findings: run.findings.filter((finding) => (placed.get(finding) ?? "new") === "new"),
+    // What stays: the new findings, and those a baseline never records.
+    findings: run.findings.filter((finding) => !unsorted.has(finding) && (sorted.get(finding) ?? "new") === "new"),
     baseline: {
       kind: "sorted",
-      counts: [...counts.values()].toSorted((left, right) => compareCheckIds(left.check, right.check)),
+      counts: [...counts.values()].toSorted((one, other) => compareCheckIds(one.check, other.check)),
       shown,
       baseRunFailed: asked.flatMap((check) => {
-        const ran = result(check);
-        return ran.kind === "failed" ? [{ check, reason: ran.reason }] : [];
+        const answer = answerFor(check);
+        return answer.kind === "failed" ? [{ check, reason: answer.reason }] : [];
       }),
     },
   };
@@ -367,6 +417,21 @@ function listed(findings: readonly CheckFinding[]): string[] {
 
 const idsOf = (findings: readonly CheckFinding[]) => [...new Set(findings.map((finding) => finding.check))].toSorted(compareCheckIds).join(", ");
 
+/** How each group of shown findings is introduced: what it is, and what a person does about it. */
+function introOf(why: ShownWhy, findings: readonly CheckFinding[]): string {
+  const count = plural(findings.length, "finding");
+  switch (why) {
+    case "drift":
+      return `zita: drift, never blocking (${count}). They reached the default branch after the baseline was recorded. Fix one, or record it with \`zita baseline --add <id> --reason <text>\`:`;
+    case "stale":
+      return `zita: stale in the baseline, never blocking (${count}: ${idsOf(findings)}). The check's definition changed since it was recorded. \`zita baseline --check <ID>\` records it again:`;
+    case "not-recorded":
+      return `zita: not recorded in the baseline, never blocking (${count}: ${idsOf(findings)}). The baseline has no section for the check. \`zita baseline --check <ID>\` records it:`;
+  }
+}
+
+const SHOWN_ORDER: readonly ShownWhy[] = ["drift", "stale", "not-recorded"];
+
 /**
  * What a person is told of the findings the baseline kept out of the run,
  * one block per case: drift, stale checks, checks with no section, and checks
@@ -374,41 +439,17 @@ const idsOf = (findings: readonly CheckFinding[]) => [...new Set(findings.map((f
  */
 export function describeSorted(use: BaselineUse | undefined): string[] {
   if (use?.kind !== "sorted") return [];
-  const of = (why: ShownWhy) => use.shown.filter((shown) => shown.why === why).map((shown) => shown.finding);
-  const [drift, stale, unrecorded] = [of("drift"), of("stale"), of("not-recorded")];
+  const blocks = SHOWN_ORDER.flatMap((why) => {
+    const findings = use.shown.filter((kept) => kept.why === why).map((kept) => kept.finding);
+    return findings.length === 0 ? [] : [[introOf(why, findings), ...listed(findings)].join("\n")];
+  });
+  if (use.baseRunFailed.length === 0) return blocks;
   return [
-    ...(drift.length > 0
-      ? [
-          [
-            `zita: drift, never blocking (${plural(drift.length, "finding")}). They reached the default branch after the baseline was recorded. Fix one, or record it with \`zita baseline --add <id> --reason <text>\`:`,
-            ...listed(drift),
-          ].join("\n"),
-        ]
-      : []),
-    ...(stale.length > 0
-      ? [
-          [
-            `zita: stale in the baseline, never blocking (${plural(stale.length, "finding")}: ${idsOf(stale)}). The check's definition changed since it was recorded. \`zita baseline --check <ID>\` records it again:`,
-            ...listed(stale),
-          ].join("\n"),
-        ]
-      : []),
-    ...(unrecorded.length > 0
-      ? [
-          [
-            `zita: not recorded in the baseline, never blocking (${plural(unrecorded.length, "finding")}: ${idsOf(unrecorded)}). The baseline has no section for the check. \`zita baseline --check <ID>\` records it:`,
-            ...listed(unrecorded),
-          ].join("\n"),
-        ]
-      : []),
-    ...(use.baseRunFailed.length > 0
-      ? [
-          [
-            `zita: ${plural(use.baseRunFailed.length, "check")} could not run on the base commit, so drift cannot be told from new there: what the baseline does not hold counts as new. \`zita baseline --add <id> --reason <text>\` records one finding:`,
-            ...use.baseRunFailed.map((failed) => `- ${failed.check}: ${failed.reason}`),
-          ].join("\n"),
-        ]
-      : []),
+    ...blocks,
+    [
+      `zita: ${plural(use.baseRunFailed.length, "check")} could not run on the base commit, so drift cannot be told from new there: what the baseline does not hold counts as new. \`zita baseline --add <id> --reason <text>\` records one finding:`,
+      ...use.baseRunFailed.map((failed) => `- ${failed.check}: ${failed.reason}`),
+    ].join("\n"),
   ];
 }
 
@@ -416,14 +457,20 @@ export function describeSorted(use: BaselineUse | undefined): string[] {
 export function describeNoBaseline(use: BaselineUse | undefined): string | null {
   if (use?.kind !== "none") return null;
   const { read } = use;
-  const why = read.kind === "missing" ? `there is no ${read.file}` : read.kind === "invalid" ? `${read.file} is invalid (${read.problem})` : `${read.file} has merge conflict markers`;
-  const fix = read.kind === "conflicted" ? "`zita baseline --shrink` settles it." : "`zita baseline` records what is already wrong.";
-  return `No baseline: ${why}, so every finding counts as new. ${fix}`;
+  const told = (why: string, fix: string) => `No baseline: ${why}, so every finding counts as new. ${fix}`;
+  switch (read.kind) {
+    case "missing":
+      return told(`there is no ${read.file}`, "`zita baseline` records what is already wrong.");
+    case "invalid":
+      return told(`${read.file} is invalid (${read.problem})`, "`zita baseline` records what is already wrong.");
+    case "conflicted":
+      return told(`${read.file} has merge conflict markers`, "`zita baseline --shrink` settles it.");
+  }
 }
 
 /** What the findings log keeps of the baseline's part in a run. */
 export function loggedBaseline(use: BaselineUse): Record<string, unknown> {
   if (use.kind === "none") return { state: use.read.kind };
-  const checksOf = (why: ShownWhy) => [...new Set(use.shown.filter((shown) => shown.why === why).map((shown) => shown.finding.check))].toSorted(compareCheckIds);
+  const checksOf = (why: ShownWhy) => [...new Set(use.shown.filter((kept) => kept.why === why).map((kept) => kept.finding.check))].toSorted(compareCheckIds);
   return { state: "used", counts: use.counts, stale: checksOf("stale"), notRecorded: checksOf("not-recorded"), baseRunFailed: use.baseRunFailed };
 }

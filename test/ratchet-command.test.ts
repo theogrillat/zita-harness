@@ -129,6 +129,22 @@ describe("zita check with a baseline", () => {
     expect(lastRun(root)).toMatchObject({ baseline: { counts: [{ check: "DAT-6", old: 12, new: 1, drift: 0 }], baseRunFailed: [] } });
   });
 
+  test("moved to another file, or rewritten, the old cast is new: whoever refactors brings it up to the checks", () => {
+    const root = recordedRepo();
+    git(root, "mv", "src/orders.ts", "src/moved.ts");
+    expect(zita(root, "check", "commit").stderr).toContain(CAST("input as Order", 1, "src/moved.ts"));
+
+    git(root, "mv", "src/moved.ts", "src/orders.ts");
+    write(root, "src/orders.ts", "export const a = (input) as Order;\n");
+    const rewritten = zita(root, "check", "commit");
+    expect(rewritten.code).toBe(1);
+    expect(rewritten.stderr).toContain(CAST("(input) as Order", 1));
+
+    // Reindented, with lines above it: the same cast, still old.
+    write(root, "src/orders.ts", "// a note\nexport const a =\n      input as Order;\n");
+    expect(zita(root, "check", "commit")).toMatchObject({ code: 0, stdout: "" });
+  });
+
   test("a violation fixed on the default branch and brought back is new, though the baseline still lists it", () => {
     const root = recordedRepo();
     write(root, "src/orders.ts", "export const a = parse(input);\n");
@@ -183,6 +199,31 @@ describe("zita check with a baseline", () => {
     const id = /\[([0-9a-f]{8})\]/.exec(result.stdout)![1]!;
     expect(zita(root, "baseline", "--add", id, "--reason", "merged before zita").code).toBe(0);
     expect(zita(root, "check", "commit")).toMatchObject({ code: 0, stdout: "" });
+  });
+
+  test.each(["the main checkout", "a linked worktree"])("through the commit hook of %s, where git sets its own variables: drift is found on the copy, and the commit goes through with its index as staged", (where) => {
+    const main = recordedRepo();
+    write(main, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
+    commitAll(main, "a teammate's cast");
+    let root = main;
+    if (where === "a linked worktree") {
+      root = join(makeDir(), "linked");
+      expect(git(main, "worktree", "add", "-q", "-b", "work", root).code).toBe(0);
+    } else git(root, "checkout", "-q", "-b", "work");
+    expect(zita(root, "hooks", "install").code).toBe(0);
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const c = 1;\n`);
+    write(root, "src/unstaged.ts", "export const u = 1;\n");
+    git(root, "add", "src/orders.ts");
+
+    const result = git(root, "commit", "-m", "a change");
+
+    expect(result.code).toBe(0);
+    expect(result.stdout + result.stderr).toContain("zita: drift, never blocking (1 finding).");
+    expect(lastRun(root)).toMatchObject({ stage: "commit", baseline: { counts: [{ check: "DAT-6", old: 1, new: 0, drift: 1 }], baseRunFailed: [] } });
+    // The commit holds what was staged and nothing else; the checkout's index and files are as the developer left them.
+    expect(git(root, "show", "--name-only", "--format=", "HEAD").stdout.trim()).toBe("src/orders.ts");
+    expect(git(root, "status", "--porcelain").stdout).toBe("?? src/unstaged.ts\n");
+    expect(git(main, "worktree", "list").stdout.trim().split("\n")).toHaveLength(where === "a linked worktree" ? 2 : 1);
   });
 
   test("a finding a person added with a reason is old, though its code is not on the default branch yet", () => {

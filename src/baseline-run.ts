@@ -9,7 +9,7 @@
  * rule or lint rule mapped to one of those IDs still reads whole files, so its
  * findings are recorded.
  */
-import { codeCheckIds, loadCodeChecks, runCodeChecks } from "./turn-end/code-checks.ts";
+import { codeCheckIds, loadCodeChecks, runCodeChecks, type CodeChecks } from "./turn-end/code-checks.ts";
 import { withoutUnread, withoutUnreadFindings } from "./turn-end/check-change.ts";
 import type { CheckFinding } from "./turn-end/findings.ts";
 import { emptyTree, gitRepo } from "./turn-end/git-repo.ts";
@@ -37,6 +37,15 @@ const RECORDED_CHECKS = [...GIT_CHECKS, ...TOOL_CHECKS].filter((check) => !CHANG
 
 /** The IDs of zita's own checks a baseline records: those single-run checks and the code scans. A rule, lint rule or the type check is recorded under any ID. */
 export const RECORDED_IDS: ReadonlySet<string> = new Set([...RECORDED_CHECKS, ...CODE_SCANS].map((check) => check.id));
+
+/**
+ * The IDs of `applied` a baseline records in this repo: zita's recorded
+ * checks, and every ID a rule, a lint rule or the type check reports under.
+ */
+export function recordableIds(applied: ReadonlySet<string>, code: CodeChecks): string[] {
+  const own = new Set(codeCheckIds(code));
+  return [...applied].filter((id) => RECORDED_IDS.has(id) || own.has(id));
+}
 
 /** Why an applied check ID gives the baseline nothing. */
 export type NotRecorded = { check: string; reason: string };
@@ -79,7 +88,7 @@ export async function runBaselineChecks({ gitRoot, zitaDir, stateDir }: Baseline
   const { roles, settings, thresholds } = definitions;
   const applied = new Set([...manifest.applied].filter((id) => ids.has(id)));
   const code = await loadCodeChecks(zitaDir, roles, applied);
-  const recordable = new Set([...[...RECORDED_CHECKS, ...CODE_SCANS].map((check) => check.id), ...codeCheckIds(code)]);
+  const recordable = new Set(recordableIds(applied, code));
   const notRecorded: NotRecorded[] = [...applied]
     .filter((id) => !recordable.has(id))
     .map((check) => ({ check, reason: "a baseline leaves it out: reviewers, judged checks, push gates and checks of the change alone have no old code to record" }));
