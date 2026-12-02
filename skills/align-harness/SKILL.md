@@ -224,7 +224,9 @@ A proposal rests on that evidence and on the repo itself. For each ID ask, in th
 2. **Does something enforce it, and can it run?** When the evidence shows an enforcer that can run, propose `applied` and name it in the reason, whether or not the repo's code passes the check today.
 3. **Otherwise it is `pending`: it can't be checked here yet.** Name what is missing: the role to map, the tool to install, the project that is not TypeScript, or "nothing enforces it yet: a reviewer, rule or lint rule is written in the applied-text stage".
 
-Never propose `not-applicable` because nothing enforces a check or because a tool is missing: those are `pending`. Never propose `pending` because the repo goes against a check, nor `not-applicable`: when something enforces it and can run, it is `applied`, and the baseline holds the code that is already wrong. Never propose `applied` for an ID whose enforcers are all off, or that nothing enforces: applied would run nothing. The preview marks these with `!`.
+Never propose `not-applicable` because nothing enforces a check or because a tool is missing: those are `pending`. Never propose `pending` because the repo goes against a check, nor `not-applicable`: when something enforces it and can run, it is `applied`, and the baseline holds the code that is already wrong.
+
+Never propose `applied` for an ID whose enforcers are all off, or that nothing enforces: applied would run nothing. The preview marks these with `!`.
 
 ### Propose
 
@@ -308,7 +310,7 @@ Run the applied-part preview on the copy until it exits 0 (no file invalid, no r
 
 ### Report where the repo goes against the paradigm
 
-The preview lists, per ID, the places each rule and lint rule flags in the repo's code today. With what you found by reading, that is where the repo goes against the paradigm. Report it plainly, per ID: what the code does, where (files, counts), and the paradigm's section it goes against. For an applied ID, say that those places go into the baseline, and that new code is held to the check. Do not fix the code in this run, and do not write an applied text, a rule or a note that excuses it.
+The preview lists, per ID, the places each rule and lint rule flags in the repo's code today. With what you found by reading, that is where the repo goes against the paradigm. Report it plainly, per ID: what the code does, where (files, counts), and the paradigm's section it goes against. For an applied ID, say that those places go into the baseline. Do not fix the code in this run, and do not write an applied text, a rule or a note that excuses it.
 
 ### Propose
 
@@ -339,8 +341,8 @@ If one does not, say so and fix it with the developer.
 
 Update the notes in `onboarding.md`:
 
-- Under Decisions: the skill's applied file is written; its IDs applied, and what enforces each; its IDs left pending, and why.
-- Under Next steps: for each applied ID the repo goes against, "<ID>: <count> places to record in the baseline (<what>)"; the next skill, in the order the developer picked, and the skills left.
+- Under Decisions: the skill's applied file is written; its IDs applied, what enforces each, and for those the repo goes against, what its code does; its IDs left pending, and why. Leave the counts out: the baseline holds them.
+- Under Next steps: the next skill, in the order the developer picked, and the skills left.
 - Remove the open questions the skill answered.
 
 Then ask the developer whether to go on to the next skill or stop. They can stop after any skill: what is written holds, and the next run starts from the next step. When they stop, or when no skill is left, go to [the baseline](#last-the-baseline).
@@ -351,23 +353,22 @@ For a skill that has an applied file, start from it: run the applied-part previe
 
 ## Last: the baseline
 
-An applied check reads the repo's old code too. What that code already gets wrong is recorded in `.zita/baseline.json`, so that a change is held to what it makes worse. Only a person writes that file. `zita baseline` refuses in your shell, and you never write or edit `.zita/baseline.json` yourself, open as `.zita/` is.
+An applied check reads the repo's old code too. What that code already gets wrong is recorded in `.zita/baseline.json`. Only a person writes that file. `zita baseline` refuses in your shell, and you never write or edit `.zita/baseline.json` yourself, open as `.zita/` is.
 
-End a run with this stage when some ID is applied and `.zita/baseline.json` does not exist yet, or when the run wrote something a recorded check reads: a status, a rule, a lint rule, a threshold, the role map. Do it once, after the last file of the run is written.
+End a run with this stage when some ID is applied and `.zita/baseline.json` does not exist yet, or when the run wrote something a recorded check reads: a status, a rule, a lint rule, the role map. Do it once, after the last file of the run is written.
 
 Then ask the developer to type `/zita baseline` in pi, or to run `zita baseline` in a terminal outside pi. Tell them:
 
 - **What it does.** It runs every applied check over the whole repo and records each finding. It prints, per check, how many findings in how many files, and the applied checks it could not record, with the reason.
 - **What it needs.** Every file outside `.zita/` committed: it refuses otherwise.
 - **What comes next.** They commit `.zita/`, `baseline.json` with it.
-- **When a baseline is already there.** `/zita baseline` records every applied check again, so it also takes in what reached the code since the last recording. To record only what this run changed, they type `/zita baseline --check <ID>` for each ID: give them the IDs this run applied, and those whose rule, lint rule or threshold it changed. After a change to the role map every recorded check is stale, and `/zita status` lists them.
+- **When a baseline is already there.** `/zita baseline` records every applied check again, so it also takes in what reached the code since the last recording. To record only what this run changed, they type `/zita baseline --check <ID>` for each ID: give them the IDs this run applied, and those whose rule or lint rule it changed. Leave out an ID only a reviewer enforces: the baseline holds no reviewer's findings, and `--check` refuses it. After a change to the role map every recorded check is stale, and `/zita status` lists them.
+
+Before you stop, note it in `onboarding.md`, under Next steps: "the developer records the baseline with `/zita baseline`", with the IDs when it is `--check <ID>`.
 
 Then stop and wait: the turn must end before the developer can type the command.
 
-Note it in `onboarding.md`:
-
-- While it is not done, under Next steps: "the developer records the baseline with `/zita baseline`", with the IDs when it is `--check <ID>`.
-- Once the developer says it is recorded, check that `.zita/baseline.json` is there. Remove the step, and write under Decisions that the baseline is recorded, and each applied check it could not record, with the reason the developer gives you.
+Once the developer says it is recorded, check that `.zita/baseline.json` is there. Remove the step from the notes, and write under Decisions that the baseline is recorded, and each applied check it could not record, with the reason the developer gives you.
 
 ## How you work
 

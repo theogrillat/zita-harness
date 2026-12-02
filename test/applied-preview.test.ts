@@ -210,6 +210,35 @@ describe("zita applied", () => {
   });
 });
 
+describe("when lint could not run on the repo", () => {
+  test("an applied ID with lint rules gives its count as a lower bound, and says lint is not in it", async () => {
+    const root = repo();
+    const dir = join(root, ".zita");
+    write(root, ".zita/rules/functional-core/arc-16.yml", ARC_16_RULE);
+    write(root, ".zita/lint.json", JSON.stringify({ rules: { noConsole: { check: "ARC-16", roles: ["domain"] } } }));
+    write(root, ".zita/checks.json", manifest({ "ARC-16": { status: "applied", reason: "rule arc-16-no-clock-in-domain and lint noConsole" } }));
+    const roles = await readRoleMap(dir);
+    const [rules, lint, reviewers] = [await loadRules(dir), await loadLint(dir), await loadReviewers(dir)];
+    const skill = SKILLS.find((candidate) => candidate.name === "functional-core")!;
+    const { lines, flagged } = previewApplied({
+      skill,
+      dir,
+      roles,
+      applied: await readApplied(dir, skill),
+      manifest: await readManifest(dir),
+      reviewers,
+      rules,
+      lint,
+      evidence: gatherEvidence({ roles, reviewers, rules, lint, unavailable: new Map(), notTypeScript: [], python: [], hasTsConfig: true }),
+      flags: { rules: new Map([["arc-16-no-clock-in-domain", { places: 2, files: 1, examples: [] }]]), lint: { error: "the linter crashed" } },
+    });
+    expect(lines).toContain("    the repo goes against it today: rule arc-16-no-clock-in-domain: 2 places");
+    expect(lines).toContain("    applied; at least 2 places go into the baseline (lint could not run: its lint rules are not counted)");
+    expect(lines).toContain("  Lint could not run on the repo: the linter crashed");
+    expect(flagged).toBe(false);
+  });
+});
+
 describe("on pigen's hand-written applied parts", () => {
   /** pigen's `.zita/` with its hand-written statuses, as the stage would leave it once every skill is done. */
   function pigenZita(): string {

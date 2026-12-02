@@ -143,15 +143,17 @@ describe("/zita align-harness", () => {
     // Old code never keeps a check pending: the two status stages say so, and the old pending reason is gone.
     expect(skill).toContain("Never propose `pending` because the repo goes against a check");
     expect(skill).toContain("`applied` when something enforces the ID here and can run, whether or not the repo goes against it today");
+    // The reason an earlier zita had the skill write for such a check must not come back, through a merge for example.
     expect(skill).not.toContain("the repo goes against the paradigm: <what, where>");
-    expect(skill).not.toContain("the ID stays pending");
 
     // The baseline is the last stage: after the applied text and rules, with nothing but how the skill works after it.
     const stages = [...skill.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
     expect(stages.slice(-2)).toEqual(["Last: the baseline", "How you work"]);
     const last = skill.slice(skill.indexOf("## Last: the baseline"), skill.indexOf("## How you work"));
     expect(last).toContain("ask the developer to type `/zita baseline`");
-    expect(last).toContain("onboarding.md");
+    // The note is written before the turn ends, since the developer types the command after it.
+    expect(last.indexOf("note it in `onboarding.md`")).toBeGreaterThan(-1);
+    expect(last.indexOf("note it in `onboarding.md`")).toBeLessThan(last.indexOf("Then stop and wait"));
   });
 
   test("the applied-text stage shows each skill whose applied file is written, at the end of the turn", async () => {
