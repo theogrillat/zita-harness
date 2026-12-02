@@ -173,6 +173,7 @@ A setting left out turns off the checks that need it, and `/zita status` says `n
     },
     "api": {
       "language": "python",
+      "types": { "checker": "mypy", "command": ["..."] },
       "tests": { "command": ["..."] },
       "manifests": [{ "path": "pyproject.toml", "format": "pep621" }],
       "installed": [".venv"]
@@ -186,7 +187,7 @@ A setting left out turns off the checks that need it, and `/zita status` says `n
 - `version` is 1.
 - Every key under `projects` is a project's name in `.zita/roles.json`. Another name is flagged and ignored; so is a key zita does not know, or a value of the wrong kind. The rest of the file still holds.
 - Every path under a project is written from that project's root (the role map's `root`), never from the repo's folder. For a project rooted at `apps/web/src`, a config in `apps/web/` is `../tsconfig.json`.
-- The stage writes every key the repo has an answer for: each project's `language`; `typeConfig` and `types.compiler` for a TypeScript project; `tests`; `manifests` and `installed`; `files.lockfiles`; and the `code` lists. The command of a linter the repo brings goes in `lint.json` (see [Python lint](#python-lint)).
+- The stage writes every key the repo has an answer for: each project's `language`; `typeConfig` and `types.compiler` for a TypeScript project; `types.checker` and `types.command` for a Python project; `tests`; `manifests` and `installed`; `files.lockfiles`; and the `code` lists. The command of a linter the repo brings goes in `lint.json` (see [Python lint](#python-lint)).
 
 ### Languages
 
@@ -200,6 +201,22 @@ A project with no `language` is read by no check that parses code: the type chec
 - `types.compiler` (optional): the folder of the compiler package the project installs, such as `node_modules/typescript`, or `../../node_modules/typescript` when a workspace installs it higher up. The project is then checked with the version its code is written for. Left out, zita's own TypeScript checks it. Write it whenever the project installs one.
 
 The preview shows how many files each config includes, and the TypeScript files that play a role and that no config includes. Bring those to the developer: either a config is missing from the list, or the files are meant to stay unread.
+
+### Python types
+
+`BLD-1` checks a Python project with the type checker the repo already runs, through the command you write here. zita does not look for one, on `PATH` or anywhere else: a Python project with no `types` has `BLD-1` off there, and `/zita status` says `not set in .zita/stack.json: projects.<project>.types`.
+
+```json
+"api": { "language": "python", "types": { "checker": "mypy", "command": [".venv/bin/mypy", "-O", "json", "."] } }
+```
+
+- `types.checker` is `mypy`: the one Python type checker zita reads. When the project uses another, or none, leave `types` out and say under Decisions that `BLD-1` is off in that project.
+- `types.command` is the program and its arguments, run with no shell from the project's root, like a test command. A program with a `/` is a path from that root; any other is looked for on `PATH`. Use the repo's own mypy: find where the project installs it and how its CI or its hooks call it.
+- The command must pass `-O json`: zita reads mypy's errors from its JSON lines, and never from its exit status. Pass what the repo's own run passes besides: its config file when mypy does not find it from the project's root, and the paths it checks. zita adds no option and chooses none of mypy's settings.
+- Write first the command that checks the whole project, as the repo's own run does (`.`, or the packages it names). It runs when the change touches a file under the project's root, and it also finds an error the change causes in a file that imports the changed one.
+- Only when that takes too long, write `{files}` in place of the paths: a whole argument that stands for the changed Python files of the project, from its root. An error the change causes in another file is then found only when that file changes. Time both before choosing: run each twice and keep the second run, once mypy's cache is warm. The command runs at turn end, commit and push, never on each edit.
+
+Run the command once if the developer agrees. The preview shows the version the checker says and where its program is.
 
 ### Tests
 
@@ -271,13 +288,13 @@ For each project of the role map, read its manifests and tool configs, its scrip
 
 ### Propose
 
-Write the whole file to a file outside the repo (in the system's temporary folder, never in `.zita/`). When `.zita/stack.json` exists, start from a copy of it. Then run the stack preview given in the message on it. The preview reads it through the same schema as `.zita/stack.json`, against the projects of `.zita/roles.json`. It shows, per project, its language, each compiler config with the number of files it includes, the files no config includes, the compiler, each test command with whether its program is found, each manifest with its format and each installed folder with whether it is found; then the idiom names, each lockfile glob with the files it matches, the entries zita would ignore, and every setting left out with what that turns off.
+Write the whole file to a file outside the repo (in the system's temporary folder, never in `.zita/`). When `.zita/stack.json` exists, start from a copy of it. Then run the stack preview given in the message on it. The preview reads it through the same schema as `.zita/stack.json`, against the projects of `.zita/roles.json`. It shows, per project, its language, each compiler config with the number of files it includes, the files no config includes, the compiler, a Python project's type checker with its version and where its program is, each test command with whether its program is found, each manifest with its format and each installed folder with whether it is found; then the idiom names, each lockfile glob with the files it matches, the entries zita would ignore, and every setting left out with what that turns off.
 
 Fix the proposal until no line is marked `!`: an entry zita would ignore, a config it cannot read, a compiler that does not load, a listed manifest that is not a file of the repo. A setting listed as not set is not an error: write it when the repo has an answer, and otherwise leave it out and say what it turns off.
 
 Then show the developer, in your own words and with the preview's facts:
 
-1. Each project: its language and what told you. For a TypeScript project, its configs with the files each includes, the files none includes, and its compiler.
+1. Each project: its language and what told you. For a TypeScript project, its configs with the files each includes, the files none includes, and its compiler. For a Python project, its type command and why (see [Python types](#python-types)), or that it has none.
 2. Each test command and why (see [Tests](#tests)). Run it once if the developer agrees, and check the reports land where the placeholders say.
 3. Each manifest and its format, each installed folder, and the lockfiles, with where you found them (see [Manifests, installed folders and lockfiles](#manifests-installed-folders-and-lockfiles)).
 4. The idiom names, and where ruff is.

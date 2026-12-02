@@ -9,7 +9,7 @@
 import { mkdtemp, readFile } from "node:fs/promises";
 import { join, posix, resolve } from "node:path";
 import { CHANGED_PLACEHOLDER, JUNIT_PLACEHOLDER, LCOV_PLACEHOLDER, notSet, REPORTS_PLACEHOLDER, STACK_FILE, type ProjectTests, type Stack } from "../stack.ts";
-import { isExecutable, which, type ToolRun } from "../tools.ts";
+import { locateNamed, type ToolRun } from "../tools.ts";
 import { TOOL_MISSING, type Off } from "./findings.ts";
 import type { Layout } from "./layout.ts";
 import { PREVIEW_LENGTH } from "./report.ts";
@@ -69,9 +69,8 @@ export const measures = (project: TestProject, path: string) => within(project, 
 /** The program of a command: a path from the project's root when it has a `/`, else looked for on PATH. What is wrong when it cannot run. */
 export async function locateProgram(base: string, project: TestProject, args: readonly string[], env: NodeJS.ProcessEnv): Promise<{ path: string } | { missing: string }> {
   const named = args[0] ?? "";
-  const path = named.includes("/") ? resolve(base, project.root, named) : await which(named, env);
-  if (path !== null && (await isExecutable(path))) return { path };
-  return { missing: `the test command of ${project.name}: its program ${named} is not found ${path === null ? "on PATH" : `at ${path}`}` };
+  const program = await locateNamed(resolve(base, project.root), named, env);
+  return "path" in program ? program : { missing: `the test command of ${project.name}: its program ${named} is not found ${program.notFound}` };
 }
 
 /** Why the tests cannot run here: none is set, or a program is missing. Null when every one can. */

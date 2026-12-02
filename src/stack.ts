@@ -42,11 +42,94 @@ const TypeConfigSchema = z
 const TypesSchema = z.strictObject({
   /** The folder of the compiler package to load, in place of zita's own. */
   compiler: FromRoot.optional(),
+  // types.checker and types.command (TECH-370): read apart, by `readTypeCommand`.
+  checker: z.unknown().optional(),
+  command: z.unknown().optional(),
 });
 
 /** The language these two settings are read for. */
 const TYPED: Language = "typescript";
 // ---- end projects.<p>.typeConfig and types.compiler ----
+
+// ---- projects.<p>.types.checker and types.command (TECH-370): the type checker a project is checked with ----
+
+/**
+ * The type checkers zita reads, and the language each one checks. `typescript`
+ * runs in zita's process and is what a TypeScript project gets without naming
+ * it. The others are the repo's own program, run by `types.command`.
+ */
+const CHECKERS = { typescript: "typescript", mypy: "python" } as const satisfies Record<string, Language>;
+export type Checker = keyof typeof CHECKERS;
+/** A checker run as the repo's command, whose output a reader of zita's reads. */
+export type CommandChecker = Exclude<Checker, "typescript">;
+
+const isChecker = (value: unknown): value is Checker => typeof value === "string" && Object.hasOwn(CHECKERS, value);
+
+/** Whether a project in `language` gets its types checked by a command the repo names. */
+export const checkedByCommand = (language: Language | null): boolean => Object.entries(CHECKERS).some(([checker, checked]) => checker !== "typescript" && checked === language);
+
+/** In a type command: the changed files of the project in its language, from its root, one argument each. */
+export const FILES_PLACEHOLDER = "{files}";
+
+/** A type checker's program and its arguments, run with no shell from the project's root. */
+const TypeCommandSchema = z
+  .array(z.string().min(1), { error: () => "must be a list: the program, then its arguments" })
+  .min(1, { error: () => "must be a list: the program, then its arguments" })
+  .refine((args) => !(args[0] ?? "").includes(FILES_PLACEHOLDER), { message: "the program, the first item, takes no placeholder" })
+  .refine((args) => args.every((arg) => arg === FILES_PLACEHOLDER || !arg.includes(FILES_PLACEHOLDER)), {
+    message: `${FILES_PLACEHOLDER} must be a whole argument: it stands for several files`,
+  });
+
+/** The checker a project names besides TypeScript, with the command that runs it. */
+export interface TypeCommand {
+  checker: CommandChecker;
+  /** The program, then its arguments. With `{files}`, the changed files are checked; without, the command runs as written. */
+  args: readonly string[];
+}
+
+/**
+ * One project's `types.checker` and `types.command`. A checker goes with its
+ * language, and a command checker with its command: anything else is flagged
+ * and ignored. `typescript` on a TypeScript project sets nothing more.
+ */
+function readTypeCommand(name: string, entry: Record<string, unknown>, language: Language | null, flags: string[]): TypeCommand | null {
+  const types = entry["types"];
+  // Not an object: `readTyped` flags it.
+  if (typeof types !== "object" || types === null || Array.isArray(types)) return null;
+  const { checker, command } = types as { checker?: unknown; command?: unknown };
+  const key = `projects.${name}.types`;
+  if (checker === undefined) {
+    if (command !== undefined) flags.push(`${key}.command: read only with types.checker, which names the checker it runs`);
+    return null;
+  }
+  if (!isChecker(checker)) {
+    flags.push(`${key}.checker: must be ${Object.keys(CHECKERS).join(" or ")}`);
+    return null;
+  }
+  if (CHECKERS[checker] !== language) {
+    flags.push(`${key}.checker: ${checker} is read only when language is ${CHECKERS[checker]}`);
+    return null;
+  }
+  if (checker === "typescript") {
+    if (command !== undefined) flags.push(`${key}.command: read only with a checker the repo runs; ${checker} runs in zita's process`);
+    return null;
+  }
+  if (command === undefined) {
+    flags.push(`${key}.checker: ${checker} needs types.command, the command that runs it`);
+    return null;
+  }
+  const read = TypeCommandSchema.safeParse(command);
+  if (read.success) return { checker, args: read.data };
+  flags.push(`${key}.command: ${read.error.issues[0]?.message ?? "invalid"}`);
+  return null;
+}
+
+/** A project's type checker and command, as `/zita status` lists them; nothing for a project no command checks. */
+function typeCommandText(project: StackProject): string {
+  if (!checkedByCommand(project.language)) return "";
+  return project.typeCommand === null ? "; types not set" : `; types.checker ${project.typeCommand.checker}; types.command ${project.typeCommand.args.join(" ")}`;
+}
+// ---- end projects.<p>.types.checker and types.command ----
 
 // ---- projects.<p>.tests (TECH-368) ----
 
@@ -261,10 +344,12 @@ export interface StackProject {
   manifests: readonly ProjectManifest[] | null;
   /** The folders the project's packages are installed in (TECH-377), from its root; null when not set or invalid. */
   installed: readonly string[] | null;
+  /** The command checker that checks the project's types, and its command (TECH-370); null when not set or invalid. */
+  typeCommand: TypeCommand | null;
 }
 
 /** A project the stack sets nothing for. */
-export const UNSET_PROJECT: StackProject = { language: null, typeConfig: null, compiler: null, tests: null, manifests: null, installed: null };
+export const UNSET_PROJECT: StackProject = { language: null, typeConfig: null, compiler: null, tests: null, manifests: null, installed: null, typeCommand: null };
 
 /** The repo's stack settings, and what was wrong with them. */
 export interface Stack {
@@ -340,7 +425,7 @@ export function parseStack(text: string, roles: RoleMap, file: string = STACK_FI
       if (read.success) tests = read.data;
       else flags.push(`projects.${name}.tests: ${read.error.issues.map((issue) => `${issue.path.join(".") || "tests"}: ${issue.message}`).join("; ")}`);
     }
-    projects.set(name, { language, ...readTyped(name, entry, language, flags), tests, ...readPackages(name, entry, flags) });
+    projects.set(name, { language, ...readTyped(name, entry, language, flags), tests, ...readPackages(name, entry, flags), typeCommand: readTypeCommand(name, entry, language, flags) });
   }
   // code (TECH-371)
   const code: Partial<Record<CodeKey, readonly string[]>> = {};
@@ -480,7 +565,7 @@ export function describeStack(stack: Stack): string[] {
       tests === null
         ? "no tests"
         : `tests ${tests.command.join(" ")}${tests.related === undefined ? " (the full suite, at push only)" : `; related ${tests.related.join(" ")} (at turn end and push)`}`;
-    lines.push(`- ${name}: language ${project.language ?? "not set"}${typedText(project)}; ${testsText}${packagesText(project)}`);
+    lines.push(`- ${name}: language ${project.language ?? "not set"}${typedText(project)}${typeCommandText(project)}; ${testsText}${packagesText(project)}`);
   }
   lines.push(lockfilesText(stack));
   for (const flag of stack.flags) lines.push(`- ${flag}: ignored`);

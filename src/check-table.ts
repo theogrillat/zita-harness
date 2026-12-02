@@ -9,13 +9,14 @@ import { unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 import { describeRefusal, ruleRoleNotMapped, type RuleSet } from "./rules.ts";
 import { describePython, type Reach, reachOff, skipNotes } from "./code-scans/python.ts";
 import { CODE_SCANS } from "./code-scans/run.ts";
-import { type Languages, languagesOf, reachIn, typeScriptOff } from "./code-scans/stack.ts";
+import { type Languages, languagesOf, reachIn } from "./code-scans/stack.ts";
 import { describeThresholds, type ThresholdSet } from "./thresholds.ts";
 import { describeStack, notTypeScript, stackFlagged, type Stack } from "./stack.ts";
 import { JUDGED_CHECKS } from "./judged/run.ts";
 import type { Off, StagesHere } from "./turn-end/findings.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
 import { describeOrigin, TYPE_CHECK, type ProjectInfo, type TypedProblems, type TypeScriptOrigin } from "./type-check.ts";
+import { describeTypeCommands, typeCheckReach, typeCommandsFlagged, type TypeCommandState } from "./type-command.ts";
 import { describeZonesOff, zoneIsOn, zoneOf, type ZoneView } from "./zones.ts";
 
 /** What `/zita status` shows, and whether anything in it is flagged. */
@@ -69,6 +70,7 @@ function enforcement(
   narrowed: ReadonlyMap<string, StagesHere>,
   stack: Stack,
   languages: Languages,
+  typeCommands: readonly TypeCommandState[] | undefined,
 ): string {
   if (!manifest.applied.has(id)) return "off";
   const zone = zoneOf(id);
@@ -100,7 +102,10 @@ function enforcement(
   for (const rule of lint.rules) {
     if (rule.check.id === id) names.push(tagged(`lint ${rule.name}`, lintRoleNotMapped(rule, roles) ? ROLE_NOT_MAPPED : lintOff(rule, lint), blocks("lint", [id], manifest.overrides)));
   }
-  if (id === TYPE_CHECK.id) names.push(tagged("type check", typeScriptOff(stack, roles), blocks("types", [id], manifest.overrides)));
+  if (id === TYPE_CHECK.id) {
+    const reach = typeCheckReach(stack, roles, typeCommands);
+    names.push(tagged("type check", reach.off, blocks("types", [id], manifest.overrides), reach.skips.map((skip) => `; off in ${skip}`).join("")));
+  }
   const turnEnd = TURN_END_CHECKS.find((check) => check.id === id);
   if (turnEnd !== undefined) {
     const here = narrowed.get(id);
@@ -146,6 +151,8 @@ export interface TypeCheckState {
   projects: readonly ProjectInfo[];
   /** The stack's TypeScript projects that name a config that is not there, or a compiler that does not load. */
   problems: readonly TypedProblems[];
+  /** The projects a command of the repo's checks, each with its checker's version on this machine, or why the type check is off there. */
+  commands: readonly TypeCommandState[];
 }
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
@@ -158,6 +165,7 @@ function describeTypes(types: TypeCheckState, root: string): string[] {
     for (const config of project.missingConfigs) lines.push(`- ${project.name}: typeConfig ${config} is not found: nothing is read with it. Fix it in .zita/stack.json.`);
     if (project.unloadable !== null) lines.push(`- ${project.name}: types.compiler ${project.unloadable} could not be loaded: zita's own TypeScript checks the project. Install it, or fix it in .zita/stack.json.`);
   }
+  lines.push(...describeTypeCommands(types.commands));
   if (types.projects.length === 0) lines.push("No TypeScript project loaded in this session yet: the first edit in a project loads it.");
   for (const project of types.projects) {
     const loads = project.loads === 1 ? "loaded once" : `loaded ${String(project.loads)} times`;
@@ -212,7 +220,7 @@ export function describeChecks(
     row.status ?? "NO STATUS",
     blockingCell(row.blocking),
     row.reason ?? NONE,
-    enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable, zones, narrowed, stack, languages),
+    enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable, zones, narrowed, stack, languages, types?.commands),
   ]);
   lines.push(...table([["ID", "Check", "Status", "Blocks", "Reason", "Enforced by"], ...rows]));
   lines.push(
@@ -274,6 +282,6 @@ export function describeChecks(
     text: lines.join("\n"),
     flagged:
       manifest.flags.length > 0 ||
-      (thresholds !== null && (thresholds.flags.length > 0 || (thresholds.problem !== null && thresholds.problem !== "missing"))) || (manifest.problem !== null && manifest.problem !== "missing") || reviewers instanceof Error || rules.refused.length > 0 || lintInvalid || lint.refused.length > 0 || (roles.problem !== null && roles.problem !== "missing") || stackFlagged(stack) || (types !== null && types.problems.length > 0),
+      (thresholds !== null && (thresholds.flags.length > 0 || (thresholds.problem !== null && thresholds.problem !== "missing"))) || (manifest.problem !== null && manifest.problem !== "missing") || reviewers instanceof Error || rules.refused.length > 0 || lintInvalid || lint.refused.length > 0 || (roles.problem !== null && roles.problem !== "missing") || stackFlagged(stack) || (types !== null && (types.problems.length > 0 || typeCommandsFlagged(types.commands))),
   };
 }

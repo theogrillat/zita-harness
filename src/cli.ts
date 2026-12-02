@@ -71,6 +71,7 @@ import { findSkill, readApplied, SKILLS } from "./skills.ts";
 import { describeStatus, resolveStatus } from "./status.ts";
 import { PACKAGE_ROOT } from "./tools.ts";
 import { narrowedChecks, unavailableChecks } from "./turn-end/run.ts";
+import { locateTypeCommands } from "./type-command.ts";
 
 const USAGE = [
   "Usage: zita test-rules",
@@ -289,6 +290,7 @@ async function evidenceHere(gitRoot: string, zitaDir: string, roles: RoleMap, en
     unavailable: await unavailableChecks(where),
     narrowed: await narrowedChecks(where),
     stack,
+    typeCommands: await locateTypeCommands(where),
   });
 }
 

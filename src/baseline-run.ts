@@ -9,7 +9,7 @@
  * rule or lint rule mapped to one of those IDs still reads whole files, so its
  * findings are recorded.
  */
-import { codeCheckIds, loadCodeChecks, runCodeChecks, type CodeChecks } from "./turn-end/code-checks.ts";
+import { codeCheckIds, loadCodeChecks, runCodeChecks, typesNotRun, type CodeChecks } from "./turn-end/code-checks.ts";
 import { TYPE_CHECK } from "./type-check.ts";
 import { withoutUnread, withoutUnreadFindings } from "./turn-end/check-change.ts";
 import type { CheckFinding } from "./turn-end/findings.ts";
@@ -108,8 +108,9 @@ export async function runBaselineChecks({ gitRoot, zitaDir, stateDir }: Baseline
   const scans = runCodeScans(repo, roles, applied, read, failedFinding, undefined, thresholds);
   const own = await runCodeChecks(repo, roles, code, undefined, Number.POSITIVE_INFINITY);
   const findings = withoutUnreadFindings({ ...tools, findings: [...tools.findings, ...scans.findings, ...own.findings] }, roles).findings;
-  // A type check the stack gives no project to read did not run: it is not recorded as clean.
-  const typesOff = code.types.kind === "off" ? [{ check: TYPE_CHECK.id, reason: `it did not run here: ${code.types.reason}` }] : [];
+  // A type check the stack gives no project to read, or whose command has no program here, did not run: it is not recorded as clean.
+  const typesReason = typesNotRun(code.types);
+  const typesOff = typesReason === null ? [] : [{ check: TYPE_CHECK.id, reason: `it did not run here: ${typesReason}` }];
   notRecorded.push(
     ...tools.unavailable,
     ...typesOff,
