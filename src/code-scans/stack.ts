@@ -38,14 +38,16 @@ export function reachIn(id: string, languages: Languages): Reach {
 }
 
 /**
- * Why a check that reads only TypeScript, such as the type check, reads
- * nothing here: the stack settings to write, or that the projects are Python.
- * Null when the stack names a TypeScript project.
+ * Why a check that reads only TypeScript reads nothing here: the stack
+ * settings to write, or that the projects are Python. Null when the stack
+ * names a TypeScript project. `python` is what is said when every project is
+ * Python: a check that reads Python another way, as the type check does,
+ * gives its own.
  */
-export function typeScriptOff(stack: Stack, roles: RoleMap): string | null {
+export function typeScriptOff(stack: Stack, roles: RoleMap, python = "not read in Python yet"): string | null {
   const languages = languagesOf(stack, roles);
   if (languages.notTypeScript.length < languages.projects) return null;
   if (languages.projects === 0) return "no project in roles.json";
   const unset = languages.notTypeScript.filter((project) => !languages.python.includes(project));
-  return unset.length > 0 ? notTypeScript(stack, unset).tag : "not read in Python yet";
+  return unset.length > 0 ? notTypeScript(stack, unset).tag : python;
 }

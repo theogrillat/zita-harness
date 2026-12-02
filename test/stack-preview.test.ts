@@ -87,6 +87,7 @@ describe("zita stack", () => {
       installedNotSet("web"),
       "",
       "Project api (api): language python",
+      "  types: not set: the type check (BLD-1) skips this project",
       "  tests: not set: zita runs no tests for this project",
       manifestsNotSet("api"),
       installedNotSet("api"),
@@ -106,7 +107,7 @@ describe("zita stack", () => {
       "Files:",
       "  not set in .zita/stack.json: files.lockfiles (run the stack stage of /zita align-harness): the size of a change is not measured (CTX-1); write [] when the repo has no lockfile",
       "",
-      "Not set (14): projects.web.manifests, projects.web.installed, projects.api.tests, projects.api.manifests, projects.api.installed, projects.tools.language, projects.tools.tests, projects.tools.manifests, projects.tools.installed, code.assertCalls, code.callAssertions, code.callRecords, code.raisesCalls, files.lockfiles. Each turns off the checks that read it; /zita status says which.",
+      "Not set (15): projects.web.manifests, projects.web.installed, projects.api.types, projects.api.tests, projects.api.manifests, projects.api.installed, projects.tools.language, projects.tools.tests, projects.tools.manifests, projects.tools.installed, code.assertCalls, code.callAssertions, code.callRecords, code.raisesCalls, files.lockfiles. Each turns off the checks that read it; /zita status says which.",
       "Nothing to fix: zita would read .zita/stack.json as shown.",
       "",
     ]);
@@ -264,7 +265,8 @@ describe("typeConfig and types.compiler in stack.json", () => {
     );
     expect(stack.flags).toEqual([
       "projects.web.typeConfig: must be a path from the project's root",
-      "projects.web.types: compiler: must be a path from the project's root; types: Unrecognized key: \"command\"",
+      "projects.web.types: compiler: must be a path from the project's root",
+      "projects.web.types.command: read only with types.checker, which names the checker it runs",
       "projects.api.typeConfig: read only when language is typescript",
       "projects.api.types.compiler: read only when language is typescript",
     ]);

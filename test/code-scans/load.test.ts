@@ -296,7 +296,8 @@ describe("/zita status for the code scans", () => {
 
     const partly = await status();
     expect(partly.row("DAT-1")).toBe("code scan (does not block; off in pkg: not set in .zita/stack.json: projects.pkg.typeConfig; off in py: not read in Python yet)");
-    expect(partly.row("BLD-1")).toBe("type check (blocks)");
+    // The Python project names no type command: the type check is off there, and the row says which setting to write.
+    expect(partly.row("BLD-1")).toBe("type check (blocks; off in py: not set in .zita/stack.json: projects.py.types)");
     expect(partly.text).toContain(
       "Not read as TypeScript: pkg. not set in .zita/stack.json: projects.pkg.typeConfig (run the stack stage of /zita align-harness). The type check and the code scans skip it, so these applied checks are off there: BLD-1, DAT-1.",
     );

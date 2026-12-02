@@ -2,6 +2,8 @@ import type { RoleMap } from "./roles.ts";
 import { STACK_FILE, type Stack } from "./stack.ts";
 import { locateProgram, NO_TEST_COMMAND, testProjects } from "./turn-end/test-runner.ts";
 import { BUNDLED_TOOLS, locateBundled, MACHINE_TOOLS, PACKAGE_ROOT, which, type BundledTool } from "./tools.ts";
+import { locateTypeCommands } from "./type-command.ts";
+import { TOOL_MISSING } from "./turn-end/findings.ts";
 
 export { which } from "./tools.ts";
 
@@ -9,7 +11,7 @@ export { which } from "./tools.ts";
 export const MIN_NODE = 24;
 
 /** What kind of thing a tool check looks at. */
-export type ToolKind = "runtime" | "git" | "pi" | "bundled" | "machine" | "key" | "test-runner";
+export type ToolKind = "runtime" | "git" | "pi" | "bundled" | "machine" | "key" | "test-runner" | "type-checker";
 
 /** One line of the tool check. */
 export interface ToolCheck {
@@ -84,9 +86,21 @@ export async function checkTestCommands(base: string, stack: Stack, roles: RoleM
 }
 
 /**
+ * The type commands `.zita/stack.json` gives per project, and whether each
+ * program can be found. A project with none is not listed: `/zita status`
+ * says which setting is missing.
+ */
+async function checkTypeCommands(base: string, stack: Stack, roles: RoleMap, env: NodeJS.ProcessEnv): Promise<ToolCheck[]> {
+  return (await locateTypeCommands({ base, stack, roles, env })).flatMap((command): ToolCheck[] => {
+    if (command.kind === "ready") return [ok("type-checker", `types.command of ${command.project.name}`, `${command.project.args.join(" ")} (${command.program})`)];
+    return command.off.tag === TOOL_MISSING ? [missing("type-checker", `types.command of ${command.name}`, command.off.reason, `install it, or fix it in .zita/${STACK_FILE}`)] : [];
+  });
+}
+
+/**
  * The tool check: the runtime, git, pi, the tools zita brings, the tools the
- * machine must have, the model service key, and the repo's test commands.
- * Reads only; runs nothing.
+ * machine must have, the model service key, and the repo's test and type
+ * commands. Reads only; runs nothing.
  */
 export async function checkTools(tests: { base: string; stack: Stack; roles: RoleMap }, machine: Machine = thisMachine()): Promise<ToolCheck[]> {
   const { env } = machine;
@@ -118,6 +132,7 @@ export async function checkTools(tests: { base: string; stack: Stack; roles: Rol
         ),
   );
   checks.push(...(await checkTestCommands(tests.base, tests.stack, tests.roles, env)));
+  checks.push(...(await checkTypeCommands(tests.base, tests.stack, tests.roles, env)));
   return checks;
 }
 

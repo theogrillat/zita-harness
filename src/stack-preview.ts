@@ -1,10 +1,10 @@
 /**
  * What a stack does to a repo, shown before it is agreed: for each project of
  * the role map, its language, the compiler configs it is read with and how
- * many files each includes, its compiler, its test commands and whether their
- * programs are found, its manifests and the folders its packages are installed
- * in; then the idiom names, the lockfiles, the entries zita would ignore, and
- * what is not set.
+ * many files each includes, its compiler, its type command with the checker's
+ * version, its test commands and whether their programs are found, its
+ * manifests and the folders its packages are installed in; then the idiom
+ * names, the lockfiles, the entries zita would ignore, and what is not set.
  *
  * `zita stack <file>` prints it for a proposed stack or for
  * `.zita/stack.json`, and the `align-harness` skill shows it to the developer
@@ -16,8 +16,10 @@ import { IDIOMS } from "./code-scans/python.ts";
 import { matchesGlob } from "./globs.ts";
 import { placeOf, type Project, type RoleMap } from "./roles.ts";
 import { fromBase, notSet as settingNotSet, STACK_FILE, typedProjects, UNSET_PROJECT, type Stack, type StackProject, type TypedProject } from "./stack.ts";
+import { TOOL_MISSING } from "./turn-end/findings.ts";
 import { locateProgram } from "./turn-end/test-runner.ts";
-import { isTypeScriptFile, TypeCheck, typeScriptFor } from "./type-check.ts";
+import { isTypeScriptFile, TYPE_CHECK, TypeCheck, typeScriptFor } from "./type-check.ts";
+import { describeTypeCommand, typeCommandStates, type TypeCommandState } from "./type-command.ts";
 
 /** Files no config includes, listed per project. */
 const UNREAD_SHOWN = 5;
@@ -61,6 +63,14 @@ function typedLines(project: Project, entry: StackProject, typed: TypedProject |
     );
   }
   return { lines, flagged, notSet: [] };
+}
+
+/** The line of a project a command type-checks: its checker with the version it says here, or what is not set or not found. */
+function typeCommandLine(state: TypeCommandState): { line: string; notSet: string[] } {
+  if (state.kind === "ready") return { line: `  types.checker ${describeTypeCommand(state)}`, notSet: [] };
+  const key = `projects.${state.name}.types`;
+  // A program that is not on this machine is not a mistake in the stack: as for a test command.
+  return state.off.tag === TOOL_MISSING ? { line: `  types: ${state.off.reason}`, notSet: [] } : { line: `  types: not set: the type check (${TYPE_CHECK.id}) skips this project`, notSet: [key] };
 }
 
 /** A project's test commands, each with where its program is, or that it is not found. */
@@ -134,6 +144,7 @@ export async function previewStack(stack: Stack, roles: RoleMap, files: readonly
   const typed = typedProjects(stack, roles);
   const types = new TypeCheck(roles, typed);
   const listed = new Set(files);
+  const typeCommands = await typeCommandStates({ base: roles.base, stack, roles, env });
   try {
     for (const project of roles.projects) {
       const entry = stack.projects.get(project.name) ?? UNSET_PROJECT;
@@ -144,6 +155,12 @@ export async function previewStack(stack: Stack, roles: RoleMap, files: readonly
         lines.push(...own.lines);
         notSet.push(...own.notSet);
         flagged ||= own.flagged;
+      }
+      const command = typeCommands.find((state) => (state.kind === "off" ? state.name : state.project.name) === project.name);
+      if (command !== undefined) {
+        const shown = typeCommandLine(command);
+        lines.push(shown.line);
+        notSet.push(...shown.notSet);
       }
       const tests = await testLines(roles.base, project, entry, env);
       lines.push(...tests.lines);
