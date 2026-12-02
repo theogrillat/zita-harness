@@ -30,11 +30,13 @@ Then look at the repo: its projects, their languages, how their tests run. Write
 The alignment runs in stages, in this order. Each stage can be run alone, and run again later.
 
 1. **The role map**: which paths of each project play which of zita's roles.
-1. **The stack**: what zita must know about each project's stack, in `.zita/stack.json`.
-2. **The check statuses**: a status and a reason for every check ID in `.zita/checks.json`.
-3. **Applied text and rules**: one skill at a time, how its paradigm is carried out in this repo.
+2. **The stack**: what zita must know about each project's stack and does not guess, in `.zita/stack.json`: its language, what its code is read with, how its tests run.
+3. **The check statuses**: a status and a reason for every check ID in `.zita/checks.json`.
+4. **Applied text and rules**: one skill at a time, how its paradigm is carried out in this repo.
 
-Run the role map when it is not done, when the developer asks for it, or when the notes or the repo show the layout has changed since it was written (a project added, folders moved). Otherwise say it is done and go to the next step. The check statuses need the role map: when it is not done, map the roles first.
+Run the role map when it is not done, when the developer asks for it, or when the notes or the repo show the layout has changed since it was written (a project added, folders moved). Otherwise say it is done and go to the next step. The stack and the check statuses need the role map: when it is not done, map the roles first.
+
+Run the stack when the generated part does not show it done (no `stack.json`, a project with no language, a TypeScript project with no `typeConfig`, an entry flagged), when the developer asks, after the role map changed (a project added or renamed), or when a project's tools changed. Otherwise say it is done and go to the next step. The check statuses need the stack: the evidence they rest on reads it, and without it every check that parses code or runs the tests shows as off. When it is not done, write the stack first.
 
 Run the check statuses when the generated part does not show them done (no `checks.json`, IDs with no status, IDs not decided yet, flags), when the developer asks, or after the role map changed. Otherwise say they are done and go to the next step.
 
@@ -141,7 +143,7 @@ Then update the notes in `onboarding.md`:
 
 - Under Decisions: the projects; each role left unmapped, and why; each gap you named; what was left out on purpose.
 - Remove the open questions the map answered.
-- Under Next steps: the role map is done; the next stage is the check statuses. Add "map `<role>` once the repo has it" for each role left unmapped.
+- Under Next steps: the role map is done; the next stage is the stack. Add "map `<role>` once the repo has it" for each role left unmapped.
 
 zita updates the stage in the generated part when your turn ends.
 
@@ -149,11 +151,50 @@ zita updates the stage in the generated part when your turn ends.
 
 When the map already exists, start from it: run the preview on `.zita/roles.json` and show what no longer fits (new folders with no role, patterns that match nothing). Propose the changes in a file outside the repo, as above, and write only once the developer has agreed.
 
-## The stack
+## Stage 2: the stack
 
-What zita cannot guess about each project goes in `.zita/stack.json`, keyed by the role map's project names, after the role map is written. A setting left out turns the checks that need it off, and `/zita status` says "not set in .zita/stack.json"; never write a guess.
+The stack lives in `.zita/stack.json`. It holds what zita must know about each project and never guesses from the files it finds: its language, what its code is read with, how its tests run, and the names its test idioms use. It is keyed by the role map's project names, so the role map is written first.
 
-Propose the file in the system's temporary folder, show it, and copy it to `.zita/` only once the developer agrees; run it again when a project is added or its tools change. `/zita status` then shows what it flags and what is still not set.
+A setting left out turns off the checks that need it, and `/zita status` says `not set in .zita/stack.json: <key>`. That is the right outcome when the repo does not have the thing. Never write a guess to switch a check on.
+
+### The file's shape
+
+```json
+{
+  "version": 1,
+  "projects": {
+    "web": {
+      "language": "typescript",
+      "typeConfig": ["tsconfig.json", "tsconfig.test.json"],
+      "types": { "compiler": "node_modules/typescript" },
+      "tests": { "command": ["..."], "related": ["..."], "shuffle": ["..."] }
+    },
+    "api": {
+      "language": "python",
+      "tests": { "command": ["..."] }
+    }
+  },
+  "code": { "testCalls": ["test"], "raisesCalls": ["pytest.raises"] }
+}
+```
+
+- `version` is 1.
+- Every key under `projects` is a project's name in `.zita/roles.json`. Another name is flagged and ignored; so is a key zita does not know, or a value of the wrong kind. The rest of the file still holds.
+- Every path under a project is written from that project's root (the role map's `root`), never from the repo's folder. For a project rooted at `apps/web/src`, a config in `apps/web/` is `../tsconfig.json`.
+- The stage writes every key the repo has an answer for: each project's `language`; `typeConfig` and `types.compiler` for a TypeScript project; `tests`; and the `code` lists. The command of a linter the repo brings goes in `lint.json` (see [Python lint](#python-lint)).
+
+### Languages
+
+`projects.<project>.language` is `typescript` or `python`. Read what marks each project's language (its manifest, its compiler or tool configs, its source files) and write it for every project of the role map. Ask the developer when a project mixes languages or you cannot tell.
+
+A project with no `language` is read by no check that parses code: the type check, the code scans, the judged checks and ruff's rules all skip it. A project in a language zita does not read gets no `language`: say so under Decisions.
+
+### TypeScript projects
+
+- `typeConfig`: the compiler config the project's files are read with (a `tsconfig.json`, wherever it sits and whatever it is called), or a list of them. zita does not look for one: a TypeScript project with no `typeConfig` is skipped by the type check and the code scans. A file is read with the first config of the list that includes it, directly or through the projects that config references; a file none includes is not read. Find the config the project is built or type-checked with (its package scripts, its CI). When that config leaves files out, as it often does for tests, add the config that covers them after it.
+- `types.compiler` (optional): the folder of the compiler package the project installs, such as `node_modules/typescript`, or `../../node_modules/typescript` when a workspace installs it higher up. The project is then checked with the version its code is written for. Left out, zita's own TypeScript checks it. Write it whenever the project installs one.
+
+The preview shows how many files each config includes, and the TypeScript files that play a role and that no config includes. Bring those to the developer: either a config is missing from the list, or the files are meant to stay unread.
 
 ### Tests
 
@@ -175,16 +216,17 @@ zita names no test runner. For each project, it runs the commands in `projects.<
 - `command` is the full suite. `related` (optional) takes `{changed}`, a whole argument: the changed files under the root that play a role. Write it only for a runner that can pick the tests those files affect: with it, the tests run at turn end and push; without it (pytest), only the full suite runs, at push, so a turn end stays fast.
 - `shuffle` (optional): the arguments that run the tests in a random order, only when the runner or a plugin the repo has supports it.
 
-Show the developer each command and why, run it once if they agree, check the reports land where the placeholders say, and only then write it. The tool check in the next run says whether each program is found.
+Show the developer each command and why, run it once if they agree, check the reports land where the placeholders say, and only then write it. The stack preview says whether each program is found, and so does the tool check in the next run.
 
 ### Python lint
 
-- For each project, read what marks its language (its manifest and compiler or tool configs) and write `"projects": { "<project>": { "language": "python" } }` (or `typescript`), with `"version": 1` at the top. ruff's rules read only the Python projects.
+ruff's rules read only the projects whose `language` is `python`.
+
 - Find where the repo's ruff is: read how the Python project installs its tools (its virtual environment folder, the lockfile or requirements that pin ruff, the task runner or CI step that calls it). Write that command to `lint.json`, with the ruff rules, as `"ruff": { "command": "..." }`: a path from the repo's folder (`.venv/bin/ruff`), an absolute path, or a program's name on `PATH`. When the repo has no ruff, say so and leave the ruff rules out. The applied-part preview shows each ruff rule `off` with the reason when the command is not set or does not run.
 
 ### Python code
 
-For each project written in Python, set `projects.<project>.language` to `"python"` (and `"typescript"` for the others). Then read its tests and write the names its idioms use, under `code`:
+For the projects whose `language` is `python`, read their tests and write the names their idioms use, under `code`:
 
 - `testCalls`: how a test function's name starts (pytest and unittest: `test`).
 - `assertCalls`: how an assertion method's name starts (unittest: `assert`, for `self.assertEqual`).
@@ -194,7 +236,47 @@ For each project written in Python, set `projects.<project>.language` to `"pytho
 
 Write only what the repo's tests use. A list left out turns off what reads it; say so under Decisions.
 
-## Stage 2: the check statuses
+### Read the repo
+
+For each project of the role map, read its manifests and tool configs, its scripts, its CI steps and a few of its tests: enough to say its language, which configs its code is compiled with, where its compiler and its test runner are installed, and how its tests are run and written. Use what the repo runs itself, not what is usual for its stack.
+
+### Propose
+
+Write the whole file to a file outside the repo (in the system's temporary folder, never in `.zita/`). When `.zita/stack.json` exists, start from a copy of it. Then run the stack preview given in the message on it. The preview reads it through the same schema as `.zita/stack.json`, against the projects of `.zita/roles.json`. It shows, per project, its language, each compiler config with the number of files it includes, the files no config includes, the compiler, and each test command with whether its program is found; then the idiom names, the entries zita would ignore, and every setting left out.
+
+Fix the proposal until no line is marked `!`: an entry zita would ignore, a config it cannot read, a compiler that does not load. A setting listed as not set is not an error: write it when the repo has an answer, and otherwise leave it out and say what it turns off.
+
+Then show the developer, in your own words and with the preview's facts:
+
+1. Each project: its language and what told you. For a TypeScript project, its configs with the files each includes, the files none includes, and its compiler.
+2. Each test command and why (see [Tests](#tests)). Run it once if the developer agrees, and check the reports land where the placeholders say.
+3. The idiom names, and where ruff is.
+4. What you left out, and the checks that turns off.
+5. What you were unsure of, as questions.
+
+Then stop and wait for the developer.
+
+### Correct
+
+The developer corrects the proposal. Change the file, run the preview again, and show what changed. Repeat until the developer says the stack is right. Do not count silence, or a question answered, as agreement.
+
+### Write
+
+Only once the developer has agreed, copy the agreed file to `.zita/stack.json`, unchanged, and write ruff's command to `lint.json` when there is one. Run the preview on `.zita/stack.json`: it must exit 0 and read the same as the agreed proposal. If it does not, say so and fix it with the developer.
+
+Then update the notes in `onboarding.md`:
+
+- Under Decisions: each project's language; the configs each TypeScript project is read with, and the files left unread on purpose; each setting left out, and why.
+- Remove the open questions the stack answered.
+- Under Next steps: the stack is done; the next stage is the check statuses. Add one line per setting to write later ("write `projects.<project>.tests` once the project has tests").
+
+zita updates the stage in the generated part when your turn ends.
+
+### Run again
+
+When the stack already exists, start from it: run the preview on `.zita/stack.json` and show what no longer fits (a project the role map added or renamed, a config that moved, a program that is no longer found). Propose the changes in a file outside the repo, as above, and write only once the developer has agreed.
+
+## Stage 3: the check statuses
 
 The statuses live in `.zita/checks.json`. Every check ID zita defines gets one, with a reason:
 
@@ -216,13 +298,13 @@ Write a reason for every ID, `applied` included: what enforces it, why it waits,
 
 ### The evidence
 
-Run the check-status preview given in the message on `.zita/checks.json`, even when the file does not exist yet. For every ID, grouped by the skill it belongs to, it prints what the check protects, its status and reason, and the evidence: what would enforce it here (zita's own turn-end, commit or push check, code scan or type check; the repo's reviewers, rules and lint rules) and, for each, whether it can run or why it is off (a role not mapped, a tool missing, no TypeScript project). IDs with no status show as `UNDECIDED`: new in this zita, or never proposed.
+Run the check-status preview given in the message on `.zita/checks.json`, even when the file does not exist yet. For every ID, grouped by the skill it belongs to, it prints what the check protects, its status and reason, and the evidence: what would enforce it here (zita's own turn-end, commit or push check, code scan or type check; the repo's reviewers, rules and lint rules) and, for each, whether it can run or why it is off (a role not mapped, a tool missing, a setting not written in `.zita/stack.json`). IDs with no status show as `UNDECIDED`: new in this zita, or never proposed.
 
 A proposal rests on that evidence and on the repo itself. For each ID ask, in this order:
 
 1. **Does the repo have what the check is about?** Read what it protects, and look in the repo: a server, a screen, state, classes, logs, calls to outside services, tests, git history. If it cannot mean anything here, propose `not-applicable` and say what is absent. Absent today but planned (the notes or the repo's docs say so) is not `not-applicable`: it is `pending`.
 2. **Does something enforce it, and can it run?** When the evidence shows an enforcer that can run, propose `applied` and name it in the reason, whether or not the repo's code passes the check today.
-3. **Otherwise it is `pending`: it can't be checked here yet.** Name what is missing: the role to map, the tool to install, the project that is not TypeScript, or "nothing enforces it yet: a reviewer, rule or lint rule is written in the applied-text stage".
+3. **Otherwise it is `pending`: it can't be checked here yet.** Name what is missing: the role to map, the tool to install, the stack setting to write, or "nothing enforces it yet: a reviewer, rule or lint rule is written in the applied-text stage".
 
 Never propose `not-applicable` because nothing enforces a check or because a tool is missing: those are `pending`. Never propose `pending` because the repo goes against a check, nor `not-applicable`: when something enforces it and can run, it is `applied`, and the baseline holds the code that is already wrong.
 
@@ -259,7 +341,7 @@ zita updates the stage in the generated part when your turn ends.
 
 A zita update can add check IDs. They have no status, so the preview shows them `UNDECIDED` and the generated part counts them under "no status". Propose for them, and for the IDs not decided yet, the same way, batch by batch, and leave the decided IDs alone unless the evidence for them changed.
 
-## Stage 3: applied text and rules
+## Stage 4: applied text and rules
 
 One skill at a time, the skill's applied part is written: how its paradigm is carried out in this repo, and what enforces its check IDs here. It is four things, all in `.zita/`:
 
@@ -295,7 +377,7 @@ Copy `.zita/` to a new folder in the system's temporary folder (`cp -R`), named 
 
 - A rule (see zita's README, "Rules") names its check ID, the roles it reads (never paths), its language and a message, and has fixtures: code it must flag (`invalid`) and code it must accept (`valid`), at least one of each. Write the invalid examples in the forms the repo really uses, and the valid ones in the right form, with the near-misses the rule must leave alone. Its `id` starts with the check ID in lowercase (`dat-6-no-blind-casts`), and its message says what is wrong, what to do instead, and ends with `→ <skill> › <section>`. Put a skill's rules in `rules/<skill>/`, one file per check ID.
 - A lint rule maps a Biome rule (TypeScript) or a ruff rule (Python, `"linter": "ruff"`, keyed by one rule's code such as `S113`, never a prefix) to a check ID in `lint.json`, with roles and options when they are needed. A ruff rule's options are ruff's own `[lint]` settings, sections as objects (`{ "mccabe": { "max-complexity": 12 } }`); two ruff rules cannot give one setting different values.
-- A ruff rule needs the stack written first (see [The stack](#the-stack)): which projects are Python, and where the repo's ruff is.
+- A ruff rule needs the stack written first (see [Stage 2: the stack](#stage-2-the-stack)): which projects are Python, and where the repo's ruff is.
 - A rule that flags correct code is wrong: fix it, and add that code as a valid fixture. A rule that flags code going against the paradigm is right: never narrow it until the repo passes.
 
 **Reviewer notes**, for each reviewer the preview lists on the skill's IDs: a short note on how its principle shows up here (the libraries, constructs, product terms and examples), and what it should leave to rules of other IDs. Set its `roles` or `exceptRoles` only where the default reads files the principle cannot apply to. A repo cannot add a reviewer: an ID no rule, lint rule or reviewer can catch here stays pending.
@@ -304,7 +386,7 @@ Copy `.zita/` to a new folder in the system's temporary folder (`cp -R`), named 
 
 - `applied` when something enforces the ID here and can run, whether or not the repo goes against it today. The reason names what enforces it. Where a rule or lint rule flags the repo's code, the preview says under the ID how many places go into the baseline: a line for information, not a `!`.
 - `pending` only when the ID can't be checked here yet: nothing enforces it, or everything that would is off. The reason says what is missing. Never keep an ID `pending` because the repo goes against it; one an earlier run left `pending` for that reason moves to `applied`.
-- Leave `not-applicable` as stage 2 decided, unless the evidence changed. Never move an ID to `applied` because the text describes it: only what runs enforces.
+- Leave `not-applicable` as stage 3 decided, unless the evidence changed. Never move an ID to `applied` because the text describes it: only what runs enforces.
 
 Run the applied-part preview on the copy until it exits 0 (no file invalid, no rule refused, every fixture behaves) and every `!` line is fixed or a question for the developer.
 
