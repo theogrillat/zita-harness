@@ -134,6 +134,26 @@ describe("/zita align-harness", () => {
     expect(prompt).toContain("## Stage 3: applied text and rules");
   });
 
+  test("the skill proposes applied for a check the repo goes against, and its last stage asks the developer to type /zita baseline", async () => {
+    const root = activeRepo();
+    const { sent } = await runZita(root, "align-harness");
+    const prompt = sent[0]!.content as string;
+    const skill = prompt.slice(0, prompt.indexOf("</skill>"));
+
+    // Old code never keeps a check pending: the two status stages say so, and the old pending reason is gone.
+    expect(skill).toContain("Never propose `pending` because the repo goes against a check");
+    expect(skill).toContain("`applied` when something enforces the ID here and can run, whether or not the repo goes against it today");
+    expect(skill).not.toContain("the repo goes against the paradigm: <what, where>");
+    expect(skill).not.toContain("the ID stays pending");
+
+    // The baseline is the last stage: after the applied text and rules, with nothing but how the skill works after it.
+    const stages = [...skill.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
+    expect(stages.slice(-2)).toEqual(["Last: the baseline", "How you work"]);
+    const last = skill.slice(skill.indexOf("## Last: the baseline"), skill.indexOf("## How you work"));
+    expect(last).toContain("ask the developer to type `/zita baseline`");
+    expect(last).toContain("onboarding.md");
+  });
+
   test("the applied-text stage shows each skill whose applied file is written, at the end of the turn", async () => {
     const root = activeRepo();
     const { commands, emit } = loadExtension(zita);

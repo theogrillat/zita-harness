@@ -38,7 +38,9 @@ Run the role map when it is not done, when the developer asks for it, or when th
 
 Run the check statuses when the generated part does not show them done (no `checks.json`, IDs with no status, IDs not decided yet, flags), when the developer asks, or after the role map changed. Otherwise say they are done and go to the next step.
 
-Run the applied text and rules once the check statuses are done, one skill at a time, for the skills the developer picks. A skill with an applied file is done; run it again when the developer asks, or when the notes say its code was fixed. The applied text needs the statuses of the skill's IDs: when one of them is undecided or not decided yet, run that skill's status batch first.
+Run the applied text and rules once the check statuses are done, one skill at a time, for the skills the developer picks. A skill with an applied file is done; run it again when the developer asks, or when one of its IDs is still `pending` because the repo goes against it. The applied text needs the statuses of the skill's IDs: when one of them is undecided or not decided yet, run that skill's status batch first.
+
+The alignment ends with the baseline: the developer records what the repo's code already gets wrong, because you cannot. See [Last: the baseline](#last-the-baseline).
 
 ## Stage 1: the role map
 
@@ -206,8 +208,8 @@ The statuses live in `.zita/checks.json`. Every check ID zita defines gets one, 
 }
 ```
 
-- `applied`: something enforces the check here and can run. Only applied checks run.
-- `pending`: the check means something here, and nothing enforces it yet. `pending` is the distance left to the target.
+- `applied`: something enforces the check here and can run. Only applied checks run. Code that already goes against the check does not hold it back: the baseline records what is already wrong (see [Last: the baseline](#last-the-baseline)).
+- `pending`: the check means something here, and it can't be checked here yet: a role is not mapped, a tool is missing, nothing is written to enforce it, or it is not decided yet. The pending IDs, with what the baseline holds, are the distance left to the target.
 - `not-applicable`: the check cannot mean anything in this repo: the repo does not have, and is not meant to have, what the check is about (no server for a check on servers, no interface for a check on screens).
 
 Write a reason for every ID, `applied` included: what enforces it, why it waits, or why it cannot mean anything here. Keep any `blocking` value already in the file as it is; this stage does not set it.
@@ -219,14 +221,14 @@ Run the check-status preview given in the message on `.zita/checks.json`, even w
 A proposal rests on that evidence and on the repo itself. For each ID ask, in this order:
 
 1. **Does the repo have what the check is about?** Read what it protects, and look in the repo: a server, a screen, state, classes, logs, calls to outside services, tests, git history. If it cannot mean anything here, propose `not-applicable` and say what is absent. Absent today but planned (the notes or the repo's docs say so) is not `not-applicable`: it is `pending`.
-2. **Does something enforce it, and can it run?** When the evidence shows an enforcer that can run, propose `applied` and name it in the reason.
-3. **Otherwise it is `pending`.** Name what is missing: the role to map, the tool to install, the project that is not TypeScript, or "nothing enforces it yet: a reviewer, rule or lint rule is written in the applied-text stage".
+2. **Does something enforce it, and can it run?** When the evidence shows an enforcer that can run, propose `applied` and name it in the reason, whether or not the repo's code passes the check today.
+3. **Otherwise it is `pending`: it can't be checked here yet.** Name what is missing: the role to map, the tool to install, the project that is not TypeScript, or "nothing enforces it yet: a reviewer, rule or lint rule is written in the applied-text stage".
 
-Never propose `not-applicable` because nothing enforces a check, because a tool is missing, or because the repo breaks it today: those are `pending`. Never propose `applied` for an ID whose enforcers are all off, or that nothing enforces: applied would run nothing. The preview marks these with `!`.
+Never propose `not-applicable` because nothing enforces a check or because a tool is missing: those are `pending`. Never propose `pending` because the repo goes against a check, nor `not-applicable`: when something enforces it and can run, it is `applied`, and the baseline holds the code that is already wrong. Never propose `applied` for an ID whose enforcers are all off, or that nothing enforces: applied would run nothing. The preview marks these with `!`.
 
 ### Propose
 
-Write a proposal for every ID to a file outside the repo (in the system's temporary folder, never in `.zita/`), through the same shape as `checks.json`. When `.zita/checks.json` exists, start from it: keep every decided status, propose for the IDs that are undecided or not decided yet, and propose a change only where the evidence no longer fits (a `!` line, a role mapped since, a tool installed since). Run the preview on the proposal until it says `/zita status` would flag nothing in it, and every `!` is either fixed or a question for the developer.
+Write a proposal for every ID to a file outside the repo (in the system's temporary folder, never in `.zita/`), through the same shape as `checks.json`. When `.zita/checks.json` exists, start from it: keep every decided status, propose for the IDs that are undecided or not decided yet, and propose a change only where the evidence no longer fits (a `!` line, a role mapped since, a tool installed since, an ID kept `pending` because the repo went against it). Run the preview on the proposal until it says `/zita status` would flag nothing in it, and every `!` is either fixed or a question for the developer.
 
 Then show the developer the proposal one skill at a time, in the preview's order. For each skill: the counts, then each ID with its proposed status and reason in one line, the evidence in a few words where it decided the status, and what you were unsure of, as questions. Ask the developer to correct that skill's batch. Then stop and wait.
 
@@ -264,7 +266,7 @@ One skill at a time, the skill's applied part is written: how its paradigm is ca
 - **Reviewer notes** in `reviewers.json`, for the reviewers zita ships on the skill's IDs.
 - **The statuses** of the skill's IDs in `checks.json`.
 
-The paradigm is zita's. This stage never changes it, and the applied text never softens it, makes an exception to it, or contradicts it. Where the repo goes against the paradigm, you say so and the ID stays pending.
+The paradigm is zita's. This stage never changes it, and the applied text never softens it, makes an exception to it, or contradicts it. Where the repo goes against the paradigm, you say so. That never keeps an ID pending: once something enforces it, the ID is applied, and the baseline holds the code that is already wrong.
 
 ### Pick the skill
 
@@ -298,16 +300,15 @@ Copy `.zita/` to a new folder in the system's temporary folder (`cp -R`), named 
 
 **The statuses** of the skill's IDs, in the copy's `checks.json`:
 
-- `applied` when something enforces the ID here and can run, and the repo does not go against it today. The reason names what enforces it.
-- `pending` otherwise, with the reason: what is missing, or `the repo goes against the paradigm: <what, where>`. A rule written for such an ID waits, and runs once the code is fixed and the ID applied.
-- An ID that was already applied and that the repo now shows it goes against: say what applying it means (every change to those files must fix them first) and ask the developer.
+- `applied` when something enforces the ID here and can run, whether or not the repo goes against it today. The reason names what enforces it. Where a rule or lint rule flags the repo's code, the preview says under the ID how many places go into the baseline: a line for information, not a `!`.
+- `pending` only when the ID can't be checked here yet: nothing enforces it, or everything that would is off. The reason says what is missing. Never keep an ID `pending` because the repo goes against it; one an earlier run left `pending` for that reason moves to `applied`.
 - Leave `not-applicable` as stage 2 decided, unless the evidence changed. Never move an ID to `applied` because the text describes it: only what runs enforces.
 
 Run the applied-part preview on the copy until it exits 0 (no file invalid, no rule refused, every fixture behaves) and every `!` line is fixed or a question for the developer.
 
 ### Report where the repo goes against the paradigm
 
-The preview lists, per ID, the places each rule and lint rule flags in the repo's code today. With what you found by reading, that is where the repo goes against the paradigm. Report it plainly, per ID: what the code does, where (files, counts), and the paradigm's section it goes against. Do not fix the code in this run, and do not write an applied text, a rule or a note that excuses it.
+The preview lists, per ID, the places each rule and lint rule flags in the repo's code today. With what you found by reading, that is where the repo goes against the paradigm. Report it plainly, per ID: what the code does, where (files, counts), and the paradigm's section it goes against. For an applied ID, say that those places go into the baseline, and that new code is held to the check. Do not fix the code in this run, and do not write an applied text, a rule or a note that excuses it.
 
 ### Propose
 
@@ -317,7 +318,7 @@ Show the developer, in this order, with the preview's facts:
 2. The applied text, whole.
 3. Each rule: its ID, roles, message, fixtures, and what it flags in the repo today. Then each lint rule.
 4. Each reviewer note.
-5. The statuses of the skill's IDs: those that move to applied and what enforces them, those that stay pending and why.
+5. The statuses of the skill's IDs: those that move to applied, what enforces them and how many places of each go into the baseline; those that stay pending and what is missing.
 6. What you were unsure of, as questions.
 
 Then stop and wait for the developer.
@@ -339,17 +340,38 @@ If one does not, say so and fix it with the developer.
 Update the notes in `onboarding.md`:
 
 - Under Decisions: the skill's applied file is written; its IDs applied, and what enforces each; its IDs left pending, and why.
-- Under Next steps: for each place the repo goes against the paradigm, "fix <what> (<ID>, <count> places), then apply <ID>"; the next skill, in the order the developer picked, and the skills left.
+- Under Next steps: for each applied ID the repo goes against, "<ID>: <count> places to record in the baseline (<what>)"; the next skill, in the order the developer picked, and the skills left.
 - Remove the open questions the skill answered.
 
-Then ask the developer whether to go on to the next skill or stop. They can stop after any skill: what is written holds, and the next run starts from the next step.
+Then ask the developer whether to go on to the next skill or stop. They can stop after any skill: what is written holds, and the next run starts from the next step. When they stop, or when no skill is left, go to [the baseline](#last-the-baseline).
 
 ### Run again
 
-For a skill that has an applied file, start from it: run the applied-part preview on `.zita/` and show what no longer fits (an ID that now flags nothing in the repo and can be applied, a rule that fails, a note that names code that is gone). Propose the changes in a new copy of `.zita/`, as above, and write only once the developer has agreed.
+For a skill that has an applied file, start from it: run the applied-part preview on `.zita/` and show what no longer fits (an ID kept `pending` because the repo went against it, a rule that fails, a note that names code that is gone). Propose the changes in a new copy of `.zita/`, as above, and write only once the developer has agreed.
+
+## Last: the baseline
+
+An applied check reads the repo's old code too. What that code already gets wrong is recorded in `.zita/baseline.json`, so that a change is held to what it makes worse. Only a person writes that file. `zita baseline` refuses in your shell, and you never write or edit `.zita/baseline.json` yourself, open as `.zita/` is.
+
+End a run with this stage when some ID is applied and `.zita/baseline.json` does not exist yet, or when the run wrote something a recorded check reads: a status, a rule, a lint rule, a threshold, the role map. Do it once, after the last file of the run is written.
+
+Then ask the developer to type `/zita baseline` in pi, or to run `zita baseline` in a terminal outside pi. Tell them:
+
+- **What it does.** It runs every applied check over the whole repo and records each finding. It prints, per check, how many findings in how many files, and the applied checks it could not record, with the reason.
+- **What it needs.** Every file outside `.zita/` committed: it refuses otherwise.
+- **What comes next.** They commit `.zita/`, `baseline.json` with it.
+- **When a baseline is already there.** `/zita baseline` records every applied check again, so it also takes in what reached the code since the last recording. To record only what this run changed, they type `/zita baseline --check <ID>` for each ID: give them the IDs this run applied, and those whose rule, lint rule or threshold it changed. After a change to the role map every recorded check is stale, and `/zita status` lists them.
+
+Then stop and wait: the turn must end before the developer can type the command.
+
+Note it in `onboarding.md`:
+
+- While it is not done, under Next steps: "the developer records the baseline with `/zita baseline`", with the IDs when it is `--check <ID>`.
+- Once the developer says it is recorded, check that `.zita/baseline.json` is there. Remove the step, and write under Decisions that the baseline is recorded, and each applied check it could not record, with the reason the developer gives you.
 
 ## How you work
 
 - You propose, the developer decides. Write nothing in `.zita/` before they agree, except your notes in `onboarding.md`.
+- Only the developer records the baseline. You ask for it, and never write it.
 - Never suggest bending the target to the repo. Where the repo goes against it, say so, and leave the gap visible.
 - End every run by updating the notes: what was decided, what is still open, and the next step.
