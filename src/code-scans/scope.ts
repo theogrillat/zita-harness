@@ -1,6 +1,11 @@
 /**
  * What part of the code each scan reports on. This is the one place that says
- * it: "new edits only" (TECH-174) changes this table, not the scans.
+ * it. It says what a scan reads and reports, not what blocks: old code a scan
+ * reports on is recorded in `.zita/baseline.json`, and the engine sorts every
+ * finding into old, new and drift after the scans ran (`turn-end/ratchet.ts`,
+ * ADR decision 19). A scan that reports only on added lines has each of its
+ * findings on a line the change wrote, which the sorter reads as new unless
+ * the change only moved that line.
  *
  * - `changed files`: only files the change touched are judged.
  * - `added lines`: the whole code is read, and a finding is kept only when the
@@ -13,7 +18,7 @@ import type { Code } from "./code.ts";
 
 export type Scope = "changed files" | "added lines" | "all code";
 
-/** Each code scan's scope, as the harness zita came from had it. */
+/** Each code scan's scope, as the harness zita came from had it. `zita baseline` reads every file as new, so it records them all whatever the scope. */
 export const SCOPES = {
   "DAT-1": "changed files",
   "DES-2": "changed files",

@@ -35,6 +35,9 @@ export const CHANGE_ONLY: ReadonlySet<string> = new Set(["CTX-1", "FEA-2", "FEA-
 /** zita's single-run checks a baseline records: the git checks and the tool checks, but the change-only ones. */
 const RECORDED_CHECKS = [...GIT_CHECKS, ...TOOL_CHECKS].filter((check) => !CHANGE_ONLY.has(check.id));
 
+/** The IDs of zita's own checks a baseline records: those single-run checks and the code scans. A rule, lint rule or the type check is recorded under any ID. */
+export const RECORDED_IDS: ReadonlySet<string> = new Set([...RECORDED_CHECKS, ...CODE_SCANS].map((check) => check.id));
+
 /** Why an applied check ID gives the baseline nothing. */
 export type NotRecorded = { check: string; reason: string };
 

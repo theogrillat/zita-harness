@@ -18,6 +18,7 @@ import type { Repo } from "./repo.ts";
 import type { Toolbox, Where } from "./toolbox.ts";
 import { unmappedRoles } from "../roles.ts";
 import type { Unjudged } from "../judged/judge.ts";
+import type { BaselineUse } from "./ratchet.ts";
 
 /** The checks that need only git and the role map. */
 export const GIT_CHECKS: readonly GitCheck[] = [
@@ -66,6 +67,12 @@ export interface CheckRun {
   findings: CheckFinding[];
   /** The judged checks' candidates left for a later run, by check and why: a judge that cannot answer, or the question limit. */
   unjudged?: Unjudged[];
+  /**
+   * What the baseline did with the findings: the old ones it took out and
+   * counted, and the ones it keeps to be shown. Absent until the engine has
+   * sorted the run.
+   */
+  baseline?: BaselineUse;
 }
 
 /** How a finding that says its check did not run begins. */

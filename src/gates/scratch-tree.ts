@@ -82,6 +82,15 @@ async function copyTree(gitRoot: string, root: string): Promise<void> {
     if (stat.isSymbolicLink()) await symlink(await readlink(source), join(root, path));
     else await copyFile(source, join(root, path));
   }
+  await linkPackages(gitRoot, root, files);
+}
+
+/**
+ * Gives the copy at `root` the installed packages of the working tree at
+ * `gitRoot`, without copying them: those of the root, and of each folder of
+ * `files` (relative to the root) that holds a package manifest.
+ */
+export async function linkPackages(gitRoot: string, root: string, files: readonly string[]): Promise<void> {
   const folders = new Set(["", ...files.filter((path) => basename(path) === "package.json").map((path) => dirname(path)).map((dir) => (dir === "." ? "" : dir))]);
   for (const folder of folders) {
     const from = join(gitRoot, folder, INSTALLED);

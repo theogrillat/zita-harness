@@ -30,6 +30,8 @@ import { loadLint, lintWarning } from "./lint.ts";
 import { loadRules, rulesWarning } from "./rules.ts";
 import { buildSkills, findShadows, readApplied, servedFile, SKILLS } from "./skills.ts";
 import turnEnd from "./turn-end/index.ts";
+import { loadCodeChecks } from "./turn-end/code-checks.ts";
+import { recordableIds } from "./turn-end/ratchet.ts";
 import { fileJudgements } from "./judged/judgements.ts";
 import { piJudge } from "./judged/pi-judge.ts";
 import { hostOf } from "./reviews/host.ts";
@@ -268,7 +270,9 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
     );
     const baseline = await readBaseline(status.zitaDir);
     const definitions = await readDefinitions(status.zitaDir);
-    const baselineLines = describeBaseline(baseline, (check) => fingerprintOf(check, definitions));
+    // The applied IDs a baseline records, whatever the zones: one with no section never blocks until it is recorded.
+    const recordable = recordableIds(manifest.applied, await loadCodeChecks(status.zitaDir, roles, manifest.applied));
+    const baselineLines = describeBaseline(baseline, (check) => fingerprintOf(check, definitions), recordable);
     const hooks = describeHooks(await readHooks(ctx.cwd), CLI_FILE);
     const flagged = report.flagged || hooks.flagged || baselineWarning(baseline) !== null;
     say(ctx, `${report.text}\n\n${baselineLines.join("\n")}\n\n${hooks.text}`, flagged ? "warning" : "info");

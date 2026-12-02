@@ -300,30 +300,44 @@ export function findingCount(section: BaselineSection): number {
 /**
  * The lines `/zita status` shows for the baseline: per recorded check, its
  * count and whether it is stale; the entries a person added, with their
- * reasons; the checks whose count reached zero.
+ * reasons; the checks whose count reached zero. It says what each case does
+ * at the gates: with no baseline every finding counts as new, and a stale
+ * check, or one of `recordable` (the applied IDs a baseline records) with no
+ * section, never blocks until it is recorded.
  */
-export function describeBaseline(read: BaselineRead, current: (check: string) => string): string[] {
+export function describeBaseline(read: BaselineRead, current: (check: string) => string, recordable: readonly string[] = []): string[] {
+  const NONE = "Until then every finding counts as new at the gates.";
   switch (read.kind) {
     case "missing":
-      return [`Baseline: none. \`zita baseline\` records what is wrong today, in ${read.file}.`];
+      return [`Baseline: none. \`zita baseline\` records what is wrong today, in ${read.file}. ${NONE}`];
     case "invalid":
-      return [`Baseline: ${read.file} is invalid: ${read.problem}. It counts as no baseline.`];
+      return [`Baseline: ${read.file} is invalid: ${read.problem}. It counts as no baseline. \`zita baseline\` records it again. ${NONE}`];
     case "conflicted":
-      return [`Baseline: ${read.file} has merge conflict markers. It counts as no baseline until \`zita baseline --shrink\` settles it.`];
+      return [`Baseline: ${read.file} has merge conflict markers. It counts as no baseline until \`zita baseline --shrink\` settles it. ${NONE}`];
     case "valid":
       break;
   }
   const checks = Object.entries(read.baseline.checks).toSorted(([left], [right]) => compareCheckIds(left, right));
-  if (checks.length === 0) return [`Baseline in ${read.file}: no check recorded.`];
-  const lines = [`Baseline in ${read.file} (${plural(checks.length, "check")}):`];
+  const unrecorded = recordable.filter((check) => read.baseline.checks[check] === undefined).toSorted(compareCheckIds);
+  const notRecorded =
+    unrecorded.length === 0
+      ? []
+      : [
+          `Not recorded (${plural(unrecorded.length, "applied check")}): their findings are shown and never block until \`zita baseline --check <ID>\` records them:`,
+          ...unrecorded.map((check) => `- ${check} ${findCheck(check)?.name ?? ""}`.trimEnd()),
+        ];
+  if (checks.length === 0) return [`Baseline in ${read.file}: no check recorded.`, ...notRecorded];
+  const lines = [
+    `Baseline in ${read.file} (${plural(checks.length, "check")}). At the gates a finding it holds stays quiet, one the change made is flagged, and one that reached the default branch since (drift) is shown and never blocks:`,
+  ];
   for (const [check, section] of checks) {
     const name = findCheck(check)?.name ?? "";
     const count = findingCount(section);
-    const stale = section.fingerprint === current(check) ? "" : `; stale: its definition changed since it was recorded, \`zita baseline --check ${check}\` records it again`;
+    const stale = section.fingerprint === current(check) ? "" : `; stale: its definition changed since it was recorded, \`zita baseline --check ${check}\` records it again; until then its findings are shown and never block`;
     const zero = count === 0 ? "; nothing left: it can be made blocking" : "";
     lines.push(`- ${check} ${name}: ${plural(count, "finding")} in ${plural(new Set(section.entries.map((entry) => entry.file)).size, "file")}${zero}${stale}`);
     for (const { file, subjectHash, reason } of section.entries)
       if (reason !== undefined) lines.push(`    added ${findingId({ check, file, subjectHash })} (${fileLabel(file)}): “${reason}”`);
   }
-  return lines;
+  return [...lines, ...notRecorded];
 }

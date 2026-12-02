@@ -5,6 +5,11 @@
  * tree against where the branch left the default branch). A blocking finding
  * stops the commit or the push: the command prints every finding and how to
  * fix them, and exits 1. With no `.zita/`, it does nothing.
+ *
+ * Only what the change made can block: the baseline takes the old findings
+ * out, and the command prints, never blocking, the drift, the findings of a
+ * stale or unrecorded check, and the checks that could not run on the base
+ * commit.
  */
 import { existsSync } from "node:fs";
 import { repoHome } from "./home.ts";
@@ -15,6 +20,7 @@ import { describeStatus, resolveStatus } from "./status.ts";
 import { checkChange } from "./turn-end/check-change.ts";
 import { showFinding, type CheckFinding } from "./turn-end/findings.ts";
 import { logRun } from "./turn-end/log.ts";
+import { describeNoBaseline, describeSorted } from "./turn-end/ratchet.ts";
 import type { Stage } from "./turn-end/run.ts";
 
 /** The stages a git hook runs, by the hook that runs them. */
@@ -59,6 +65,8 @@ export async function checkStage(stage: HookStage, dir: string, { out, err }: Ou
   // A check that cannot run here is said, never silently skipped.
   if (run.unavailable.length > 0)
     out([`zita: ${plural(run.unavailable.length, "check")} did not run at this ${stage}:`, ...run.unavailable.map((off) => `- ${off.check}: ${off.reason}`)].join("\n"));
+  // What the baseline kept out of the run, each case with what a person can do about it.
+  for (const block of describeSorted(run.baseline)) out(block);
   const blocking = run.findings.filter((finding) => finding.blocking);
   const others = run.findings.filter((finding) => !finding.blocking);
   if (blocking.length === 0) {
@@ -67,9 +75,11 @@ export async function checkStage(stage: HookStage, dir: string, { out, err }: Ou
     return 0;
   }
   await logRun(stateDir, { stage, size, run, outcome: "blocked" });
+  const noBaseline = describeNoBaseline(run.baseline);
   err(
     [
       `zita stopped the ${stage}: the checks found ${plural(blocking.length, "blocking problem")}.`,
+      ...(noBaseline === null ? [] : [noBaseline]),
       ...list(blocking),
       ...(others.length > 0 ? ["", "Also found, not blocking:", ...list(others)] : []),
       "",
