@@ -353,7 +353,7 @@ For a skill that has an applied file, start from it: run the applied-part previe
 
 ## Last: the baseline
 
-An applied check reads the repo's old code too. What that code already gets wrong is recorded in `.zita/baseline.json`. Only a person writes that file. `zita baseline` refuses in your shell, and you never write or edit `.zita/baseline.json` yourself, open as `.zita/` is.
+An applied check reads the repo's old code too. What that code already gets wrong is recorded in `.zita/baseline.json`. From then on a change is held only to what it makes worse. Only a person writes that file. `zita baseline` refuses in your shell, and you never write or edit `.zita/baseline.json` yourself, open as `.zita/` is.
 
 End a run with this stage when some ID is applied and `.zita/baseline.json` does not exist yet, or when the run wrote something a recorded check reads: a status, a rule, a lint rule, the role map. Do it once, after the last file of the run is written.
 

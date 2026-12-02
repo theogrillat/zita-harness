@@ -43,8 +43,11 @@ export interface Toolbox extends Where {
 /**
  * Whether the checks that scan the code (dead code, the import graph,
  * copy-paste, security) report over the whole tree or only on the files the
- * change touched. The whole tree for now, as pigen's harness does; how "new
- * edits only" works is its own decision. This is the one place to switch it.
+ * change touched. The whole tree: a change can break a wall, or leave code
+ * unused, in a file it did not touch. What they find in old code does not
+ * block: `.zita/baseline.json` records it, and the engine sorts every finding
+ * into old, new and drift after the checks ran (`ratchet.ts`, ADR decision
+ * 19). This scope says what a check reads, never what blocks.
  */
 export const SCAN_SCOPE: "tree" | "change" = "tree";
 

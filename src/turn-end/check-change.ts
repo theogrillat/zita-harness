@@ -1,11 +1,16 @@
+import { baseRunner } from "./base-run.ts";
 import { changeSize } from "./checks/ctx-1-change-size.ts";
 import { codeCheckIds, loadCodeChecks, runCodeChecks } from "./code-checks.ts";
 import { withDisputes } from "./disputes.ts";
-import { gitRepo } from "./git-repo.ts";
+import type { CheckFinding } from "./findings.ts";
+import { baseCommit, gitRepo } from "./git-repo.ts";
+import { sortByBaseline, withoutBaseline, type BaseRunner } from "./ratchet.ts";
 import { fingerprintOf } from "./repeat.ts";
 import type { Repo } from "./repo.ts";
 import { withToolbox } from "./toolbox.ts";
 import { CHECK_FAILED, checksOf, failedFinding, runChecks, type CheckRun, type Stage } from "./run.ts";
+import { fingerprintOf as definitionOf, readBaseline, type Baseline } from "../baseline.ts";
+import { readDefinitions } from "../baseline-run.ts";
 import type { BlockingOverrides } from "../blocking.ts";
 import { loadCode as loadFromDisk, type Code } from "../code-scans/code.ts";
 import { CODE_SCANS, runCodeScans, type CodeLoader } from "../code-scans/run.ts";
@@ -16,6 +21,7 @@ import { codeSettings, readConfig, type CodeSettings } from "../config.ts";
 import { readStack } from "../stack.ts";
 import { readManifest } from "../manifest.ts";
 import { isUnread, readRoleMap, type RoleMap } from "../roles.ts";
+import { MAX_RULE_FINDINGS } from "../rules.ts";
 import { readThresholds } from "../thresholds.ts";
 import type { TypeCheck } from "../type-check.ts";
 import { effectiveZones, runnable, type ZoneSession } from "../zones.ts";
@@ -114,6 +120,26 @@ export interface StageContext {
    * own at turn end, every live session's at a hook. None: the repo default.
    */
   zoneSessions?: readonly ZoneSession[] | undefined;
+  /** What the checks find on the base commit, for the baseline to tell drift from new. A gate runs them on a copy of that commit. */
+  atBase?: BaseRunner | undefined;
+}
+
+/**
+ * At most ten findings per rule and file, and per file for the type check,
+ * in the order they came: those on lines the change added first. With a
+ * baseline the rules, lint and type check give every finding, so that an old
+ * one never hides a new one; this is the same limit, on what the baseline
+ * leaves.
+ */
+function capped(findings: readonly CheckFinding[]): CheckFinding[] {
+  const seen = new Map<string, number>();
+  return findings.filter((finding) => {
+    if (finding.source === undefined || finding.file === undefined) return true;
+    const key = JSON.stringify([finding.source, finding.check, finding.by ?? "", finding.file]);
+    const count = (seen.get(key) ?? 0) + 1;
+    seen.set(key, count);
+    return count <= MAX_RULE_FINDINGS;
+  });
 }
 
 /**
@@ -170,7 +196,10 @@ function merge(first: CheckRun, ...others: CheckRun[]): CheckRun {
  * statuses and role map, reads the change, and runs the stage's checks whose
  * ID is `applied` (the git checks and the tool checks), then the code scans,
  * then the rules, lint and type check again on what the change touched, with
- * the repo's thresholds and blocking overrides. Each finding carries the agent's dispute of
+ * the repo's thresholds and blocking overrides. The baseline then sorts the
+ * findings: the old ones leave the run, drift and the findings of a stale or
+ * unrecorded check are kept apart to be shown, and only the new ones stay to
+ * be flagged (`ratchet.ts`). Each finding left carries the agent's dispute of
  * it, when it made one, and blocks as that dispute's state says at this stage. Null when no such check exists or the change is
  * empty: nothing ran. A change to paths no check reads is empty to every
  * check but those that still read them (`READS_UNREAD`), which get the whole
@@ -182,11 +211,12 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   // The judged checks run at turn end only, and only with a judge.
   const court = stage === "turn-end" ? context.court : undefined;
   const judged = court === undefined ? [] : JUDGED_CHECKS;
-  const [manifest, roles, names, thresholds] = await Promise.all([
+  const [manifest, roles, names, thresholds, baseline] = await Promise.all([
     readManifest(zitaDir),
     readRoleMap(zitaDir),
     readCodeSettings(zitaDir),
     readThresholds(zitaDir),
+    readBaseline(zitaDir),
   ]);
   // The stack says which projects are Python, and how their tests are written.
   const settings = withPython(names, await readStack(zitaDir, roles));
@@ -223,11 +253,20 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
       tools,
       { ran: scans.ran, roleNotMapped: scans.roleNotMapped, unavailable: [], findings: scans.findings, notTypeScript: scans.notTypeScript, ...(scans.notReadInPython === undefined ? {} : { notReadInPython: scans.notReadInPython }) },
       ...judging,
-      await runCodeChecks(change, roles, code, types),
+      // With a baseline every finding is read, and the limit per file applies to what the baseline leaves.
+      await runCodeChecks(change, roles, code, types, baseline.kind === "valid" ? Number.POSITIVE_INFINITY : MAX_RULE_FINDINGS),
     );
   }
+  const found = withOverrides(withoutUnreadFindings(run, roles), manifest.overrides);
+  const sort = async (held: Baseline): Promise<CheckRun> => {
+    const definitions = await readDefinitions(zitaDir);
+    const fingerprint = (check: string) => definitionOf(check, definitions);
+    const atBase = context.atBase ?? baseRunner({ gitRoot, zitaDir, stateDir, commit: () => baseCommit(gitRoot), fingerprint });
+    const sorted = await sortByBaseline(found, { baseline: held, fingerprint, repo: change, atBase });
+    return { ...sorted, findings: capped(sorted.findings) };
+  };
   return {
-    run: await withDisputes(stateDir, withOverrides(withoutUnreadFindings(run, roles), manifest.overrides), stage),
+    run: await withDisputes(stateDir, baseline.kind === "valid" ? await sort(baseline.baseline) : withoutBaseline(found, baseline), stage),
     size: changeSize(change),
     fingerprint: fingerprintOf(change),
   };
