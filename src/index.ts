@@ -20,6 +20,9 @@ import { loadReviewers } from "./reviews/reviewers.ts";
 import { REVIEWER_CORES, type ReviewerCore } from "./reviewer-cores.ts";
 import { repoHome } from "./home.ts";
 import { DISPUTES_USAGE, readDisputesArgs, runDisputes } from "./disputes-command.ts";
+import { baselineWarning, describeBaseline, fingerprintOf, readBaseline } from "./baseline.ts";
+import { readBaselineArgs, runBaseline } from "./baseline-command.ts";
+import { readDefinitions } from "./baseline-run.ts";
 import { summarizeFindings } from "./findings-summary.ts";
 import { listRepoFiles, readRoleMap, roleMapWarning } from "./roles.ts";
 import reviews, { type ReviewHandle } from "./reviews/index.ts";
@@ -42,7 +45,7 @@ import { describeZones, isZone, runnable, ZONES, type Zone } from "./zones.ts";
 export { ALIGN_SKILL } from "./align.ts";
 
 /** What `/zita` takes after its name for `.zita/` itself. The reviewers add their own commands. */
-const SUBCOMMANDS = ["status", "zones", "zone", "unlock", "lock", ALIGN_SKILL, "onboarding", "findings", "disputes"] as const;
+const SUBCOMMANDS = ["status", "zones", "zone", "unlock", "lock", ALIGN_SKILL, "onboarding", "findings", "disputes", "baseline"] as const;
 
 const ZONE_USAGE = `Usage: /zita zone on <ZONE> | off <ZONE> | reset. Zones: ${ZONES.map((zone) => zone.id).join(", ")}.`;
 
@@ -263,8 +266,12 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       await narrowedChecks(where),
       stack,
     );
+    const baseline = await readBaseline(status.zitaDir);
+    const definitions = await readDefinitions(status.zitaDir);
+    const baselineLines = describeBaseline(baseline, (check) => fingerprintOf(check, definitions));
     const hooks = describeHooks(await readHooks(ctx.cwd), CLI_FILE);
-    say(ctx, `${report.text}\n\n${hooks.text}`, report.flagged || hooks.flagged ? "warning" : "info");
+    const flagged = report.flagged || hooks.flagged || baselineWarning(baseline) !== null;
+    say(ctx, `${report.text}\n\n${baselineLines.join("\n")}\n\n${hooks.text}`, flagged ? "warning" : "info");
   };
 
   /** The active status and the repo's zone default as `.zita/checks.json` holds it now; null, after saying why zita is off. */
@@ -315,7 +322,7 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
   };
 
   pi.registerCommand("zita", {
-    description: `Show whether zita is active here and what each skill holds. \`status\` lists every check ID with its status, reason and what enforces it. \`zones\` lists each zone, on or off and why; \`zone on|off <ZONE>\` or \`zone reset\` overrides it for this session. \`unlock\` or \`lock\` opens or closes .zita/ for this session; \`align-harness\` opens it and starts the skill; \`onboarding\` updates the counts in .zita/onboarding.md; \`findings\` summarises the findings log; \`disputes\` lists the disputes, \`disputes waive|uphold <id> <reason>\` settles one; ${reviewCommands
+    description: `Show whether zita is active here and what each skill holds. \`status\` lists every check ID with its status, reason and what enforces it. \`zones\` lists each zone, on or off and why; \`zone on|off <ZONE>\` or \`zone reset\` overrides it for this session. \`unlock\` or \`lock\` opens or closes .zita/ for this session; \`align-harness\` opens it and starts the skill; \`onboarding\` updates the counts in .zita/onboarding.md; \`findings\` summarises the findings log; \`disputes\` lists the disputes, \`disputes waive|uphold <id> <reason>\` settles one; \`baseline [--check <ID> | --shrink | --add <id> --reason <text>]\` records what is already wrong in .zita/baseline.json; ${reviewCommands
       .names()
       .map((name) => `\`${name}\``)
       .join(", ")} drive the reviewers`,
@@ -358,6 +365,19 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
           // A person types it: the agent cannot run a command. Works whether or not zita is on here.
           const request = readDisputesArgs(rest.filter((arg) => arg !== ""));
           const result = request === undefined ? { error: `Usage: /zita ${DISPUTES_USAGE}` } : await runDisputes(ctx.cwd, request);
+          if ("error" in result) say(ctx, result.error, "error");
+          else say(ctx, result.text, "info");
+          return;
+        }
+        case "baseline": {
+          // A slash command: only the developer types it, so it is not refused here as it is in the agent's shell.
+          const request = readBaselineArgs(rest.filter((arg) => arg !== ""), "/zita");
+          if ("problem" in request) {
+            say(ctx, request.problem, "error");
+            return;
+          }
+          say(ctx, "zita: recording the baseline; every applied check runs over the whole repo.", "info");
+          const result = await runBaseline(ctx.cwd, request);
           if ("error" in result) say(ctx, result.error, "error");
           else say(ctx, result.text, "info");
           return;
@@ -505,6 +525,8 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[], zones: Se
       if (lint !== null) say(ctx, lint, "warning");
       const thresholds = thresholdsWarning(await readThresholds(status.zitaDir));
       if (thresholds !== null) say(ctx, thresholds, "warning");
+      const baseline = baselineWarning(await readBaseline(status.zitaDir));
+      if (baseline !== null) say(ctx, baseline, "warning");
       // For the developer only: the agent is not told. Reads the hooks folder; never changes it.
       const hooks = hooksWarning(await readHooks(ctx.cwd), CLI_FILE);
       if (hooks !== null) say(ctx, hooks, "warning");

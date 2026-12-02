@@ -90,6 +90,17 @@ export function identityOf(finding: Pick<CheckFinding, "check" | "file" | "subje
   return { check: finding.check, file: finding.file ?? "", subjectHash: subjectKey(finding.subject) };
 }
 
+/**
+ * A finding's ID: short, and the same for the same identity in every run. A
+ * dispute of the finding has the same ID, and `zita baseline --add` takes it.
+ */
+export function findingId(identity: Identity): string {
+  return createHash("sha256")
+    .update(JSON.stringify([identity.check, identity.file, identity.subjectHash]))
+    .digest("hex")
+    .slice(0, 8);
+}
+
 /** What a turn-end check reports. A blocking finding sends the agent back; a non-blocking one is recorded. */
 export interface CheckFinding {
   /** The check ID zita defines, such as "FEA-8". */
@@ -200,8 +211,11 @@ export function describeDispute(dispute: ShownDispute): string {
 }
 
 
-/** A finding as shown to a person: its line, then its dispute on the next line when it has one. */
+/**
+ * A finding as shown to a person: its line and its ID (which `zita baseline
+ * --add` takes), then its dispute on the next line when it has one.
+ */
 export function showFinding(finding: CheckFinding): string {
-  const line = formatFinding(finding);
+  const line = `${formatFinding(finding)} [${findingId(identityOf(finding))}]`;
   return finding.dispute === undefined ? line : `${line}\n  ${describeDispute(finding.dispute)}`;
 }

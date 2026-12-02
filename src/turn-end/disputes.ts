@@ -20,11 +20,11 @@
  * A record whose check ran again and found nothing like it is dropped, so the
  * file only holds disputes still standing.
  */
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { flaggedCode, identityOf, subjectKey, type CheckFinding, type Identity, type ShownDispute } from "./findings.ts";
+import { findingId, flaggedCode, identityOf, subjectKey, type CheckFinding, type Identity, type ShownDispute } from "./findings.ts";
 import { logSettlement } from "./log.ts";
 import { CHECK_FAILED, type CheckRun, type Stage } from "./run.ts";
 
@@ -95,12 +95,9 @@ function sameKey(left: Identity, right: Identity): boolean {
   return left.check === right.check && left.file === right.file && left.subjectHash === right.subjectHash;
 }
 
-/** A dispute's ID: short, and the same for the same problem in every run, since it comes from its key. */
+/** A dispute's ID: its finding's ID, the same for the same problem in every run. */
 export function disputeId(key: Identity): string {
-  return createHash("sha256")
-    .update(JSON.stringify([key.check, key.file, key.subjectHash]))
-    .digest("hex")
-    .slice(0, 8);
+  return findingId(key);
 }
 
 /** Every dispute in `dir`, oldest first. A line that cannot be read is skipped. */

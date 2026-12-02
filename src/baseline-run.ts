@@ -1,0 +1,109 @@
+/**
+ * The checks a baseline records, run over the whole repo as if every file
+ * were new: the working tree against the empty tree, whatever the zones.
+ *
+ * Left out, as ADR decision 19 and TECH-174 say: the reviewers and the judged
+ * checks (they judge only what a change touched), the push gates (they test
+ * the change), the checks that only look at the change itself (they have no
+ * old code), and the staged secrets scan (it reads only what is staged). A
+ * rule or lint rule mapped to one of those IDs still reads whole files, so its
+ * findings are recorded.
+ */
+import { codeCheckIds, loadCodeChecks, runCodeChecks } from "./turn-end/code-checks.ts";
+import { withoutUnread, withoutUnreadFindings } from "./turn-end/check-change.ts";
+import type { CheckFinding } from "./turn-end/findings.ts";
+import { emptyTree, gitRepo } from "./turn-end/git-repo.ts";
+import { CHECK_FAILED, failedFinding, GIT_CHECKS, runChecks } from "./turn-end/run.ts";
+import { TOOL_CHECKS } from "./turn-end/checks/tool-checks.ts";
+import { withToolbox } from "./turn-end/toolbox.ts";
+import { CODE_SCANS, runCodeScans } from "./code-scans/run.ts";
+import { codeSettings, readConfig } from "./config.ts";
+import { loadLint } from "./lint.ts";
+import { readManifest } from "./manifest.ts";
+import { readRoleMap } from "./roles.ts";
+import { loadRules } from "./rules.ts";
+import { readStack } from "./stack.ts";
+import { readThresholds } from "./thresholds.ts";
+import type { Definitions } from "./baseline.ts";
+
+/**
+ * zita's checks that only look at the change, or only at what is staged:
+ * run on a whole repo they find nothing that was already there.
+ */
+export const CHANGE_ONLY: ReadonlySet<string> = new Set(["CTX-1", "FEA-2", "FEA-3", "FEA-9", "FEA-10", "PRD-18", "TST-6", "TST-19", "PRD-13"]);
+
+/** zita's single-run checks a baseline records: the git checks and the tool checks, but the change-only ones. */
+const RECORDED_CHECKS = [...GIT_CHECKS, ...TOOL_CHECKS].filter((check) => !CHANGE_ONLY.has(check.id));
+
+/** Why an applied check ID gives the baseline nothing. */
+export type NotRecorded = { check: string; reason: string };
+
+/** What one baseline run found. */
+export interface BaselineRun {
+  /** The commit the run read, and what the repo's checks depend on. */
+  definitions: Definitions;
+  /** The applied IDs that ran without failing, with their findings (none for a clean check). */
+  recorded: ReadonlyMap<string, readonly CheckFinding[]>;
+  /** The applied IDs the run could not record: a check that failed or cannot run here, a role not mapped, or a kind a baseline leaves out. */
+  notRecorded: readonly NotRecorded[];
+}
+
+/** What the checks' findings depend on in the repo's `.zita/`, as the checks read it: what a fingerprint is made of. */
+export async function readDefinitions(zitaDir: string): Promise<Definitions> {
+  const [roles, config, thresholds, rules, lint] = await Promise.all([
+    readRoleMap(zitaDir),
+    readConfig(zitaDir),
+    readThresholds(zitaDir),
+    loadRules(zitaDir),
+    loadLint(zitaDir),
+  ]);
+  return { roles, rules: rules.rules, lint: lint.rules, thresholds: thresholds.values, settings: codeSettings(config.ok ? config.config : null) };
+}
+
+/** Where a baseline run reads and writes: the git root, the `.zita/` folder, and zita's folder for the checkout. */
+export interface BaselinePlace {
+  gitRoot: string;
+  zitaDir: string;
+  stateDir: string;
+}
+
+/**
+ * Runs, over the whole repo, every check whose ID is `applied` and in `ids`,
+ * and that a baseline records. Every finding is kept: no cap per file.
+ */
+export async function runBaselineChecks({ gitRoot, zitaDir, stateDir }: BaselinePlace, ids: ReadonlySet<string>): Promise<BaselineRun> {
+  const [manifest, definitions] = await Promise.all([readManifest(zitaDir), readDefinitions(zitaDir)]);
+  const { roles, settings, thresholds } = definitions;
+  const applied = new Set([...manifest.applied].filter((id) => ids.has(id)));
+  const code = await loadCodeChecks(zitaDir, roles, applied);
+  const recordable = new Set([...[...RECORDED_CHECKS, ...CODE_SCANS].map((check) => check.id), ...codeCheckIds(code)]);
+  const notRecorded: NotRecorded[] = [...applied]
+    .filter((id) => !recordable.has(id))
+    .map((check) => ({ check, reason: "a baseline leaves it out: reviewers, judged checks, push gates and checks of the change alone have no old code to record" }));
+  const recorded = new Map<string, CheckFinding[]>();
+  if (applied.size === 0) return { definitions, recorded, notRecorded };
+
+  const repo = withoutUnread(gitRepo(gitRoot, roles.base, emptyTree(gitRoot)), roles);
+  // As at push: there, every project that runs its tests runs them, the full suite where it names no related tests.
+  const where = { base: roles.base, gitRoot, roles, applied, stack: await readStack(zitaDir, roles), stage: "push" as const, stateDir, settings, thresholds };
+  const tools = await withToolbox(where, (toolbox) => runChecks(repo, toolbox, RECORDED_CHECKS));
+  const scans = runCodeScans(repo, roles, applied, settings, failedFinding, undefined, thresholds);
+  const own = await runCodeChecks(repo, roles, code, undefined, Number.POSITIVE_INFINITY);
+  const findings = withoutUnreadFindings({ ...tools, findings: [...tools.findings, ...scans.findings, ...own.findings] }, roles).findings;
+  notRecorded.push(
+    ...tools.unavailable,
+    ...[...tools.roleNotMapped, ...scans.roleNotMapped].map((check) => ({ check, reason: "role not mapped" })),
+  );
+  const failed = findings.filter((finding) => finding.message.startsWith(CHECK_FAILED));
+  const failing = new Set(failed.map((finding) => finding.check));
+  // One line per check, though its rules and its lint rules may both have failed.
+  for (const check of failing) notRecorded.push({ check, reason: failed.filter((finding) => finding.check === check).map((finding) => finding.message).join("; ") });
+  // The rules, lint and type check read every file: one that matched no file is clean, not off.
+  for (const id of [...tools.ran, ...scans.ran, ...codeCheckIds(code)]) if (!failing.has(id)) recorded.set(id, []);
+  for (const finding of findings) recorded.get(finding.check)?.push(finding);
+  // A code scan with no TypeScript project to read gives nothing, and says why.
+  for (const id of applied)
+    if (recordable.has(id) && !recorded.has(id) && !notRecorded.some((off) => off.check === id))
+      notRecorded.push({ check: id, reason: "it did not run here: no TypeScript project" });
+  return { definitions, recorded, notRecorded };
+}
