@@ -4,6 +4,7 @@ import { named } from "../../src/turn-end/findings.ts";
 import { baseCommit, defaultBranch, gitRepo } from "../../src/turn-end/git-repo.ts";
 import { fingerprintOf, isRepeat } from "../../src/turn-end/repeat.ts";
 import { GIT_CHECKS, runChecks, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
+import { parseStack } from "../../src/stack.ts";
 import { fakeTools } from "./fake-tools.ts";
 import { makeRepo, write } from "../helpers.ts";
 import { fakeRepo, mapOf, pigenMap } from "./fake-repo.ts";
@@ -24,7 +25,9 @@ describe("running the checks", () => {
     const repo = fakeRepo({ head: { "src/a.ts": "export function a() {}" } });
     const map = mapOf([{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }]);
 
-    const run = await runChecks(repo, fakeTools({ roles: map, applied: ALL }), GIT_CHECKS);
+    // The repo says it has no lockfile and its project lists no manifest: the checks that read those run.
+    const stack = parseStack(JSON.stringify({ version: 1, projects: { app: { manifests: [] } }, files: { lockfiles: [] } }), map);
+    const run = await runChecks(repo, fakeTools({ roles: map, stack, applied: ALL }), GIT_CHECKS);
 
     expect(run.roleNotMapped).toEqual(["FEA-10", "FEA-2", "FEA-3", "FEA-9", "TST-10", "TST-6", "TST-9"]);
     expect(run.ran).toEqual(["CTX-1", "DES-20", "FEA-8", "PRD-18", "SIM-4"]);

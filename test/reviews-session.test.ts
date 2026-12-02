@@ -7,7 +7,7 @@ import { coreText, REVIEWER_CORES, type ReviewerCore } from "../src/reviewer-cor
 import { repoHome } from "../src/home.ts";
 import { which } from "../src/tools.ts";
 import { DISPUTE_JUDGE_MODEL } from "../src/judged/dispute-judge.ts";
-import { allApplied, makeDir, makeRepo, noModel, until, write, writeAllApplied, writeRoles, writeTypeScript, writeZitaHooks } from "./helpers.ts";
+import { allApplied, makeDir, makeRepo, NO_LOCKFILES_STACK, noModel, until, write, writeAllApplied, writeRoles, writeTypeScript, writeZitaHooks } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
 const service = vi.hoisted(() => vi.fn(() => Promise.reject(new Error("outside model service is offline in tests"))));
@@ -1126,7 +1126,7 @@ describe("the per-edit checks run again at turn end", () => {
   });
 
   test("a dispute a person upholds sends the agent back, and cannot be disputed or rejected; one a person waives is no longer put to it", async () => {
-    const root = zitaRepo({ "rules/casts.yml": castRule });
+    const root = zitaRepo({ "rules/casts.yml": castRule, "stack.json": NO_LOCKFILES_STACK });
     const pi = session(root);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(root, "src/user.ts", "export const user = input as User;\n");

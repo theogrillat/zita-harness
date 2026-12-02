@@ -53,7 +53,7 @@ describe("the role-map preview", () => {
     // Without route-tree.gen.ts, which no check reads.
     expect(section(lines, "Project web")[0]).toBe("Project web (apps/web/src): 37 files, 0 play no role.");
     expect(section(lines, "Read by no check")).toEqual([
-      "Read by no check: **/*.gen.ts, packages/ui/src/components/ui/** (9 files). They play no role, and no check reads or reports on them.",
+      "Read by no check: **/*.gen.ts, packages/ui/src/components/ui/**, **/dist/** (9 files). They play no role, and no check reads or reports on them.",
       "  apps/web/src/app/route-tree.gen.ts",
       ...pigenFiles.filter((file) => file.startsWith("packages/ui/src/components/ui/")).map((file) => `  ${file}`),
     ]);

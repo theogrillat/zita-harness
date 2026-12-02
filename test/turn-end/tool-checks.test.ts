@@ -14,8 +14,9 @@ import { readSecurity, securityFindings } from "../../src/turn-end/checks/prd-17
 import { deadCode, readKnip } from "../../src/turn-end/checks/sim-1-dead-code.ts";
 import { copyPaste, copyScope, readCopies } from "../../src/turn-end/checks/sim-5-copy-paste.ts";
 import { changedCode, failedTests, testTimings, uncoveredNewLines } from "../../src/turn-end/checks/tests.ts";
+import { isSourceFile } from "../../src/turn-end/report.ts";
 import { readJUnit, readLcov } from "../../src/turn-end/test-reports.ts";
-import { parseStack, type ProjectTests, type Stack } from "../../src/stack.ts";
+import { emptyStack, parseStack, UNSET_PROJECT, type ProjectTests, type Stack } from "../../src/stack.ts";
 import { flaggedCode, measured, named, subjectKey, type Found } from "../../src/turn-end/findings.ts";
 import { runChecks, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
 import { inScanScope } from "../../src/turn-end/toolbox.ts";
@@ -127,13 +128,23 @@ describe("BLD-2 the affected tests pass", () => {
   });
 
   test("runs nothing when the change touches no code", () => {
-    expect(changedCode(fakeRepo({ head: { "README.md": "x", "apps/web/src/a.css": "x", "apps/web/src/a.gen.ts": "x" } }))).toEqual([]);
+    expect(changedCode(fakeRepo({ head: { "README.md": "x", "apps/web/src/a.css": "x" } }))).toEqual([]);
+  });
+
+  test("knows no generated file by its name: one that reaches the change is code, and only the role map's unread list keeps it out", () => {
+    expect(changedCode(fakeRepo({ head: { "apps/web/src/a.gen.ts": "x", "api/models.gen.py": "x" } }))).toEqual(["apps/web/src/a.gen.ts"]);
+    expect(isSourceFile("api/models.gen.py")).toBe(true);
   });
 });
 
 /** A stack whose projects of pigen's role map run `tests`. */
 function stackOf(tests: Readonly<Record<string, ProjectTests>>): Stack {
-  return { file: "stack.json", problem: null, flags: [], code: {}, projects: new Map(Object.entries(tests).map(([name, project]) => [name, { language: null, typeConfig: null, compiler: null, tests: project }])) };
+  return stackWith(tests, []);
+}
+
+/** The same, each project listing `installed`: null when it does not say where its packages are installed. */
+function stackWith(tests: Readonly<Record<string, ProjectTests>>, installed: readonly string[] | null): Stack {
+  return { ...emptyStack("/no-zita"), problem: null, projects: new Map(Object.entries(tests).map(([name, project]) => [name, { ...UNSET_PROJECT, tests: project, installed }])) };
 }
 const reportsOf = (args: readonly string[]) => dirname(args.find((arg) => arg.startsWith("--junit="))!.slice("--junit=".length));
 
@@ -255,6 +266,18 @@ describe("the repo's test commands", () => {
     expect(run.unavailable).toEqual([{ check: "TST-1", reason: expect.stringMatching(/^this check runs the repo's node_modules\/\.bin\/vitest/) }]);
   });
 
+  test("a gate that works on a copy of the tree is off, naming the setting, while a project the stack reads does not list its installed folders", async () => {
+    const root = stackRepo();
+    const run = (stack: Stack) => runChecks(fakeRepo({ head: { [PY]: "x" } }), fakeTools({ roles: pigenMap(), base: root, stage: "push", stack, applied: ["TST-21"] }), checksOf("TST-21"));
+
+    expect(await run(stackWith({ server: PYTEST, web: PYTEST }, null))).toMatchObject({
+      ran: [],
+      unavailable: [{ check: "TST-21", reason: "not set in .zita/stack.json: projects.server.installed, projects.web.installed (run the stack stage of /zita align-harness)" }],
+    });
+    // An empty list says the project installs nothing: the gate runs.
+    expect((await run(stackWith({ server: PYTEST }, []))).unavailable).toEqual([]);
+  });
+
   test("TST-21 reruns each project's tests as the push runs them, shuffled with its shuffle arguments, in the runner's order without them", async () => {
     const run = async (pytest: ProjectTests) => {
       const root = stackRepo();
@@ -339,7 +362,7 @@ describe("TST-8 new lines are covered", () => {
     expect(uncoveredNewLines(repo, pigen(), new Map(), () => true)).toMatchObject([{ blocking: true, file: CLOCK, message: expect.stringMatching(/^no test runs this file/) }]);
   });
 
-  test("asks coverage only of code that plays a role: not type-only files, registries, adapters, tests, config or files outside the map", () => {
+  test("asks coverage only of code that plays a role: not type-only files, registries, adapters, tests or files outside the map, such as config files", () => {
     const repo = fakeRepo({
       head: {
         "apps/web/src/common/shape.ts": "export interface Shape { side: number }",
@@ -347,12 +370,17 @@ describe("TST-8 new lines are covered", () => {
         "apps/web/src/common/adapters/api-client.ts": "export function get() { return 1; }",
         "apps/web/src/common/clock.test.ts": "const run = () => 1;",
         "apps/server/scripts/stage-pi.ts": "export function stage() { return 1; }",
-        "apps/web/vite.config.ts": "export default { port: 1 };",
-        "packages/catalog/vitest.config.ts": "export default () => 1;",
+        "apps/web/vite.config.ts": "export default () => 1;",
       },
     });
 
     expect(uncoveredNewLines(repo, pigen(), new Map(), () => true)).toEqual([]);
+  });
+
+  test("knows no config file by its name: one that plays a role is asked like any code", () => {
+    const repo = fakeRepo({ head: { "packages/catalog/vitest.config.ts": "export default () => 1;" } });
+
+    expect(uncoveredNewLines(repo, pigen(), new Map(), () => true)).toMatchObject([{ file: "packages/catalog/vitest.config.ts", message: expect.stringMatching(/^no test runs this file/) }]);
   });
 });
 
@@ -382,7 +410,7 @@ describe("SIM-1 no dead code", () => {
       ["apps/server/src/features/health/domain/uptime.ts", undefined, "exported type Up is used nowhere else. Drop the export, or delete it"],
       ["package.json", undefined, "dependency left-pad is installed but never imported. Remove it"],
       ["package.json", undefined, "dev dependency jest is installed but never used. Remove it"],
-      ["package.json", undefined, "chalk is imported but missing from this workspace's package.json"],
+      ["package.json", undefined, "chalk is imported but missing from this workspace's manifest"],
     ]);
     expect(deadCode(report).every((found) => found.blocking && found.fix === "design-doctrine › Build for today")).toBe(true);
   });
@@ -392,12 +420,53 @@ describe("SIM-1 no dead code", () => {
     expect(() => readKnip(JSON.stringify({ issues: [{ files: [] }] }))).toThrow("knip's report does not have the shape this check reads at issues.0.file");
   });
 
-  test("is off with no package.json to read the code from", async () => {
-    const base = makeDir("zita-no-package-");
-    const run = await runChecks(fakeRepo({ head: { "a.ts": "x" } }), fakeTools({ roles: pigenMap(), base, applied: ["SIM-1"], packageRoot: ZITA }), checksOf("SIM-1"));
-    expect(run.unavailable).toEqual([{ check: "SIM-1", reason: `there is no package.json in ${base}, and knip reads the code from it` }]);
+  /** SIM-1 on pigen's projects with `projects` as their stack entries; knip answers each run with `reports`, by the folder it ran in. */
+  const knipRun = async (projects: object, reports: Readonly<Record<string, object>> = {}) => {
+    const base = makeDir("zita-knip-");
+    const stack = parseStack(JSON.stringify({ version: 1, projects }), pigenMap());
+    const tools = fakeTools({
+      roles: pigenMap(),
+      stack,
+      base,
+      applied: ["SIM-1"],
+      packageRoot: ZITA,
+      exec: (call) => ({ stdout: JSON.stringify(reports[call.cwd.slice(base.length + 1)] ?? { issues: [] }) }),
+    });
+    const run = await runChecks(fakeRepo({ head: { "a.ts": "x" } }), tools, checksOf("SIM-1"));
+    return { run, folders: tools.calls.map((call) => call.cwd.slice(base.length + 1)) };
+  };
+  const npm = (...paths: string[]) => ({ manifests: paths.map((path) => ({ path, format: "npm" })) });
 
-    const noKnip = await runChecks(fakeRepo({ head: { "a.ts": "x" } }), fakeTools({ roles: pigenMap(), base, applied: ["SIM-1"] }), checksOf("SIM-1"));
+  test("runs knip once from the folder of each npm manifest the stack lists that sits under no other, and reports each file from the folder holding .zita/", async () => {
+    // pigen's own: the workspace's manifest at the top, and one per app and package under it.
+    const workspace = await knipRun({ server: npm("../package.json", "../../../package.json"), web: npm("../package.json"), packages: npm("ui/package.json") });
+    expect(workspace.folders).toEqual([""]);
+
+    // Two projects that share no manifest: one run each, from the manifest's folder.
+    const apart = await knipRun(
+      { server: npm("../package.json"), web: npm("../package.json") },
+      {
+        "apps/server": { issues: [{ file: "src/common/clock.ts", exports: [{ name: "now", line: 3 }] }] },
+        "apps/web": { issues: [{ file: "package.json", dependencies: [{ name: "left-pad" }] }] },
+      },
+    );
+    expect(apart.folders).toEqual(["apps/server", "apps/web"]);
+    expect(apart.run.findings.map((found) => [found.file, found.line, found.message.split(".")[0]])).toEqual([
+      ["apps/server/src/common/clock.ts", 3, "export now is used nowhere else"],
+      ["apps/web/package.json", undefined, "dependency left-pad is installed but never imported"],
+    ]);
+  });
+
+  test("is off with no npm manifest listed: knip reads the code from one, and zita looks for none", async () => {
+    const unset = await knipRun({ server: { language: "typescript" } });
+    expect(unset.folders).toEqual([]);
+    expect(unset.run.unavailable).toEqual([{ check: "SIM-1", reason: "not set in .zita/stack.json: projects.<p>.manifests (run the stack stage of /zita align-harness)" }]);
+
+    const python = await knipRun({ server: { manifests: [{ path: "pyproject.toml", format: "pep621" }] }, web: { manifests: [] } });
+    expect(python.folders).toEqual([]);
+    expect(python.run.unavailable).toEqual([{ check: "SIM-1", reason: "no npm manifest listed in .zita/stack.json (projects.<p>.manifests): knip reads the code from one" }]);
+
+    const noKnip = await runChecks(fakeRepo({ head: { "a.ts": "x" } }), fakeTools({ roles: pigenMap(), applied: ["SIM-1"] }), checksOf("SIM-1"));
     expect(noKnip.unavailable).toEqual([{ check: "SIM-1", reason: "knip is missing from zita's dependencies. Reinstall zita" }]);
   });
 });
@@ -488,9 +557,9 @@ describe("the import graph, its walls read from roles", () => {
         JSON.stringify({
           version: 1,
           projects: {
-            server: { language: "typescript", typeConfig: "../tsconfig.json" },
+            server: { language: "typescript", typeConfig: "../tsconfig.json", installed: [] },
             web: { language: "typescript" },
-            packages: { language: "typescript", typeConfig: ["ui/tsconfig.json", "protocol/tsconfig.json"] },
+            packages: { language: "typescript", typeConfig: ["ui/tsconfig.json", "protocol/tsconfig.json"], installed: [] },
           },
         }),
         pigenMap(),
@@ -514,6 +583,47 @@ describe("the import graph, its walls read from roles", () => {
       [base, "packages", ["--ts-config", "packages/ui/tsconfig.json"]],
     ]);
     expect(run.findings.map((found) => found.check)).toEqual(["FEA-1", "FEA-6"]);
+  });
+
+  test("dependency-cruiser follows no import into the folders the stack says packages are installed in, and is told no folder or file name of zita's own", async () => {
+    const optionsWith = async (server: object) => {
+      let config = "";
+      const stack = parseStack(JSON.stringify({ version: 1, projects: { server: { language: "typescript", typeConfig: "../tsconfig.json", ...server } } }), pigenMap());
+      const tools = fakeTools({
+        roles: pigenMap(),
+        stack,
+        applied: ["FEA-1"],
+        packageRoot: ZITA,
+        exec: (call) => {
+          config = readFileSync(call.args[3] ?? "", "utf8");
+          return { stdout: JSON.stringify({ modules: [] }) };
+        },
+      });
+      await runChecks(fakeRepo({ head: { "a.ts": "x" } }), tools, checksOf("FEA-1"));
+      return (JSON.parse(config.slice("module.exports = ".length, config.lastIndexOf(";"))) as { options: { doNotFollow?: { path: string[] }; exclude?: unknown } }).options;
+    };
+
+    const listed = await optionsWith({ installed: ["../node_modules", "../../../vendor/pkgs"] });
+    const notFollowed = (path: string) => (listed.doNotFollow?.path ?? []).some((pattern) => new RegExp(pattern).test(path));
+    const paths = ["apps/server/node_modules/zod/index.js", "vendor/pkgs/x.js", "node_modules/zod/index.js", "apps/server/node_modules.ts", "packages/ui/dist/a.js", "apps/server/src/a.gen.ts"];
+    expect(paths.filter(notFollowed)).toEqual(["apps/server/node_modules/zod/index.js", "vendor/pkgs/x.js"]);
+    // Generated and built files are left out by the role map's unread list, after the graph is read.
+    expect(listed).not.toHaveProperty("exclude");
+    expect(await optionsWith({ installed: [] })).not.toHaveProperty("doNotFollow");
+  });
+
+  test("the graph checks are off, naming the setting, while a TypeScript project they read does not list its installed folders: every import into its packages would be followed", async () => {
+    const typed = (extra: object) => parseStack(JSON.stringify({ version: 1, projects: { server: { language: "typescript", typeConfig: "../tsconfig.json", ...extra }, web: { language: "python" } } }), pigenMap());
+    const run = async (stack: Stack) => {
+      const tools = fakeTools({ roles: pigenMap(), stack, applied: ["FEA-1"], packageRoot: ZITA, exec: () => ({ stdout: JSON.stringify({ modules: [] }) }) });
+      return { ...(await runChecks(fakeRepo({ head: { "a.ts": "x" } }), tools, checksOf("FEA-1"))), calls: tools.calls.length };
+    };
+
+    expect(await run(typed({}))).toMatchObject({
+      calls: 0,
+      unavailable: [{ check: "FEA-1", reason: "not set in .zita/stack.json: projects.server.installed (run the stack stage of /zita align-harness)" }],
+    });
+    expect(await run(typed({ installed: [] }))).toMatchObject({ calls: 1, ran: ["FEA-1"], unavailable: [] });
   });
 
   test("with no project the stack says is TypeScript, the graph checks and FEA-4 are off, naming the settings to write, and no tool runs", async () => {
