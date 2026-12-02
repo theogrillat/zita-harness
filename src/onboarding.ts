@@ -57,17 +57,22 @@ function roleStage(map: RoleMap): string {
 }
 
 /**
- * The stack stage: done once every project of the role map has a language,
+ * The stack stage: done once every project of the role map has an entry,
  * every TypeScript project names its compiler config, and nothing is flagged.
- * What is still not set is listed either way.
+ * An entry with no language marks a project the developer has looked at, in a
+ * language zita does not read. What is still not set is listed either way.
  */
 function stackStage(stack: Stack, roles: RoleMap): string {
   if (stack.problem === "missing") return `not started: ${STACK_FILE} is missing`;
   if (stack.problem !== null) return `not done: ${STACK_FILE} is invalid (${stack.problem})`;
   const names = roles.projects.map((project) => project.name);
   const entry = (name: string) => stack.projects.get(name);
-  const needed = names.flatMap((name) => missingSetting(stack, name) ?? []);
-  const optional = names.filter((name) => (entry(name)?.tests ?? null) === null).map((name) => `projects.${name}.tests`);
+  const looked = (name: string) => entry(name) !== undefined && entry(name)?.language === null;
+  const needed = names.filter((name) => !looked(name)).flatMap((name) => missingSetting(stack, name) ?? []);
+  const optional = [
+    ...names.filter(looked).map((name) => `projects.${name}.language`),
+    ...names.filter((name) => (entry(name)?.tests ?? null) === null).map((name) => `projects.${name}.tests`),
+  ];
   const flags = stack.flags.length === 0 ? [] : [`${plural(stack.flags.length, "entry", "entries")} flagged and ignored`];
   const languages = names.flatMap((name) => {
     const language = entry(name)?.language ?? null;

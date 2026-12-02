@@ -36,7 +36,7 @@ The alignment runs in stages, in this order. Each stage can be run alone, and ru
 
 Run the role map when it is not done, when the developer asks for it, or when the notes or the repo show the layout has changed since it was written (a project added, folders moved). Otherwise say it is done and go to the next step. The stack and the check statuses need the role map: when it is not done, map the roles first.
 
-Run the stack when the generated part does not show it done (no `stack.json`, a project with no language, a TypeScript project with no `typeConfig`, an entry flagged), when the developer asks, after the role map changed (a project added or renamed), or when a project's tools changed. Otherwise say it is done and go to the next step. The check statuses need the stack: the evidence they rest on reads it, and without it every check that parses code or runs the tests shows as off. When it is not done, write the stack first.
+Run the stack when the generated part does not show it done (no `stack.json`, a project with no entry, a TypeScript project with no `typeConfig`, an entry flagged), when the developer asks, after the role map changed (a project added or renamed), or when a project's tools changed. Otherwise say it is done and go to the next step. The check statuses need the stack: the evidence they rest on reads it, and without it every check that parses code or runs the tests shows as off. When it is not done, write the stack first.
 
 Run the check statuses when the generated part does not show them done (no `checks.json`, IDs with no status, IDs not decided yet, flags), when the developer asks, or after the role map changed. Otherwise say they are done and go to the next step.
 
@@ -187,7 +187,7 @@ A setting left out turns off the checks that need it, and `/zita status` says `n
 
 `projects.<project>.language` is `typescript` or `python`. Read what marks each project's language (its manifest, its compiler or tool configs, its source files) and write it for every project of the role map. Ask the developer when a project mixes languages or you cannot tell.
 
-A project with no `language` is read by no check that parses code: the type check, the code scans, the judged checks, the import graph and ruff's rules all skip it. A project in a language zita does not read gets no `language`: say so under Decisions.
+A project with no `language` is read by no check that parses code: the type check, the code scans, the judged checks, the import graph and ruff's rules all skip it. A project in a language zita does not read gets an empty entry, `"infra": {}`: it has no `language`, and the entry says the developer has looked at it, so the stage can be done. `/zita status` still lists its language as not set. Say so under Decisions.
 
 ### TypeScript projects
 

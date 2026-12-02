@@ -289,7 +289,7 @@ describe("onboarding.md", () => {
     );
   });
 
-  test("shows the stack stage: not done while a project has no language or a TypeScript one no typeConfig, or an entry is ignored; done otherwise, with what is left out", async () => {
+  test("shows the stack stage: not done while a project has no entry or a TypeScript one no typeConfig, or an entry is ignored; done otherwise, with what is left out", async () => {
     const root = activeRepo();
     writeRoles(root, [
       { name: "web", root: "web", roles: { domain: { include: ["src/**"] } } },
@@ -308,6 +308,10 @@ describe("onboarding.md", () => {
     );
     expect(await stage({ version: 1, projects: { web: { language: "typescript", typeConfig: "tsconfig.json", tests: { command: ["bin/test", "{junit}"] } }, api: { language: "python" } } })).toBe(
       "- The stack: done: 2 projects (web typescript, api python); not set: projects.api.tests",
+    );
+    // An empty entry marks a project the developer has looked at, in a language zita does not read: the stage is done, and the language is still listed.
+    expect(await stage({ version: 1, projects: { web: { language: "typescript", typeConfig: "tsconfig.json" }, api: {} } })).toBe(
+      "- The stack: done: 2 projects (web typescript); not set: projects.api.language, projects.web.tests, projects.api.tests",
     );
   });
 
