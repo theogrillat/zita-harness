@@ -5,6 +5,8 @@ import { dirname, join, relative } from "node:path";
 import { onTestFailed, onTestFinished } from "vitest";
 import { CHECKS } from "../src/checks.ts";
 import { HOOK_MARKER, HOOK_NAMES } from "../src/hooks.ts";
+import type { RoleMap } from "../src/roles.ts";
+import { parseStack, type Stack } from "../src/stack.ts";
 
 /** The real timer, kept before any test fakes the clock. */
 const realSetTimeout = globalThis.setTimeout;
@@ -102,13 +104,29 @@ export function allApplied(): Record<string, { status: string; reason?: string }
 }
 
 /**
- * Writes `.zita/roles.json`. By default one project at the repo root, where
- * TypeScript under `src/` is domain code and `*.test.ts` files are tests.
+ * The text of a `.zita/stack.json` that says each project is TypeScript and
+ * names the compiler configs it is read with, as paths from the project's
+ * root. By default one project `app`, read with `tsconfig.json` at its root.
  */
+export function typeScriptStack(projects: Record<string, string | string[]> = { app: "tsconfig.json" }): string {
+  return JSON.stringify({ version: 1, projects: Object.fromEntries(Object.entries(projects).map(([name, typeConfig]) => [name, { language: "typescript", typeConfig }])) });
+}
+
+/** Writes `.zita/stack.json` as `typeScriptStack` gives it. */
+export function writeTypeScript(root: string, projects?: Record<string, string | string[]>): string {
+  return write(root, ".zita/stack.json", typeScriptStack(projects));
+}
+
+/** A stack that says every project of `roles` is TypeScript, each read with `tsconfig.json` at its root. */
+export function allTypeScript(roles: RoleMap): Stack {
+  return parseStack(typeScriptStack(Object.fromEntries(roles.projects.map((project) => [project.name, "tsconfig.json"]))), roles);
+}
+
 /**
  * Writes `.zita/stack.json` with pigen's vitest commands for `project`, a
- * project at the folder holding `.zita/`: the tests the change affects at turn
- * end and push, with a JUnit and an LCOV reporter.
+ * TypeScript project at the folder holding `.zita/`, read with `tsconfig.json`
+ * there: the tests the change affects at turn end and push, with a JUnit and
+ * an LCOV reporter.
  */
 export function writeVitestTests(root: string, project = "app"): string {
   const pigen = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "pigen", ".zita", "stack.json"), "utf8")) as {
@@ -116,9 +134,13 @@ export function writeVitestTests(root: string, project = "app"): string {
   };
   const at = (args: string[]) => ["node_modules/.bin/vitest", ...args.slice(1)];
   const { command, related, shuffle } = pigen.projects.packages.tests;
-  return write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { [project]: { language: "typescript", tests: { command: at(command), related: at(related), shuffle } } } }));
+  return write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { [project]: { language: "typescript", typeConfig: "tsconfig.json", tests: { command: at(command), related: at(related), shuffle } } } }));
 }
 
+/**
+ * Writes `.zita/roles.json`. By default one project at the repo root, where
+ * TypeScript under `src/` is domain code and `*.test.ts` files are tests.
+ */
 export function writeRoles(root: string, projects: unknown[] = [DEFAULT_PROJECT]): string {
   return write(root, ".zita/roles.json", JSON.stringify({ projects }));
 }

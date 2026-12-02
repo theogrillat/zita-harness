@@ -15,7 +15,7 @@ import type { BlockingOverrides } from "../blocking.ts";
 import { loadCode as loadFromDisk, type Code } from "../code-scans/code.ts";
 import { CODE_SCANS, runCodeScans, type CodeLoader } from "../code-scans/run.ts";
 import type { Court } from "../judged/judge.ts";
-import { withPython } from "../code-scans/python.ts";
+import { withStack } from "../code-scans/stack.ts";
 import { JUDGED_CHECKS, runJudgedChecks } from "../judged/run.ts";
 import { codeSettings, readConfig, type CodeSettings } from "../config.ts";
 import { readStack } from "../stack.ts";
@@ -219,7 +219,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
     readBaseline(zitaDir),
   ]);
   // The stack says which projects are Python, and how their tests are written.
-  const settings = withPython(names, await readStack(zitaDir, roles));
+  const settings = withStack(names, await readStack(zitaDir, roles), roles);
   const checks = checksOf(stage);
   // Only the applied IDs whose zone is on run, whatever kind of check they are.
   const applied = runnable(manifest.applied, effectiveZones(manifest.zonesOff, context.zoneSessions ?? []));

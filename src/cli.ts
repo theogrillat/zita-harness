@@ -7,6 +7,7 @@
  *   zita hooks uninstall         removes them and puts back the hooks that were there
  *   zita check <commit|push> [dir]  runs a stage's checks; the hooks call it
  *   zita roles <file>            shows what a role map (proposed, or `.zita/roles.json`) does to this repo
+ *   zita stack <file>            shows what a stack (proposed, or `.zita/stack.json`) says of this repo's projects
  *   zita statuses <file>         shows a manifest (proposed, or `.zita/checks.json`) beside the evidence, by skill
  *   zita applied <skill> [dir]   shows a skill's applied part (proposed in a copy of `.zita/`, or `.zita/`) beside the evidence
  *   zita findings [--since=YYYY-MM-DD]  summarises this checkout's findings log, by skill and check
@@ -26,6 +27,9 @@
  *   otherwise, also when zita is off.
  * - roles: 1 when there is no `.zita/` here or the map is missing or
  *   invalid; 0 otherwise.
+ * - stack: 1 when there is no `.zita/` here, the stack is missing or invalid,
+ *   an entry would be ignored, or a config or compiler it names cannot be
+ *   read; 0 otherwise, also when settings are left out.
  * - statuses: 1 when there is no `.zita/` here, the manifest is missing or
  *   invalid, or `/zita status` would flag it; 0 otherwise.
  * - applied: 1 when the skill is unknown, there is no `.zita/` here, `dir`
@@ -43,13 +47,13 @@
  */
 import { realpathSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { flagLint, flagRules, previewApplied, skillChecks } from "./applied-preview.ts";
 import { gatherEvidence, type Evidence } from "./check-evidence.ts";
 import { CHECKS } from "./checks.ts";
-import { projectsNamed, readStack } from "./stack.ts";
-import { projectsNotTypeScript } from "./code-scans/typescript.ts";
+import { readStack, readStackFile } from "./stack.ts";
+import { previewStack } from "./stack-preview.ts";
 import { BASELINE_USAGE, readBaselineArgs, runBaseline } from "./baseline-command.ts";
 import { readDisputesArgs, runDisputes, type DisputesRequest } from "./disputes-command.ts";
 import { FINDINGS_USAGE, summarizeFindings } from "./findings-summary.ts";
@@ -73,6 +77,7 @@ const USAGE = [
   "       zita hooks install | uninstall",
   "       zita check commit | push [dir]",
   "       zita roles <file>",
+  "       zita stack <file>",
   "       zita statuses <file>",
   "       zita applied <skill> [dir]",
   `       zita ${FINDINGS_USAGE}`,
@@ -172,6 +177,24 @@ export async function previewRoles(cwd: string, file: string, { out, err }: Outp
   return map.problem === null ? 0 : 1;
 }
 
+/**
+ * `zita stack <file>`: reads `file` as this repo's stack, through the same
+ * schema as `.zita/stack.json` and against the projects of `.zita/roles.json`,
+ * and shows what it says: per project, its language, the compiler configs it
+ * is read with and how many files each includes, its compiler and its test
+ * commands; the entries zita would ignore; what is not set. Writes nothing.
+ * Returns the exit code.
+ */
+export async function previewStackFile(cwd: string, file: string, { out, err }: Output): Promise<number> {
+  const target = await previewTarget(cwd, "stack", err);
+  if (target === null) return 1;
+  const roles = await readRoleMap(target.zitaDir);
+  const stack = await readStackFile(resolve(cwd, file), roles);
+  const preview = await previewStack(stack, roles, stack.problem === null ? await listRepoFiles(roles.base) : [], process.env);
+  for (const line of preview.lines) out(line);
+  return preview.flagged ? 1 : 0;
+}
+
 /** `zita findings [--since=YYYY-MM-DD]`: the summary of this checkout's findings log. Reads it, never writes. Returns the exit code. */
 export async function showFindings(cwd: string, args: readonly string[], { out, err }: Output): Promise<number> {
   const summary = await summarizeFindings(cwd, args);
@@ -242,15 +265,14 @@ export async function previewStatuses(cwd: string, file: string, { out, err }: O
   const { gitRoot, zitaDir } = target;
   const manifest = await readManifestFile(resolve(cwd, file));
   const roles = await readRoleMap(zitaDir);
-  const files = await listRepoFiles(roles.base);
-  const evidence = await evidenceHere(gitRoot, zitaDir, roles, files, await loadEnforcers(zitaDir));
+  const evidence = await evidenceHere(gitRoot, zitaDir, roles, await loadEnforcers(zitaDir));
   const preview = previewManifest(manifest, evidence);
   for (const line of preview.lines) out(line);
   return preview.flagged ? 1 : 0;
 }
 
 /** The evidence for every check ID in this repo, with `enforcers` as the repo's reviewers, rules and lint. */
-async function evidenceHere(gitRoot: string, zitaDir: string, roles: RoleMap, files: readonly string[], enforcers: RepoEnforcers): Promise<Evidence[]> {
+async function evidenceHere(gitRoot: string, zitaDir: string, roles: RoleMap, enforcers: RepoEnforcers): Promise<Evidence[]> {
   const stack = await readStack(zitaDir, roles);
   const where = {
     base: roles.base,
@@ -266,9 +288,7 @@ async function evidenceHere(gitRoot: string, zitaDir: string, roles: RoleMap, fi
     ...enforcers,
     unavailable: await unavailableChecks(where),
     narrowed: await narrowedChecks(where),
-    notTypeScript: projectsNotTypeScript(roles),
-    python: projectsNamed(stack, "python"),
-    hasTsConfig: files.some((path) => basename(path) === "tsconfig.json"),
+    stack,
   });
 }
 
@@ -311,7 +331,7 @@ export async function previewAppliedPart(cwd: string, name: string, dirArg: stri
     reviewers,
     rules,
     lint,
-    evidence: await evidenceHere(gitRoot, zitaDir, roles, files, { reviewers: "problem" in reviewers ? null : reviewers, rules, lint }),
+    evidence: await evidenceHere(gitRoot, zitaDir, roles, { reviewers: "problem" in reviewers ? null : reviewers, rules, lint }),
     flags: {
       rules: await flagRules(rules.rules.filter((rule) => ids.has(rule.check.id)), roles, files),
       lint: await flagLint(lint.rules.filter((rule) => ids.has(rule.check.id)), roles, files, ruffOf(lint)),
@@ -329,6 +349,7 @@ export async function main(args: readonly string[], cwd: string, output: Output)
     return installHooks(cwd, { node: process.execPath, cli: realpathSync(fileURLToPath(import.meta.url)) }, output);
   if (command === "hooks" && rest.length === 1 && rest[0] === "uninstall") return uninstallHooks(cwd, output);
   if (command === "roles" && rest.length === 1) return previewRoles(cwd, rest[0]!, output);
+  if (command === "stack" && rest.length === 1) return previewStackFile(cwd, rest[0]!, output);
   if (command === "statuses" && rest.length === 1) return previewStatuses(cwd, rest[0]!, output);
   if (command === "applied" && (rest.length === 1 || rest.length === 2)) return previewAppliedPart(cwd, rest[0]!, rest[1], output);
   if (command === "findings" && rest.length <= 1 && rest.every((arg) => arg.startsWith("--since=")))

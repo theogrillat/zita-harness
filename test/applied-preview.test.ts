@@ -18,7 +18,8 @@ import { loadReviewers } from "../src/reviews/reviewers.ts";
 import { readRoleMap } from "../src/roles.ts";
 import { loadRules } from "../src/rules.ts";
 import { paradigmFile, readApplied, SKILLS } from "../src/skills.ts";
-import { listFiles, makeDir, makeRepo, write } from "./helpers.ts";
+import { listFiles, makeDir, makeRepo, write, writeTypeScript } from "./helpers.ts";
+import { readStack } from "../src/stack.ts";
 
 const CLI = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "dist/cli.js");
 const fixture = (name: string) => join(import.meta.dirname, "fixtures", name);
@@ -68,6 +69,7 @@ function repo(): string {
   );
   write(root, ".zita/checks.json", manifest({}));
   write(root, "tsconfig.json", '{"compilerOptions":{"strict":true},"include":["src"]}\n');
+  writeTypeScript(root);
   write(root, "src/domain/age.ts", "export function age(born: Date): number {\n  console.log(born);\n  return Date.now() - born.getTime();\n}\n");
   write(root, "src/domain/age.test.ts", "const now = Date.now();\n");
   write(root, "src/domain/total.ts", "export const total = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0);\n");
@@ -229,7 +231,7 @@ describe("when lint could not run on the repo", () => {
       reviewers,
       rules,
       lint,
-      evidence: gatherEvidence({ roles, reviewers, rules, lint, unavailable: new Map(), notTypeScript: [], python: [], hasTsConfig: true }),
+      evidence: gatherEvidence({ roles, reviewers, rules, lint, unavailable: new Map(), stack: await readStack(dir, roles) }),
       flags: { rules: new Map([["arc-16-no-clock-in-domain", { places: 2, files: 1, examples: [] }]]), lint: { error: "the linter crashed" } },
     });
     expect(lines).toContain("    the repo goes against it today: rule arc-16-no-clock-in-domain: 2 places");
@@ -254,7 +256,7 @@ describe("on pigen's hand-written applied parts", () => {
     const rules = await loadRules(dir);
     const lint = await loadLint(dir);
     const reviewers = await loadReviewers(dir);
-    const evidence = gatherEvidence({ roles, reviewers, rules, lint, unavailable: new Map(), notTypeScript: [], python: [], hasTsConfig: true });
+    const evidence = gatherEvidence({ roles, reviewers, rules, lint, unavailable: new Map(), stack: await readStack(dir, roles) });
     for (const skill of SKILLS) {
       const { lines, flagged } = previewApplied({
         skill,
@@ -288,7 +290,7 @@ describe("on pigen's hand-written applied parts", () => {
       reviewers,
       rules,
       lint,
-      evidence: gatherEvidence({ roles, reviewers, rules, lint, unavailable: new Map(), notTypeScript: [], python: [], hasTsConfig: true }),
+      evidence: gatherEvidence({ roles, reviewers, rules, lint, unavailable: new Map(), stack: await readStack(dir, roles) }),
       flags: { rules: new Map(), lint: new Map() },
     });
     expect(lines.filter((line) => /^ {2}(ok {2}|FAIL) {2}/.test(line)).map((line) => line.split(" ").filter(Boolean)[1])).toEqual([

@@ -105,6 +105,44 @@ describe("zita baseline", () => {
     expect((await readBaseline(join(root, ".zita"))).kind).toBe("valid");
   });
 
+  test("the code scans read the projects the stack names, in each language: a Python finding and a TypeScript one land in the baseline", () => {
+    const setup = Array.from({ length: 9 }, (_, index) => `    value${String(index)} = ${String(index)}`).join("\n");
+    const root = makeDir();
+    git(root, "init", "-q");
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "TST-13": { status: "applied" }, "DAT-1": { status: "applied" } } }));
+    writeRoles(root, [
+      { name: "web", root: "web", roles: { core: { include: ["src/**"] }, test: { include: ["**/*.test.ts"] } } },
+      { name: "api", root: "api", roles: { core: { include: ["app/**"] }, test: { include: ["tests/**"] } } },
+    ]);
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { web: { language: "typescript", typeConfig: "config/tsconfig.app.json" }, api: { language: "python" } }, code: { testCalls: ["test"] } }));
+    write(root, "web/config/tsconfig.app.json", JSON.stringify({ compilerOptions: { strict: true }, include: ["../src"] }));
+    write(root, "web/src/panel.ts", 'export interface Panel { open: boolean; busy: boolean; error: "x" | null }\n');
+    write(root, "api/app/clock.py", "def now():\n    return 1\n");
+    write(root, "api/tests/test_clock.py", `def test_now():\n${setup}\n    assert now() == 1\n`);
+    git(root, "add", ".");
+    expect(git(root, "commit", "-qm", "start").code).toBe(0);
+
+    const result = zita(root, "baseline");
+
+    expect(result.stderr).toBe("");
+    expect(result.code).toBe(0);
+    expect(result.stdout).not.toContain("Not recorded");
+    const { checks } = baselineOf(root);
+    expect(checks["TST-13"]!.entries.map((entry) => entry.file)).toEqual(["api/tests/test_clock.py"]);
+    expect(checks["DAT-1"]!.entries.map((entry) => entry.file)).toEqual(["web/src/panel.ts"]);
+  });
+
+  test("with no stack.json, a code scan and the type check are not recorded as clean: each says which setting is missing", () => {
+    const root = zitaRepo(["DAT-1", "BLD-1"], { "tsconfig.json": JSON.stringify({ compilerOptions: { strict: true }, include: ["src"] }), "src/n.ts": "export const n: number = 'x';\n" });
+
+    const result = zita(root, "baseline");
+
+    expect(result.stdout).toContain("- DAT-1 Count the possible states: it did not run here: not set in .zita/stack.json: projects.app.language");
+    expect(result.stdout).toContain("- BLD-1 No type errors: it did not run here: not set in .zita/stack.json: projects.app.language");
+    expect(existsSync(join(root, ".zita/baseline.json")) ? Object.keys(baselineOf(root).checks) : []).toEqual([]);
+  });
+
   test("reads every file as new: one with more than ten findings keeps them all", () => {
     const many = Array.from({ length: 12 }, (_, index) => `export const v${String(index)} = input as T${String(index)};`).join("\n");
     const root = zitaRepo(["DAT-6"], { "src/many.ts": `${many}\n` });

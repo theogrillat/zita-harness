@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { CHECKS } from "../src/checks.ts";
 import zita from "../src/index.ts";
 import { DEFAULT_THRESHOLDS, readThresholds, THRESHOLDS, thresholdsWarning } from "../src/thresholds.ts";
-import { allApplied, loadExtension, makeContext, makeDir, makeRepo, write, writeRoles, writeZitaHooks } from "./helpers.ts";
+import { allApplied, loadExtension, makeContext, makeDir, makeRepo, write, writeRoles, writeTypeScript, writeZitaHooks } from "./helpers.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -226,6 +226,7 @@ describe("zita check", () => {
     write(root, ".zita/zita.json", '{"version":1}');
     write(root, ".zita/checks.json", JSON.stringify({ checks: { "DES-6": { status: "applied" } } }));
     writeRoles(root);
+    writeTypeScript(root);
     if (thresholds !== null) write(root, ".zita/thresholds.json", JSON.stringify(thresholds));
     write(root, "tsconfig.json", JSON.stringify({ compilerOptions: { strict: true, lib: ["ES2024"], module: "Preserve", moduleResolution: "Bundler" }, include: ["src"] }));
     write(root, "src/start.ts", "export const start = 0;\n");

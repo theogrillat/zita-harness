@@ -10,13 +10,16 @@
  * findings are recorded.
  */
 import { codeCheckIds, loadCodeChecks, runCodeChecks, type CodeChecks } from "./turn-end/code-checks.ts";
+import { TYPE_CHECK } from "./type-check.ts";
 import { withoutUnread, withoutUnreadFindings } from "./turn-end/check-change.ts";
 import type { CheckFinding } from "./turn-end/findings.ts";
 import { emptyTree, gitRepo } from "./turn-end/git-repo.ts";
 import { CHECK_FAILED, failedFinding, GIT_CHECKS, runChecks } from "./turn-end/run.ts";
 import { TOOL_CHECKS } from "./turn-end/checks/tool-checks.ts";
 import { withToolbox } from "./turn-end/toolbox.ts";
+import { reachOff } from "./code-scans/python.ts";
 import { CODE_SCANS, runCodeScans } from "./code-scans/run.ts";
+import { languagesOf, reachIn, withStack } from "./code-scans/stack.ts";
 import { codeSettings, readConfig } from "./config.ts";
 import { loadLint } from "./lint.ts";
 import { readManifest } from "./manifest.ts";
@@ -97,13 +100,19 @@ export async function runBaselineChecks({ gitRoot, zitaDir, stateDir }: Baseline
 
   const repo = withoutUnread(gitRepo(gitRoot, roles.base, emptyTree(gitRoot)), roles);
   // As at push: there, every project that runs its tests runs them, the full suite where it names no related tests.
-  const where = { base: roles.base, gitRoot, roles, applied, stack: await readStack(zitaDir, roles), stage: "push" as const, stateDir, settings, thresholds };
+  const stack = await readStack(zitaDir, roles);
+  // The stack says which projects the checks that parse the code read, and in which language.
+  const read = withStack(settings, stack, roles);
+  const where = { base: roles.base, gitRoot, roles, applied, stack, stage: "push" as const, stateDir, settings: read, thresholds };
   const tools = await withToolbox(where, (toolbox) => runChecks(repo, toolbox, RECORDED_CHECKS));
-  const scans = runCodeScans(repo, roles, applied, settings, failedFinding, undefined, thresholds);
+  const scans = runCodeScans(repo, roles, applied, read, failedFinding, undefined, thresholds);
   const own = await runCodeChecks(repo, roles, code, undefined, Number.POSITIVE_INFINITY);
   const findings = withoutUnreadFindings({ ...tools, findings: [...tools.findings, ...scans.findings, ...own.findings] }, roles).findings;
+  // A type check the stack gives no project to read did not run: it is not recorded as clean.
+  const typesOff = code.types.kind === "off" ? [{ check: TYPE_CHECK.id, reason: `it did not run here: ${code.types.reason}` }] : [];
   notRecorded.push(
     ...tools.unavailable,
+    ...typesOff,
     ...[...tools.roleNotMapped, ...scans.roleNotMapped].map((check) => ({ check, reason: "role not mapped" })),
   );
   const failed = findings.filter((finding) => finding.message.startsWith(CHECK_FAILED));
@@ -111,11 +120,12 @@ export async function runBaselineChecks({ gitRoot, zitaDir, stateDir }: Baseline
   // One line per check, though its rules and its lint rules may both have failed.
   for (const check of failing) notRecorded.push({ check, reason: failed.filter((finding) => finding.check === check).map((finding) => finding.message).join("; ") });
   // The rules, lint and type check read every file: one that matched no file is clean, not off.
-  for (const id of [...tools.ran, ...scans.ran, ...codeCheckIds(code)]) if (!failing.has(id)) recorded.set(id, []);
+  for (const id of [...tools.ran, ...scans.ran, ...codeCheckIds(code)]) if (!failing.has(id) && !typesOff.some((off) => off.check === id)) recorded.set(id, []);
   for (const finding of findings) recorded.get(finding.check)?.push(finding);
-  // A code scan with no TypeScript project to read gives nothing, and says why.
+  // A code scan with no project to read gives nothing, and says which stack setting is missing.
+  const languages = languagesOf(stack, roles);
   for (const id of applied)
     if (recordable.has(id) && !recorded.has(id) && !notRecorded.some((off) => off.check === id))
-      notRecorded.push({ check: id, reason: "it did not run here: no TypeScript project" });
+      notRecorded.push({ check: id, reason: `it did not run here: ${reachOff(reachIn(id, languages), stack) ?? "no project in roles.json"}` });
   return { definitions, recorded, notRecorded };
 }

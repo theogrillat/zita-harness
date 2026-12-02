@@ -6,7 +6,7 @@
  * is Python. A `.py` file is read when it plays a role in a Python project.
  */
 import type { CodeSettings, PythonCode, PythonIdioms } from "../config.ts";
-import { type CodeKey, notSet, projectsNamed, type Stack } from "../stack.ts";
+import { type CodeKey, notSet, notTypeScript, projectsNamed, type Stack } from "../stack.ts";
 import type { Layout } from "../turn-end/layout.ts";
 
 /**
@@ -28,9 +28,9 @@ export function isJudgedPython(layout: Layout, python: PythonCode, path: string)
 
 /** Where one code scan or judged check reads the role-map projects. */
 export interface Reach {
-  /** Why it reads no project at all, or null when it reads one. */
-  off: "no TypeScript project" | "no TypeScript or Python project" | "not read in Python yet" | null;
-  /** The projects it skips because they are neither TypeScript nor, for a check that reads it, Python. */
+  /** Why it reads no project at all, or null when it reads one: the stack names no language it reads for any, or only Python, which it does not read yet. */
+  off: "no project read" | "not read in Python yet" | null;
+  /** The projects it skips because the stack says they are neither TypeScript nor, for a check that reads it, Python. */
   notTypeScript: string[];
   /** The Python projects that are not TypeScript, which it skips because it does not read Python yet. */
   notReadInPython: string[];
@@ -48,22 +48,25 @@ export function reachOf(id: string, projects: number, notTypeScript: readonly st
   const notReadInPython = readsPython ? [] : pythonOnly;
   const skipped = neither.length + notReadInPython.length;
   let off: Reach["off"] = null;
-  if (projects > 0 && skipped === projects) {
-    if (notReadInPython.length > 0) off = "not read in Python yet";
-    else off = readsPython ? "no TypeScript or Python project" : "no TypeScript project";
-  }
+  if (projects > 0 && skipped === projects) off = notReadInPython.length > 0 ? "not read in Python yet" : "no project read";
   return { off, notTypeScript: neither, notReadInPython };
 }
 
-/** Each group of projects a check skips, with why: `api: not read in Python yet`. */
-export function skipNotes(reach: Reach): string[] {
+/** Why a check that reads no project is off, as `/zita status` says it: the stack settings to write, or that Python is not read yet. Null when it reads one. */
+export function reachOff(reach: Reach, stack: Stack): string | null {
+  return reach.off === "no project read" ? notTypeScript(stack, reach.notTypeScript).tag : reach.off;
+}
+
+/** Each group of projects a check skips, with why: the stack setting to write, or `api: not read in Python yet`. */
+export function skipNotes(reach: Reach, stack: Stack): string[] {
   return [
-    ...(reach.notTypeScript.length > 0 ? [`${reach.notTypeScript.join(", ")}: not TypeScript`] : []),
+    ...(reach.notTypeScript.length > 0 ? [`${reach.notTypeScript.join(", ")}: ${notTypeScript(stack, reach.notTypeScript).tag}`] : []),
     ...(reach.notReadInPython.length > 0 ? [`${reach.notReadInPython.join(", ")}: not read in Python yet`] : []),
   ];
 }
 
-const IDIOMS: readonly CodeKey[] = ["testCalls", "assertCalls", "callAssertions", "callRecords", "raisesCalls"];
+/** The idiom lists a Python reader takes from the stack's `code`. */
+export const IDIOMS: readonly CodeKey[] = ["testCalls", "assertCalls", "callAssertions", "callRecords", "raisesCalls"];
 
 /** How the repo's Python is read, from its stack: undefined when no project is Python. */
 export function pythonCodeOf(stack: Stack): PythonCode | undefined {

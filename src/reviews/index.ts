@@ -68,6 +68,7 @@ import {
   type LintSet,
 } from "../lint.ts";
 import { isUnread, type RoleMap } from "../roles.ts";
+import type { TypedProject } from "../stack.ts";
 import { isCheckId } from "../checks.ts";
 import {
   disputeOf,
@@ -383,6 +384,12 @@ export interface ReviewSetup {
   lint(cwd: string): Promise<LintSet>;
   /** zita's reviewers with the repo's overrides; throws when the repo's reviewer file is invalid. */
   reviewers(cwd: string): Promise<readonly ReviewerConfig[]>;
+  /**
+   * The projects the repo's stack says are TypeScript, with the configs and
+   * compiler it names: what the type check reads. Absent: none, and the type
+   * check reads nothing.
+   */
+  typescript?(cwd: string): Promise<readonly TypedProject[]>;
   /**
    * Whether a check ID's zone is on in this session now. Asked at each edit
    * and each delivery, so a zone the developer turns off or on takes effect
@@ -1345,6 +1352,7 @@ export default function pairProgrammer(
     const ruleSet = await setup.rules(ctx.cwd);
     const lintSet = await setup.lint(ctx.cwd);
     const overridesNow = await setup.blockingOverrides(ctx.cwd);
+    const typed = (await setup.typescript?.(ctx.cwd)) ?? [];
     if (session !== generation) return;
     roles = map;
     applied = appliedNow;
@@ -1352,7 +1360,7 @@ export default function pairProgrammer(
     // matchingRules decides, per file, whether a rule's ID is applied.
     rules = ruleSet.rules.filter((rule) => !ruleRoleNotMapped(rule, map));
     types?.dispose();
-    types = new TypeCheck(map.base);
+    types = new TypeCheck(map, typed);
     // The linters run only the mapped rules whose ID is applied and whose linter is there, so
     // nothing else is turned on in the engine; matchingLint still decides per file, as matchingRules does.
     lintRules = lintSet.rules.filter(

@@ -1,20 +1,24 @@
 /**
  * The import graph: the walls between roles, checked on resolved paths, and
  * platform code shared too early. dependency-cruiser only reads the graph,
- * with no rule of the repo's; the walls come from the role map. Each project
- * is read on its own, with the nearest tsconfig.json above its root, so its
- * path aliases resolve. One reading serves FEA-1, FEA-6, ARC-1 and FEA-7.
+ * with no rule of the repo's; the walls come from the role map. It reads the
+ * projects `.zita/stack.json` says are TypeScript, each on its own, with the
+ * first compiler config the stack names for it (`typeConfig`), so its path
+ * aliases resolve. One reading serves FEA-1, FEA-6, ARC-1 and FEA-7.
  */
 import { writeFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { z } from "zod";
 import { named, type Found, type TurnEndCheck } from "../findings.ts";
 import type { Layout } from "../layout.ts";
 import { readReport } from "../report.ts";
 import type { Repo } from "../repo.ts";
 import { inScanScope, type Toolbox } from "../toolbox.ts";
-import { DEPENDENCY_CRUISER, findUp, isReadable, locateBundled } from "../../tools.ts";
+import { typeScriptOff } from "../../code-scans/stack.ts";
+import type { Off } from "../findings.ts";
+import { DEPENDENCY_CRUISER, locateBundled } from "../../tools.ts";
 import { isUnread, type Role, type RoleMap } from "../../roles.ts";
+import { typedProjects } from "../../stack.ts";
 
 const CruiseSchema = z.looseObject({
   modules: z.array(
@@ -43,9 +47,14 @@ const CRUISE_OPTIONS = {
   },
 };
 
-/** The roots of the projects in the role map, relative to the base. */
-function projectRoots(tools: Toolbox): string[] {
-  return tools.roles.projects.map((project) => project.root);
+/** The root of each project the stack says is TypeScript, with the compiler config its imports resolve with, both relative to the base. */
+function projectRoots(tools: Toolbox): { root: string; config: string }[] {
+  const roots = new Map(tools.roles.projects.map((project) => [project.name, project.root]));
+  return typedProjects(tools.stack, tools.roles).flatMap((project) => {
+    const root = roots.get(project.name);
+    const [config] = project.configs;
+    return root === undefined || config === undefined ? [] : [{ root, config }];
+  });
 }
 
 /** Reads the graph of every project once per check run. */
@@ -56,11 +65,10 @@ function graphs(tools: Toolbox): Promise<Graph[]> {
     const config = join(tools.scratch, "dependency-cruiser.cjs");
     await writeFile(config, `module.exports = ${JSON.stringify(CRUISE_OPTIONS)};\n`);
     const read: Graph[] = [];
-    for (const root of projectRoots(tools)) {
-      const tsconfig = await findUp(join(tools.base, root), tools.base, (dir) => join(dir, "tsconfig.json"), isReadable);
+    for (const { root, config: typeConfig } of projectRoots(tools)) {
       const run = await tools.exec(
         process.execPath,
-        [cruiser, root, "--config", config, ...(tsconfig === null ? [] : ["--ts-config", relative(tools.base, tsconfig)]), "--output-type", "json"],
+        [cruiser, root, "--config", config, "--ts-config", typeConfig, "--output-type", "json"],
         tools.base,
       );
       if (run.error !== undefined) throw new Error(`dependency-cruiser did not start: ${run.error}`);
@@ -214,7 +222,10 @@ function acrossGraphs(read: readonly Graph[], layout: Layout, find: (graph: Grap
   });
 }
 
-async function unavailable(where: { packageRoot: string }): Promise<string | null> {
+/** Off when the stack names no TypeScript project to read, with the setting to write; a missing dependency-cruiser is a missing tool. */
+async function unavailable(where: Pick<Toolbox, "packageRoot" | "stack" | "roles">): Promise<string | Off | null> {
+  const off = typeScriptOff(where.stack, where.roles);
+  if (off !== null) return { tag: off, reason: `the import graph is read in the projects .zita/stack.json says are TypeScript, and there is none: ${off}` };
   return (await locateBundled(DEPENDENCY_CRUISER, where.packageRoot)) === null ? "dependency-cruiser is missing from zita's dependencies. Reinstall zita" : null;
 }
 
