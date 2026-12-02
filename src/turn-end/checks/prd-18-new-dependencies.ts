@@ -1,7 +1,7 @@
 import { parse as parseToml } from "smol-toml";
 import { z } from "zod";
 import { named, type StackCheck } from "../findings.ts";
-import { manifestsOf, settingOff, type ManifestFormat } from "../../stack.ts";
+import { manifestsOf, notListed, readProjects, type ManifestFormat } from "../../stack.ts";
 
 const ManifestSchema = z.looseObject({
   dependencies: z.record(z.string(), z.string()).default({}),
@@ -140,13 +140,16 @@ function dependencies(kind: ManifestKind, manifest: string | null): Map<string, 
   }
 }
 
-/** Packages a change added to a manifest `.zita/stack.json` lists, read in the format it gives. Off while no project lists its manifests. */
+/**
+ * Packages a change added to a manifest `.zita/stack.json` lists, read in the
+ * format it gives. Off while a project the stack reads, or every project,
+ * does not list its manifests: a package added there would go unseen.
+ */
 export const newDependenciesCheck: StackCheck = {
   id: "PRD-18",
   roles: [],
-  unavailable({ stack }) {
-    const listed = [...stack.projects.values()].some((project) => project.manifests !== null);
-    return Promise.resolve(listed ? null : settingOff(stack, "projects.<p>.manifests"));
+  unavailable({ stack, roles }) {
+    return Promise.resolve(notListed(stack, "manifests", readProjects(stack, roles)));
   },
   run(repo, _layout, { stack, roles }) {
     const formats = new Map(manifestsOf(stack, roles).map((manifest) => [manifest.path, manifest.format]));

@@ -7,8 +7,8 @@
  * aliases resolve, and follows no import into the folders the stack says
  * packages are installed in. One reading serves FEA-1, FEA-6, ARC-1 and FEA-7.
  */
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { realpath, writeFile } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
 import { z } from "zod";
 import { named, type Found, type TurnEndCheck } from "../findings.ts";
 import type { Layout } from "../layout.ts";
@@ -19,7 +19,7 @@ import { typeScriptOff } from "../../code-scans/stack.ts";
 import type { Off } from "../findings.ts";
 import { DEPENDENCY_CRUISER, locateBundled } from "../../tools.ts";
 import { isUnread, type Role, type RoleMap } from "../../roles.ts";
-import { installedFolders, installedOff, typedProjects } from "../../stack.ts";
+import { installedFolders, notListed, typedProjects } from "../../stack.ts";
 
 const CruiseSchema = z.looseObject({
   modules: z.array(
@@ -37,11 +37,26 @@ export function readGraph(text: string): Graph {
 }
 
 /**
+ * The folders the stack says packages are installed in, as dependency-cruiser
+ * meets them: from `base`, the folder holding `.zita/`, as listed, and as
+ * the real path of one that is a link, since it reads the graph by real paths.
+ */
+async function installedPaths(base: string, installed: readonly string[]): Promise<string[]> {
+  const paths = new Set(installed);
+  for (const folder of installed) {
+    const real = await realpath(join(base, folder)).catch(() => null);
+    if (real !== null) paths.add(relative(base, real).split(sep).join("/"));
+  }
+  paths.delete("");
+  return [...paths];
+}
+
+/**
  * How dependency-cruiser reads the code: no rules, type-only imports count,
- * and no import is followed into `installed`, the folders the stack says
- * packages are installed in (from the folder holding `.zita/`). No file is
- * left out by its name: the files the role map says no check reads are taken
- * out of the graph once it is read (`withoutUnread`).
+ * and no import is followed into `installed`, the folders packages are
+ * installed in (`installedPaths`). No file is left out by its name: the files
+ * the role map says no check reads are taken out of the graph once it is read
+ * (`withoutUnread`).
  */
 function cruiseOptions(installed: readonly string[]) {
   const inside = installed.map((folder) => `^${folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(/|$)`);
@@ -72,7 +87,9 @@ function graphs(tools: Toolbox): Promise<Graph[]> {
     const cruiser = await locateBundled(DEPENDENCY_CRUISER, tools.packageRoot);
     if (cruiser === null) throw new Error("dependency-cruiser is missing from zita's dependencies");
     const config = join(tools.scratch, "dependency-cruiser.cjs");
-    await writeFile(config, `module.exports = ${JSON.stringify(cruiseOptions(installedFolders(tools.stack, tools.roles)))};\n`);
+    // Every project read lists its folders, or the checks are off (`unavailable`).
+    const installed = await installedPaths(tools.base, installedFolders(tools.stack, tools.roles) ?? []);
+    await writeFile(config, `module.exports = ${JSON.stringify(cruiseOptions(installed))};\n`);
     const read: Graph[] = [];
     for (const { root, config: typeConfig } of projectRoots(tools)) {
       const run = await tools.exec(
@@ -240,8 +257,8 @@ function acrossGraphs(read: readonly Graph[], layout: Layout, find: (graph: Grap
 async function unavailable(where: Pick<Toolbox, "packageRoot" | "stack" | "roles">): Promise<string | Off | null> {
   const off = typeScriptOff(where.stack, where.roles);
   if (off !== null) return { tag: off, reason: `the import graph is read in the projects .zita/stack.json says are TypeScript, and there is none: ${off}` };
-  const notListed = installedOff(where.stack, typedProjects(where.stack, where.roles).map((project) => project.name));
-  if (notListed !== null) return notListed;
+  const unset = notListed(where.stack, "installed", typedProjects(where.stack, where.roles).map((project) => project.name));
+  if (unset !== null) return unset;
   return (await locateBundled(DEPENDENCY_CRUISER, where.packageRoot)) === null ? "dependency-cruiser is missing from zita's dependencies. Reinstall zita" : null;
 }
 

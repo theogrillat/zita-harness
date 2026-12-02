@@ -239,8 +239,8 @@ zita knows no file or folder of a package manager by its name: no manifest, no l
 
 An empty list is an answer, and a key left out is not. Write `[]` when the project has no manifest, installs nothing, or the repo has no lockfile: the checks then run. Leave a key out only when you could not tell, and say what it turns off:
 
-- no project with `manifests`: PRD-18 is off, and SIM-1 too. SIM-1 also needs an `npm` manifest: knip runs from the folder of each one listed, and from the top one alone when the others sit under it.
-- a project with a `language` or `tests` and no `installed`: FEA-4, TST-1, TST-7, DES-1 and TST-21 are off, and the import graph (FEA-1, FEA-6, FEA-7, ARC-1) while a TypeScript project it reads has none. The run on the base commit links nothing, so a tool in an ignored folder cannot run there, and what its check finds counts as new.
+- a project with a `language` or `tests` and no `manifests`: PRD-18 is off, naming the project. SIM-1 needs an `npm` manifest: knip runs from the folder of each one listed, and from the top one alone when the others sit under it; with none listed it is off.
+- a project with a `language` or `tests` and no `installed`: FEA-4, TST-1, TST-7, DES-1 and TST-21 are off, and the import graph (FEA-1, FEA-6, FEA-7, ARC-1) while a TypeScript project it reads has none. The run on the base commit links only what is listed, so a tool in an ignored folder cannot run there, and what its check finds counts as new. While no project lists its folders, the code scans read no package of the repo through the folder it is linked into.
 - no `files.lockfiles`: CTX-1 is off.
 
 A repo aligned before these keys existed has none of them: its `/zita status` shows those checks `off: not set in .zita/stack.json: <key>`. Run this part of the stage for it and write the three lists.
