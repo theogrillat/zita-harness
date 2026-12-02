@@ -9,6 +9,10 @@
  * nothing, and no blocking finding is new, the turn ends and the findings go
  * to the developer.
  *
+ * Only what the change made is put to the agent: the baseline takes the old
+ * findings out of the run, and the developer is shown, never the agent, the
+ * drift and the findings of a stale or unrecorded check.
+ *
  * Before that, the judge settles each open dispute it may: a waived one blocks
  * nowhere, an upheld one sends the agent back with the judge's reason. Each
  * verdict shows as a card.
@@ -20,6 +24,7 @@ import { checkChange } from "./check-change.ts";
 import { keyOf, putToAgent } from "./disputes.ts";
 import { describeDispute, formatFinding, showFinding, type CheckFinding } from "./findings.ts";
 import { logRun, type RunOutcome } from "./log.ts";
+import { describeNoBaseline, describeSorted } from "./ratchet.ts";
 import { isRepeat, type TurnEndRun } from "./repeat.ts";
 import { FINDINGS_MESSAGE, type DecisionDesk, type OutsideFinding } from "../reviews/index.ts";
 import { DECISION_MESSAGE, type CardDetails } from "../reviews/finding-card.ts";
@@ -161,6 +166,12 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
     const forAgent = run.findings.filter((finding) => finding.dispute === undefined || putToAgent(finding.dispute.state, "turn-end"));
     const held = run.findings.filter((finding) => !forAgent.includes(finding));
     if (held.length > 0) show(ctx, describeHeld(held), "info");
+    // What the baseline kept out of the run is for a person: drift, a stale or unrecorded check, a check that could not run on the base commit.
+    const kept = describeSorted(run.baseline);
+    if (kept.length > 0) show(ctx, kept.join("\n"), "info");
+    // Said beside what blocks: with no baseline, every finding counts as new.
+    const noBaseline = describeNoBaseline(run.baseline);
+    const why = noBaseline === null ? "" : `\n${noBaseline}`;
     const blocking = forAgent.filter((finding) => finding.blocking);
     // A verdict the judge gave in this run is put to the agent once, though it does not block.
     const judged = forAgent.filter((finding) => !finding.blocking && finding.judged === "new");
@@ -184,17 +195,17 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
     ].join(" and ");
     if (repeat) {
       await record("left-standing");
-      show(ctx, `zita: the turn ended with ${found} left standing. The agent was sent back with them and changed nothing since:\n${list}`, "warning");
+      show(ctx, `zita: the turn ended with ${found} left standing. The agent was sent back with them and changed nothing since:\n${list}${why}`, "warning");
       return undefined;
     }
     const message = desk.admitTurnEnd(toDecide.map((finding) => toDecision(fingerprint, finding)));
     if (message === null) {
       await record("recorded");
-      show(ctx, `zita: the turn-end checks found ${found}. The reviews are off, so the agent was not sent back:\n${list}`, "warning");
+      show(ctx, `zita: the turn-end checks found ${found}. The reviews are off, so the agent was not sent back:\n${list}${why}`, "warning");
       return undefined;
     }
     await record("sent-back");
-    show(ctx, `zita: the turn-end checks found ${found}. The agent is sent back once to decide on each.`, "info");
+    show(ctx, `zita: the turn-end checks found ${found}. The agent is sent back once to decide on each.${why}`, "info");
     return {
       entries: [...event.entries, { type: "custom_message" as const, customType: FINDINGS_MESSAGE, content: message, display: false }],
       continue: true,

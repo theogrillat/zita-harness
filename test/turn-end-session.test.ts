@@ -710,3 +710,114 @@ describe("checks when a turn ends", () => {
     expect(result!.entries[0]!.content).toContain("apps/server/src/common/utils.ts DES-20 · a file with this name collects unrelated functions");
   });
 });
+
+describe("with a baseline, at turn end", () => {
+  const castRule = (matcher = "kind: as_expression") => `id: no-blind-casts
+check: DAT-6
+roles: [domain]
+language: TypeScript
+message: A cast tells the compiler to stop checking. Parse or narrow the value instead.
+rule:
+  ${matcher}
+fixtures:
+  invalid:
+    - const user = input as User;
+  valid:
+    - const user = parse(input);
+`;
+  const OLD = "export const a = input as Order;\n";
+
+  /** A repo with a cast rule and one old cast, and a session in which the developer recorded and committed the baseline. */
+  async function recorded() {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "DAT-6": { status: "applied" } } }));
+    write(root, ".zita/rules/casts.yml", castRule());
+    writeRoles(root);
+    write(root, "src/orders.ts", OLD);
+    commitAll(root);
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    await pi.command("baseline");
+    expect(pi.notifications.at(-1)!.message).toContain("- DAT-6 No blind casts: 1 finding in 1 file");
+    commitAll(root);
+    return { root, pi };
+  }
+
+  test("an old finding is not sent back: the turn ends, and the log counts it without listing it", async () => {
+    const { root, pi } = await recorded();
+    const told = pi.notifications.length;
+    write(root, "src/orders.ts", `${OLD}export const b = 1;\n`);
+
+    expect(await pi.stop()).toBeUndefined();
+
+    // Nothing is said of it either: it stays quiet.
+    expect(pi.notifications.slice(told)).toEqual([]);
+    expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", findings: 0, baseline: { state: "used", counts: [{ check: "DAT-6", old: 1, new: 0, drift: 0 }] } });
+    expect(logOf(root).filter((record) => record.type === "finding")).toEqual([]);
+  });
+
+  test("only the finding the change made is put to the agent to decide", async () => {
+    const { root, pi } = await recorded();
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
+
+    const result = await pi.stop();
+
+    expect(result?.continue).toBe(true);
+    const content = result!.entries[0]!.content;
+    expect(content).toContain("src/orders.ts:2 DAT-6 · No blind casts");
+    expect(content).toContain("`other as Item`");
+    expect(content).not.toContain("input as Order");
+    // One finding to decide: the old one needs no zita_decide.
+    expect([...content.matchAll(/^- ([0-9a-f]{16}) /gm)]).toHaveLength(1);
+    expect(runs(root).at(-1)).toMatchObject({ outcome: "sent-back", findings: 1, baseline: { counts: [{ check: "DAT-6", old: 1, new: 1, drift: 0 }] } });
+  });
+
+  test("a stale check's findings go to the developer, never to the agent, and do not block", async () => {
+    const { root, pi } = await recorded();
+    write(root, ".zita/rules/casts.yml", castRule("any:\n    - kind: as_expression\n    - kind: satisfies_expression"));
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
+
+    expect(await pi.stop()).toBeUndefined();
+
+    const shown = pi.notifications.at(-1)!;
+    expect(shown.level).toBe("info");
+    expect(shown.message).toContain("zita: stale in the baseline, never blocking (2 findings: DAT-6). The check's definition changed since it was recorded. `zita baseline --check <ID>` records it again:");
+    expect(shown.message).toContain("`other as Item`");
+    expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", findings: 0, baseline: { stale: ["DAT-6"] } });
+  });
+
+  test("drift and an unrecorded check's findings go to the developer, never to the agent, and do not send it back", async () => {
+    const { root, pi } = await recorded();
+    // A teammate merged a cast without zita, and a check was applied after the recording.
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "DAT-6": { status: "applied" }, "DES-20": { status: "applied" } } }));
+    commitAll(root);
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const c = 1;\n`);
+    write(root, "src/utils.ts", "export const u = 1;\n");
+
+    expect(await pi.stop()).toBeUndefined();
+
+    const shown = pi.notifications.at(-1)!;
+    expect(shown.level).toBe("info");
+    expect(shown.message).toContain("zita: drift, never blocking (1 finding).");
+    expect(shown.message).toContain("`other as Item`");
+    expect(shown.message).toContain("zita: not recorded in the baseline, never blocking (1 finding: DES-20).");
+    expect(shown.message).not.toContain("input as Order");
+    expect(pi.sent).toEqual([]);
+    expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", findings: 0, baseline: { counts: [{ check: "DAT-6", old: 1, new: 0, drift: 1 }], notRecorded: ["DES-20"], baseRunFailed: [] } });
+  });
+
+  test("with no baseline every finding counts as new, and the developer is told so beside what blocks", async () => {
+    const { root, pi } = await recorded();
+    gitIn(root, "rm", "-q", ".zita/baseline.json");
+    write(root, "src/orders.ts", `${OLD}export const b = 1;\n`);
+
+    const result = await pi.stop();
+
+    expect(result?.continue).toBe(true);
+    expect(result!.entries[0]!.content).toContain("`input as Order`");
+    expect(pi.notifications.at(-1)!.message).toContain("The agent is sent back once to decide on each.\nNo baseline: there is no ");
+    expect(pi.notifications.at(-1)!.message).toContain("so every finding counts as new. `zita baseline` records what is already wrong.");
+  });
+});

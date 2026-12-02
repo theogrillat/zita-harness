@@ -2,6 +2,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Settler, Verdict } from "./disputes.ts";
 import type { CheckFinding, CodeSource } from "./findings.ts";
+import { loggedBaseline } from "./ratchet.ts";
 import type { CheckRun, Stage } from "./run.ts";
 
 /** The findings log's name inside zita's folder for one checkout. */
@@ -75,8 +76,10 @@ export async function logSettlement(dir: string, entry: LoggedSettlement, time =
 
 /**
  * Appends one run to the findings log in `dir`: a line for the run, so rates
- * can be computed, then a line per finding. Lives on the machine, never in the
- * repo.
+ * can be computed, then a line per finding. The run's line says what the
+ * baseline did: per check, how many findings are old, new and drift. Old
+ * findings, drift and the findings of a stale or unrecorded check get no line
+ * of their own. Lives on the machine, never in the repo.
  */
 export async function logRun(dir: string, entry: LoggedRun, time = new Date()): Promise<void> {
   const stamp = time.toISOString();
@@ -94,6 +97,7 @@ export async function logRun(dir: string, entry: LoggedRun, time = new Date()): 
       ...(entry.run.notTypeScript === undefined ? {} : { notTypeScript: entry.run.notTypeScript }),
       ...(entry.run.notReadInPython === undefined ? {} : { notReadInPython: entry.run.notReadInPython }),
       ...(entry.run.unjudged === undefined || entry.run.unjudged.length === 0 ? {} : { unjudged: entry.run.unjudged }),
+      ...(entry.run.baseline === undefined ? {} : { baseline: loggedBaseline(entry.run.baseline) }),
       findings: findings.length,
     },
     ...findings.map((finding: CheckFinding) => ({ type: "finding", time: stamp, stage: entry.stage, ...finding })),
