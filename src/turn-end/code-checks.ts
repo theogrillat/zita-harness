@@ -20,12 +20,11 @@ import { CHECK_FAILED, type CheckRun } from "./run.ts";
 import { blocks } from "../blocking.ts";
 import { lintKey, LintEngine, lintOff, lintRoleNotMapped, loadLint, matchingLint, ruffOf, type LintRule, type Ruff } from "../lint.ts";
 import { findMatches, loadRules, matchingRules, MAX_RULE_FINDINGS, ruleRoleNotMapped, type Rule } from "../rules.ts";
-import { placeOf, type RoleMap } from "../roles.ts";
+import type { RoleMap } from "../roles.ts";
 import { typeScriptOff } from "../code-scans/stack.ts";
 import { isLockfile, manifestsOf, readStack, STACK_FILE, typedProjects, type Stack, type TypedProject } from "../stack.ts";
 import { isTypeScriptFile, TYPE_CHECK, TypeCheck } from "../type-check.ts";
-import { isSource, locateTypeCommands, runTypeCommand, typeCheckReach, type CommandTypes } from "../type-command.ts";
-import { TOOL_MISSING } from "./findings.ts";
+import { locateTypeCommands, runTypeCommand, typeCheckReach, typeCommandsSkipped, type LocatedTypeCommand } from "../type-command.ts";
 
 /** What runs again at a gate: the applied rules and lint rules whose roles are mapped and linter found, and whether BLD-1 is applied. */
 export interface CodeChecks {
@@ -42,7 +41,7 @@ export interface CodeChecks {
    */
   types:
     | { kind: "not applied" }
-    | { kind: "applied"; typescript: { kind: "off"; reason: string } | { kind: "on"; projects: readonly TypedProject[] }; commands: readonly CommandTypes[] };
+    | { kind: "applied"; typescript: { kind: "off"; reason: string } | { kind: "on"; projects: readonly TypedProject[] }; commands: readonly LocatedTypeCommand[] };
   /** The repo's stack: its lockfiles and its npm manifests say when a change reaches every project. */
   stack: Stack;
 }
@@ -64,7 +63,7 @@ export async function loadCodeChecks(zitaDir: string, roles: RoleMap, applied: R
     lint,
     ruff: ruffOf(lintSet),
     lintOff: off,
-    types: applied.has(TYPE_CHECK.id) ? typesOf(stack, roles, await locateTypeCommands({ base: roles.base, stack, roles, env: process.env })) : { kind: "not applied" },
+    types: applied.has(TYPE_CHECK.id) ? typesOf(stack, roles, await locateTypeCommands({ stack, roles, env: process.env })) : { kind: "not applied" },
     stack,
   };
 }
@@ -72,7 +71,7 @@ export async function loadCodeChecks(zitaDir: string, roles: RoleMap, applied: R
 /** Why a TypeScript file is not type-checked where every project is in another language. */
 const NO_TYPESCRIPT = `no project is TypeScript in .zita/${STACK_FILE}`;
 
-function typesOf(stack: Stack, roles: RoleMap, commands: readonly CommandTypes[]): CodeChecks["types"] {
+function typesOf(stack: Stack, roles: RoleMap, commands: readonly LocatedTypeCommand[]): CodeChecks["types"] {
   const noTypeScript = typeScriptOff(stack, roles, NO_TYPESCRIPT);
   if (noTypeScript === null) return { kind: "applied", typescript: { kind: "on", projects: typedProjects(stack, roles) }, commands };
   // Why nothing at all is read, by the stack's settings; or, when a command checks a project, why no TypeScript is.
@@ -86,7 +85,7 @@ function typesOf(stack: Stack, roles: RoleMap, commands: readonly CommandTypes[]
  */
 export function typesNotRun(types: CodeChecks["types"]): string | null {
   if (types.kind === "not applied") return null;
-  const missing = types.commands.flatMap((command) => (command.kind === "off" && command.off.tag === TOOL_MISSING ? [command.off.reason] : []));
+  const missing = types.commands.flatMap((command) => (command.kind === "missing" ? [command.reason] : []));
   if (missing.length > 0) return missing.join("; ");
   return types.typescript.kind === "on" || types.commands.some((command) => command.kind === "ready") ? null : types.typescript.reason;
 }
@@ -105,29 +104,20 @@ const FIX = `${TYPE_CHECK.skill} › Fixing, not passing`;
  * on the change, each error it reports a finding. None when the change gives
  * the command nothing to run.
  */
-async function commandFindings(repo: Repo, roles: RoleMap, command: Extract<CommandTypes, { kind: "ready" }>, ran: Set<string>, limit: number): Promise<CheckFinding[]> {
+async function commandFindings(repo: Repo, roles: RoleMap, command: Extract<LocatedTypeCommand, { kind: "ready" }>, ran: Set<string>, limit: number): Promise<CheckFinding[]> {
   const files = await runTypeCommand(command, repo, roles);
   if (files === null) return [];
   ran.add(TYPE_CHECK.id);
-  const { name, checker } = command.project;
+  const where = `${command.command.checker}, ${command.project.name}`;
   const added = (path: string) => new Set(repo.addedLines.filter((line) => line.path === path).map((line) => line.line));
-  return files.flatMap(({ file, errors }) =>
-    changedFirst(errors, added(file), limit).map((error) =>
-      finding("types", TYPE_CHECK.id, "type check", file, error, `${TYPE_CHECK.name}: ${error.message.replaceAll("\n", " ")}${error.code === null ? "" : ` [${error.code}]`} (${checker}, ${name})`, FIX),
-    ),
-  );
-}
-
-/**
- * The projects a command would check where the type check is off, when the
- * change touched a file it would have read there: said, never silently skipped.
- */
-function typeCommandsOff(repo: Repo, roles: RoleMap, commands: readonly CommandTypes[]): { check: string; reason: string }[] {
-  const touched = repo.changedFiles.filter((file) => file.kind !== "deleted");
-  return commands.flatMap((command) => {
-    if (command.kind !== "off") return [];
-    const reads = touched.some((file) => isSource(command.language, file.path) && placeOf(roles, file.path).project === command.name);
-    return reads ? [{ check: TYPE_CHECK.id, reason: `type check: ${command.off.reason}` }] : [];
+  return files.flatMap(({ file, errors }) => {
+    // An error about the whole file has no line: it counts as on no changed line, and its finding names the file alone.
+    const hits = errors.map((error) => ({ error, line: error.line ?? 0, quote: error.quote }));
+    return changedFirst(hits, added(file), limit).map(({ error, ...hit }): CheckFinding => {
+      const message = `${TYPE_CHECK.name}: ${error.message.replaceAll("\n", " ")}${error.code === null ? "" : ` [${error.code}]`} (${where})`;
+      const { line: _line, ...unplaced } = finding("types", TYPE_CHECK.id, "type check", file, hit, message, FIX);
+      return error.line === null ? unplaced : { ...unplaced, line: error.line };
+    });
   });
 }
 
@@ -316,7 +306,8 @@ export async function runCodeChecks(repo: Repo, roles: RoleMap, checks: CodeChec
     else if (repo.changedFiles.some((file) => file.kind !== "deleted" && isTypeScriptFile(file.path))) unavailable.push({ check: TYPE_CHECK.id, reason: `type check: ${typescript.reason}` });
     // Each command on its own: one that did not run is a blocking finding that says so, and the others still run.
     for (const command of commands) if (command.kind === "ready") await guard("types", [TYPE_CHECK.id], () => commandFindings(repo, roles, command, ran, limit));
-    unavailable.push(...typeCommandsOff(repo, roles, commands));
+    // A project where the type check is off says so when the change would have run its command.
+    unavailable.push(...typeCommandsSkipped(commands, repo, roles).map((reason) => ({ check: TYPE_CHECK.id, reason: `type check: ${reason}` })));
   }
   return { ran: [...ran], roleNotMapped: [], unavailable, findings };
 }

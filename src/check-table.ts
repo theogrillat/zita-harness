@@ -16,7 +16,7 @@ import { JUDGED_CHECKS } from "./judged/run.ts";
 import type { Off, StagesHere } from "./turn-end/findings.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
 import { describeOrigin, TYPE_CHECK, type ProjectInfo, type TypedProblems, type TypeScriptOrigin } from "./type-check.ts";
-import { describeTypeCommands, typeCheckReach, typeCommandsFlagged, type TypeCommandState } from "./type-command.ts";
+import { describeTypeCommands, typeCheckReach, type ShownTypeCommand } from "./type-command.ts";
 import { describeZonesOff, zoneIsOn, zoneOf, type ZoneView } from "./zones.ts";
 
 /** What `/zita status` shows, and whether anything in it is flagged. */
@@ -70,7 +70,7 @@ function enforcement(
   narrowed: ReadonlyMap<string, StagesHere>,
   stack: Stack,
   languages: Languages,
-  typeCommands: readonly TypeCommandState[] | undefined,
+  typeCommands: readonly ShownTypeCommand[] | undefined,
 ): string {
   if (!manifest.applied.has(id)) return "off";
   const zone = zoneOf(id);
@@ -104,7 +104,7 @@ function enforcement(
   }
   if (id === TYPE_CHECK.id) {
     const reach = typeCheckReach(stack, roles, typeCommands);
-    names.push(tagged("type check", reach.off, blocks("types", [id], manifest.overrides), reach.skips.map((skip) => `; off in ${skip}`).join("")));
+    names.push(tagged("type check", reach.off, blocks("types", [id], manifest.overrides), reach.off === null ? reach.skips.map((skip) => `; off in ${skip}`).join("") : ""));
   }
   const turnEnd = TURN_END_CHECKS.find((check) => check.id === id);
   if (turnEnd !== undefined) {
@@ -152,7 +152,7 @@ export interface TypeCheckState {
   /** The stack's TypeScript projects that name a config that is not there, or a compiler that does not load. */
   problems: readonly TypedProblems[];
   /** The projects a command of the repo's checks, each with its checker's version on this machine, or why the type check is off there. */
-  commands: readonly TypeCommandState[];
+  commands: readonly ShownTypeCommand[];
 }
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
@@ -282,6 +282,6 @@ export function describeChecks(
     text: lines.join("\n"),
     flagged:
       manifest.flags.length > 0 ||
-      (thresholds !== null && (thresholds.flags.length > 0 || (thresholds.problem !== null && thresholds.problem !== "missing"))) || (manifest.problem !== null && manifest.problem !== "missing") || reviewers instanceof Error || rules.refused.length > 0 || lintInvalid || lint.refused.length > 0 || (roles.problem !== null && roles.problem !== "missing") || stackFlagged(stack) || (types !== null && (types.problems.length > 0 || typeCommandsFlagged(types.commands))),
+      (thresholds !== null && (thresholds.flags.length > 0 || (thresholds.problem !== null && thresholds.problem !== "missing"))) || (manifest.problem !== null && manifest.problem !== "missing") || reviewers instanceof Error || rules.refused.length > 0 || lintInvalid || lint.refused.length > 0 || (roles.problem !== null && roles.problem !== "missing") || stackFlagged(stack) || (types !== null && (types.problems.length > 0 || types.commands.some((command) => command.kind === "missing"))),
   };
 }

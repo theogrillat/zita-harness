@@ -265,8 +265,8 @@ describe("typeConfig and types.compiler in stack.json", () => {
     );
     expect(stack.flags).toEqual([
       "projects.web.typeConfig: must be a path from the project's root",
+      // `types` is read once: with one value of the wrong kind, none of it is read.
       "projects.web.types: compiler: must be a path from the project's root",
-      "projects.web.types.command: read only with types.checker, which names the checker it runs",
       "projects.api.typeConfig: read only when language is typescript",
       "projects.api.types.compiler: read only when language is typescript",
     ]);

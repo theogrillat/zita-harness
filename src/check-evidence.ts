@@ -24,7 +24,7 @@ import type { Stack } from "./stack.ts";
 import type { Off, StagesHere } from "./turn-end/findings.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
 import { TYPE_CHECK } from "./type-check.ts";
-import { typeCheckReach, type CommandTypes } from "./type-command.ts";
+import { typeCheckReach, type LocatedTypeCommand } from "./type-command.ts";
 
 /** One thing that would enforce a check ID here. */
 export interface Enforcer {
@@ -59,7 +59,7 @@ export interface Surroundings {
   /** The repo's stack: which role-map projects are TypeScript or Python, and what each is read with. */
   stack: Stack;
   /** The projects a command type-checks, as found on this machine; left out, they are read as the stack names them. */
-  typeCommands?: readonly CommandTypes[];
+  typeCommands?: readonly LocatedTypeCommand[];
 }
 
 const roleOff = (missing: readonly Role[]) => `role not mapped (needs ${missing.join(", ")})`;
@@ -97,7 +97,7 @@ export function gatherEvidence(where: Surroundings): Evidence[] {
     if (check.id === TYPE_CHECK.id) {
       const reach = typeCheckReach(stack, roles, where.typeCommands);
       zita("type check", reach.off);
-      if (reach.skips.length > 0) partly = `the type check is off in ${reach.skips.join("; ")}`;
+      if (reach.off === null && reach.skips.length > 0) partly = `the type check is off in ${reach.skips.join("; ")}`;
     }
 
     for (const [index, reviewer] of (where.reviewers ?? []).entries()) {
