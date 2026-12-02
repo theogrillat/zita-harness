@@ -4,10 +4,11 @@
  * with no rule of the repo's; the walls come from the role map. It reads the
  * projects `.zita/stack.json` says are TypeScript, each on its own, with the
  * first compiler config the stack names for it (`typeConfig`), so its path
- * aliases resolve. One reading serves FEA-1, FEA-6, ARC-1 and FEA-7.
+ * aliases resolve, and follows no import into the folders the stack says
+ * packages are installed in. One reading serves FEA-1, FEA-6, ARC-1 and FEA-7.
  */
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { realpath, writeFile } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
 import { z } from "zod";
 import { named, type Found, type TurnEndCheck } from "../findings.ts";
 import type { Layout } from "../layout.ts";
@@ -18,7 +19,7 @@ import { typeScriptOff } from "../../code-scans/stack.ts";
 import type { Off } from "../findings.ts";
 import { DEPENDENCY_CRUISER, locateBundled } from "../../tools.ts";
 import { isUnread, type Role, type RoleMap } from "../../roles.ts";
-import { typedProjects } from "../../stack.ts";
+import { installedFolders, notListed, typedProjects } from "../../stack.ts";
 
 const CruiseSchema = z.looseObject({
   modules: z.array(
@@ -35,17 +36,40 @@ export function readGraph(text: string): Graph {
   return readReport("dependency-cruiser", text, CruiseSchema);
 }
 
-/** How dependency-cruiser reads the code: no rules, type-only imports count, generated and built files left out. */
-const CRUISE_OPTIONS = {
-  forbidden: [],
-  options: {
-    doNotFollow: { path: "node_modules" },
-    exclude: { path: ["\\.gen\\.[^/]+$", "(^|/)dist/"] },
-    // A type import is still a dependency.
-    tsPreCompilationDeps: true,
-    enhancedResolveOptions: { exportsFields: ["exports"], conditionNames: ["import", "types", "default"] },
-  },
-};
+/**
+ * The folders the stack says packages are installed in, as dependency-cruiser
+ * meets them: from `base`, the folder holding `.zita/`, as listed, and as
+ * the real path of one that is a link, since it reads the graph by real paths.
+ */
+async function installedPaths(base: string, installed: readonly string[]): Promise<string[]> {
+  const paths = new Set(installed);
+  for (const folder of installed) {
+    const real = await realpath(join(base, folder)).catch(() => null);
+    if (real !== null) paths.add(relative(base, real).split(sep).join("/"));
+  }
+  paths.delete("");
+  return [...paths];
+}
+
+/**
+ * How dependency-cruiser reads the code: no rules, type-only imports count,
+ * and no import is followed into `installed`, the folders packages are
+ * installed in (`installedPaths`). No file is left out by its name: the files
+ * the role map says no check reads are taken out of the graph once it is read
+ * (`withoutUnread`).
+ */
+function cruiseOptions(installed: readonly string[]) {
+  const inside = installed.map((folder) => `^${folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(/|$)`);
+  return {
+    forbidden: [],
+    options: {
+      ...(inside.length === 0 ? {} : { doNotFollow: { path: inside } }),
+      // A type import is still a dependency.
+      tsPreCompilationDeps: true,
+      enhancedResolveOptions: { exportsFields: ["exports"], conditionNames: ["import", "types", "default"] },
+    },
+  };
+}
 
 /** The root of each project the stack says is TypeScript, with the compiler config its imports resolve with, both relative to the base. */
 function projectRoots(tools: Toolbox): { root: string; config: string }[] {
@@ -63,7 +87,9 @@ function graphs(tools: Toolbox): Promise<Graph[]> {
     const cruiser = await locateBundled(DEPENDENCY_CRUISER, tools.packageRoot);
     if (cruiser === null) throw new Error("dependency-cruiser is missing from zita's dependencies");
     const config = join(tools.scratch, "dependency-cruiser.cjs");
-    await writeFile(config, `module.exports = ${JSON.stringify(CRUISE_OPTIONS)};\n`);
+    // Every project read lists its folders, or the checks are off (`unavailable`).
+    const installed = await installedPaths(tools.base, installedFolders(tools.stack, tools.roles) ?? []);
+    await writeFile(config, `module.exports = ${JSON.stringify(cruiseOptions(installed))};\n`);
     const read: Graph[] = [];
     for (const { root, config: typeConfig } of projectRoots(tools)) {
       const run = await tools.exec(
@@ -222,10 +248,17 @@ function acrossGraphs(read: readonly Graph[], layout: Layout, find: (graph: Grap
   });
 }
 
-/** Off when the stack names no TypeScript project to read, with the setting to write; a missing dependency-cruiser is a missing tool. */
+/**
+ * Off when the stack names no TypeScript project to read, or when one it
+ * reads does not list its installed folders (every import into its packages
+ * would be followed), with the setting to write; a missing dependency-cruiser
+ * is a missing tool.
+ */
 async function unavailable(where: Pick<Toolbox, "packageRoot" | "stack" | "roles">): Promise<string | Off | null> {
   const off = typeScriptOff(where.stack, where.roles);
   if (off !== null) return { tag: off, reason: `the import graph is read in the projects .zita/stack.json says are TypeScript, and there is none: ${off}` };
+  const unset = notListed(where.stack, "installed", typedProjects(where.stack, where.roles).map((project) => project.name));
+  if (unset !== null) return unset;
   return (await locateBundled(DEPENDENCY_CRUISER, where.packageRoot)) === null ? "dependency-cruiser is missing from zita's dependencies. Reinstall zita" : null;
 }
 

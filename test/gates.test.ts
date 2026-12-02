@@ -197,8 +197,21 @@ const projects = [
   { name: "web", root: "apps/web", roles: { feature: { include: ["src/**"] } } },
   { name: "admin", root: "apps/admin", roles: { feature: { include: ["src/**"] } } },
 ];
-/** The stack: each of the three projects is TypeScript, read with the `tsconfig.json` at its root. */
-const typed = { "stack.json": typeScriptStack({ shared: "tsconfig.json", web: "tsconfig.json", admin: "tsconfig.json" }) };
+/**
+ * The stack: each of the three projects is TypeScript, read with the
+ * `tsconfig.json` at its root. With `manifests`, each lists the npm manifest
+ * at its root; `lockfiles` are the repo's lockfile globs.
+ */
+const stackOf = (lists: { manifests?: boolean; lockfiles?: string[] } = {}) => ({
+  "stack.json": JSON.stringify({
+    version: 1,
+    projects: Object.fromEntries(
+      projects.map(({ name }) => [name, { language: "typescript", typeConfig: "tsconfig.json", ...(lists.manifests === true ? { manifests: [{ path: "package.json", format: "npm" }] } : {}) }]),
+    ),
+    ...(lists.lockfiles === undefined ? {} : { files: { lockfiles: lists.lockfiles } }),
+  }),
+});
+const typed = stackOf({ manifests: true });
 
 describe("a type error outside pi", () => {
   test("in a second project, caused by a change to a shared package, stops the commit", () => {
@@ -213,6 +226,29 @@ describe("a type error outside pi", () => {
     expect(code).not.toBe(0);
     expect(stderr).toContain("zita stopped the commit: the checks found 1 blocking problem.");
     expect(stderr).toMatch(/- BLD-1 · No type errors: TS2322 .*\(TypeScript [\d.]+, apps\/web\/tsconfig\.json\) \(apps\/web\/src\/cart\.ts:3\) → quality-check › Fixing, not passing/);
+  });
+
+  test("a package is shared only through the manifests the stack lists: with none listed, a change to it reads its own project alone", () => {
+    const root = zitaRepo(["BLD-1"], stackOf(), twoProjects, projects);
+
+    // The same change as above; no listed manifest says the web app depends on the package.
+    write(root, "packages/shared/src/total.ts", "export function total(items: number[]): string {\n  return items.join(\",\");\n}\n");
+
+    expect(zita(root, "check", "commit")).toMatchObject({ code: 0 });
+  });
+
+  test("a change to a lockfile the stack lists reads every project; a lockfile it does not list is a file like any other", () => {
+    const files = { ...twoProjects, "apps/admin/src/panel.ts": "export const panel: number = 'one';\n", "deps/pins.lock": "one\n", "package-lock.json": "{}\n" };
+    const root = zitaRepo(["BLD-1"], stackOf({ lockfiles: ["deps/*.lock"] }), files, projects);
+
+    // No name is known to zita: this one is not on the list.
+    write(root, "package-lock.json", '{ "lockfileVersion": 3 }\n');
+    expect(zita(root, "check", "commit")).toMatchObject({ code: 0 });
+
+    write(root, "deps/pins.lock", "two\n");
+    const { code, stderr } = zita(root, "check", "commit");
+    expect(code).toBe(1);
+    expect(stderr).toContain("(apps/admin/src/panel.ts:1)");
   });
 
   test("in a project the change did not touch is not read when nothing shared changed", () => {

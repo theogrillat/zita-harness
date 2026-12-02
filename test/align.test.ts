@@ -7,6 +7,7 @@ import zita, { OPENED_MESSAGE } from "../src/index.ts";
 import { checkTools, describeTools, type Machine } from "../src/machine.ts";
 import { GENERATED_END, GENERATED_START, INITIAL_NOTES, notesOf } from "../src/onboarding.ts";
 import { SKILLS } from "../src/skills.ts";
+import { emptyStack, UNSET_PROJECT } from "../src/stack.ts";
 import { allApplied, loadExtension, makeContext, makeDir, makeRepo, write, writeRoles } from "./helpers.ts";
 import { mapOf } from "./turn-end/fake-repo.ts";
 
@@ -306,11 +307,16 @@ describe("onboarding.md", () => {
     expect(await stage({ version: 1, projects: { web: { language: "typescript", typeConfig: "tsconfig.json" }, api: { language: "python", runner: "pytest" } } })).toBe(
       "- The stack: not done: 1 entry flagged and ignored",
     );
-    expect(await stage({ version: 1, projects: { web: { language: "typescript", typeConfig: "tsconfig.json", tests: { command: ["bin/test", "{junit}"] } }, api: { language: "python" } } })).toBe(
+    const web = { language: "typescript", typeConfig: "tsconfig.json", tests: { command: ["bin/test", "{junit}"] } };
+    expect(await stage({ version: 1, projects: { web: { ...web, manifests: [], installed: [] }, api: { language: "python", manifests: [], installed: [".venv"] } }, files: { lockfiles: [] } })).toBe(
       "- The stack: done: 2 projects (web typescript, api python); not set: projects.api.tests",
     );
+    // The manifests, the installed folders and the lockfiles are listed while a project zita reads, or the repo, does not say them.
+    expect(await stage({ version: 1, projects: { web, api: { language: "python", manifests: [] } } })).toBe(
+      "- The stack: done: 2 projects (web typescript, api python); not set: projects.api.tests, projects.web.manifests, projects.web.installed, projects.api.installed, files.lockfiles",
+    );
     // An empty entry marks a project the developer has looked at, in a language zita does not read: the stage is done, and the language is still listed.
-    expect(await stage({ version: 1, projects: { web: { language: "typescript", typeConfig: "tsconfig.json" }, api: {} } })).toBe(
+    expect(await stage({ version: 1, projects: { web: { language: "typescript", typeConfig: "tsconfig.json", manifests: [], installed: [] }, api: {} }, files: { lockfiles: [] } })).toBe(
       "- The stack: done: 2 projects (web typescript); not set: projects.api.language, projects.web.tests, projects.api.tests",
     );
   });
@@ -436,7 +442,7 @@ describe("tool check", () => {
   /** The settings of a repo whose one test command runs `program`. */
   const testsOf = (base: string, program: string) => ({
     base,
-    stack: { file: "stack.json", problem: null, flags: [], code: {}, projects: new Map([["unit", { language: null, typeConfig: null, compiler: null, tests: { command: [program, "{junit}"] } }]]) },
+    stack: { ...emptyStack("/no-zita"), problem: null, projects: new Map([["unit", { ...UNSET_PROJECT, tests: { command: [program, "{junit}"] } }]]) },
     roles: mapOf([{ name: "unit", root: ".", roles: {} }]),
   });
 

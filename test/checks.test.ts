@@ -261,6 +261,35 @@ describe("/zita status", () => {
     expect(level).toBe("warning");
   });
 
+  test("names the setting to write on each check a missing list turns off, and lists each project's manifests and installed folders and the lockfiles", async () => {
+    const applied = Object.fromEntries(["CTX-1", "PRD-18", "SIM-1", "TST-21"].map((id) => [id, { status: "applied" }]));
+    const root = repoWith(JSON.stringify({ checks: applied }));
+    chmodSync(write(root, "bin/pytest", "#!/bin/sh\n"), 0o755);
+    writeRoles(root);
+    const tests = { command: ["bin/pytest", "--junitxml={junit}"] };
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { language: "python", tests } } }));
+
+    const unset = (await status(root)).message;
+
+    expect(row(unset, "CTX-1").at(-1)).toBe("turn-end check (off: not set in .zita/stack.json: files.lockfiles)");
+    expect(row(unset, "PRD-18").at(-1)).toBe("turn-end check (off: not set in .zita/stack.json: projects.app.manifests)");
+    expect(row(unset, "SIM-1").at(-1)).toBe("turn-end check (off: not set in .zita/stack.json: projects.app.manifests)");
+    expect(row(unset, "TST-21").at(-1)).toBe("push check (off: not set in .zita/stack.json: projects.app.installed)");
+    expect(unset).toContain("- CTX-1: not set in .zita/stack.json: files.lockfiles (run the stack stage of /zita align-harness)");
+    expect(unset).toContain("- TST-21: not set in .zita/stack.json: projects.app.installed (run the stack stage of /zita align-harness)");
+    expect(unset).toContain("- app: language python; tests bin/pytest --junitxml={junit} (the full suite, at push only); manifests not set; installed not set");
+    expect(unset).toContain("- files.lockfiles: not set");
+
+    const app = { language: "python", tests, manifests: [{ path: "pyproject.toml", format: "pep621" }], installed: [".venv"] };
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app }, files: { lockfiles: ["uv.lock"] } }));
+
+    const set = (await status(root)).message;
+
+    for (const id of ["CTX-1", "PRD-18", "TST-21"]) expect(row(set, id).at(-1), id).not.toContain("off");
+    expect(set).toContain("; manifests pyproject.toml (pep621); installed .venv");
+    expect(set).toContain("- files.lockfiles: uv.lock");
+  });
+
   test("without checks.json every ID has no status and is flagged", async () => {
     const root = repoWith(null);
     const { message, level } = await status(root);

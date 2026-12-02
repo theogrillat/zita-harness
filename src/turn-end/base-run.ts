@@ -24,7 +24,9 @@ import { dirname, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { entryKey } from "../baseline.ts";
 import { runBaselineChecks, type BaselinePlace } from "../baseline-run.ts";
-import { linkPackages } from "../gates/scratch-tree.ts";
+import { installedIn, linkInstalled } from "../gates/scratch-tree.ts";
+import { readRoleMap } from "../roles.ts";
+import { readStack } from "../stack.ts";
 import { identityOf, type CheckFinding } from "./findings.ts";
 import type { AtBase, BaseFinding, BaseRunner } from "./ratchet.ts";
 
@@ -129,8 +131,9 @@ async function removeLeftBehind(stateDir: string, now = Date.now()): Promise<voi
 /**
  * Runs `use` on a copy of `commit`: a git repo of its own in zita's folder
  * for the checkout, holding that commit's files, the `.zita/` of the working
- * tree in place of the commit's, and links to the working tree's installed
- * packages. It reads the objects of the repo at `gitRoot` and writes nothing
+ * tree in place of the commit's, and links to the folders that `.zita/` says
+ * packages are installed in (`projects.<p>.installed`), as the push gates'
+ * copy has them. It reads the objects of the repo at `gitRoot` and writes nothing
  * there. The copy is removed after, whatever `use` did.
  */
 export async function withBaseTree<T>({ gitRoot, zitaDir, stateDir }: BaselinePlace, commit: string, use: (copy: BaselinePlace) => Promise<T>): Promise<T> {
@@ -152,7 +155,8 @@ export async function withBaseTree<T>({ gitRoot, zitaDir, stateDir }: BaselinePl
       await rm(copyZita, { recursive: true, force: true });
       await mkdir(dirname(copyZita), { recursive: true });
       await cp(zitaDir, copyZita, { recursive: true });
-      await linkPackages(gitRoot, root, git(root, ["ls-files", "-z"]).split("\0").filter((path) => path !== ""));
+      const roles = await readRoleMap(zitaDir);
+      await linkInstalled(gitRoot, root, installedIn(gitRoot, dirname(zitaDir), await readStack(zitaDir, roles), roles));
       return await use({ gitRoot: root, zitaDir: copyZita, stateDir });
     });
   } finally {

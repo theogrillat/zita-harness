@@ -61,14 +61,13 @@ export function failedTests(cases: readonly TestCase[]): Found[] {
 /**
  * Code a test is expected to run: code that plays a role. Registries only
  * wire things together, and adapters are the seam the tests replace with a
- * fake, so their real side cannot run in a test. Tests and config files are
- * not asked either. Code is what zita parses, and any file the coverage
- * report measures.
+ * fake, so their real side cannot run in a test. Tests are not asked either.
+ * No config file is known by its name: one that plays no role is not asked.
+ * Code is what zita parses, and any file the coverage report measures.
  */
 function mustBeCovered(path: string, layout: Layout, coverage: LineCoverage): boolean {
   return (
     (isSourceFile(path) || coverage.has(path)) &&
-    !/(^|\/)[^/]+\.config\.[^/]+$/.test(path) &&
     layout.playsAnyRole(path) &&
     !layout.plays(path, "test") &&
     !layout.plays(path, "registry") &&

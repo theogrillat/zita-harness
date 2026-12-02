@@ -36,11 +36,13 @@ export async function readReportFile<Schema extends z.ZodType>(tool: string, fil
   return readReport(tool, text, schema);
 }
 
-const GENERATED = /\.gen\.[^/]+$/;
-
-/** Code files the scans read: JavaScript and TypeScript, generated files and type declarations left out. */
+/**
+ * Code files the scans read: JavaScript and TypeScript, type declarations left
+ * out. No generated file is known by its name: the role map's `unread` list
+ * says which files no check reads.
+ */
 export function isCodeFile(path: string): boolean {
-  return /\.[cm]?[jt]sx?$/.test(path) && !/\.d\.[cm]?ts$/.test(path) && !GENERATED.test(path);
+  return /\.[cm]?[jt]sx?$/.test(path) && !/\.d\.[cm]?ts$/.test(path);
 }
 
 /**
@@ -52,7 +54,7 @@ export function isSourceFile(path: string): boolean {
   return isCodeFile(path) || isPythonFile(path);
 }
 
-/** Python source, generated files and stubs (`.pyi`) left out. */
+/** Python source, stubs (`.pyi`) left out. */
 export function isPythonFile(path: string): boolean {
-  return /\.py$/.test(path) && !GENERATED.test(path);
+  return /\.py$/.test(path);
 }

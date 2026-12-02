@@ -8,10 +8,10 @@
  * the same rule reader and lint mapping. Rules and lint read the files the
  * change touched. The type check reads the whole project of each changed
  * file, among the configs `.zita/stack.json` names, and every one of them when
- * the change touches a shared package, a compiler config or a lockfile. The
- * LLM reviewers never run here.
+ * the change touches a shared package, a compiler config or a lockfile the
+ * stack lists. The LLM reviewers never run here.
  */
-import { basename, dirname, join, relative } from "node:path";
+import { basename, join, posix, relative } from "node:path";
 import { flaggedCode, named, type CheckFinding, type CodeSource } from "./findings.ts";
 import type { Repo } from "./repo.ts";
 import { CHECK_FAILED, type CheckRun } from "./run.ts";
@@ -20,7 +20,7 @@ import { lintKey, LintEngine, lintOff, lintRoleNotMapped, loadLint, matchingLint
 import { findMatches, loadRules, matchingRules, MAX_RULE_FINDINGS, ruleRoleNotMapped, type Rule } from "../rules.ts";
 import type { RoleMap } from "../roles.ts";
 import { typeScriptOff } from "../code-scans/stack.ts";
-import { readStack, typedProjects, type Stack, type TypedProject } from "../stack.ts";
+import { isLockfile, manifestsOf, readStack, typedProjects, type Stack, type TypedProject } from "../stack.ts";
 import { isTypeScriptFile, TYPE_CHECK, TypeCheck } from "../type-check.ts";
 
 /** What runs again at a gate: the applied rules and lint rules whose roles are mapped and linter found, and whether BLD-1 is applied. */
@@ -33,6 +33,8 @@ export interface CodeChecks {
   lintOff: readonly { rule: LintRule; reason: string }[];
   /** Whether BLD-1 is applied, and what it reads: the projects the stack says are TypeScript, or why it reads none. */
   types: { kind: "not applied" } | { kind: "off"; reason: string } | { kind: "on"; projects: readonly TypedProject[] };
+  /** The repo's stack: its lockfiles and its npm manifests say when a change reaches every project. */
+  stack: Stack;
 }
 
 /** Reads the repo's rules and lint mapping through the per-edit readers, keeping what may run. */
@@ -53,6 +55,7 @@ export async function loadCodeChecks(zitaDir: string, roles: RoleMap, applied: R
     ruff: ruffOf(lintSet),
     lintOff: off,
     types: typesOf(applied.has(TYPE_CHECK.id), stack, roles),
+    stack,
   };
 }
 
@@ -136,19 +139,22 @@ async function lintFindings(repo: Repo, roles: RoleMap, { lint: rules, ruff }: C
   }
 }
 
-const LOCKFILES = new Set(["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"]);
 const COMPILER_CONFIG = /^(tsconfig.*|jsconfig)\.json$/;
 const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] as const;
 
-/** The folders of the repo's packages that another of its packages depends on, relative to the base. */
-function sharedPackages(repo: Repo): string[] {
-  const packages = repo.files
-    .filter((path) => basename(path) === "package.json")
-    .flatMap((path) => {
+/**
+ * The folders of the repo's packages that another of its packages depends on,
+ * relative to the base, read from the npm manifests the stack lists. A
+ * manifest it does not list shares nothing.
+ */
+function sharedPackages(repo: Repo, stack: Stack, roles: RoleMap): string[] {
+  const packages = manifestsOf(stack, roles)
+    .filter((manifest) => manifest.format === "npm")
+    .flatMap(({ path }) => {
       try {
         const data = JSON.parse(repo.read(path) ?? "") as Record<string, unknown>;
         const depends = DEPENDENCY_FIELDS.flatMap((field) => Object.keys((data[field] as Record<string, unknown> | undefined) ?? {}));
-        return [{ dir: dirname(path), name: typeof data["name"] === "string" ? data["name"] : null, depends }];
+        return [{ dir: posix.dirname(path), name: typeof data["name"] === "string" ? data["name"] : null, depends }];
       } catch {
         return [];
       }
@@ -166,23 +172,24 @@ function within(path: string, dir: string): boolean {
 /**
  * The projects the type check reads: the project of each changed file, and
  * every project the stack names (with those they reference) when the change
- * touches a lockfile, a compiler config, a package another one depends on, or
- * a project another references.
+ * touches a lockfile the stack lists, a compiler config, a package another one
+ * depends on, or a project another references.
  */
-function projectsToCheck(repo: Repo, base: string, types: TypeCheck): string[] {
+function projectsToCheck(repo: Repo, roles: RoleMap, types: TypeCheck, stack: Stack): string[] {
+  const { base } = roles;
   const all = types.withReferences(types.named);
-  const shared = sharedPackages(repo);
+  const shared = sharedPackages(repo, stack, roles);
   const changed = repo.changedFiles.map((file) => file.path);
   const own = new Set(changed.flatMap((path) => types.projectsOf(join(base, path))));
   // A config the stack names, or one they reference, counts as a compiler config whatever its name.
   const configs = new Set(all);
   const everything =
-    changed.some((path) => LOCKFILES.has(basename(path)) || COMPILER_CONFIG.test(basename(path)) || configs.has(join(base, path)) || shared.some((dir) => within(path, dir))) ||
+    changed.some((path) => isLockfile(stack, path) || COMPILER_CONFIG.test(basename(path)) || configs.has(join(base, path)) || shared.some((dir) => within(path, dir))) ||
     [...own].some((config) => types.referencedBy(config, all).length > 0);
   return everything ? [...new Set([...all, ...own])] : [...own];
 }
 
-function typeFindings(repo: Repo, roles: RoleMap, projects: readonly TypedProject[], given: TypeCheck | undefined, ran: Set<string>, limit: number): CheckFinding[] {
+function typeFindings(repo: Repo, roles: RoleMap, projects: readonly TypedProject[], given: TypeCheck | undefined, ran: Set<string>, limit: number, stack: Stack): CheckFinding[] {
   const { base } = roles;
   // The session's type check is reused only while it reads the stack as it is now.
   const reused = given?.reads(roles, projects) === true ? given : undefined;
@@ -192,7 +199,7 @@ function typeFindings(repo: Repo, roles: RoleMap, projects: readonly TypedProjec
     // A config the stack names and that cannot be read is said, never skipped: nothing was checked with it.
     const unreadable = types.named.filter((config) => types.filesIn(config) === null).map((config) => relative(base, config));
     if (unreadable.length > 0) throw new Error(`${unreadable.join(", ")} cannot be read: fix typeConfig in .zita/stack.json`);
-    return projectsToCheck(repo, base, types).flatMap((config) => {
+    return projectsToCheck(repo, roles, types, stack).flatMap((config) => {
       const result = types.checkProject(config);
       if (result === null) return [];
       ran.add(TYPE_CHECK.id);
@@ -242,7 +249,7 @@ export async function runCodeChecks(repo: Repo, roles: RoleMap, checks: CodeChec
   if (checks.rules.length > 0) await guard("rule", checks.rules.map((rule) => rule.check.id), () => ruleFindings(repo, roles, checks.rules, ran, limit));
   if (checks.lint.length > 0) await guard("lint", checks.lint.map((rule) => rule.check.id), () => lintFindings(repo, roles, checks, ran, limit));
   const typed = checks.types;
-  if (typed.kind === "on") await guard("types", [TYPE_CHECK.id], () => typeFindings(repo, roles, typed.projects, types, ran, limit));
+  if (typed.kind === "on") await guard("types", [TYPE_CHECK.id], () => typeFindings(repo, roles, typed.projects, types, ran, limit, checks.stack));
   // A type check with no project to read says so when the change touched a file it would have read.
   const typesDidNotRun = typed.kind === "off" && repo.changedFiles.some((file) => file.kind !== "deleted" && isTypeScriptFile(file.path));
   const unavailable = [...unavailableLint(repo, roles, checks.lintOff), ...(typesDidNotRun ? [{ check: TYPE_CHECK.id, reason: `type check: ${typed.reason}` }] : [])];
