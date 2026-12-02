@@ -84,6 +84,38 @@ describe("the run on the base commit", () => {
     expect(answers.get("DAT-6")).toEqual({ kind: "ran", findings: [{ file: "src/orders.ts", subjectHash: hashOf("input as Order"), count: 1 }] });
   });
 
+  test("reads the copy through the stack: a TypeScript project with its named typeConfig, and a Python one, in the code scans and the type check", async () => {
+    const gitRoot = makeDir();
+    git(gitRoot, "init", "-q");
+    write(gitRoot, ".zita/zita.json", '{"version":1}');
+    write(gitRoot, ".zita/checks.json", JSON.stringify({ checks: { "DAT-1": { status: "applied" }, "TST-13": { status: "applied" }, "BLD-1": { status: "applied" } } }));
+    writeRoles(gitRoot, [
+      { name: "web", root: "web", roles: { core: { include: ["src/**"] } } },
+      { name: "api", root: "api", roles: { core: { include: ["app/**"] }, test: { include: ["tests/**"] } } },
+    ]);
+    write(gitRoot, ".zita/stack.json", JSON.stringify({ version: 1, projects: { web: { language: "typescript", typeConfig: "config/tsconfig.app.json" }, api: { language: "python" } }, code: { testCalls: ["test"] } }));
+    write(gitRoot, "web/config/tsconfig.app.json", JSON.stringify({ compilerOptions: { strict: true, noEmit: true, types: [] }, include: ["../src"] }));
+    write(gitRoot, "web/src/panel.ts", 'export interface Panel { open: boolean; busy: boolean; error: "x" | null }\nexport const n: number = "one";\n');
+    const setup = Array.from({ length: 9 }, (_, index) => `    value${String(index)} = ${String(index)}`).join("\n");
+    write(gitRoot, "api/tests/test_clock.py", `def test_now():\n${setup}\n    assert True\n`);
+    git(gitRoot, "add", "-A");
+    git(gitRoot, "commit", "-qm", "start");
+    const place = { gitRoot, zitaDir: join(gitRoot, ".zita"), stateDir: makeDir("zita-state-") };
+    // The working tree is clean now: what is found comes from the base commit.
+    write(gitRoot, "web/src/panel.ts", "export const n = 1;\n");
+    write(gitRoot, "api/tests/test_clock.py", "def test_now():\n    assert True\n");
+
+    const answers = await baseRunner({ ...place, commit: () => git(gitRoot, "rev-parse", "HEAD"), fingerprint: () => "f1" })(["DAT-1", "TST-13", "BLD-1"]);
+
+    const filesOf = (check: string) => {
+      const answer = answers.get(check);
+      return answer?.kind === "ran" ? answer.findings.map((finding) => finding.file) : answer;
+    };
+    expect(filesOf("DAT-1")).toEqual(["web/src/panel.ts"]);
+    expect(filesOf("TST-13")).toEqual(["api/tests/test_clock.py"]);
+    expect(filesOf("BLD-1")).toEqual(["web/src/panel.ts"]);
+  });
+
   test("a check runs there once per base commit and fingerprint: the next ask reads what was kept", async () => {
     const place = repo();
     const run = (fingerprint: string, commit = place.commit) => baseRunner({ ...place, commit: () => commit, fingerprint: () => fingerprint })(["DAT-6"]);
