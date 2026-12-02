@@ -484,6 +484,55 @@ describe("zita baseline, with a type command", () => {
     expect(result.code).toBe(0);
   });
 
+  describe("with the checker's program in a virtual environment, a folder git ignores", () => {
+    /**
+     * A repo whose mypy sits in `api/.venv/bin`, with a baseline recorded
+     * clean, then an error a teammate merged without the checks, then a
+     * branch whose change touches the same file. The finding is not in the
+     * baseline and its code is at the base commit, so only a run of the
+     * command there can tell drift from new. `installed` is what the
+     * project lists, or nothing when undefined.
+     */
+    function driftRepo(installed: string[] | undefined): string {
+      const api = { language: "python", types: { checker: "mypy", command: [".venv/bin/mypy", "-O", "json", "{files}"] }, ...(installed === undefined ? {} : { installed }) };
+      const root = zitaRepo(JSON.stringify({ version: 1, projects: { api } }), { ".gitignore": ".venv\n" });
+      chmodSync(write(root, "api/.venv/bin/mypy", `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`), 0o755);
+      expect(git(root, "status", "--short").stdout).toBe("");
+      expect(zita(root, "baseline").stdout).toContain("- BLD-1 No type errors: nothing\n");
+      git(root, "add", ".");
+      git(root, "commit", "-qm", "baseline", "--no-verify");
+      write(root, "api/app/clock.py", BROKEN);
+      git(root, "add", ".");
+      git(root, "commit", "-qm", "a teammate's error", "--no-verify");
+      git(root, "switch", "-qc", "work");
+      write(root, "api/app/clock.py", `${BROKEN}\n\ndef tock() -> int:\n    return 2\n`);
+      return root;
+    }
+
+    test("listed in installed, the folder is linked into the copy of the base commit: BLD-1 runs there, and a teammate's error is drift", () => {
+      const root = driftRepo([".venv"]);
+
+      const result = zita(root, "check", "commit");
+
+      expect(result.stdout).toContain("zita: drift, never blocking (1 finding).");
+      expect(result.stdout).toContain("(mypy, api) (api/app/clock.py:5)");
+      expect(result.stdout + result.stderr).not.toContain("could not run on the base commit");
+      expect(result.code).toBe(0);
+    });
+
+    test("not listed, the copy does not hold the program: BLD-1 could not run on the base commit, the gate says so, and the error counts as new", () => {
+      const root = driftRepo(undefined);
+
+      const result = zita(root, "check", "commit");
+
+      expect(result.stdout + result.stderr).toContain("zita: 1 check could not run on the base commit, so drift cannot be told from new there: what the baseline does not hold counts as new.");
+      expect(result.stdout + result.stderr).toMatch(/- BLD-1: .*the type command of api: its program \.venv\/bin\/mypy is not found at /);
+      expect(result.stdout).not.toContain("zita: drift, never blocking");
+      expect(result.stderr).toContain("(mypy, api) (api/app/clock.py:5)");
+      expect(result.code).toBe(1);
+    });
+  });
+
   test("does not record the type check as clean where its command's program is missing, or where no type command is set", () => {
     const missing = zitaRepo(pythonStack({ checker: "mypy", command: [".venv/bin/mypy", "-O", "json", "."] }));
     expect(zita(missing, "baseline").stdout).toContain(
