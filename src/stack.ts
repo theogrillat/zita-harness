@@ -271,10 +271,21 @@ export function typeConfigsFor(typed: readonly TypedProject[], project: string |
   return typed.find((each) => each.name === project)?.configs ?? [];
 }
 
+/**
+ * The setting whose absence keeps `project` from being read in a language:
+ * its `language`, or, for a TypeScript project, its `typeConfig`. Null when
+ * neither is missing.
+ */
+export function missingSetting(stack: Stack, project: string): string | null {
+  const entry = stack.projects.get(project);
+  if (entry === undefined || entry.language === null) return `projects.${project}.language`;
+  return entry.language === TYPED && entry.typeConfig === null ? `projects.${project}.typeConfig` : null;
+}
+
 /** Why `projects` are not read as TypeScript: the settings to write, or that the file is invalid. */
 export function notTypeScript(stack: Stack, projects: readonly string[]): { tag: string; reason: string } {
-  if (invalid(stack) !== null) return { tag: `${STACK_FILE} is invalid`, reason: `${STACK_FILE} is invalid: ${stack.problem ?? ""}` };
-  return notSet(projects.map((name) => `projects.${name}.${stack.projects.get(name)?.language === TYPED ? "typeConfig" : "language"}`).join(", "));
+  if (stack.problem !== null && stack.problem !== "missing") return { tag: `${STACK_FILE} is invalid`, reason: `${STACK_FILE} is invalid: ${stack.problem}` };
+  return notSet(projects.flatMap((name) => missingSetting(stack, name) ?? []).join(", "));
 }
 
 /** Which projects a language's tools read: the ones the stack names, or none, with why. */

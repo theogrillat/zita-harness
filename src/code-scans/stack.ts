@@ -4,10 +4,9 @@
  */
 import type { CodeSettings } from "../config.ts";
 import type { RoleMap } from "../roles.ts";
-import { notTypeScript, type Stack } from "../stack.ts";
-import { codeSettings } from "../config.ts";
-import { pythonProjects, type Reach, reachOf, withPython } from "./python.ts";
-import { projectsNotTypeScript, withTypeScript } from "./typescript.ts";
+import { notTypeScript, projectsNamed, typedProjects, type Stack } from "../stack.ts";
+import { type Reach, reachOf, withPython } from "./python.ts";
+import { withTypeScript } from "./typescript.ts";
 
 /** The code settings with the stack's TypeScript and Python projects. Without them, no file is read in that language. */
 export function withStack(settings: CodeSettings, stack: Stack, roles: RoleMap): CodeSettings {
@@ -23,8 +22,9 @@ export interface Languages {
 
 /** Which role-map projects the stack leaves unread as TypeScript, and which it says are Python. */
 export function languagesOf(stack: Stack, roles: RoleMap): Languages {
-  const read = withStack(codeSettings(null), stack, roles);
-  return { projects: roles.projects.length, notTypeScript: projectsNotTypeScript(roles, read), python: pythonProjects(read) };
+  const typed = new Set(typedProjects(stack, roles).map((project) => project.name));
+  const names = roles.projects.map((project) => project.name);
+  return { projects: names.length, notTypeScript: names.filter((name) => !typed.has(name)), python: projectsNamed(stack, "python") };
 }
 
 /** Where check `id` reads among the projects. */

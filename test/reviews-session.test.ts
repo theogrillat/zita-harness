@@ -1434,6 +1434,18 @@ describe("type errors on each edit", () => {
     expect(await checked(named)).toContain(`(zita's own: types.compiler ${join(named, "node_modules/typescript")} could not be loaded, `);
   });
 
+  test("/zita status says, before any edit, a compiler the stack names that does not load and a config it names that is not there", async () => {
+    const root = typedRepo(undefined, undefined, { language: "typescript", typeConfig: ["tsconfig.json", "tsconfig.test.json"], types: { compiler: "vendor/typescript" } });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+
+    const text = await status(pi);
+
+    expect(text).toContain("- app: typeConfig tsconfig.test.json is not found: nothing is read with it. Fix it in .zita/stack.json.");
+    expect(text).toContain("- app: types.compiler vendor/typescript could not be loaded: zita's own TypeScript checks the project. Install it, or fix it in .zita/stack.json.");
+    expect(pi.notifications.at(-1)!.level).toBe("warning");
+  });
+
   test("the project is the config typeConfig names, wherever it sits and whatever its name; a tsconfig.json nobody names is not read", async () => {
     const root = typedRepo(undefined, { compilerOptions: { strict: false, noEmit: true, types: [] }, include: ["src"] }, { language: "typescript", typeConfig: "config/tsconfig.strict.json" });
     write(root, "config/tsconfig.strict.json", JSON.stringify({ compilerOptions: { strict: true, noEmit: true, types: [] }, include: ["../src"] }));

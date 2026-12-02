@@ -3,7 +3,7 @@
  * temporary git repo with a `.zita/`.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import zita from "../src/index.ts";
@@ -467,6 +467,23 @@ describe("the judge settles disputes at turn end", () => {
     expect(back?.continue).toBe(true);
     expect(back!.entries[0]!.content).toContain("Upheld by the person on");
     expect(judge.questions()).toEqual([]);
+  });
+
+  test("a stack written during the session is read at turn end: the type check does not go on with the one the session started with", async () => {
+    const root = repoFor(["BLD-1"]);
+    const stack = readFileSync(join(root, ".zita/stack.json"), "utf8");
+    rmSync(join(root, ".zita/stack.json"));
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/count.ts", 'export const count: number = "one";\n');
+    // No stack yet: the type check has no project to read, and nothing blocks.
+    expect(await pi.stop()).toBeUndefined();
+
+    write(root, ".zita/stack.json", stack);
+    write(root, "src/count.ts", 'export const count: number = "two";\n');
+    const back = await pi.stop();
+    expect(back?.continue).toBe(true);
+    expect(back!.entries[0]!.content).toContain("src/count.ts:1 BLD-1 · No type errors: TS2322");
   });
 
   test("a judge that cannot answer leaves the dispute open, and the developer is told", async () => {

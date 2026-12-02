@@ -1,13 +1,15 @@
 import { readdir, rm, rmdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { type ImportDeclaration, Node, type SourceFile, SyntaxKind } from "ts-morph";
 import { type Code, loadCode } from "../code-scans/code.ts";
-import { named, type Found, type TurnEndCheck } from "../turn-end/findings.ts";
+import { named, type Found, type Off, type TurnEndCheck } from "../turn-end/findings.ts";
 import type { Layout } from "../turn-end/layout.ts";
 import type { Repo } from "../turn-end/repo.ts";
-import type { Toolbox } from "../turn-end/toolbox.ts";
+import type { Toolbox, Where } from "../turn-end/toolbox.ts";
+import { typeScriptOff } from "../code-scans/stack.ts";
 import { typedProjects } from "../stack.ts";
 import { binOf, locateBundled, type BundledTool } from "../tools.ts";
+import { TypeCheck } from "../type-check.ts";
 import { noRunner, oneAtATime, PUSH, runVitestIn } from "./common.ts";
 import { type ScratchTree, withScratchTree } from "./scratch-tree.ts";
 
@@ -149,20 +151,30 @@ export function readTypeErrors(output: string): string[] {
   });
 }
 
+/** The configs of the copy a project is built from: those the stack names for it, and the projects they reference, from the copy's base. */
+function configsIn(tree: ScratchTree, tools: Toolbox, project: ReturnType<typeof typedProjects>[number]): string[] {
+  const types = new TypeCheck({ ...tools.roles, base: tree.base }, [project]);
+  try {
+    return types.withReferences(types.named).map((config) => relative(tree.base, config));
+  } finally {
+    types.dispose();
+  }
+}
+
 /**
  * Type-checks, in the copy, every compiler config `.zita/stack.json` names
- * (`typeConfig`), each with its project's own compiler (`types.compiler`),
- * else zita's.
+ * (`typeConfig`) and the projects they reference, each with its project's own
+ * compiler (`types.compiler`), else zita's.
  */
 async function typeErrors(tree: ScratchTree, tools: Toolbox): Promise<string[]> {
   const own = await locateBundled(TYPESCRIPT, tools.packageRoot);
   const errors: string[] = [];
   const checked = new Set<string>();
   for (const project of typedProjects(tools.stack, tools.roles)) {
-    const named = project.compiler === null ? null : await binOf(join(tree.base, project.compiler), TYPESCRIPT.bin);
-    const tsc = named ?? own;
+    const projectTsc = project.compiler === null ? null : await binOf(join(tree.base, project.compiler), TYPESCRIPT.bin);
+    const tsc = projectTsc ?? own;
     if (tsc === null) throw new Error("no TypeScript compiler found: zita's own is missing from its dependencies. Reinstall zita");
-    for (const config of project.configs.filter((each) => !checked.has(each))) {
+    for (const config of configsIn(tree, tools, project).filter((each) => !checked.has(each))) {
       checked.add(config);
       const run = await tools.exec(process.execPath, [tsc, "--noEmit", "--pretty", "false", "--project", config, ...LEFTOVERS_ALLOWED], tree.base);
       if (run.error !== undefined) throw new Error(`tsc did not start: ${run.error}`);
@@ -170,6 +182,13 @@ async function typeErrors(tree: ScratchTree, tools: Toolbox): Promise<string[]> 
     }
   }
   return errors;
+}
+
+/** Off when the stack names no TypeScript project: with nothing to type-check, deleting a feature would prove nothing. Else off without the runner. */
+async function unavailable(where: Where): Promise<Off | null> {
+  const off = typeScriptOff(where.stack, where.roles);
+  if (off !== null) return { tag: off, reason: `this check type-checks a copy of the repo with the feature deleted, and .zita/stack.json names no TypeScript project to check: ${off}` };
+  return noRunner(where);
 }
 
 /** What stops working once the feature is gone, in a few words. Null when nothing does. */
@@ -195,7 +214,7 @@ export const deleteTheFeatureCheck: TurnEndCheck = {
   id: "FEA-4",
   roles: ["feature", "registry"],
   stages: PUSH,
-  unavailable: noRunner,
+  unavailable,
   async run(repo, layout, tools) {
     const present = new Set(layout.featureNames(repo.files));
     const touched = layout.featureNames(repo.changedFiles.map((file) => file.path)).filter((feature) => present.has(feature));

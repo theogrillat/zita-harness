@@ -15,7 +15,7 @@ import { describeStack, notTypeScript, stackFlagged, type Stack } from "./stack.
 import { JUDGED_CHECKS } from "./judged/run.ts";
 import type { Off, StagesHere } from "./turn-end/findings.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
-import { describeOrigin, TYPE_CHECK, type ProjectInfo, type TypeScriptOrigin } from "./type-check.ts";
+import { describeOrigin, TYPE_CHECK, type ProjectInfo, type TypedProblems, type TypeScriptOrigin } from "./type-check.ts";
 import { describeZonesOff, zoneIsOn, zoneOf, type ZoneView } from "./zones.ts";
 
 /** What `/zita status` shows, and whether anything in it is flagged. */
@@ -144,6 +144,8 @@ export interface TypeCheckState {
   /** The TypeScript a project is checked with when the stack names no compiler for it. */
   own: TypeScriptOrigin;
   projects: readonly ProjectInfo[];
+  /** The stack's TypeScript projects that name a config that is not there, or a compiler that does not load. */
+  problems: readonly TypedProblems[];
 }
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
@@ -152,6 +154,10 @@ function describeTypes(types: TypeCheckState, root: string): string[] {
   const lines = [
     `Type check (${TYPE_CHECK.id}): each project is read with the configs its typeConfig names in .zita/stack.json, and checked with the TypeScript its types.compiler names, else zita's own (TypeScript ${types.own.version}, ${types.own.path}).`,
   ];
+  for (const project of types.problems) {
+    for (const config of project.missingConfigs) lines.push(`- ${project.name}: typeConfig ${config} is not found: nothing is read with it. Fix it in .zita/stack.json.`);
+    if (project.unloadable !== null) lines.push(`- ${project.name}: types.compiler ${project.unloadable} could not be loaded: zita's own TypeScript checks the project. Install it, or fix it in .zita/stack.json.`);
+  }
   if (types.projects.length === 0) lines.push("No TypeScript project loaded in this session yet: the first edit in a project loads it.");
   for (const project of types.projects) {
     const loads = project.loads === 1 ? "loaded once" : `loaded ${String(project.loads)} times`;
@@ -268,6 +274,6 @@ export function describeChecks(
     text: lines.join("\n"),
     flagged:
       manifest.flags.length > 0 ||
-      (thresholds !== null && (thresholds.flags.length > 0 || (thresholds.problem !== null && thresholds.problem !== "missing"))) || (manifest.problem !== null && manifest.problem !== "missing") || reviewers instanceof Error || rules.refused.length > 0 || lintInvalid || lint.refused.length > 0 || (roles.problem !== null && roles.problem !== "missing") || stackFlagged(stack),
+      (thresholds !== null && (thresholds.flags.length > 0 || (thresholds.problem !== null && thresholds.problem !== "missing"))) || (manifest.problem !== null && manifest.problem !== "missing") || reviewers instanceof Error || rules.refused.length > 0 || lintInvalid || lint.refused.length > 0 || (roles.problem !== null && roles.problem !== "missing") || stackFlagged(stack) || (types !== null && types.problems.length > 0),
   };
 }

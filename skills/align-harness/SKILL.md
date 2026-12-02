@@ -187,11 +187,11 @@ A setting left out turns off the checks that need it, and `/zita status` says `n
 
 `projects.<project>.language` is `typescript` or `python`. Read what marks each project's language (its manifest, its compiler or tool configs, its source files) and write it for every project of the role map. Ask the developer when a project mixes languages or you cannot tell.
 
-A project with no `language` is read by no check that parses code: the type check, the code scans, the judged checks and ruff's rules all skip it. A project in a language zita does not read gets no `language`: say so under Decisions.
+A project with no `language` is read by no check that parses code: the type check, the code scans, the judged checks, the import graph and ruff's rules all skip it. A project in a language zita does not read gets no `language`: say so under Decisions.
 
 ### TypeScript projects
 
-- `typeConfig`: the compiler config the project's files are read with (a `tsconfig.json`, wherever it sits and whatever it is called), or a list of them. zita does not look for one: a TypeScript project with no `typeConfig` is skipped by the type check and the code scans. A file is read with the first config of the list that includes it, directly or through the projects that config references; a file none includes is not read. Find the config the project is built or type-checked with (its package scripts, its CI). When that config leaves files out, as it often does for tests, add the config that covers them after it.
+- `typeConfig`: the compiler config the project's files are read with (a `tsconfig.json`, wherever it sits and whatever it is called), or a list of them. zita does not look for one: a TypeScript project with no `typeConfig` is skipped by the type check, the code scans and the import graph. A file is read with the first config of the list that includes it, directly or through the projects that config references; a file none includes is not read. Find the config the project is built or type-checked with (its package scripts, its CI). When that config leaves files out, as it often does for tests, add the config that covers them after it.
 - `types.compiler` (optional): the folder of the compiler package the project installs, such as `node_modules/typescript`, or `../../node_modules/typescript` when a workspace installs it higher up. The project is then checked with the version its code is written for. Left out, zita's own TypeScript checks it. Write it whenever the project installs one.
 
 The preview shows how many files each config includes, and the TypeScript files that play a role and that no config includes. Bring those to the developer: either a config is missing from the list, or the files are meant to stay unread.

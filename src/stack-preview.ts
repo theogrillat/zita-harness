@@ -35,9 +35,9 @@ function typedLines(project: Project, entry: StackProject, typed: TypedProject |
   const lines: string[] = [];
   let flagged = false;
   for (const [index, config] of typed.configs.entries()) {
-    const files = types.filesIn(join(roles.base, config));
-    if (files === null) flagged = true;
-    lines.push(files === null ? `! typeConfig ${entry.typeConfig[index] ?? config}: ${config} cannot be read` : `  typeConfig ${entry.typeConfig[index] ?? config}: ${plural(files, "file")}`);
+    const included = types.filesIn(join(roles.base, config));
+    if (included === null) flagged = true;
+    lines.push(included === null ? `! typeConfig ${entry.typeConfig[index] ?? config}: ${config} cannot be read` : `  typeConfig ${entry.typeConfig[index] ?? config}: ${plural(included, "file")}`);
   }
   const unread = files.filter((file) => {
     const place = placeOf(roles, file);
@@ -87,8 +87,8 @@ export async function previewStack(stack: Stack, roles: RoleMap, files: readonly
   if (stack.problem !== null) return { lines: [`${stack.file} is invalid: ${stack.problem}`, "It sets nothing. Fix it and run this again."], flagged: true };
 
   const lines = [`Stack from ${stack.file}, read against the ${plural(roles.projects.length, "project")} of ${roles.file}. Paths under a project are from its root.`];
-  if (roles.projects.length === 0) lines.push("! The role map names no project, so the stack has nothing to describe: map the roles first.");
-  let flagged = roles.projects.length === 0 || stack.flags.length > 0;
+  if (roles.projects.length === 0) lines.push("The role map names no project, so the stack has no project to describe: map the roles first.");
+  let flagged = stack.flags.length > 0;
   const notSet: string[] = [];
   const typed = typedProjects(stack, roles);
   const types = new TypeCheck(roles, typed);
