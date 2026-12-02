@@ -35,6 +35,9 @@ const KNOWN: Record<string, { label: string; icon: string; color: Color }> = {
   accept: { label: "accepted", icon: "◆", color: "warning" },
   reject: { label: "rejected", icon: "✗", color: "muted" },
   dispute: { label: "disputed", icon: "⚑", color: "error" },
+  /** The judge's verdicts on a dispute, at turn end. */
+  "judge-waived": { label: "waived by the judge", icon: "✓", color: "success" },
+  "judge-upheld": { label: "upheld by the judge", icon: "⚑", color: "error" },
 };
 
 /** How a decision reads on a card; an unknown decision shows as given. */

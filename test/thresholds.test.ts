@@ -45,6 +45,9 @@ const NOT_THRESHOLDS = new Set([
   // How many words a judged finding lists, and how much code a question shows the model.
   "MAX_WORDS_LISTED",
   "MAX_CHARACTERS",
+  // How much code around a disputed finding the judge is shown.
+  "CONTEXT_LINES",
+  "WHOLE_FILE_LINES",
   // feature-slices › Shared on the third use (SIM-5); deep-modules › One job (DES-15).
   "COPIES_ALLOWED_ACROSS_FEATURES",
   "MIN_FEATURES",

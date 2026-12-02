@@ -9,8 +9,8 @@
  *
  * A dispute is open until it is settled: upheld (the finding is right, fix it)
  * or waived (the finding is wrong here). A person settles it with
- * `zita disputes`; the judge may settle it too (its own ticket), and a person
- * can reverse the judge's verdict. The gates treat each state as follows:
+ * `zita disputes`; the judge settles the ones it may at turn end
+ * (`judged/dispute-judge.ts`), and a person can reverse its verdict. The gates treat each state as follows:
  *
  * - waived: a note everywhere, never put to the agent again;
  * - upheld: blocks everywhere, and cannot be disputed again;
@@ -131,18 +131,25 @@ export async function recordDispute(dir: string, dispute: Omit<Dispute, "time" |
   await writeDisputes(dir, [...others, { time: time.toISOString(), ...dispute, state: "open" }]);
 }
 
-/** Why a dispute could not be settled. */
-export type SettleProblem = { kind: "unknown"; id: string } | { kind: "no-reason" };
+/**
+ * Why a dispute could not be settled: no such dispute, no reason, or, for a
+ * settlement made only on an open dispute, one that was settled or disputed
+ * again since it was read.
+ */
+export type SettleProblem = { kind: "unknown"; id: string } | { kind: "no-reason" } | { kind: "changed"; id: string };
 
 /**
  * Settles the dispute `id` in `dir`: upheld or waived, by `settledBy`, with
  * its reason. Any dispute can be settled again, so a person can reverse a
- * judge's verdict. The settlement also goes to the findings log.
+ * judge's verdict. With `openSince`, it settles only a dispute still open and
+ * made at that time: the judge, which asks a model in between, never
+ * overwrites a person's settlement or a dispute the agent made again. The
+ * settlement also goes to the findings log.
  */
 export async function settleDispute(
   dir: string,
   id: string,
-  settlement: { verdict: Verdict; by: Settler; reason: string },
+  settlement: { verdict: Verdict; by: Settler; reason: string; openSince?: string },
   time = new Date(),
 ): Promise<{ settled: Dispute } | { problem: SettleProblem }> {
   const reason = settlement.reason.trim();
@@ -151,6 +158,7 @@ export async function settleDispute(
   const index = disputes.findIndex((dispute) => disputeId(dispute) === id);
   const dispute = disputes[index];
   if (dispute === undefined) return { problem: { kind: "unknown", id } };
+  if (settlement.openSince !== undefined && (dispute.state !== "open" || dispute.time !== settlement.openSince)) return { problem: { kind: "changed", id } };
   // The agent's part, without any earlier settlement.
   const settled: Dispute = {
     ...AgentSchema.parse(dispute),
@@ -200,6 +208,11 @@ function blocksWith(state: DisputeState, stage: Stage, blocking: boolean): boole
   }
 }
 
+/** The finding with its dispute shown under it, blocking at `stage` as the dispute's state says. */
+export function withDispute(finding: CheckFinding, dispute: Dispute, stage: Stage): CheckFinding {
+  return { ...finding, blocking: blocksWith(dispute.state, stage, finding.blocking), dispute: shownDispute(dispute) };
+}
+
 /**
  * Shows each finding of `run` with the dispute of the same problem, and
  * whether it blocks at `stage` given that dispute's state. Drops from `dir`
@@ -211,9 +224,7 @@ export async function withDisputes(dir: string, run: CheckRun, stage: Stage): Pr
   if (disputes.length === 0) return run;
   const findings = run.findings.map((finding) => {
     const dispute = disputeOf(disputes, keyOf(finding));
-    return dispute === undefined
-      ? finding
-      : { ...finding, blocking: blocksWith(dispute.state, stage, finding.blocking), dispute: shownDispute(dispute) };
+    return dispute === undefined ? finding : withDispute(finding, dispute, stage);
   });
   const failed = new Set(run.findings.filter((finding) => finding.message.startsWith(CHECK_FAILED)).map((finding) => finding.check));
   const standing = disputes.filter(
