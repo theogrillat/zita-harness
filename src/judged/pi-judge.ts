@@ -38,7 +38,7 @@ export function inputOf(question: Question): string {
   return [`<criterion>\n${question.criterion}\n</criterion>`, ...sections, question.evidence].join("\n\n");
 }
 
-/** Where and with what the judge runs: the session's host, folder and model. */
+/** Where and with what the judge runs: the session's host and folder, and its model. */
 export interface JudgeSetup {
   host: Host;
   cwd: string;
@@ -46,18 +46,27 @@ export interface JudgeSetup {
   model: string | null;
 }
 
+/** What a judge is told to do, and how its answer is read. */
+export interface JudgeBrief {
+  systemPrompt: string;
+  read(output: string): Verdict;
+}
+
+/** The judged checks' brief: does the code violate the criterion? */
+export const CHECK_BRIEF: JudgeBrief = { systemPrompt: SYSTEM_PROMPT, read: readVerdict };
+
 /**
- * The judge, asked through pi's CLI as the reviewers are: one model call with
+ * A judge asked through pi's CLI as the reviewers are: one model call with
  * no tools, no session, and none of the user's or the project's extensions,
- * skills or context files, so the answer depends on the question alone. It
- * uses the session's model.
+ * skills or context files, so the answer depends on the question alone.
+ * `brief` says what it is asked; the judged checks' by default.
  */
-export function piJudge(setup: JudgeSetup): Judge {
+export function piJudge(setup: JudgeSetup, brief: JudgeBrief = CHECK_BRIEF): Judge {
   return {
     async ask(question) {
       if (setup.model === null) throw new Error("the session has no model");
-      const answer = await complete(setup.host, setup.cwd, setup.model, SYSTEM_PROMPT, inputOf(question), new AbortController().signal, undefined);
-      return readVerdict(answer);
+      const answer = await complete(setup.host, setup.cwd, setup.model, brief.systemPrompt, inputOf(question), new AbortController().signal, undefined);
+      return brief.read(answer);
     },
   };
 }

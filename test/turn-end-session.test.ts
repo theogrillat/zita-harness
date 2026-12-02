@@ -13,7 +13,7 @@ import { CODE_SCANS } from "../src/code-scans/run.ts";
 import { JUDGED_CHECKS } from "../src/judged/run.ts";
 import { checkChange } from "../src/turn-end/check-change.ts";
 import { checksOf, GIT_CHECKS } from "../src/turn-end/run.ts";
-import { allApplied, makeDir, makeRepo, write, writeAllApplied, writeRoles, writeVitestTests } from "./helpers.ts";
+import { allApplied, makeDir, makeRepo, noModel, write, writeAllApplied, writeRoles, writeVitestTests } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
 vi.mock("@typesafe-ai/sdk", async (importOriginal) => ({
@@ -162,15 +162,23 @@ function logOf(root: string): LogRecord[] {
 }
 const runs = (root: string) => logOf(root).filter((record) => record.type === "run");
 
+/** pi's CLI as the reviewers and judges launch it; a test with a fake judge points it at its script. */
+let argv1: string | undefined;
 beforeEach(() => {
   vi.stubEnv("ZITA_HOME", makeDir("zita-home-"));
   vi.stubEnv("TYPESAFE_API_KEY", "");
   crash.on = false;
+  argv1 = process.argv[1];
+  process.argv[1] = noModel();
 });
 afterEach(async () => {
   for (const pi of open.splice(0)) await pi.emit("session_shutdown", { type: "session_shutdown" });
   vi.unstubAllEnvs();
+  process.argv[1] = argv1!;
 });
+
+/** The decision cards a session showed. */
+const decisionCards = (pi: ReturnType<typeof session>) => pi.sent.filter((sent) => sent.customType === "zita-decision").map((card) => card.details);
 
 /**
  * A fake judge: pi's CLI as the judge launches it (`node <argv[1]> ... --mode json --print`).
@@ -209,29 +217,25 @@ process.stdin.on("end", () => {
   };
 }
 
-/** A TypeScript repo where only SIM-6 is applied, with an existing function a new one may repeat. */
-function repoForJudge(): string {
+/** A TypeScript repo, committed, where only `applied` are applied, with `files` (paths from the root) and `config` as `zita.json`. */
+function typeScriptRepo(applied: readonly string[], files: Record<string, string>, config: unknown = { version: 1 }): string {
   const root = makeRepo();
-  write(root, ".zita/zita.json", '{"version":1}');
-  write(root, ".zita/checks.json", JSON.stringify({ checks: { "SIM-6": { status: "applied" } } }));
+  write(root, ".zita/zita.json", JSON.stringify(config));
+  write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(applied.map((id) => [id, { status: "applied" }])) }));
   writeRoles(root);
   write(root, "tsconfig.json", JSON.stringify({ compilerOptions: { strict: true, noEmit: true }, include: ["src"] }));
-  write(root, "src/time.ts", "export function elapsedLabel(seconds: number): string {\n  return `${String(seconds)} s`;\n}\n");
+  for (const [path, content] of Object.entries(files)) write(root, path, content);
   commitAll(root);
   return root;
 }
 
+/** A TypeScript repo where only SIM-6 is applied, with an existing function a new one may repeat. */
+const repoForJudge = () =>
+  typeScriptRepo(["SIM-6"], { "src/time.ts": "export function elapsedLabel(seconds: number): string {\n  return `${String(seconds)} s`;\n}\n" });
+
 const NEW_FUNCTION = "export function formatElapsed(seconds: number): string {\n  return `${String(seconds)} s`;\n}\n";
 
 describe("the judged checks at turn end", () => {
-  let argv1: string | undefined;
-  beforeEach(() => {
-    argv1 = process.argv[1];
-  });
-  afterEach(() => {
-    process.argv[1] = argv1!;
-  });
-
   test("a model's verdict is put to the agent once to accept or reject; the question is not asked again, and a rejection stands", async () => {
     const root = repoForJudge();
     const judge = fakeJudge(makeDir("judge-"));
@@ -260,7 +264,7 @@ describe("the judged checks at turn end", () => {
     const decide = pi.tools[0]!;
     expect((await decide.execute("c", { findingId: id, decision: "dispute", reason: "different" })).details.saved).toBe(false);
     expect((await decide.execute("c", { findingId: id, decision: "reject", reason: "formatElapsed is for the chat, elapsedLabel for logs" })).details.saved).toBe(true);
-    expect(pi.sent.filter((sent) => sent.customType === "zita-decision").map((card) => card.details)).toEqual([
+    expect(decisionCards(pi)).toEqual([
       expect.objectContaining({ decision: "reject", reviewer: "turn-end check", file: "src/clock.ts" }),
     ]);
 
@@ -335,6 +339,159 @@ describe("the judged checks at turn end", () => {
     const atTurnEnd = await checkChange(root, join(root, ".zita"), "turn-end", { stateDir: makeDir("state-"), court });
     expect(atTurnEnd?.run.ran).toEqual(["SIM-6"]);
     expect(atTurnEnd?.run.unjudged).toEqual([{ check: "SIM-6", candidates: 1, reason: "the judge could not answer: asked" }]);
+  });
+});
+
+const CAST_RULE = `id: no-blind-casts
+check: DAT-6
+roles: [domain]
+language: TypeScript
+message: A cast tells the compiler to stop checking. Parse or narrow the value instead.
+rule:
+  kind: as_expression
+fixtures:
+  invalid:
+    - const user = input as User;
+  valid:
+    - const user = parse(input);
+`;
+
+describe("the judge settles disputes at turn end", () => {
+  /** A TypeScript repo where only `applied` are applied, with the cast rule. */
+  const repoFor = (applied: string[], config?: unknown) =>
+    typeScriptRepo(applied, { ".zita/rules/casts.yml": CAST_RULE, "src/start.ts": "export const start = 1;\n" }, config);
+
+  /** The agent is sent back with the blocking finding of `check` and disputes it. */
+  async function disputed(pi: ReturnType<typeof session>, check: string, reason: string): Promise<void> {
+    const first = await pi.stop();
+    expect(first?.continue).toBe(true);
+    const line = first!.entries[0]!.content.split("\n").find((each) => each.includes(` ${check} · `))!;
+    const id = /^- ([0-9a-f]{16}) /.exec(line)![1]!;
+    expect((await pi.tools[0]!.execute("c", { findingId: id, decision: "dispute", reason })).details.saved).toBe(true);
+  }
+
+  const disputesOf = (root: string) =>
+    readFileSync(join(repoHome(root), "disputes.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { check: string; state: string; settledBy?: string; settledReason?: string });
+  const blockingAt = async (root: string, stage: "commit" | "push") =>
+    (await checkChange(root, join(root, ".zita"), stage, { stateDir: repoHome(root) }))!.run.findings.filter((finding) => finding.blocking);
+
+  test("a waived rule dispute blocks nowhere: not the turn end, the commit or the push; the verdict shows as a card", async () => {
+    const root = repoFor(["DAT-6"]);
+    const judge = fakeJudge(makeDir("judge-"));
+    judge.answer({ wrong: true, reason: "input is parsed by parseUser two lines above; the cast only renames the type." });
+    process.argv[1] = judge.script;
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "export const user = input as User;\n");
+    await disputed(pi, "DAT-6", "input is already parsed by the caller");
+
+    // The agent stops again: the judge waives the dispute, and the turn ends.
+    expect(await pi.stop()).toBeUndefined();
+    expect(judge.questions()).toHaveLength(1);
+    const [question] = judge.questions();
+    // zita's strong default model, no tools, no session.
+    expect(question!.args).toEqual(expect.arrayContaining(["--model", "anthropic/claude-opus-5-5:medium", "--no-tools", "--no-session"]));
+    // It reads the check, the finding, the flagged code, the skill and the agent's reason.
+    expect(question!.input).toContain("DAT-6 No blind casts: A value's type is proven by parsing or narrowing, never asserted.");
+    expect(question!.input).toContain("DAT-6 · No blind casts");
+    expect(question!.input).toContain("    1 > export const user = input as User;");
+    expect(question!.input).toMatch(/<guidance>\n[^<]*Only legal states/);
+    expect(question!.input).toContain("<agent-reason>\ninput is already parsed by the caller\n</agent-reason>");
+    expect(disputesOf(root)).toEqual([expect.objectContaining({ check: "DAT-6", state: "waived", settledBy: "judge" })]);
+    expect(decisionCards(pi).at(-1)).toMatchObject({ decision: "judge-waived", file: "src/user.ts", line: 1, reviewer: "turn-end judge", reason: expect.stringContaining("parseUser") });
+    const card = pi.sent.filter((sent) => sent.customType === "zita-decision").at(-1)!.content;
+    expect(card).toContain("Waived by the judge on");
+    expect(card).not.toContain("Open until");
+    expect(pi.notifications.at(-1)!.message).toContain("zita: waived disputes, notes only (1)");
+    expect(pi.notifications.at(-1)!.message).toContain("Waived by the judge on");
+
+    // Neither the commit nor the push is stopped by it.
+    expect(await blockingAt(root, "commit")).toEqual([]);
+    expect(await blockingAt(root, "push")).toEqual([]);
+    // The settlement went to the findings log.
+    expect(logOf(root).filter((record) => record.type === "settlement")).toEqual([expect.objectContaining({ check: "DAT-6", state: "waived", settledBy: "judge" })]);
+  });
+
+  test("an upheld dispute sends the agent back once more, with the judge's reason; the repo's judge model is used", async () => {
+    const root = repoFor(["DAT-6"], { version: 1, judge: { model: "current" } });
+    const judge = fakeJudge(makeDir("judge-"));
+    judge.answer({ wrong: false, reason: "input comes straight from the request and nothing parses it." });
+    process.argv[1] = judge.script;
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "export const user = input as User;\n");
+    await disputed(pi, "DAT-6", "input is already parsed by the caller");
+
+    const back = await pi.stop();
+    expect(back?.continue).toBe(true);
+    const content = back!.entries[0]!.content;
+    expect(content).toContain("src/user.ts:1 DAT-6 · No blind casts");
+    expect(content).toContain("Upheld by the judge on");
+    expect(content).toContain("input comes straight from the request and nothing parses it.");
+    expect(judge.questions()[0]!.args).toEqual(expect.arrayContaining(["--model", "fake/model"]));
+    expect(decisionCards(pi).at(-1)).toMatchObject({ decision: "judge-upheld", reason: "input comes straight from the request and nothing parses it." });
+    expect(disputesOf(root)).toEqual([expect.objectContaining({ state: "upheld", settledBy: "judge" })]);
+    // It cannot be disputed again, and it blocks the commit.
+    const id = /^- ([0-9a-f]{16}) /m.exec(content)![1]!;
+    expect((await pi.tools[0]!.execute("c", { findingId: id, decision: "dispute", reason: "still parsed" })).details.saved).toBe(false);
+    expect((await blockingAt(root, "commit")).map((finding) => finding.check)).toEqual(["DAT-6"]);
+    // Once: unchanged, the next stop ends the turn, and the judge is not asked again.
+    expect(await pi.stop()).toBeUndefined();
+    expect(judge.questions()).toHaveLength(1);
+  });
+
+  test("a disputed type error is never put to the judge and stays open", async () => {
+    const root = repoFor(["BLD-1"]);
+    const judge = fakeJudge(makeDir("judge-"));
+    judge.answer({ wrong: true, reason: "never asked" });
+    process.argv[1] = judge.script;
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/count.ts", 'export const count: number = "one";\n');
+    await disputed(pi, "BLD-1", "the compiler is wrong here");
+
+    expect(await pi.stop()).toBeUndefined();
+    expect(judge.questions()).toEqual([]);
+    expect(disputesOf(root)).toEqual([expect.objectContaining({ check: "BLD-1", state: "open" })]);
+    expect(pi.notifications.at(-1)!.message).toContain("zita: open disputes wait for a person (1)");
+    expect(decisionCards(pi).filter((card) => (card as { decision: string }).decision.startsWith("judge-"))).toEqual([]);
+
+    // A person upholds it: with nothing changed, the agent is sent back once more with it.
+    const id = /disputed by the agent \(dispute ([0-9a-f]{8})\)/.exec(pi.notifications.at(-1)!.message)![1]!;
+    await pi.command(`disputes uphold ${id} the compiler is right`);
+    const back = await pi.stop();
+    expect(back?.continue).toBe(true);
+    expect(back!.entries[0]!.content).toContain("Upheld by the person on");
+    expect(judge.questions()).toEqual([]);
+  });
+
+  test("a judge that cannot answer leaves the dispute open, and the developer is told", async () => {
+    const root = repoFor(["DAT-6"]);
+    const judge = fakeJudge(makeDir("judge-"));
+    judge.answer("fail");
+    process.argv[1] = judge.script;
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "export const user = input as User;\n");
+    await disputed(pi, "DAT-6", "input is already parsed by the caller");
+
+    expect(await pi.stop()).toBeUndefined();
+    const warning = pi.notifications.find((note) => note.message.startsWith("zita: the judge could not settle"));
+    expect(warning).toMatchObject({ level: "warning", message: expect.stringContaining("1 dispute; each stays open and waits for a person") });
+    expect(warning!.message).toContain("DAT-6 · No blind casts");
+    expect(warning!.message).toContain("model unreachable");
+    expect(disputesOf(root)).toEqual([expect.objectContaining({ state: "open" })]);
+    // Open: a note at commit, it stops the push.
+    expect(await blockingAt(root, "commit")).toEqual([]);
+    expect((await blockingAt(root, "push")).map((finding) => finding.check)).toEqual(["DAT-6"]);
+
+    // The judge is back: it is asked on the next stop.
+    judge.answer({ wrong: true, reason: "parsed above" });
+    expect(await pi.stop()).toBeUndefined();
+    expect(disputesOf(root)).toEqual([expect.objectContaining({ state: "waived", settledBy: "judge" })]);
   });
 });
 
