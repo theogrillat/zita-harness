@@ -7,6 +7,8 @@ import { lintOff, lintRoleNotMapped, type LintSet } from "./lint.ts";
 import { describeRoleMap } from "./role-table.ts";
 import { unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 import { describeRefusal, ruleRoleNotMapped, type RuleSet } from "./rules.ts";
+import { describePython, pythonProjects, withPython, type Reach, reachOf, skipNotes } from "./code-scans/python.ts";
+import { codeSettings } from "./config.ts";
 import { CODE_SCANS } from "./code-scans/run.ts";
 import { describeThresholds, type ThresholdSet } from "./thresholds.ts";
 import { describeStack, stackFlagged, type Stack } from "./stack.ts";
@@ -30,6 +32,23 @@ function offReason(roles: RoleMap, needed: readonly Role[], other: string | null
   return unmappedRoles(roles, needed).length > 0 ? ROLE_NOT_MAPPED : other;
 }
 
+/** What `/zita status` says about Python: the Python projects, or why none is read. */
+function pythonLines(stack: Stack, roles: RoleMap, running: readonly string[]): string[] {
+  const python = describePython(
+    stack,
+    roles.projects.map((project) => project.name),
+    running,
+  );
+  return python === null ? [] : ["", python];
+}
+
+/** The projects a code scan or judged check skips, and why, after its blocking tag. */
+function skippedNote(reach: Reach): string {
+  return skipNotes(reach)
+    .map((note) => `; off in ${note}`)
+    .join("");
+}
+
 function reviewerName(reviewer: ReviewerConfig, index: number): string {
   return `reviewer ${reviewer.name ?? `#${String(index + 1)}`}`;
 }
@@ -49,6 +68,7 @@ function enforcement(
   notTypeScript: readonly string[],
   zones: readonly ZoneView[],
   narrowed: ReadonlyMap<string, StagesHere>,
+  python: readonly string[],
 ): string {
   if (!manifest.applied.has(id)) return "off";
   const zone = zoneOf(id);
@@ -95,19 +115,10 @@ function enforcement(
     );
   }
   const scan = CODE_SCANS.find((codeScan) => codeScan.id === id);
-  if (scan !== undefined) {
-    const noTypeScript = roles.projects.length > 0 && notTypeScript.length === roles.projects.length;
-    const off = offReason(roles, scan.roles, noTypeScript ? "no TypeScript project" : null);
-    const skipped = notTypeScript.length > 0 ? `; off in ${notTypeScript.join(", ")}: not TypeScript` : "";
-    names.unshift(tagged("code scan", off, manifest.overrides.get(id) ?? scan.blocking, skipped));
-  }
+  const reach = reachOf(id, roles.projects.length, notTypeScript, python);
+  if (scan !== undefined) names.unshift(tagged("code scan", offReason(roles, scan.roles, reach.off), manifest.overrides.get(id) ?? scan.blocking, skippedNote(reach)));
   const judged = JUDGED_CHECKS.find((check) => check.id === id);
-  if (judged !== undefined) {
-    const noTypeScript = roles.projects.length > 0 && notTypeScript.length === roles.projects.length;
-    const off = offReason(roles, judged.roles, noTypeScript ? "no TypeScript project" : null);
-    const skipped = notTypeScript.length > 0 ? `; off in ${notTypeScript.join(", ")}: not TypeScript` : "";
-    names.unshift(tagged("judged check, turn end", off, manifest.overrides.get(id) ?? false, skipped));
-  }
+  if (judged !== undefined) names.unshift(tagged("judged check, turn end", offReason(roles, judged.roles, reach.off), manifest.overrides.get(id) ?? false, skippedNote(reach)));
   return names.length > 0 ? names.join(", ") : "nothing yet";
 }
 
@@ -178,6 +189,7 @@ export function describeChecks(
   narrowed: ReadonlyMap<string, StagesHere> = new Map(),
   stack: Stack | null = null,
 ): CheckReport {
+  const python = stack === null ? [] : pythonProjects(withPython(codeSettings(null), stack));
   const lines: string[] = [];
   if (manifest.problem === "missing") lines.push(`No ${manifest.file}: no check ID has a status.`);
   else if (manifest.problem !== null) lines.push(`${manifest.file} is invalid: ${manifest.problem}. Every check ID counts as having no status.`);
@@ -191,7 +203,7 @@ export function describeChecks(
     row.status ?? "NO STATUS",
     blockingCell(row.blocking),
     row.reason ?? NONE,
-    enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable, notTypeScript, zones, narrowed),
+    enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable, notTypeScript, zones, narrowed, python),
   ]);
   lines.push(...table([["ID", "Check", "Status", "Blocks", "Reason", "Enforced by"], ...rows]));
   lines.push(
@@ -200,13 +212,15 @@ export function describeChecks(
   );
   const overridden = manifest.rows.filter((row) => row.blocking !== null).length;
   if (overridden > 0) lines.push(`${String(overridden)} check ID${overridden === 1 ? "" : "s"} override${overridden === 1 ? "s" : ""} zita's blocking default.`);
-  if (notTypeScript.length > 0) {
-    const off = [...CODE_SCANS, ...JUDGED_CHECKS].filter((scan) => manifest.applied.has(scan.id) && zoneIsOn(zones, scan.id)).map((scan) => scan.id);
+  const running = [...CODE_SCANS, ...JUDGED_CHECKS].filter((scan) => manifest.applied.has(scan.id) && zoneIsOn(zones, scan.id)).map((scan) => scan.id);
+  const neither = notTypeScript.filter((project) => !python.includes(project));
+  if (neither.length > 0) {
     lines.push(
       "",
-      `Not TypeScript (no tsconfig.json from the project's root up to the folder holding .zita/): ${notTypeScript.join(", ")}. The code scans skip ${notTypeScript.length === 1 ? "it" : "them"}, so these applied checks are off there: ${off.length > 0 ? off.join(", ") : "none"}.`,
+      `Not TypeScript (no tsconfig.json from the project's root up to the folder holding .zita/): ${neither.join(", ")}. The code scans skip ${neither.length === 1 ? "it" : "them"}, so these applied checks are off there: ${running.length > 0 ? running.join(", ") : "none"}.`,
     );
   }
+  if (stack !== null) lines.push(...pythonLines(stack, roles, running));
 
   const zonesOff = describeZonesOff(zones);
   lines.push("", zonesOff.length === 0 ? "Every zone is on." : `Zones off (${String(zonesOff.length)}); their applied checks do not run:`, ...zonesOff);

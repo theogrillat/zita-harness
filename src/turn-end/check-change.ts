@@ -10,6 +10,7 @@ import type { BlockingOverrides } from "../blocking.ts";
 import { loadCode as loadFromDisk, type Code } from "../code-scans/code.ts";
 import { CODE_SCANS, runCodeScans, type CodeLoader } from "../code-scans/run.ts";
 import type { Court } from "../judged/judge.ts";
+import { withPython } from "../code-scans/python.ts";
 import { JUDGED_CHECKS, runJudgedChecks } from "../judged/run.ts";
 import { codeSettings, readConfig, type CodeSettings } from "../config.ts";
 import { readStack } from "../stack.ts";
@@ -137,11 +138,14 @@ function once(load: CodeLoader): CodeLoader {
   };
 }
 
-/** The projects the code scans and the judged checks skip (the same ones), with every check that turns off there. */
-function combinedNotTypeScript(first: CheckRun["notTypeScript"], second: CheckRun["notTypeScript"]): Pick<CheckRun, "notTypeScript"> {
-  const skipped = [first, second].filter((part) => part !== undefined && part.projects.length > 0);
-  if (skipped.length === 0) return {};
-  return { notTypeScript: { projects: skipped[0]!.projects, checks: [...new Set(skipped.flatMap((part) => part!.checks))] } };
+type Skipped = "notTypeScript" | "notReadInPython";
+
+/** The projects the code scans and the judged checks skip for one reason (the same ones), with every check that turns off there. */
+function combinedSkipped(key: Skipped, first: CheckRun, second: CheckRun): Partial<Pick<CheckRun, Skipped>> {
+  const skipped = [first[key], second[key]].flatMap((part) => (part !== undefined && part.projects.length > 0 ? [part] : []));
+  const [any] = skipped;
+  if (any === undefined) return {};
+  return { [key]: { projects: any.projects, checks: [...new Set(skipped.flatMap((part) => part.checks))] } };
 }
 
 /** One run from the runs of the git and tool checks, the code scans, and the rules, lint and type check. */
@@ -153,7 +157,8 @@ function merge(first: CheckRun, ...others: CheckRun[]): CheckRun {
       roleNotMapped: [...merged.roleNotMapped, ...other.roleNotMapped],
       unavailable: [...merged.unavailable, ...other.unavailable],
       findings: [...merged.findings, ...other.findings],
-      ...combinedNotTypeScript(merged.notTypeScript, other.notTypeScript),
+      ...combinedSkipped("notTypeScript", merged, other),
+      ...combinedSkipped("notReadInPython", merged, other),
       ...(merged.unjudged === undefined && other.unjudged === undefined ? {} : { unjudged: [...(merged.unjudged ?? []), ...(other.unjudged ?? [])] }),
     }),
     first,
@@ -177,12 +182,14 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   // The judged checks run at turn end only, and only with a judge.
   const court = stage === "turn-end" ? context.court : undefined;
   const judged = court === undefined ? [] : JUDGED_CHECKS;
-  const [manifest, roles, settings, thresholds] = await Promise.all([
+  const [manifest, roles, names, thresholds] = await Promise.all([
     readManifest(zitaDir),
     readRoleMap(zitaDir),
     readCodeSettings(zitaDir),
     readThresholds(zitaDir),
   ]);
+  // The stack says which projects are Python, and how their tests are written.
+  const settings = withPython(names, await readStack(zitaDir, roles));
   const checks = checksOf(stage);
   // Only the applied IDs whose zone is on run, whatever kind of check they are.
   const applied = runnable(manifest.applied, effectiveZones(manifest.zonesOff, context.zoneSessions ?? []));
@@ -214,7 +221,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
     const judging = court === undefined ? [] : [await runJudgedChecks(change, roles, applied, settings, court, failedFinding, loadCode, limits)];
     run = merge(
       tools,
-      { ran: scans.ran, roleNotMapped: scans.roleNotMapped, unavailable: [], findings: scans.findings, notTypeScript: scans.notTypeScript },
+      { ran: scans.ran, roleNotMapped: scans.roleNotMapped, unavailable: [], findings: scans.findings, notTypeScript: scans.notTypeScript, ...(scans.notReadInPython === undefined ? {} : { notReadInPython: scans.notReadInPython }) },
       ...judging,
       await runCodeChecks(change, roles, code, types),
     );

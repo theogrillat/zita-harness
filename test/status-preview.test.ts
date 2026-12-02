@@ -25,7 +25,7 @@ const CLI = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "dist/c
 const fixture = (name: string) => join(import.meta.dirname, "fixtures", name);
 const PIGEN_ZITA = fixture("pigen/.zita");
 const NO_RULES: RuleSet = { dir: "/nowhere", rules: [], refused: [] };
-const NO_LINT: LintSet = { file: "/nowhere/lint.json", problem: "missing", rules: [], refused: [], ruff: { kind: "not needed" }, python: { kind: "every project" } };
+const NO_LINT: LintSet = { file: "/nowhere/lint.json", problem: "missing", rules: [], refused: [], ruff: { kind: "not needed" }, python: null };
 
 type Entry = { status: string; reason?: string };
 
@@ -46,7 +46,7 @@ function everyId(changes: Record<string, Entry | null> = {}): Record<string, Ent
 }
 
 function surroundings(roles: RoleMap, overrides: Partial<Surroundings> = {}): Surroundings {
-  return { roles, reviewers: null, rules: null, lint: null, unavailable: new Map(), notTypeScript: [], hasTsConfig: true, ...overrides };
+  return { roles, reviewers: null, rules: null, lint: null, unavailable: new Map(), notTypeScript: [], python: [], hasTsConfig: true, ...overrides };
 }
 
 /** pigen as zita sees it: its role map, rules and lint, every tool present, every project TypeScript. */

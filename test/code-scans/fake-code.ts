@@ -6,6 +6,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Project, ts } from "ts-morph";
 import { type Code, codeOf, isJudged } from "../../src/code-scans/code.ts";
+import { isJudgedPython, isPythonSource, withPython } from "../../src/code-scans/python.ts";
+import type { RoleMap } from "../../src/roles.ts";
+import { parseStack } from "../../src/stack.ts";
+import { readPython } from "../../src/code-scans/read-python.ts";
 import { ConfigSchema, codeSettings, type CodeSettings } from "../../src/config.ts";
 import type { Layout } from "../../src/turn-end/layout.ts";
 import { pigen } from "../turn-end/fake-repo.ts";
@@ -16,6 +20,14 @@ const REPO_ROOT = "/repo";
 export function pigenSettings(): CodeSettings {
   const text = readFileSync(join(import.meta.dirname, "..", "fixtures", "pigen", ".zita", "zita.json"), "utf8");
   return codeSettings(ConfigSchema.parse(JSON.parse(text)));
+}
+
+/** The Python fixture's `.zita/stack.json`: a project `api` in Python, and how its tests are written. */
+export const PYTHON_STACK = readFileSync(join(import.meta.dirname, "..", "fixtures", "python", ".zita", "stack.json"), "utf8");
+
+/** Code settings with the Python fixture's stack, read against `roles`. */
+export function pythonSettings(roles: RoleMap): CodeSettings {
+  return withPython(codeSettings(null), parseStack(PYTHON_STACK, roles));
 }
 
 /**
@@ -59,11 +71,19 @@ function project(): Project {
   return shared.project;
 }
 
-/** Code for tests: the given files, by base-relative path, parsed in memory and read through `layout`. */
+/**
+ * Code for tests: the given files, by base-relative path, parsed in memory and
+ * read through `layout`. A `.py` file that plays a role in a Python project of
+ * `settings.python` (from a stack) is read as Python.
+ */
 export function fakeCode(files: Readonly<Record<string, string>>, settings: CodeSettings = pigenSettings(), layout: Layout = pigen()): Code {
   const program = project();
   for (const previous of program.getSourceFiles()) program.removeSourceFile(previous);
-  for (const [path, content] of Object.entries(files)) program.createSourceFile(`${REPO_ROOT}/${path}`, content);
+  const entries = Object.entries(files);
+  for (const [path, content] of entries.filter(([path]) => !isPythonSource(path))) program.createSourceFile(`${REPO_ROOT}/${path}`, content);
   const judged = program.getSourceFiles().filter((file) => isJudged(layout, file.getFilePath().slice(REPO_ROOT.length + 1)));
-  return codeOf(judged, REPO_ROOT, layout, settings);
+  const { python: stack } = settings;
+  const python =
+    stack === undefined ? [] : entries.filter(([path]) => isJudgedPython(layout, stack, path)).map(([path, content]) => readPython(path, content, stack.idioms));
+  return codeOf(judged, REPO_ROOT, layout, settings, python);
 }

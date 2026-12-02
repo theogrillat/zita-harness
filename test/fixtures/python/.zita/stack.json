@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "projects": {
+    "api": { "language": "python" }
+  },
+  "code": {
+    "testCalls": ["test"],
+    "assertCalls": ["assert"],
+    "callAssertions": ["assert_called", "assert_any_call", "assert_has_calls", "assert_not_called", "assert_awaited", "assert_any_await", "assert_has_awaits", "assert_not_awaited"],
+    "callRecords": ["called", "call_count", "call_args", "call_args_list", "await_count", "await_args", "await_args_list", "mock_calls", "method_calls"],
+    "raisesCalls": ["pytest.raises", "self.assertRaises", "self.assertRaisesRegex"]
+  }
+}

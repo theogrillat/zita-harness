@@ -169,7 +169,8 @@ describe("lint broken outside pi", () => {
 
   test("with ruff not where lint.json says, a commit touching Python says the ruff rule did not run, and goes on", () => {
     const lint = { rules: { S113: { linter: "ruff", check: "PRD-1" } }, ruff: { command: ".venv/bin/ruff" } };
-    const root = zitaRepo(["PRD-1"], { "lint.json": JSON.stringify(lint) }, {}, [{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }]);
+    const stack = { version: 1, projects: { app: { language: "python" } } };
+    const root = zitaRepo(["PRD-1"], { "lint.json": JSON.stringify(lint), "stack.json": JSON.stringify(stack) }, {}, [{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }]);
     write(root, "src/load.py", "import requests\n\n\ndef load(url):\n    return requests.get(url)\n");
     git(root, "add", ".");
     const { code, stdout, stderr } = zita(root, "check", "commit");

@@ -5,11 +5,13 @@
  *
  * zita's own checks (the turn-end, commit and push checks, the code scans and
  * the type check) are off when a role they need is not mapped, when their
- * tool cannot run here, or when the code they read is not TypeScript. The
+ * tool cannot run here, or when the code they read is not TypeScript (or, for
+ * the checks that read it, Python). The
  * repo's reviewers, rules and lint rules are off when none of their roles is
  * mapped.
  */
 import { CHECKS, type CheckDefinition } from "./checks.ts";
+import { reachOf, skipNotes } from "./code-scans/python.ts";
 import { CODE_SCANS } from "./code-scans/run.ts";
 import { lintOff, lintRoleNotMapped, type LintSet } from "./lint.ts";
 import { roleNotMapped, type ReviewerConfig } from "./reviews/reviewers.ts";
@@ -51,6 +53,8 @@ export interface Surroundings {
   narrowed?: ReadonlyMap<string, StagesHere>;
   /** The role-map projects that are not TypeScript. */
   notTypeScript: readonly string[];
+  /** The role-map projects that are Python (a project can be TypeScript as well). */
+  python: readonly string[];
   /** Whether the repo holds a `tsconfig.json` anywhere: the type check has nothing to read without one. */
   hasTsConfig: boolean;
 }
@@ -83,8 +87,10 @@ export function gatherEvidence(where: Surroundings): Evidence[] {
     const scan = CODE_SCANS.find((candidate) => candidate.id === check.id);
     if (scan !== undefined) {
       const missing = unmappedRoles(roles, scan.roles);
-      zita("code scan", missing.length > 0 ? roleOff(missing) : noTypeScript ? NO_TYPESCRIPT : null);
-      if (!noTypeScript && where.notTypeScript.length > 0) partly = `the code scan skips ${where.notTypeScript.join(", ")}: not TypeScript`;
+      const reach = reachOf(check.id, roles.projects.length, where.notTypeScript, where.python);
+      zita("code scan", missing.length > 0 ? roleOff(missing) : reach.off);
+      const skips = skipNotes(reach);
+      if (reach.off === null && skips.length > 0) partly = `the code scan skips ${skips.join("; ")}`;
     }
     if (check.id === TYPE_CHECK.id) zita("type check", where.hasTsConfig ? null : "no tsconfig.json in the repo");
 

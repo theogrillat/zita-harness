@@ -61,6 +61,8 @@ export interface CheckRun {
   unavailable: { check: string; reason: string }[];
   /** The role-map projects the code scans skipped because they are not TypeScript, and the IDs that turns off there. */
   notTypeScript?: { projects: string[]; checks: string[] };
+  /** The Python projects (not TypeScript) skipped by the code scans and judged checks that do not read Python yet, and those IDs. */
+  notReadInPython?: { projects: string[]; checks: string[] };
   findings: CheckFinding[];
   /** The judged checks' candidates left for a later run, by check and why: a judge that cannot answer, or the question limit. */
   unjudged?: Unjudged[];

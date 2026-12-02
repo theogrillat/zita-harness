@@ -1,26 +1,11 @@
-import { Node, SyntaxKind } from "ts-morph";
-import { type CodeScan, findingAt, productionFiles } from "../code.ts";
-import { complexity, type FunctionLike, functionsIn, nameOf } from "../functions.ts";
+import type { CodeScan } from "../code.ts";
+import { findingIn, type ModelFile, type ModelFunction, productionModel } from "../model.ts";
 import { scopeOf } from "../scope.ts";
 
-/** The imported things a function calls on: the other code it has to coordinate. */
-function collaborators(fn: FunctionLike): Set<string> {
-  const imported = new Set(
-    fn
-      .getSourceFile()
-      .getImportDeclarations()
-      .filter((declaration) => !declaration.isTypeOnly())
-      .flatMap((declaration) => declaration.getNamedImports())
-      .filter((specifier) => !specifier.isTypeOnly())
-      .map((specifier) => specifier.getAliasNode()?.getText() ?? specifier.getName()),
-  );
-  return new Set(
-    fn
-      .getDescendantsOfKind(SyntaxKind.Identifier)
-      .filter((identifier) => !Node.isImportSpecifier(identifier.getParent()))
-      .map((identifier) => identifier.getText())
-      .filter((name) => imported.has(name)),
-  );
+/** The imported names a function uses at run time: the other code it has to coordinate. */
+function collaborators(file: ModelFile, fn: ModelFunction): Set<string> {
+  const imported = new Set(file.imports.filter((found) => found.kind === "name" && !found.typeOnly).map((found) => found.name));
+  return new Set(fn.names.filter((name) => imported.has(name)));
 }
 
 /**
@@ -33,23 +18,23 @@ export const tooComplexToTestScan: CodeScan = {
   blocking: false,
   run(code, repo, limits) {
     const scope = scopeOf("TST-11", code, repo);
-    const matchCalls = new Set(code.settings.matchCalls);
-    return productionFiles(code)
-      .filter(scope.judges)
-      .flatMap(functionsIn)
-      .filter(scope.reports)
-      .flatMap((fn) => {
-        const branches = complexity(fn, matchCalls);
-        const others = collaborators(fn);
-        return branches >= limits["complex-function-complexity-min"] && others.size >= limits["complex-function-imports-min"]
-          ? [
-              findingAt(code, fn, {
-                blocking: false,
-                message: `${nameOf(fn) ?? "this function"} has complexity ${String(branches)} and works with ${String(others.size)} imports (${[...others].join(", ")}). It decides and coordinates at once: move the decisions into a pure domain function and leave the calls here`,
-                fix: "functional-core › Values in, values out",
-              }),
-            ]
-          : [];
-      });
+    return productionModel(code)
+      .filter((file) => scope.judgesPath(file.path))
+      .flatMap((file) =>
+        file.functions
+          .filter((fn) => scope.reportsAt(file.path, fn.line))
+          .flatMap((fn) => {
+            const others = collaborators(file, fn);
+            return fn.complexity >= limits["complex-function-complexity-min"] && others.size >= limits["complex-function-imports-min"]
+              ? [
+                  findingIn(file, fn.line, {
+                    blocking: false,
+                    message: `${fn.name ?? "this function"} has complexity ${String(fn.complexity)} and works with ${String(others.size)} imports (${[...others].join(", ")}). It decides and coordinates at once: move the decisions into a pure domain function and leave the calls here`,
+                    fix: "functional-core › Values in, values out",
+                  }),
+                ]
+              : [];
+          }),
+      );
   },
 };

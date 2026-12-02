@@ -71,8 +71,8 @@ export interface BiomeLintRule extends LintScope {
 export interface RuffLintRule extends LintScope {
   linter: "ruff";
   settings: readonly RuffSetting[];
-  /** The role-map projects whose files it reads: the Python ones in `.zita/stack.json`; `null` for every project, with no stack file. */
-  projects: ReadonlySet<string> | null;
+  /** The role-map projects whose files it reads: the Python ones in `.zita/stack.json`, none without it. */
+  projects: ReadonlySet<string>;
 }
 
 /** One lint rule the repo maps to a zita check ID. */
@@ -101,8 +101,8 @@ export interface LintSet {
   rules: readonly LintRule[];
   refused: readonly RefusedLint[];
   ruff: RuffLookup;
-  /** Which projects ruff reads, from `.zita/stack.json`; every project when no mapping names ruff. */
-  python: LanguageScope;
+  /** Which projects ruff reads, from `.zita/stack.json`; `null` when no mapping names ruff. */
+  python: LanguageScope | null;
 }
 
 const RoleSchema = z.custom<Role>((value) => typeof value === "string" && isRole(value), {
@@ -162,7 +162,7 @@ async function readRuff(
   catalog: RuffCatalog,
   taken: ReadonlyMap<string, { value: string; by: string }>,
   root: string,
-  projects: ReadonlySet<string> | null,
+  projects: ReadonlySet<string>,
 ): Promise<RuffLintRule | RefusedLint> {
   if (!RUFF_CODE.test(name)) return { rule: name, problem: "not a ruff rule code: write the rule's code, such as S113" };
   const read = ruffSettings(entry.options);
@@ -205,7 +205,7 @@ async function lookUpRuff(config: unknown, root: string, env: NodeJS.ProcessEnv)
  */
 export async function loadLint(zitaDir: string, where: { root?: string; env?: NodeJS.ProcessEnv } = {}): Promise<LintSet> {
   const file = join(zitaDir, LINT_FILE);
-  const empty = (problem: string): LintSet => ({ file, problem, rules: [], refused: [], ruff: { kind: "not needed" }, python: { kind: "every project" } });
+  const empty = (problem: string): LintSet => ({ file, problem, rules: [], refused: [], ruff: { kind: "not needed" }, python: null });
   let text: string;
   try {
     text = await readFile(file, "utf8");
@@ -227,8 +227,8 @@ export async function loadLint(zitaDir: string, where: { root?: string; env?: No
   const { lookup, catalog } = namesRuff
     ? await lookUpRuff(parsed.data.ruff, root, where.env ?? process.env)
     : { lookup: { kind: "not needed" } as const, catalog: null };
-  const python: LanguageScope = namesRuff ? projectsIn(await readStack(zitaDir, await readRoleMap(zitaDir)), "python") : { kind: "every project" };
-  const projects = python.kind === "projects" ? python.names : null;
+  const python = namesRuff ? projectsIn(await readStack(zitaDir, await readRoleMap(zitaDir)), "python") : null;
+  const projects: ReadonlySet<string> = python?.kind === "projects" ? python.names : new Set();
   const rules: LintRule[] = [];
   const refused: RefusedLint[] = [];
   const taken = new Map<string, { value: string; by: string }>();
@@ -251,7 +251,7 @@ export async function loadLint(zitaDir: string, where: { root?: string; env?: No
 export function lintOff(rule: LintRule, set: LintSet): string | null {
   if (rule.linter !== "ruff") return null;
   if (set.ruff.kind === "unavailable") return set.ruff.reason;
-  return set.python.kind === "off" ? set.python.reason : null;
+  return set.python?.kind === "off" ? set.python.reason : null;
 }
 
 /** The ruff the set's ruff rules run on, or `null` when none was found or none is needed. */
@@ -302,7 +302,7 @@ export function matchingLint(file: string, rules: readonly LintRule[], roles: Ro
   return rules.filter(
     (rule) =>
       LINTED_EXTENSIONS[rule.linter].has(extension) &&
-      (rule.linter === "biome" || rule.projects === null || (place.project !== null && rule.projects.has(place.project))) &&
+      (rule.linter === "biome" || (place.project !== null && rule.projects.has(place.project))) &&
       applied.has(rule.check.id) &&
       (rule.roles === null || rule.roles.some((role) => plays.has(role))) &&
       rule.exceptRoles.every((role) => !plays.has(role)),

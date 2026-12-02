@@ -42,14 +42,22 @@ export interface InScope {
   judges(file: SourceFile): boolean;
   /** Whether a finding on this node is reported. */
   reports(node: Node): boolean;
+  /** Whether the scan judges the file at this path, in any language. */
+  judgesPath(path: string): boolean;
+  /** Whether a finding on this line of this file is reported, in any language. */
+  reportsAt(path: string, line: number): boolean;
 }
 
 export function scopeOf(id: CodeScanId, code: Code, repo: Repo): InScope {
   const scope: Scope = SCOPES[id];
   const changed = new Set(repo.changedFiles.map((file) => file.path));
   const added = new Set(repo.addedLines.map((line) => `${line.path}:${String(line.line)}`));
+  const judgesPath = (path: string) => scope !== "changed files" || changed.has(path);
+  const reportsAt = (path: string, line: number) => scope !== "added lines" || added.has(`${path}:${String(line)}`);
   return {
-    judges: (file) => scope !== "changed files" || changed.has(code.pathOf(file)),
-    reports: (node) => scope !== "added lines" || added.has(`${code.pathOf(node)}:${String(node.getStartLineNumber())}`),
+    judges: (file) => judgesPath(code.pathOf(file)),
+    reports: (node) => reportsAt(code.pathOf(node), node.getStartLineNumber()),
+    judgesPath,
+    reportsAt,
   };
 }
