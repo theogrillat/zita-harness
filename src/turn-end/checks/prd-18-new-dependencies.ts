@@ -1,6 +1,7 @@
 import { parse as parseToml } from "smol-toml";
 import { z } from "zod";
-import { named, type GitCheck } from "../findings.ts";
+import { named, type StackCheck } from "../findings.ts";
+import { manifestsOf, settingOff, type ManifestFormat } from "../../stack.ts";
 
 const ManifestSchema = z.looseObject({
   dependencies: z.record(z.string(), z.string()).default({}),
@@ -72,10 +73,14 @@ function poetryNames(table: Record<string, unknown>): string[] {
     .map(([name]) => name);
 }
 
-/** The packages a `pyproject.toml` lists. The project itself, named in an extra that pulls in its other extras, is not one. */
-function pyprojectNames(text: string): string[] {
+/**
+ * The packages a `pyproject.toml` lists in the standard tables, and in
+ * Poetry's own when `withPoetry`. The project itself, named in an extra that
+ * pulls in its other extras, is not one.
+ */
+function pyprojectNames(text: string, withPoetry: boolean): string[] {
   const parsed = PyprojectSchema.parse(parseToml(text));
-  const poetry = parsed.tool.poetry;
+  const poetry = withPoetry ? parsed.tool.poetry : undefined;
   const requirements = [
     ...parsed.project.dependencies,
     ...Object.values(parsed.project["optional-dependencies"]).flat(),
@@ -101,20 +106,25 @@ function requirementsNames(text: string): string[] {
     .flatMap(requirementPackages);
 }
 
-/** A kind of manifest: which paths it is, how it lists its packages, and how two names are compared. */
+/** How a format of manifest is read: how it lists its packages, and how two names are compared. */
 interface ManifestKind {
-  path: RegExp;
   /** Throws, or lists none, on a manifest it cannot read. */
   names(text: string): string[];
   key(name: string): string;
 }
 
-const MANIFESTS: readonly ManifestKind[] = [
-  { path: /(^|\/)package\.json$/, names: packageJsonNames, key: (name) => name },
-  { path: /(^|\/)pyproject\.toml$/, names: pyprojectNames, key: pythonKey },
-  // `requirements.txt`, `requirements-dev.txt`, and the files of a `requirements/` folder.
-  { path: /(^|\/)(requirements[^/]*|requirements\/[^/]+)\.txt$/, names: requirementsNames, key: pythonKey },
-];
+/**
+ * The reader of each format `.zita/stack.json` gives a manifest. Which files
+ * are manifests is the repo's to say: none is found by its name.
+ */
+const MANIFESTS: Readonly<Record<ManifestFormat, ManifestKind>> = {
+  npm: { names: packageJsonNames, key: (name) => name },
+  // The standard tables: `[project]` dependencies and optional dependencies, and `[dependency-groups]`.
+  pep621: { names: (text) => pyprojectNames(text, false), key: pythonKey },
+  // Poetry reads the standard tables too, beside its own.
+  poetry: { names: (text) => pyprojectNames(text, true), key: pythonKey },
+  requirements: { names: requirementsNames, key: pythonKey },
+};
 
 /**
  * The outside packages a manifest depends on, by the key they compare by,
@@ -130,16 +140,22 @@ function dependencies(kind: ManifestKind, manifest: string | null): Map<string, 
   }
 }
 
-/** Packages a change added to any `package.json`, `pyproject.toml` or requirements file. */
-export const newDependenciesCheck: GitCheck = {
+/** Packages a change added to a manifest `.zita/stack.json` lists, read in the format it gives. Off while no project lists its manifests. */
+export const newDependenciesCheck: StackCheck = {
   id: "PRD-18",
   roles: [],
-  run(repo) {
+  unavailable({ stack }) {
+    const listed = [...stack.projects.values()].some((project) => project.manifests !== null);
+    return Promise.resolve(listed ? null : settingOff(stack, "projects.<p>.manifests"));
+  },
+  run(repo, _layout, { stack, roles }) {
+    const formats = new Map(manifestsOf(stack, roles).map((manifest) => [manifest.path, manifest.format]));
     return repo.changedFiles
       .map((file) => file.path)
       .flatMap((path) => {
-        const kind = MANIFESTS.find((manifest) => manifest.path.test(path));
-        if (kind === undefined) return [];
+        const format = formats.get(path);
+        if (format === undefined) return [];
+        const kind = MANIFESTS[format];
         const before = dependencies(kind, repo.readAtBase(path));
         return [...dependencies(kind, repo.read(path))]
           .filter(([key]) => !before.has(key))

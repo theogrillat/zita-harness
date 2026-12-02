@@ -12,6 +12,7 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, posix } from "node:path";
 import { z } from "zod";
+import { matchesGlob, validRelativeGlob } from "./globs.ts";
 import type { RoleMap } from "./roles.ts";
 
 /** The stack file's name inside a repo's `.zita/`. */
@@ -110,11 +111,141 @@ export type CodeKey = keyof typeof CODE_KEYS;
 const isCodeKey = (key: string): key is CodeKey => Object.hasOwn(CODE_KEYS, key);
 // ---- end code ----
 
+// ---- projects.<p>.manifests, projects.<p>.installed and files.lockfiles (TECH-377): the files of the repo's package managers ----
+
+/** The formats zita reads a dependency manifest in. */
+export const MANIFEST_FORMATS = ["npm", "pep621", "poetry", "requirements"] as const;
+export type ManifestFormat = (typeof MANIFEST_FORMATS)[number];
+
+const ManifestSchema = z.strictObject({
+  path: FromRoot,
+  format: z.enum(MANIFEST_FORMATS, { error: () => `must be ${MANIFEST_FORMATS.slice(0, -1).join(", ")} or ${MANIFEST_FORMATS.at(-1) ?? ""}` }),
+});
+const ManifestsSchema = z.array(ManifestSchema, { error: () => "must be a list of manifests, each with its path and its format" });
+
+/** One dependency manifest of a project, as the repo writes it: its path from the project's root, and the format it is read in. */
+export type ProjectManifest = Readonly<z.infer<typeof ManifestSchema>>;
+
+const InstalledSchema = z.array(FromRoot, { error: () => `must be a list of folders, each a path from the project's root` });
+
+const FROM_BASE = "must be a list of globs from the folder holding .zita/";
+const FILES_KEYS = {
+  /** The files a package manager writes to pin versions: not written by hand, so not size, and a change to one can break any project's types. */
+  lockfiles: z.array(z.string().refine(validRelativeGlob), { error: () => FROM_BASE }),
+} as const;
+
+type FilesKey = keyof typeof FILES_KEYS;
+const isFilesKey = (key: string): key is FilesKey => Object.hasOwn(FILES_KEYS, key);
+
+/** The repo's file lists, each null when the file does not set it validly. */
+export type StackFiles = Readonly<Record<FilesKey, readonly string[] | null>>;
+
+/** No file list: what a repo that sets none has. */
+const NO_FILES: StackFiles = { lockfiles: null };
+
+/** `issues` as one flag: each with where it is under `key`. */
+const issuesText = (issues: readonly z.core.$ZodIssue[]) => issues.map((issue) => (issue.path.length === 0 ? issue.message : `${issue.path.join(".")}: ${issue.message}`)).join("; ");
+
+/** One project's `manifests` and `installed`; an invalid one is flagged and ignored. */
+function readPackages(name: string, entry: Record<string, unknown>, flags: string[]): Pick<StackProject, "manifests" | "installed"> {
+  const read = <T>(key: string, schema: z.ZodType<T>): T | null => {
+    if (entry[key] === undefined) return null;
+    const parsed = schema.safeParse(entry[key]);
+    if (parsed.success) return parsed.data;
+    flags.push(`projects.${name}.${key}: ${issuesText(parsed.error.issues)}`);
+    return null;
+  };
+  return { manifests: read("manifests", ManifestsSchema), installed: read("installed", InstalledSchema) };
+}
+
+/** The `files` section; an unknown key or an invalid list is flagged and ignored. */
+function readFiles(section: Record<string, unknown>, flags: string[]): StackFiles {
+  const files: Record<FilesKey, readonly string[] | null> = { ...NO_FILES };
+  for (const [key, value] of Object.entries(section)) {
+    if (!isFilesKey(key)) {
+      flags.push(`files.${key}: not a setting zita knows`);
+      continue;
+    }
+    const read = FILES_KEYS[key].safeParse(value);
+    if (read.success) files[key] = read.data;
+    else flags.push(`files.${key}: ${FROM_BASE}`);
+  }
+  return files;
+}
+
+/** A manifest the stack lists, with its path from the folder holding `.zita/`, `/`-separated. */
+export interface ListedManifest {
+  /** The role-map project that lists it. */
+  project: string;
+  path: string;
+  format: ManifestFormat;
+}
+
+/** `path`, written from a project's root, from the folder holding `.zita/`. */
+const fromBase = (root: string, path: string) => posix.normalize(posix.join(root, path)).replace(/\/+$/, "");
+
+/**
+ * The manifests the stack lists, in the role map's order, each once: one two
+ * projects list is the first's. Nothing is guessed from the files: a manifest
+ * no project lists is not one.
+ */
+export function manifestsOf(stack: Stack, roles: RoleMap): ListedManifest[] {
+  const listed = new Map<string, ListedManifest>();
+  for (const project of roles.projects)
+    for (const manifest of stack.projects.get(project.name)?.manifests ?? []) {
+      const path = fromBase(project.root, manifest.path);
+      if (!listed.has(path)) listed.set(path, { project: project.name, path, format: manifest.format });
+    }
+  return [...listed.values()];
+}
+
+/** The folders the stack says packages are installed in, from the folder holding `.zita/`, each once, in the role map's order. */
+export function installedFolders(stack: Stack, roles: RoleMap): string[] {
+  return [...new Set(roles.projects.flatMap((project) => (stack.projects.get(project.name)?.installed ?? []).map((folder) => fromBase(project.root, folder))))];
+}
+
+/** Whether `path`, from the folder holding `.zita/`, is a lockfile the stack lists. With no list, no file is one. */
+export function isLockfile(stack: Stack, path: string): boolean {
+  return (stack.files.lockfiles ?? []).some((glob) => matchesGlob(path, glob));
+}
+
+/** Why a check that reads the setting `key` is off: the file is invalid, or the setting is not written. */
+export function settingOff(stack: Stack, key: string): { tag: string; reason: string } {
+  if (stack.problem !== null && stack.problem !== "missing") return { tag: `${STACK_FILE} is invalid`, reason: `${STACK_FILE} is invalid: ${stack.problem}` };
+  return notSet(key);
+}
+
+/** The role-map projects the stack reads: those it gives a language or test commands. */
+export function readProjects(stack: Stack, roles: RoleMap): string[] {
+  return roles.projects.map((project) => project.name).filter((name) => {
+    const entry = stack.projects.get(name);
+    return entry !== undefined && (entry.language !== null || entry.tests !== null);
+  });
+}
+
+/**
+ * Why a check that needs to know where the packages of `projects` are
+ * installed is off: those that do not say, by name. Null when each lists its
+ * folders; an empty list says the project installs nothing.
+ */
+export function installedOff(stack: Stack, projects: readonly string[]): { tag: string; reason: string } | null {
+  const unset = projects.filter((name) => (stack.projects.get(name)?.installed ?? null) === null);
+  return unset.length === 0 ? null : notSet(unset.map((name) => `projects.${name}.installed`).join(", "));
+}
+
+/** A project's manifests and installed folders, and the repo's lockfiles, as `/zita status` lists them. */
+function packagesText(project: StackProject): string {
+  const manifests = project.manifests === null ? "manifests not set" : `manifests ${project.manifests.map((manifest) => `${manifest.path} (${manifest.format})`).join(", ") || "none"}`;
+  return `; ${manifests}; installed ${project.installed === null ? "not set" : project.installed.join(", ") || "none"}`;
+}
+const lockfilesText = (stack: Stack) => `- files.lockfiles: ${stack.files.lockfiles === null ? "not set" : stack.files.lockfiles.join(", ") || "none"}`;
+// ---- end projects.<p>.manifests, projects.<p>.installed and files.lockfiles ----
+
 /** The keys of one project's entry. Other tickets add theirs here. */
-const PROJECT_KEYS = new Set(["language", "typeConfig", "types", "tests"]);
+const PROJECT_KEYS = new Set(["language", "typeConfig", "types", "tests", "manifests", "installed"]);
 
 /** The top-level sections of the file. */
-const SECTIONS = new Set(["version", "projects", "code"]);
+const SECTIONS = new Set(["version", "projects", "code", "files"]);
 
 /** What one project of the role map says about itself. Other tickets add their keys here. */
 export interface StackProject {
@@ -125,7 +256,14 @@ export interface StackProject {
   compiler: string | null;
   /** The project's test commands (TECH-368); null when not set or invalid. */
   tests: ProjectTests | null;
+  /** The project's dependency manifests (TECH-377), each a path from its root and a format; null when not set or invalid. */
+  manifests: readonly ProjectManifest[] | null;
+  /** The folders the project's packages are installed in (TECH-377), from its root; null when not set or invalid. */
+  installed: readonly string[] | null;
 }
+
+/** A project the stack sets nothing for. */
+export const UNSET_PROJECT: StackProject = { language: null, typeConfig: null, compiler: null, tests: null, manifests: null, installed: null };
 
 /** The repo's stack settings, and what was wrong with them. */
 export interface Stack {
@@ -136,6 +274,8 @@ export interface Stack {
   projects: ReadonlyMap<string, StackProject>;
   /** The names of the repo's idioms (TECH-371), each list there only when the file sets it validly. */
   code: Readonly<Partial<Record<CodeKey, readonly string[]>>>;
+  /** The repo's file lists (TECH-377): its lockfiles. */
+  files: StackFiles;
   /** Entries flagged and ignored, each with why. */
   flags: readonly string[];
 }
@@ -144,6 +284,7 @@ const FileSchema = z.looseObject({
   version: z.literal(1, { error: () => "must be 1" }),
   projects: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
   code: z.record(z.string(), z.unknown()).optional(),
+  files: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** Reads `<zitaDir>/stack.json` against the role map's projects. Never throws. */
@@ -158,14 +299,14 @@ export async function readStackFile(file: string, roles: RoleMap): Promise<Stack
     text = await readFile(file, "utf8");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    return { file, problem: code === "ENOENT" ? "missing" : `cannot be read (${code ?? String(error)})`, projects: new Map(), code: {}, flags: [] };
+    return { file, problem: code === "ENOENT" ? "missing" : `cannot be read (${code ?? String(error)})`, projects: new Map(), code: {}, files: NO_FILES, flags: [] };
   }
   return parseStack(text, roles, file);
 }
 
 /** Reads `text` as the stack of a repo mapped by `roles`. Never throws. */
 export function parseStack(text: string, roles: RoleMap, file: string = STACK_FILE): Stack {
-  const empty = (problem: string): Stack => ({ file, problem, projects: new Map(), code: {}, flags: [] });
+  const empty = (problem: string): Stack => ({ file, problem, projects: new Map(), code: {}, files: NO_FILES, flags: [] });
   let data: unknown;
   try {
     data = JSON.parse(text);
@@ -198,7 +339,7 @@ export function parseStack(text: string, roles: RoleMap, file: string = STACK_FI
       if (read.success) tests = read.data;
       else flags.push(`projects.${name}.tests: ${read.error.issues.map((issue) => `${issue.path.join(".") || "tests"}: ${issue.message}`).join("; ")}`);
     }
-    projects.set(name, { language, ...readTyped(name, entry, language, flags), tests });
+    projects.set(name, { language, ...readTyped(name, entry, language, flags), tests, ...readPackages(name, entry, flags) });
   }
   // code (TECH-371)
   const code: Partial<Record<CodeKey, readonly string[]>> = {};
@@ -211,7 +352,7 @@ export function parseStack(text: string, roles: RoleMap, file: string = STACK_FI
     if (read.success) code[key] = read.data;
     else flags.push(`code.${key}: ${read.error.issues[0]?.message ?? "invalid"}`);
   }
-  return { file, problem: null, projects, code, flags };
+  return { file, problem: null, projects, code, files: readFiles(parsed.data.files ?? {}, flags), flags };
 }
 
 /** One project's `typeConfig` and `types.compiler`; set for another language, or invalid, they are flagged and ignored. */
@@ -313,7 +454,7 @@ export function projectsNamed(stack: Stack, language: Language): string[] {
 export const notSet = (key: string) => ({ tag: `not set in .zita/${STACK_FILE}: ${key}`, reason: `not set in .zita/${STACK_FILE}: ${key} (${STACK_STAGE})` });
 
 /** No settings: what a repo with no `stack.json` has. */
-export const emptyStack = (zitaDir: string): Stack => ({ file: join(zitaDir, STACK_FILE), problem: "missing", projects: new Map(), code: {}, flags: [] });
+export const emptyStack = (zitaDir: string): Stack => ({ file: join(zitaDir, STACK_FILE), problem: "missing", projects: new Map(), code: {}, files: NO_FILES, flags: [] });
 
 /** Why the file is invalid, or null when it was read or is missing. */
 const invalid = (stack: Stack): string | null =>
@@ -338,8 +479,9 @@ export function describeStack(stack: Stack): string[] {
       tests === null
         ? "no tests"
         : `tests ${tests.command.join(" ")}${tests.related === undefined ? " (the full suite, at push only)" : `; related ${tests.related.join(" ")} (at turn end and push)`}`;
-    lines.push(`- ${name}: language ${project.language ?? "not set"}${typedText(project)}; ${testsText}`);
+    lines.push(`- ${name}: language ${project.language ?? "not set"}${typedText(project)}; ${testsText}${packagesText(project)}`);
   }
+  lines.push(lockfilesText(stack));
   for (const flag of stack.flags) lines.push(`- ${flag}: ignored`);
   return lines;
 }

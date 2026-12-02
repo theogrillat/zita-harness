@@ -131,12 +131,15 @@ export function codeOf(files: readonly SourceFile[], base: string, layout: Layou
  * Where an import is followed: to the repo's own files, and to the packages
  * whose types the repo names. Anything else is left unread: the scans judge
  * the repo's code, and parsing every dependency's types would cost seconds on
- * each run.
+ * each run. The repo's own files are those under `base` and outside
+ * `installed`, the folders the stack says packages are installed in (from
+ * `base`): no folder is known by its name.
  */
-function resolverFor(base: string, projects: TypeScriptProjects, typedPackages: ReadonlySet<string>) {
+function resolverFor(base: string, projects: TypeScriptProjects, typedPackages: ReadonlySet<string>, installed: readonly string[]) {
+  const folders = installed.map((folder) => folder.split("/").join(sep));
   const own = (file: string) => {
     const path = relative(base, file);
-    return path !== "" && !path.startsWith("..") && !path.split(sep).includes("node_modules");
+    return path !== "" && !path.startsWith("..") && !folders.some((folder) => path === folder || path.startsWith(`${folder}${sep}`));
   };
   return (moduleResolutionHost: ts.ModuleResolutionHost, getCompilerOptions: () => ts.CompilerOptions) => ({
     resolveModuleNames: (moduleNames: string[], containingFile: string) =>
@@ -180,7 +183,7 @@ export function loadCode(base: string, paths: readonly string[], layout: Layout,
   const root = realpathSync(base);
   const projects = new TypeScriptProjects(root, typeScriptProjects(settings), layout);
   const typedPackages = new Set(settings.typedPackages);
-  const resolver = resolverFor(root, projects, typedPackages);
+  const resolver = resolverFor(root, projects, typedPackages, settings.installed ?? []);
   const programs = new Map<string, { project: Project; files: string[] }>();
   for (const path of paths.filter((file) => isJudged(layout, file))) {
     const file = resolve(join(root, path));
