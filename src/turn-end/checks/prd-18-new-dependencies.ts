@@ -1,6 +1,6 @@
 import { parse as parseToml } from "smol-toml";
 import { z } from "zod";
-import type { GitCheck } from "../findings.ts";
+import { named, type GitCheck } from "../findings.ts";
 
 const ManifestSchema = z.looseObject({
   dependencies: z.record(z.string(), z.string()).default({}),
@@ -145,6 +145,7 @@ export const newDependenciesCheck: GitCheck = {
           .filter(([key]) => !before.has(key))
           .map(([, name]) => ({
             blocking: false,
+            subject: named(name),
             message: `new dependency ${name}. Say in the commit what it is for and why an installed package would not do`,
             file: path,
             fix: "outside-services › New dependencies are a decision",

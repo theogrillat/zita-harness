@@ -6,6 +6,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { named } from "../../src/turn-end/findings.ts";
 import { loadCode } from "../../src/code-scans/code.ts";
 import { CODE_SCANS, runCodeScans } from "../../src/code-scans/run.ts";
 import { stateCardinalityScan } from "../../src/code-scans/scans/dat-1-state-cardinality.ts";
@@ -162,15 +163,16 @@ describe("running the code scans", () => {
     const unread = runCodeScans(repo, roles, new Set(["DES-3", "SIM-8"]), NO_NAMES, failedFinding, () => {
       throw new Error("no disk");
     });
+    const didNotRun = named("the check itself failed, so it did not run");
     expect(unread.findings).toEqual([
-      { check: "DES-3", blocking: true, message: "the check itself failed, so it did not run: the code could not be read (no disk)" },
-      { check: "SIM-8", blocking: true, message: "the check itself failed, so it did not run: the code could not be read (no disk)" },
+      { check: "DES-3", blocking: true, subject: didNotRun, message: "the check itself failed, so it did not run: the code could not be read (no disk)" },
+      { check: "SIM-8", blocking: true, subject: didNotRun, message: "the check itself failed, so it did not run: the code could not be read (no disk)" },
     ]);
 
     const crashing = runCodeScans(repo, roles, new Set(["DES-3"]), NO_NAMES, failedFinding, () => {
       throw new Error("boom");
     });
-    expect(crashing.findings).toEqual([{ check: "DES-3", blocking: true, message: "the check itself failed, so it did not run: the code could not be read (boom)" }]);
+    expect(crashing.findings).toEqual([{ check: "DES-3", blocking: true, subject: didNotRun, message: "the check itself failed, so it did not run: the code could not be read (boom)" }]);
   });
 });
 

@@ -2,7 +2,7 @@ import { readdir, rm, rmdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { type ImportDeclaration, Node, type SourceFile, SyntaxKind } from "ts-morph";
 import { type Code, loadCode } from "../code-scans/code.ts";
-import type { Found, TurnEndCheck } from "../turn-end/findings.ts";
+import { named, type Found, type TurnEndCheck } from "../turn-end/findings.ts";
 import type { Layout } from "../turn-end/layout.ts";
 import type { Repo } from "../turn-end/repo.ts";
 import type { Toolbox } from "../turn-end/toolbox.ts";
@@ -196,6 +196,7 @@ export const deleteTheFeatureCheck: TurnEndCheck = {
       if (broken !== null)
         found.push({
           blocking: true,
+          subject: named(feature),
           message: `deleting feature "${feature}" (its folders and its registry lines) breaks the rest: ${broken}. Code outside the feature depends on it, or it is wired in with more than one removable line per registry`,
           fix: "feature-slices › Wired in one place",
         });

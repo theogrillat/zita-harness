@@ -1,6 +1,19 @@
 import { Node, SyntaxKind, type Type } from "ts-morph";
-import { type Code, type CodeScan, findingAt, productionFiles } from "../code.ts";
+import { type Code, type CodeScan, findingAt, lineOf, productionFiles } from "../code.ts";
+import { isFunctionLike, nameOf } from "../functions.ts";
 import { scopeOf } from "../scope.ts";
+import { measured } from "../../turn-end/findings.ts";
+
+/**
+ * What a site's state is named by: a type's own name, or for a state call the
+ * function it sits in. Its line when it sits in no named function.
+ */
+function stateName(site: Node): string {
+  if (Node.isInterfaceDeclaration(site) || Node.isTypeAliasDeclaration(site)) return site.getName();
+  const owner = site.getFirstAncestor(isFunctionLike);
+  const name = owner === undefined || !isFunctionLike(owner) ? null : nameOf(owner);
+  return name ?? lineOf(site);
+}
 
 const BOOLEAN_VALUES = 2;
 
@@ -45,6 +58,7 @@ export const stateCardinalityScan: CodeScan = {
           ? [
               findingAt(code, site, {
                 blocking: false,
+                subject: measured(stateName(site), count),
                 message: `this type allows ${String(count)} combinations of its flags, options and modes. List the ones that are legal and make it a union of exactly those`,
                 fix: "choose-the-right-state › Only legal states",
               }),

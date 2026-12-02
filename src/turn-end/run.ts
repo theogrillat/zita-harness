@@ -12,7 +12,7 @@ import { weakenedSuiteCheck } from "./checks/tst-6-weakened-suite.ts";
 import { domainHasUnitTestsCheck } from "./checks/tst-9-domain-has-unit-tests.ts";
 import { TOOL_CHECKS } from "./checks/tool-checks.ts";
 import { GATES } from "../gates/index.ts";
-import { offOf, type CheckFinding, type GitCheck, type Off, type StagesHere, type TurnEndCheck } from "./findings.ts";
+import { named, offOf, type CheckFinding, type GitCheck, type Off, type StagesHere, type TurnEndCheck } from "./findings.ts";
 import { layoutOf } from "./layout.ts";
 import type { Repo } from "./repo.ts";
 import type { Toolbox, Where } from "./toolbox.ts";
@@ -73,7 +73,8 @@ export const CHECK_FAILED = "the check itself failed, so it did not run";
 
 /** The finding of a check that did not run: always blocking, so a crash is never waved through. */
 export function failedFinding(check: string, reason: string): CheckFinding {
-  return { check, blocking: true, message: `${CHECK_FAILED}: ${reason}` };
+  // Named by what it says, not by its reason, which can change between runs.
+  return { check, blocking: true, message: `${CHECK_FAILED}: ${reason}`, subject: named(CHECK_FAILED) };
 }
 
 /** A check that crashes is a blocking finding that says it did not run, never a silent pass. */

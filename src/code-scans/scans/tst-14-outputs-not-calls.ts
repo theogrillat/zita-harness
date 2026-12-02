@@ -1,6 +1,7 @@
 import type { CodeScan } from "../code.ts";
 import { type Assertion, findingIn, testModel } from "../model.ts";
 import { scopeOf } from "../scope.ts";
+import { measured } from "../../turn-end/findings.ts";
 
 type Kind = "outputs" | "values read back" | "calls";
 
@@ -18,13 +19,15 @@ export const outputsNotCallsScan: CodeScan = {
       .filter((file) => scope.judgesPath(file.path) && scope.reportsAt(file.path, file.line))
       .flatMap((file) => {
         const kinds = file.assertions.map((assertion) => KINDS[assertion.on]);
-        const count = (kind: Kind): string => String(kinds.filter((found) => found === kind).length);
+        const count = (kind: Kind): number => kinds.filter((found) => found === kind).length;
         return kinds.length === 0
           ? []
           : [
               findingIn(file, file.line, {
                 blocking: false,
-                message: `${String(kinds.length)} assertions: ${count("outputs")} on outputs, ${count("values read back")} on values read back, ${count("calls")} on calls`,
+                // How many assertions check calls: the number this check asks to keep down.
+                subject: measured(file.path, count("calls")),
+                message: `${String(kinds.length)} assertions: ${String(count("outputs"))} on outputs, ${String(count("values read back"))} on values read back, ${String(count("calls"))} on calls`,
                 fix: "testing › Fake only what you don't own",
               }),
             ];

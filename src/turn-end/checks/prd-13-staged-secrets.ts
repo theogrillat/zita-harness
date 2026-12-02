@@ -1,6 +1,6 @@
 import { join, relative } from "node:path";
 import { z } from "zod";
-import type { Found, TurnEndCheck } from "../findings.ts";
+import { flaggedCode, named, subjectKey, type Found, type TurnEndCheck } from "../findings.ts";
 import { readReport, readReportFile } from "../report.ts";
 import { GITLEAKS, missingMachineTool } from "../../tools.ts";
 
@@ -10,6 +10,8 @@ const ReportSchema = z.array(
     Description: z.string(),
     File: z.string(),
     StartLine: z.number(),
+    /** The matched text, with the secret redacted. */
+    Match: z.string().optional(),
   }),
 );
 /** What gitleaks writes: each secret it found, with its file relative to the git root. */
@@ -23,6 +25,8 @@ export function readLeaks(text: string): LeakReport {
 export function stagedSecrets(report: LeakReport, gitRoot: string, base: string): Found[] {
   return report.map((leak) => ({
     blocking: true,
+    // The rule and the redacted match, hashed as code; the rule alone when gitleaks gives no match.
+    subject: leak.Match === undefined ? named(leak.RuleID) : named(leak.RuleID, subjectKey(flaggedCode(leak.Match))),
     message: `a secret is about to be committed (${leak.RuleID}: ${leak.Description}). Take it out, read it from the environment, and replace the real one if it was ever pushed`,
     file: relative(base, join(gitRoot, leak.File)),
     line: leak.StartLine,

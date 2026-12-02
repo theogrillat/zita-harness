@@ -1,4 +1,4 @@
-import type { GitCheck } from "../findings.ts";
+import { named, type GitCheck } from "../findings.ts";
 import type { Layout } from "../layout.ts";
 
 /** Roles whose tests reach a feature's inside, not its front door. */
@@ -39,6 +39,7 @@ export const frontDoorTestCheck: GitCheck = {
       .filter(({ files }) => !files.some((path) => isFrontDoorTest(layout, path)))
       .map(({ project, feature, files }) => ({
         blocking: true,
+        subject: named(project, feature),
         message: `feature "${feature}" has no front-door test in project ${project}. Add one that goes in through its entry point, the way a caller does`,
         file: commonFolder(files),
         fix: "testing › Through the front door",

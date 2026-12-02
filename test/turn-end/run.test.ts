@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, test } from "vitest";
+import { named } from "../../src/turn-end/findings.ts";
 import { baseCommit, defaultBranch, gitRepo } from "../../src/turn-end/git-repo.ts";
 import { fingerprintOf, isRepeat } from "../../src/turn-end/repeat.ts";
 import { GIT_CHECKS, runChecks, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
@@ -50,7 +51,7 @@ describe("running the checks", () => {
 
     const run = await runChecks(repo, fakeTools({ roles: pigenMap(), applied: ALL }), [crashing]);
 
-    expect(run.findings).toEqual([{ check: "SIM-4", blocking: true, message: "the check itself failed, so it did not run: boom" }]);
+    expect(run.findings).toEqual([{ check: "SIM-4", blocking: true, subject: named("the check itself failed, so it did not run"), message: "the check itself failed, so it did not run: boom" }]);
   });
 });
 

@@ -3,6 +3,7 @@ import type { SourceFile } from "ts-morph";
 import { type Code, productionFiles } from "../../code-scans/code.ts";
 import { changedProductionFiles, codeSections, excerpt } from "../evidence.ts";
 import type { Candidate, JudgedCheck } from "../judge.ts";
+import { named } from "../../turn-end/findings.ts";
 
 /** Roles that say where a file sits, not the part it plays inside its feature. */
 const NOT_A_PART = new Set(["feature", "test"]);
@@ -63,6 +64,8 @@ export const oneWayCheck: JudgedCheck = {
           ].join("\n\n"),
           file: path,
           line: 1,
+          // The file is judged against the part it plays, whichever siblings are shown.
+          subject: named(part),
           // The judge names the section: a different way can be about dependencies, failures, data or names.
           sections: codeSections(),
           fix: "design-doctrine › Reuse before you write",

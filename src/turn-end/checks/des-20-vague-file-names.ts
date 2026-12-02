@@ -1,4 +1,5 @@
-import type { GitCheck } from "../findings.ts";
+import { basename } from "node:path";
+import { named, type GitCheck } from "../findings.ts";
 
 /** A file named after nothing: its name, up to the first dot, is one of these. */
 const VAGUE_FILE = /(^|\/)(utils?|helpers?|misc|shared|stuff|common)\.[^/]+$/;
@@ -12,6 +13,7 @@ export const vagueFileNamesCheck: GitCheck = {
       .filter((path) => VAGUE_FILE.test(path) && layout.playsAnyRole(path))
       .map((file) => ({
         blocking: true,
+        subject: named(basename(file)),
         message: "a file with this name collects unrelated functions. Name each file after the one job its code does",
         file,
         fix: "deep-modules › Names that explain",

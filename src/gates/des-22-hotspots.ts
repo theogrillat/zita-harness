@@ -1,6 +1,6 @@
 import type { Code } from "../code-scans/code.ts";
 import { productionModel } from "../code-scans/model.ts";
-import type { Found } from "../turn-end/findings.ts";
+import { measured, type Found } from "../turn-end/findings.ts";
 import type { Repo } from "../turn-end/repo.ts";
 import type { Thresholds } from "../thresholds.ts";
 import { commitsTouching, type History, type HistoryGate } from "./history.ts";
@@ -32,6 +32,7 @@ function run(history: History, code: Code, repo: Repo, limits: Thresholds): Foun
       ? [
           {
             blocking: false,
+            subject: measured(hotspot.path, hotspot.complexity),
             message: `hotspot #${String(index + 1)}: changed ${String(hotspot.changes)} times, complexity ${String(hotspot.complexity)}, and this change makes it ${String(growth)} lines longer. Split it by job before adding to it`,
             file: hotspot.path,
             fix: "deep-modules › One job",
