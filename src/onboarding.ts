@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { countStatuses, isNotDecided, type Manifest } from "./manifest.ts";
 import { ROLE_IDS, type RoleMap } from "./roles.ts";
 import type { Applied } from "./skills.ts";
-import { STACK_FILE, type Stack } from "./stack.ts";
+import { missingSetting, STACK_FILE, type Stack } from "./stack.ts";
 import { showValue, type ThresholdSet } from "./thresholds.ts";
 
 /** The progress file inside `.zita/`. */
@@ -66,10 +66,7 @@ function stackStage(stack: Stack, roles: RoleMap): string {
   if (stack.problem !== null) return `not done: ${STACK_FILE} is invalid (${stack.problem})`;
   const names = roles.projects.map((project) => project.name);
   const entry = (name: string) => stack.projects.get(name);
-  const needed = [
-    ...names.filter((name) => (entry(name)?.language ?? null) === null).map((name) => `projects.${name}.language`),
-    ...names.filter((name) => entry(name)?.language === "typescript" && entry(name)?.typeConfig === null).map((name) => `projects.${name}.typeConfig`),
-  ];
+  const needed = names.flatMap((name) => missingSetting(stack, name) ?? []);
   const optional = names.filter((name) => (entry(name)?.tests ?? null) === null).map((name) => `projects.${name}.tests`);
   const flags = stack.flags.length === 0 ? [] : [`${plural(stack.flags.length, "entry", "entries")} flagged and ignored`];
   const languages = names.flatMap((name) => {

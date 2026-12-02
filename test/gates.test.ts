@@ -4,7 +4,7 @@
  * `zita check` run the built zita on temporary repos.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
@@ -254,6 +254,25 @@ describe("a type error outside pi", () => {
 
     expect(code).toBe(1);
     expect(stderr).toMatch(/- BLD-1 · No type errors: TS7006 .*\(TypeScript [\d.]+, config\/admin\.json\) \(apps\/admin\/src\/panel\.ts:1\)/);
+  });
+
+  test("a change to a config the stack names, whatever its name, reads every project; a named config that is gone stops the commit, saying so", () => {
+    const strict = { compilerOptions: { strict: true, noEmit: true }, include: ["../apps/admin/src"] };
+    const stack = { "stack.json": typeScriptStack({ web: "tsconfig.json", admin: "../../config/admin.json" }) };
+    // The admin app's error is old: a change to the web app alone does not read it.
+    const root = zitaRepo(["BLD-1"], stack, { ...twoProjects, "config/admin.json": JSON.stringify(strict), "apps/admin/src/panel.ts": "export const panel: number = 'one';\n" }, projects);
+    write(root, "apps/web/src/cart.ts", 'import { total } from "../../../packages/shared/src/total";\n\nexport const sum: number = total([1, 2, 3]);\n');
+    expect(zita(root, "check", "commit")).toMatchObject({ code: 0 });
+
+    write(root, "config/admin.json", JSON.stringify({ ...strict, compilerOptions: { ...strict.compilerOptions, noUnusedLocals: true } }));
+    const changed = zita(root, "check", "commit");
+    expect(changed.code).toBe(1);
+    expect(changed.stderr).toContain("(apps/admin/src/panel.ts:1)");
+
+    rmSync(join(root, "config/admin.json"));
+    const gone = zita(root, "check", "commit");
+    expect(gone.code).toBe(1);
+    expect(gone.stderr).toContain("the check itself failed, so it did not run: config/admin.json cannot be read: fix typeConfig in .zita/stack.json");
   });
 
   test("caught at push, from a commit that skipped the commit check", () => {

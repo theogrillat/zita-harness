@@ -174,17 +174,24 @@ function projectsToCheck(repo: Repo, base: string, types: TypeCheck): string[] {
   const shared = sharedPackages(repo);
   const changed = repo.changedFiles.map((file) => file.path);
   const own = new Set(changed.flatMap((path) => types.projectsOf(join(base, path))));
+  // A config the stack names, or one they reference, counts as a compiler config whatever its name.
+  const configs = new Set(all);
   const everything =
-    changed.some((path) => LOCKFILES.has(basename(path)) || COMPILER_CONFIG.test(basename(path)) || shared.some((dir) => within(path, dir))) ||
+    changed.some((path) => LOCKFILES.has(basename(path)) || COMPILER_CONFIG.test(basename(path)) || configs.has(join(base, path)) || shared.some((dir) => within(path, dir))) ||
     [...own].some((config) => types.referencedBy(config, all).length > 0);
   return everything ? [...new Set([...all, ...own])] : [...own];
 }
 
 function typeFindings(repo: Repo, roles: RoleMap, projects: readonly TypedProject[], given: TypeCheck | undefined, ran: Set<string>, limit: number): CheckFinding[] {
   const { base } = roles;
-  const types = given ?? new TypeCheck(roles, projects);
+  // The session's type check is reused only while it reads the stack as it is now.
+  const reused = given?.reads(roles, projects) === true ? given : undefined;
+  const types = reused ?? new TypeCheck(roles, projects);
   try {
     const added = (path: string) => new Set(repo.addedLines.filter((line) => line.path === path).map((line) => line.line));
+    // A config the stack names and that cannot be read is said, never skipped: nothing was checked with it.
+    const unreadable = types.named.filter((config) => types.filesIn(config) === null).map((config) => relative(base, config));
+    if (unreadable.length > 0) throw new Error(`${unreadable.join(", ")} cannot be read: fix typeConfig in .zita/stack.json`);
     return projectsToCheck(repo, base, types).flatMap((config) => {
       const result = types.checkProject(config);
       if (result === null) return [];
@@ -206,7 +213,7 @@ function typeFindings(repo: Repo, roles: RoleMap, projects: readonly TypedProjec
       });
     });
   } finally {
-    if (given === undefined) types.dispose();
+    if (reused === undefined) types.dispose();
   }
 }
 
@@ -237,8 +244,8 @@ export async function runCodeChecks(repo: Repo, roles: RoleMap, checks: CodeChec
   const typed = checks.types;
   if (typed.kind === "on") await guard("types", [TYPE_CHECK.id], () => typeFindings(repo, roles, typed.projects, types, ran, limit));
   // A type check with no project to read says so when the change touched a file it would have read.
-  const typesOff = typed.kind === "off" && repo.changedFiles.some((file) => file.kind !== "deleted" && isTypeScriptFile(file.path));
-  const unavailable = [...unavailableLint(repo, roles, checks.lintOff), ...(typesOff ? [{ check: TYPE_CHECK.id, reason: `type check: ${typed.reason}` }] : [])];
+  const typesDidNotRun = typed.kind === "off" && repo.changedFiles.some((file) => file.kind !== "deleted" && isTypeScriptFile(file.path));
+  const unavailable = [...unavailableLint(repo, roles, checks.lintOff), ...(typesDidNotRun ? [{ check: TYPE_CHECK.id, reason: `type check: ${typed.reason}` }] : [])];
   return { ran: [...ran], roleNotMapped: [], unavailable, findings };
 }
 

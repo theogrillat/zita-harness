@@ -302,7 +302,7 @@ describe("onboarding.md", () => {
     };
 
     expect(await stage("{ nope")).toMatch(/^- The stack: not done: stack\.json is invalid \(not valid JSON/);
-    expect(await stage({ version: 1, projects: { web: { language: "typescript" } } })).toBe("- The stack: not done: not set: projects.api.language, projects.web.typeConfig");
+    expect(await stage({ version: 1, projects: { web: { language: "typescript" } } })).toBe("- The stack: not done: not set: projects.web.typeConfig, projects.api.language");
     expect(await stage({ version: 1, projects: { web: { language: "typescript", typeConfig: "tsconfig.json" }, api: { language: "python", runner: "pytest" } } })).toBe(
       "- The stack: not done: 1 entry flagged and ignored",
     );

@@ -115,6 +115,23 @@ describe("FEA-4 delete the feature, at push", () => {
     expect(code).toBe(0);
   });
 
+  test("the copy is type-checked with the compiler types.compiler names, not one found in node_modules", () => {
+    const root = zitaRepo(["FEA-4"], {
+      "src/app/app.ts": REGISTRY,
+      "src/features/health/health.ts": HEALTH,
+      // A compiler package of the repo's own, which reports one error whatever it reads.
+      "tools/compiler/package.json": JSON.stringify({ name: "typescript", version: "0.0.0", bin: { tsc: "tsc.js" } }),
+      "tools/compiler/tsc.js": 'console.log("src/app/app.ts(1,1): error TS9999: the named compiler ran");\nprocess.exit(1);\n',
+    });
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { language: "typescript", typeConfig: "tsconfig.json", types: { compiler: "tools/compiler" } } } }));
+    write(root, "src/features/health/health.ts", 'export function health(): string {\n  return "fine";\n}\n');
+
+    const { code, stderr } = zita(root, ["check", "push"]);
+
+    expect(stderr).toContain('FEA-4 · deleting feature "health" (its folders and its registry lines) breaks the rest: 1 type errors, the first: src/app/app.ts:1 the named compiler ran [TS9999]');
+    expect(code).toBe(1);
+  });
+
   test("the commit does not run it", () => {
     const root = zitaRepo(["FEA-4"], { "src/app/app.ts": REGISTRY, "src/features/health/health.ts": HEALTH, "src/core/status.ts": "export const s = 1;\n" });
     write(root, "src/core/status.ts", 'import { health } from "../features/health/health.ts";\n\nexport const s = health();\n');

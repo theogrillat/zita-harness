@@ -478,9 +478,9 @@ describe("the import graph, its walls read from roles", () => {
     ]);
   });
 
-  test("reads each project with dependency-cruiser from the folder holding .zita/, with the first config the stack names for it, and one reading serves the four checks", async () => {
+  test("reads each project the stack says is TypeScript with dependency-cruiser, from the folder holding .zita/, with the first config it names, and one reading serves the four checks", async () => {
     const base = makeDir("zita-graph-");
-    // A tsconfig.json nobody names is not picked up: web has no typeConfig, so it is read without one.
+    // A tsconfig.json nobody names is not picked up: web names no typeConfig, so it is not read.
     write(base, "apps/web/tsconfig.json", "{}");
     const tools = fakeTools({
       roles: pigenMap(),
@@ -511,10 +511,24 @@ describe("the import graph, its walls read from roles", () => {
 
     expect(tools.calls.map((call) => [call.cwd, call.args[1], call.args.slice(4, -2)])).toEqual([
       [base, "apps/server/src", ["--ts-config", "apps/server/tsconfig.json"]],
-      [base, "apps/web/src", []],
       [base, "packages", ["--ts-config", "packages/ui/tsconfig.json"]],
     ]);
     expect(run.findings.map((found) => found.check)).toEqual(["FEA-1", "FEA-6"]);
+  });
+
+  test("with no project the stack says is TypeScript, the graph checks and FEA-4 are off, naming the settings to write, and no tool runs", async () => {
+    const tools = fakeTools({ roles: pigenMap(), applied: ["FEA-1", "ARC-1", "FEA-4"], packageRoot: ZITA, stage: "push" });
+
+    const run = await runChecks(fakeRepo({ head: { "a.ts": "x" } }), tools, checksOf("FEA-1", "ARC-1", "FEA-4"));
+
+    const notSet = "not set in .zita/stack.json: projects.server.language, projects.web.language, projects.packages.language";
+    expect(run.ran).toEqual([]);
+    expect(tools.calls).toEqual([]);
+    expect(run.unavailable).toEqual([
+      { check: "FEA-1", reason: `the import graph is read in the projects .zita/stack.json says are TypeScript, and there is none: ${notSet}` },
+      { check: "ARC-1", reason: `the import graph is read in the projects .zita/stack.json says are TypeScript, and there is none: ${notSet}` },
+      { check: "FEA-4", reason: `this check type-checks a copy of the repo with the feature deleted, and .zita/stack.json names no TypeScript project to check: ${notSet}` },
+    ]);
   });
 });
 

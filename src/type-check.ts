@@ -80,7 +80,8 @@ function load(folder: string): { ts: TypeScript; registry: TS.DocumentRegistry }
 export function typeScriptFor(compiler: string | null): Loaded {
   const named = compiler === null ? null : load(resolve(compiler));
   if (compiler !== null && named !== null) return { ...named, origin: { from: "project", version: named.ts.version, path: resolve(compiler) } };
-  const own = load(OWN)!;
+  const own = load(OWN);
+  if (own === null) throw new Error(`zita's own TypeScript does not load from ${OWN}. Reinstall zita`);
   return { ...own, origin: { from: "zita", version: own.ts.version, path: OWN, unloadable: compiler } };
 }
 
@@ -89,6 +90,26 @@ export function describeOrigin(origin: TypeScriptOrigin): string {
   if (origin.from === "project") return `TypeScript ${origin.version} (the project's types.compiler, ${origin.path})`;
   const why = origin.unloadable === null ? "no types.compiler set" : `types.compiler ${origin.unloadable} could not be loaded`;
   return `TypeScript ${origin.version} (zita's own: ${why}, ${origin.path})`;
+}
+
+/** What is wrong with what the stack names for a TypeScript project: configs that are not there, a compiler that does not load. */
+export interface TypedProblems {
+  name: string;
+  /** The named configs that do not exist, as paths from the base. */
+  missingConfigs: readonly string[];
+  /** The named compiler package that could not be loaded, as a path from the base; null when it loads or none is named. */
+  unloadable: string | null;
+}
+
+/** The TypeScript projects of the stack that name a config that does not exist or a compiler that does not load, under `base`. */
+export function typedProblems(base: string, typed: readonly TypedProject[]): TypedProblems[] {
+  return typed
+    .map((project) => ({
+      name: project.name,
+      missingConfigs: project.configs.filter((config) => !existsSync(resolve(base, config))),
+      unloadable: project.compiler !== null && typeScriptFor(resolve(base, project.compiler)).origin.from === "zita" ? project.compiler : null,
+    }))
+    .filter((project) => project.missingConfigs.length > 0 || project.unloadable !== null);
 }
 
 /** One type error in the checked file. */
@@ -191,6 +212,11 @@ export class TypeCheck {
     this.named = [...this.compilers.keys()];
   }
 
+  /** Whether this type check reads `typed` under `roles`: one built from an older stack or role map does not. */
+  reads(roles: RoleMap, typed: readonly TypedProject[]): boolean {
+    return roles.base === this.base && JSON.stringify(roles.projects) === JSON.stringify(this.roles.projects) && JSON.stringify(typed) === JSON.stringify(this.typed);
+  }
+
   /** The projects loaded so far, in load order. */
   describe(): ProjectInfo[] {
     return [...this.projects.values()].map((project) => ({ ...project.info }));
@@ -252,7 +278,7 @@ export class TypeCheck {
     const path = relative(this.base, file).split(sep).join("/");
     const candidates = this.candidates(file);
     if (placeOf(this.roles, path).project !== null) return candidates;
-    return candidates.filter((config) => !relative(dirname(config), file).startsWith(".."));
+    return candidates.filter((config) => !relative(dirname(config), file).startsWith(`..${sep}`));
   }
 
   /** How many files `config` includes; `null` when it cannot be read. */
