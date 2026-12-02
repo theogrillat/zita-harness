@@ -64,12 +64,12 @@ interface Hit {
   quote: string;
 }
 
-/** At most `MAX_RULE_FINDINGS` hits, those on lines the change added first, as at each edit. */
-function changedFirst<T extends Hit>(hits: readonly T[], added: ReadonlySet<number>): T[] {
+/** At most `limit` hits, those on lines the change added first, as at each edit. */
+function changedFirst<T extends Hit>(hits: readonly T[], added: ReadonlySet<number>, limit: number): T[] {
   return hits
     .map((hit, index) => ({ hit, index }))
     .toSorted((left, right) => Number(added.has(right.hit.line)) - Number(added.has(left.hit.line)) || left.index - right.index)
-    .slice(0, MAX_RULE_FINDINGS)
+    .slice(0, limit)
     .map(({ hit }) => hit);
 }
 
@@ -88,19 +88,19 @@ function touchedFiles(repo: Repo): { path: string; source: string; added: Readon
   });
 }
 
-function ruleFindings(repo: Repo, roles: RoleMap, rules: readonly Rule[], ran: Set<string>): CheckFinding[] {
+function ruleFindings(repo: Repo, roles: RoleMap, rules: readonly Rule[], ran: Set<string>, limit: number): CheckFinding[] {
   const applied = new Set(rules.map((rule) => rule.check.id));
   return touchedFiles(repo).flatMap(({ path, source, added }) =>
     matchingRules(path, rules, roles, applied).flatMap((rule) => {
       ran.add(rule.check.id);
-      return changedFirst(findMatches(rule, path, source), added).map((hit) =>
+      return changedFirst(findMatches(rule, path, source), added, limit).map((hit) =>
         finding("rule", rule.check.id, rule.id, path, hit, `${rule.check.name}: ${rule.message} (rule ${rule.id}: \`${hit.quote}\`)`, rule.check.skill),
       );
     }),
   );
 }
 
-async function lintFindings(repo: Repo, roles: RoleMap, { lint: rules, ruff }: CodeChecks, ran: Set<string>): Promise<CheckFinding[]> {
+async function lintFindings(repo: Repo, roles: RoleMap, { lint: rules, ruff }: CodeChecks, ran: Set<string>, limit: number): Promise<CheckFinding[]> {
   const applied = new Set(rules.map((rule) => rule.check.id));
   const files = touchedFiles(repo)
     .map((file) => ({ ...file, rules: matchingLint(file.path, rules, roles, applied) }))
@@ -114,7 +114,7 @@ async function lintFindings(repo: Repo, roles: RoleMap, { lint: rules, ruff }: C
       for (const rule of file.rules) {
         ran.add(rule.check.id);
         const hits = diagnostics.filter((diagnostic) => diagnostic.rule === lintKey(rule));
-        for (const hit of changedFirst(hits, file.added))
+        for (const hit of changedFirst(hits, file.added, limit))
           found.push(
             finding("lint", rule.check.id, rule.name, file.path, hit, `${rule.check.name}: ${hit.message} (lint ${rule.name}: \`${hit.quote}\`)`, rule.check.skill),
           );
@@ -169,7 +169,7 @@ function projectsToCheck(repo: Repo, base: string, types: TypeCheck): string[] {
   return everything ? [...new Set([...all, ...own])] : [...own];
 }
 
-function typeFindings(repo: Repo, base: string, given: TypeCheck | undefined, ran: Set<string>): CheckFinding[] {
+function typeFindings(repo: Repo, base: string, given: TypeCheck | undefined, ran: Set<string>, limit: number): CheckFinding[] {
   const types = given ?? new TypeCheck(base);
   try {
     const added = (path: string) => new Set(repo.addedLines.filter((line) => line.path === path).map((line) => line.line));
@@ -180,7 +180,7 @@ function typeFindings(repo: Repo, base: string, given: TypeCheck | undefined, ra
       const where = `TypeScript ${result.project.typescript.version}, ${relative(base, config) || config}`;
       return result.files.flatMap(({ file, errors }) => {
         const path = relative(base, file);
-        return changedFirst(errors, added(path)).map((error) =>
+        return changedFirst(errors, added(path), limit).map((error) =>
           finding(
             "types",
             TYPE_CHECK.id,
@@ -204,8 +204,12 @@ function failed(source: CodeSource, ids: readonly string[], error: unknown): Che
   return [...new Set(ids)].map((check) => ({ check, blocking: true, source, message: `${CHECK_FAILED}: ${reason}`, subject: named(CHECK_FAILED) }));
 }
 
-/** Runs the rules, lint and type check on the change. `types` is the session's loaded type check, when there is one. */
-export async function runCodeChecks(repo: Repo, roles: RoleMap, checks: CodeChecks, types?: TypeCheck): Promise<CheckRun> {
+/**
+ * Runs the rules, lint and type check on the change. `types` is the session's
+ * loaded type check, when there is one. `limit` caps the findings per rule
+ * and file (per file for the type check); a baseline takes them all.
+ */
+export async function runCodeChecks(repo: Repo, roles: RoleMap, checks: CodeChecks, types?: TypeCheck, limit = MAX_RULE_FINDINGS): Promise<CheckRun> {
   const ran = new Set<string>();
   const findings: CheckFinding[] = [];
   const guard = async (source: CodeSource, ids: readonly string[], run: () => CheckFinding[] | Promise<CheckFinding[]>) => {
@@ -216,9 +220,9 @@ export async function runCodeChecks(repo: Repo, roles: RoleMap, checks: CodeChec
       findings.push(...failed(source, ids, error));
     }
   };
-  if (checks.rules.length > 0) await guard("rule", checks.rules.map((rule) => rule.check.id), () => ruleFindings(repo, roles, checks.rules, ran));
-  if (checks.lint.length > 0) await guard("lint", checks.lint.map((rule) => rule.check.id), () => lintFindings(repo, roles, checks, ran));
-  if (checks.types) await guard("types", [TYPE_CHECK.id], () => typeFindings(repo, roles.base, types, ran));
+  if (checks.rules.length > 0) await guard("rule", checks.rules.map((rule) => rule.check.id), () => ruleFindings(repo, roles, checks.rules, ran, limit));
+  if (checks.lint.length > 0) await guard("lint", checks.lint.map((rule) => rule.check.id), () => lintFindings(repo, roles, checks, ran, limit));
+  if (checks.types) await guard("types", [TYPE_CHECK.id], () => typeFindings(repo, roles.base, types, ran, limit));
   return { ran: [...ran], roleNotMapped: [], unavailable: unavailableLint(repo, roles, checks.lintOff), findings };
 }
 
