@@ -86,7 +86,7 @@ async function composePrompt(args: string, tools: string, onboarding: { file: st
     "",
     "## The stack preview",
     "",
-    "Run it from the repo, with the stack's path: it reads the stack through the same schema as `.zita/stack.json`, against the projects of `.zita/roles.json`, and writes nothing. It shows each project's language, the compiler configs it is read with and how many files each includes, its compiler and its test commands, the entries zita would ignore, and what is not set. It exits 1 while an entry would be ignored or a config or compiler it names cannot be read.",
+    "Run it from the repo, with the stack's path: it reads the stack through the same schema as `.zita/stack.json`, against the projects of `.zita/roles.json`, and writes nothing. It shows each project's language, the compiler configs it is read with and how many files each includes, its compiler and its test commands, its manifests and the folders its packages are installed in, the lockfiles, the entries zita would ignore, and what is not set. It exits 1 while an entry would be ignored, a config or compiler it names cannot be read, or a manifest it lists is not a file of the repo.",
     "",
     "```sh",
     `${STACK_COMMAND} <stack.json>`,

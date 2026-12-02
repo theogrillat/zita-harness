@@ -37,7 +37,16 @@
         "shuffle": [
           "--sequence.shuffle"
         ]
-      }
+      },
+      "manifests": [
+        {
+          "path": "../package.json",
+          "format": "npm"
+        }
+      ],
+      "installed": [
+        "../node_modules"
+      ]
     },
     "web": {
       "language": "typescript",
@@ -75,7 +84,16 @@
         "shuffle": [
           "--sequence.shuffle"
         ]
-      }
+      },
+      "manifests": [
+        {
+          "path": "../package.json",
+          "format": "npm"
+        }
+      ],
+      "installed": [
+        "../node_modules"
+      ]
     },
     "packages": {
       "language": "typescript",
@@ -117,7 +135,36 @@
         "shuffle": [
           "--sequence.shuffle"
         ]
-      }
+      },
+      "manifests": [
+        {
+          "path": "../package.json",
+          "format": "npm"
+        },
+        {
+          "path": "catalog/package.json",
+          "format": "npm"
+        },
+        {
+          "path": "protocol/package.json",
+          "format": "npm"
+        },
+        {
+          "path": "ui/package.json",
+          "format": "npm"
+        }
+      ],
+      "installed": [
+        "../node_modules",
+        "catalog/node_modules",
+        "protocol/node_modules",
+        "ui/node_modules"
+      ]
     }
+  },
+  "files": {
+    "lockfiles": [
+      "bun.lock"
+    ]
   }
 }

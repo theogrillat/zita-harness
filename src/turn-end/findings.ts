@@ -195,6 +195,11 @@ export interface GitCheck extends TurnEndCheck {
   run(repo: Repo, layout: Layout): Found[];
 }
 
+/** A check that needs git, the role map and what the repo's stack lists: it runs no tool, and answers at once. */
+export interface StackCheck extends TurnEndCheck {
+  run(repo: Repo, layout: Layout, where: Pick<Where, "stack" | "roles">): Found[];
+}
+
 const DAY = "YYYY-MM-DD".length;
 
 /** How a dispute reads under its finding. */

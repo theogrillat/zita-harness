@@ -72,6 +72,10 @@ function stackStage(stack: Stack, roles: RoleMap): string {
   const optional = [
     ...names.filter(looked).map((name) => `projects.${name}.language`),
     ...names.filter((name) => (entry(name)?.tests ?? null) === null).map((name) => `projects.${name}.tests`),
+    // The package managers' files (TECH-377): asked of the projects zita reads.
+    ...names.filter((name) => !looked(name) && (entry(name)?.manifests ?? null) === null).map((name) => `projects.${name}.manifests`),
+    ...names.filter((name) => !looked(name) && (entry(name)?.installed ?? null) === null).map((name) => `projects.${name}.installed`),
+    ...(stack.files.lockfiles === null ? ["files.lockfiles"] : []),
   ];
   const flags = stack.flags.length === 0 ? [] : [`${plural(stack.flags.length, "entry", "entries")} flagged and ignored`];
   const languages = names.flatMap((name) => {

@@ -12,7 +12,7 @@ import { weakenedSuiteCheck } from "./checks/tst-6-weakened-suite.ts";
 import { domainHasUnitTestsCheck } from "./checks/tst-9-domain-has-unit-tests.ts";
 import { TOOL_CHECKS } from "./checks/tool-checks.ts";
 import { GATES } from "../gates/index.ts";
-import { named, offOf, type CheckFinding, type GitCheck, type Off, type StagesHere, type TurnEndCheck } from "./findings.ts";
+import { named, offOf, type CheckFinding, type GitCheck, type Off, type StackCheck, type StagesHere, type TurnEndCheck } from "./findings.ts";
 import { layoutOf } from "./layout.ts";
 import type { Repo } from "./repo.ts";
 import type { Toolbox, Where } from "./toolbox.ts";
@@ -20,8 +20,8 @@ import { unmappedRoles } from "../roles.ts";
 import type { Unjudged } from "../judged/judge.ts";
 import type { BaselineUse } from "./ratchet.ts";
 
-/** The checks that need only git and the role map. */
-export const GIT_CHECKS: readonly GitCheck[] = [
+/** The checks that need only git and the role map, and those that also read what the repo's stack lists. */
+export const GIT_CHECKS: readonly (GitCheck | StackCheck)[] = [
   changeSizeCheck,
   vagueFileNamesCheck,
   featureGrowthCheck,

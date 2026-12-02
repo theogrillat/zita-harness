@@ -267,7 +267,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   };
   return {
     run: await withDisputes(stateDir, baseline.kind === "valid" ? await sort(baseline.baseline) : withoutBaseline(found, baseline), stage),
-    size: changeSize(change),
+    size: changeSize(change, stack),
     fingerprint: fingerprintOf(change),
   };
 }
