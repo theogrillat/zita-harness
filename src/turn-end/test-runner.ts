@@ -18,6 +18,10 @@ import type { RoleMap } from "../roles.ts";
 import type { Stage } from "./run.ts";
 import { readJUnit, readLcov, type LineCoverage, type TestCase } from "./test-reports.ts";
 import type { Toolbox } from "./toolbox.ts";
+import { passedTimeLimit, timeLimitMs } from "../thresholds.ts";
+
+/** The time limit on one run of a project's test command. */
+const TEST_LIMIT = "test-command-seconds-max";
 
 
 /** A project whose tests zita can run: its name and root from the role map, its commands from the stack. */
@@ -154,7 +158,13 @@ export async function runProject(
     ...(options.shuffle ? (project.tests.shuffle ?? []) : []),
   ];
   const cwd = resolve(options.base, project.root);
-  const run = await tools.exec(program.path, filled, cwd);
+  const command = `the test command of ${project.name}`;
+  const run = await tools.progress.step(command, async () => {
+    const ran = await tools.exec(program.path, filled, cwd, timeLimitMs(tools.thresholds, TEST_LIMIT));
+    // A run that passed its limit was stopped: its reports say nothing, and its checks did not run.
+    if (ran.timedOut === true) throw new Error(passedTimeLimit(`${command} (${args.join(" ")})`, TEST_LIMIT, tools.thresholds));
+    return ran;
+  });
   const name = `the tests of ${project.name}`;
   const here = options.repo.files.flatMap((path) => within(project, path) ?? []);
   const cases = readJUnit(name, await readWritten(junit, name, "JUnit XML", run), here, cwd).map((test) =>

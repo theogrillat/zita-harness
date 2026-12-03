@@ -3,11 +3,12 @@
  * back as findings. The tests that run a real ruff are skipped when none is
  * on `PATH`.
  */
-import { chmodSync, symlinkSync } from "node:fs";
+import { chmodSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { LintEngine, lintOff, lintWarning, loadLint, matchingLint, ruffOf, type LintSet } from "../src/lint.ts";
-import { findRuff, readSarif, ruffArguments, ruffRules, ruffSettings, type Ruff } from "../src/ruff.ts";
+import { findRuff, lintPython, readSarif, ruffArguments, ruffRules, ruffSettings, type Ruff } from "../src/ruff.ts";
+import { DEFAULT_THRESHOLDS } from "../src/thresholds.ts";
 import { readRoleMap } from "../src/roles.ts";
 import { which } from "../src/tools.ts";
 import { makeDir, makeRepo, write, writeRoles } from "./helpers.ts";
@@ -113,6 +114,22 @@ describe("finding ruff", () => {
     expect(await findRuff(root, "ruff", { PATH: "" })).toBeNull();
     chmodSync(write(root, "bin/other", "#!/bin/sh\necho 'other 1.0'\n"), 0o755);
     expect(await findRuff(root, "bin/other", env)).toBeNull();
+  });
+});
+
+describe("a ruff that hangs", () => {
+  test("is stopped at its time limit with what it started, and the lint did not run: the reason names the linter, the file, the limit and the threshold to raise", async () => {
+    const root = makeDir();
+    const pidFile = join(makeDir("zita-pids-"), "sleeper.pid");
+    const command = join(root, ".venv/bin/ruff");
+    chmodSync(write("/", command, `#!/bin/sh\nsleep 600 &\necho $! > "${pidFile}"\nwait\n`), 0o755);
+    const limits = { ...DEFAULT_THRESHOLDS, "lint-command-seconds-max": 1 };
+
+    await expect(lintPython({ command, version: "0.0.1" }, ["S113"], [], join(root, "src/a.py"), "x = 1\n", root, limits)).rejects.toThrow(
+      "ruff 0.0.1, the linter lint.json names, on src/a.py ran past its time limit of 1 s, and it and what it started were stopped. If it needs longer, raise lint-command-seconds-max in .zita/thresholds.json",
+    );
+    const sleeper = Number(readFileSync(pidFile, "utf8").trim());
+    await vi.waitFor(() => expect(() => process.kill(sleeper, 0)).toThrow(), { timeout: 5000 });
   });
 });
 

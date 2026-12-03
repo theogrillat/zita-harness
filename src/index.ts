@@ -21,6 +21,7 @@ import { repoHome } from "./home.ts";
 import { DISPUTES_USAGE, readDisputesArgs, runDisputes } from "./disputes-command.ts";
 import { baselineWarning, describeBaseline, fingerprintOf, readBaseline } from "./baseline.ts";
 import { readBaselineArgs, runBaseline } from "./baseline-command.ts";
+import { describeProgress, reportProgress, SILENT, type ProgressEvent } from "./progress.ts";
 import { readDefinitions, recordableIds } from "./baseline-run.ts";
 import { summarizeFindings } from "./findings-summary.ts";
 import { listRepoFiles, readRoleMap, roleMapWarning } from "./roles.ts";
@@ -78,6 +79,32 @@ function sessionModel(ctx: ExtensionContext): string | null {
 function say(ctx: ExtensionContext, message: string, level: Level): void {
   if (ctx.hasUI) ctx.ui.notify(message, level);
   else process.stdout.write(`${message}\n`);
+}
+
+/** The status line `/zita baseline` keeps while a step runs. */
+const PROGRESS_STATUS = "zita-baseline";
+
+/**
+ * Shows `/zita baseline`'s steps to the developer: a start or an end as a
+ * notice; a step still running in the status line, until that step ends.
+ * Steps run side by side, so another step's end leaves it as it is.
+ */
+function progressShown(ctx: ExtensionContext): (event: ProgressEvent) => void {
+  // The step the status line shows, or null when it is clear.
+  let shown: string | null = null;
+  return (event) => {
+    const line = `zita baseline: ${describeProgress(event)}`;
+    if (event.kind === "running") {
+      shown = event.step;
+      if (ctx.hasUI) ctx.ui.setStatus(PROGRESS_STATUS, line);
+      return;
+    }
+    if (event.kind !== "started" && event.step === shown) {
+      shown = null;
+      if (ctx.hasUI) ctx.ui.setStatus(PROGRESS_STATUS, undefined);
+    }
+    say(ctx, line, event.kind === "did not run" ? "warning" : "info");
+  };
 }
 
 /**
@@ -276,7 +303,7 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
     const baseline = await readBaseline(status.zitaDir);
     const definitions = await readDefinitions(status.zitaDir);
     // The applied IDs a baseline records, whatever the zones: one with no section never blocks until it is recorded.
-    const recordable = recordableIds(manifest.applied, await loadCodeChecks(status.zitaDir, roles, manifest.applied));
+    const recordable = recordableIds(manifest.applied, await loadCodeChecks(status.zitaDir, roles, manifest.applied, definitions.thresholds));
     const baselineLines = describeBaseline(baseline, (check) => fingerprintOf(check, definitions), recordable);
     const hooks = describeHooks(await readHooks(ctx.cwd), CLI_FILE);
     const flagged = report.flagged || hooks.flagged || baselineWarning(baseline) !== null;
@@ -380,15 +407,22 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
         }
         case "baseline": {
           // A slash command: only the developer types it, so it is not refused here as it is in the agent's shell.
-          const request = readBaselineArgs(rest.filter((arg) => arg !== ""), "/zita");
-          if ("problem" in request) {
-            say(ctx, request.problem, "error");
+          const read = readBaselineArgs(rest.filter((arg) => arg !== ""), "/zita");
+          if ("problem" in read) {
+            say(ctx, read.problem, "error");
             return;
           }
           say(ctx, "zita: recording the baseline; every applied check runs over the whole repo.", "info");
-          const result = await runBaseline(ctx.cwd, request);
-          if ("error" in result) say(ctx, result.error, "error");
-          else say(ctx, result.text, "info");
+          // Shown to the developer, never to the agent: a step's start and end as notices, a step still running in the status line.
+          const progress = read.quiet ? null : reportProgress(progressShown(ctx));
+          try {
+            const result = await runBaseline(ctx.cwd, read.request, progress ?? SILENT);
+            if ("error" in result) say(ctx, result.error, "error");
+            else say(ctx, result.text, "info");
+          } finally {
+            progress?.stop();
+            if (ctx.hasUI) ctx.ui.setStatus(PROGRESS_STATUS, undefined);
+          }
           return;
         }
         case ALIGN_SKILL:

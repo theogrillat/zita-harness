@@ -4,7 +4,7 @@
  * a person, and `--shrink` only ever removes.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
@@ -63,6 +63,19 @@ const baselineOf = (root: string) => JSON.parse(baselineText(root)) as Baseline;
 const head = (root: string) => git(root, "rev-parse", "HEAD").stdout.trim();
 const castHash = (code: string) => subjectKey(flaggedCode(code));
 
+/** Whether the process `pid` is gone, within a few seconds. */
+async function gone(pid: number): Promise<boolean> {
+  for (let tries = 0; tries < 50; tries += 1) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await new Promise((settle) => setTimeout(settle, 100));
+  }
+  return false;
+}
+
 /** The fingerprint `zita baseline` gives `check` in `root`, read through the same readers. */
 async function fingerprintIn(root: string, check: string): Promise<string> {
   return fingerprintOf(check, await readDefinitions(join(root, ".zita")));
@@ -75,7 +88,7 @@ describe("zita baseline", () => {
       "src/utils.ts": "export const d = 1;\n",
     });
 
-    const result = zita(root, "baseline");
+    const result = zita(root, "baseline", "--quiet");
 
     expect(result.stderr).toBe("");
     expect(result.code).toBe(0);
@@ -123,7 +136,7 @@ describe("zita baseline", () => {
     git(root, "add", ".");
     expect(git(root, "commit", "-qm", "start").code).toBe(0);
 
-    const result = zita(root, "baseline");
+    const result = zita(root, "baseline", "--quiet");
 
     expect(result.stderr).toBe("");
     expect(result.code).toBe(0);
@@ -131,6 +144,62 @@ describe("zita baseline", () => {
     const { checks } = baselineOf(root);
     expect(checks["TST-13"]!.entries.map((entry) => entry.file)).toEqual(["api/tests/test_clock.py"]);
     expect(checks["DAT-1"]!.entries.map((entry) => entry.file)).toEqual(["web/src/panel.ts"]);
+  });
+
+  test("says on stderr when each step starts and ends, with the time it took; the summary on stdout is the same, and --quiet says nothing", () => {
+    const root = zitaRepo(["DAT-6", "DES-20", "DAT-1"], {
+      "src/orders.ts": "export const a = input as Order;\nexport const b = input as Order;\n",
+      "src/utils.ts": "export const d = 1;\n",
+    });
+
+    const quiet = zita(root, "baseline", "--quiet");
+    const told = zita(root, "baseline");
+
+    expect(quiet).toMatchObject({ code: 0, stderr: "" });
+    expect(told.code).toBe(0);
+    expect(told.stdout).toBe(quiet.stdout);
+    const time = String.raw`in \d+(\.\d)? s`;
+    expect(told.stderr.split("\n").filter((line) => line !== "")).toEqual([
+      "zita baseline: started DES-20 Names that say what it does",
+      expect.stringMatching(new RegExp(`^zita baseline: finished DES-20 Names that say what it does ${time}: 1 finding$`)),
+      "zita baseline: started the code scans",
+      expect.stringMatching(new RegExp(`^zita baseline: finished the code scans ${time}: 0 findings$`)),
+      "zita baseline: started the rules",
+      expect.stringMatching(new RegExp(`^zita baseline: finished the rules ${time}: 2 findings$`)),
+    ]);
+  });
+
+  test("a test command that runs past its time limit is stopped with what it started: not recorded, with why, and the push stops: it did not run", async () => {
+    const pids = makeDir("zita-pids-");
+    const pidFile = join(pids, "sleeper.pid");
+    const root = zitaRepo(["BLD-2"], {
+      // The runner starts a child that would outlive it, and waits for it.
+      "hang.sh": `#!/bin/sh\nsleep 600 &\necho $! > "${pidFile}"\nwait\n`,
+      ".zita/stack.json": JSON.stringify({ version: 1, projects: { app: { tests: { command: ["./hang.sh", "{junit}"] } } } }),
+      ".zita/thresholds.json": JSON.stringify({ thresholds: { "test-command-seconds-max": 1 } }),
+    });
+    chmodSync(join(root, "hang.sh"), 0o755);
+    git(root, "commit", "-qam", "runnable");
+
+    const result = zita(root, "baseline");
+
+    expect(result.code).toBe(0);
+    const why =
+      "the test command of app (./hang.sh {junit}) ran past its time limit of 1 s, and it and what it started were stopped. If it needs longer, raise test-command-seconds-max in .zita/thresholds.json";
+    expect(result.stdout).toContain(`Not recorded:\n- BLD-2 Tests pass: the check itself failed, so it did not run: ${why}`);
+    expect(result.stderr).toContain("zita baseline: started the test command of app\n");
+    expect(result.stderr).toMatch(/zita baseline: the test command of app did not run, after \d+(\.\d)? s: the test command of app \(\.\/hang\.sh \{junit\}\) ran past/);
+    const sleeper = Number(readFileSync(pidFile, "utf8").trim());
+    expect(await gone(sleeper)).toBe(true);
+
+    git(root, "switch", "-qc", "work");
+    write(root, "src/orders.ts", "export const a = 1;\n");
+    git(root, "add", ".");
+    git(root, "commit", "-qm", "work");
+    const pushed = zita(root, "check", "push");
+    expect(pushed.code).toBe(1);
+    expect(pushed.stderr).toContain(`- BLD-2 · the check itself failed, so it did not run: ${why} [`);
+    expect(await gone(Number(readFileSync(pidFile, "utf8").trim()))).toBe(true);
   });
 
   test("with no stack.json, a code scan and the type check are not recorded as clean: each says which setting is missing", () => {

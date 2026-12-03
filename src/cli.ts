@@ -13,7 +13,7 @@
  *   zita findings [--since=YYYY-MM-DD]  summarises this checkout's findings log, by skill and check
  *   zita disputes [--json]       lists the disputes standing in this checkout
  *   zita disputes waive|uphold <id> <reason>  settles one, as a person
- *   zita baseline [--check <ID> | --shrink | --add <id> --reason <text>]
+ *   zita baseline [--check <ID> | --shrink | --add <id> --reason <text>] [--quiet]
  *                                records what is already wrong in `.zita/baseline.json`, as a person
  *
  * Each finds `.zita/` from the working directory (or `dir`) the same way the
@@ -55,6 +55,7 @@ import { CHECKS } from "./checks.ts";
 import { readStack, readStackFile } from "./stack.ts";
 import { previewStack } from "./stack-preview.ts";
 import { BASELINE_USAGE, readBaselineArgs, runBaseline } from "./baseline-command.ts";
+import { describeProgress, reportProgress, SILENT } from "./progress.ts";
 import { readDisputesArgs, runDisputes, type DisputesRequest } from "./disputes-command.ts";
 import { FINDINGS_USAGE, summarizeFindings } from "./findings-summary.ts";
 import { checkStage, type HookStage } from "./gate.ts";
@@ -234,22 +235,28 @@ export async function showDisputes(cwd: string, request: DisputesRequest, env: N
  * agent cannot make room for its own code. Returns the exit code.
  */
 export async function recordBaseline(cwd: string, args: readonly string[], env: NodeJS.ProcessEnv, { out, err }: Output): Promise<number> {
-  const request = readBaselineArgs(args);
-  if ("problem" in request) {
-    err(request.problem);
+  const read = readBaselineArgs(args);
+  if ("problem" in read) {
+    err(read.problem);
     return 2;
   }
   if (env[AGENT_SHELL] !== undefined) {
     err("Refused: only a person writes the baseline, and this shell runs under pi. Run `/zita baseline` in pi, or this command in a terminal outside pi.");
     return 1;
   }
-  const result = await runBaseline(cwd, request);
-  if ("error" in result) {
-    err(result.error);
-    return 1;
+  // What it is doing goes to stderr as it goes; the summary, on stdout, is the same with or without it.
+  const progress = read.quiet ? null : reportProgress((event) => err(`zita baseline: ${describeProgress(event)}`));
+  try {
+    const result = await runBaseline(cwd, read.request, progress ?? SILENT);
+    if ("error" in result) {
+      err(result.error);
+      return 1;
+    }
+    out(result.text);
+    return 0;
+  } finally {
+    progress?.stop();
   }
-  out(result.text);
-  return 0;
 }
 
 /**

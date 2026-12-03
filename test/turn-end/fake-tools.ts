@@ -3,6 +3,7 @@ import { emptyStack, type Stack } from "../../src/stack.ts";
 import type { Stage } from "../../src/turn-end/run.ts";
 import type { RoleMap } from "../../src/roles.ts";
 import { DEFAULT_THRESHOLDS, type Thresholds } from "../../src/thresholds.ts";
+import { SILENT } from "../../src/progress.ts";
 import type { Toolbox } from "../../src/turn-end/toolbox.ts";
 import type { ToolRun } from "../../src/tools.ts";
 import { makeDir } from "../helpers.ts";
@@ -50,6 +51,7 @@ export function fakeTools(
     scratch,
     settings: options.settings ?? codeSettings(null),
     thresholds: options.thresholds ?? DEFAULT_THRESHOLDS,
+    progress: SILENT,
     calls,
     exec: (file, args, cwd) => {
       const call = { file, args, cwd };
