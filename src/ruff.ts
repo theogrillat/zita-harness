@@ -11,10 +11,11 @@
  * the ruff that printed it.
  */
 import { spawn } from "node:child_process";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import { z } from "zod";
 import type { LintDiagnostic } from "./biome.ts";
-import { execTool, isExecutable, which } from "./tools.ts";
+import { execTool, isExecutable, stopAfter, which } from "./tools.ts";
+import { passedTimeLimit, timeLimitMs, type Thresholds } from "./thresholds.ts";
 
 /** A ruff zita can run. */
 export interface Ruff {
@@ -188,16 +189,23 @@ export function ruffArguments(codes: readonly string[], settings: readonly RuffS
   ];
 }
 
-/** Runs ruff with `args` and `input` on stdin. */
-function runRuff(ruff: Ruff, args: readonly string[], input: string, cwd: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
+/** Runs ruff with `args` and `input` on stdin. With `timeoutMs`, a ruff still running then is stopped with what it started, and `timedOut` is set. */
+function runRuff(ruff: Ruff, args: readonly string[], input: string, cwd: string, timeoutMs?: number): Promise<{ status: number | null; stdout: string; stderr: string; timedOut: boolean }> {
   return new Promise((done, fail) => {
     const child = spawn(ruff.command, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+    const limit = stopAfter(child, timeoutMs);
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
     child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
-    child.on("error", fail);
-    child.on("close", (status) => done({ status, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") }));
+    child.on("error", (error) => {
+      limit.clear();
+      fail(error);
+    });
+    child.on("close", (status) => {
+      limit.clear();
+      done({ status, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8"), timedOut: limit.passed() });
+    });
     // A ruff that exits early closes stdin; the exit status says why.
     child.stdin.on("error", () => undefined);
     child.stdin.end(input);
@@ -219,12 +227,25 @@ export async function ruffSettingsProblem(ruff: Ruff, code: string, settings: re
   return run.status === 0 || run.status === 1 ? null : ruffError(run.stderr);
 }
 
+/** The time limit on one run of the repo's linter. */
+const LINT_LIMIT = "lint-command-seconds-max";
+
 /**
  * Lints `source` as `path` (absolute) with exactly `codes` and `settings`,
- * through `ruff check --isolated`. Throws when ruff fails.
+ * through `ruff check --isolated`. With `thresholds`, a ruff that runs past
+ * its time limit is stopped. Throws when ruff fails or is stopped.
  */
-export async function lintPython(ruff: Ruff, codes: readonly string[], settings: readonly RuffSetting[], path: string, source: string, cwd: string): Promise<LintDiagnostic[]> {
-  const run = await runRuff(ruff, ruffArguments(codes, settings, path), source, cwd);
+export async function lintPython(
+  ruff: Ruff,
+  codes: readonly string[],
+  settings: readonly RuffSetting[],
+  path: string,
+  source: string,
+  cwd: string,
+  thresholds: Thresholds | null = null,
+): Promise<LintDiagnostic[]> {
+  const run = await runRuff(ruff, ruffArguments(codes, settings, path), source, cwd, thresholds === null ? undefined : timeLimitMs(thresholds, LINT_LIMIT));
+  if (run.timedOut && thresholds !== null) throw new Error(passedTimeLimit(`ruff ${ruff.version}, the linter lint.json names, on ${relative(cwd, path)}`, LINT_LIMIT, thresholds));
   if (run.status !== 0 && run.status !== 1) throw new Error(`ruff ${ruff.version} failed (exit code ${String(run.status)}): ${ruffError(run.stderr)}`);
   return readSarif(run.stdout, source);
 }

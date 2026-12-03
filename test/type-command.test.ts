@@ -22,6 +22,7 @@ import zitaExtension from "../src/index.ts";
 import { checkTools } from "../src/machine.ts";
 import { readRoleMap } from "../src/roles.ts";
 import { parseStack, readStack } from "../src/stack.ts";
+import { DEFAULT_THRESHOLDS, type Thresholds } from "../src/thresholds.ts";
 import type { ToolRun } from "../src/tools.ts";
 import { checkChange } from "../src/turn-end/check-change.ts";
 import { flaggedCode, subjectKey } from "../src/turn-end/findings.ts";
@@ -135,14 +136,29 @@ describe("one project's type command, on canned mypy output", () => {
   const head = { "api/app/a.py": A, "api/app/b.py": B, "api/app/gone.txt": "notes\n" };
 
   /** Runs the command with `printed` in place of the program, and keeps what it was run with. */
-  async function check(repo: ReturnType<typeof fakeRepo>, printed: Partial<ToolRun> = {}, command: Ready = ready) {
+  async function check(repo: ReturnType<typeof fakeRepo>, printed: Partial<ToolRun> = {}, command: Ready = ready, thresholds: Thresholds = DEFAULT_THRESHOLDS) {
     const calls: { file: string; args: readonly string[]; cwd: string }[] = [];
     const exec = (file: string, args: readonly string[], cwd: string) => {
       calls.push({ file, args, cwd });
       return Promise.resolve({ status: 1, stdout: CANNED, stderr: "", ...printed });
     };
-    return { found: await runTypeCommand(command, repo, roles, exec), calls };
+    return { found: await runTypeCommand(command, repo, roles, thresholds, exec), calls };
   }
+
+  test("a run past its time limit was stopped and did not run: the reason names the command, its project, the limit and the threshold to raise", async () => {
+    const limits = { ...DEFAULT_THRESHOLDS, "type-command-seconds-max": 90 };
+    const given: number[] = [];
+    const clean = (_file: string, _args: readonly string[], _cwd: string, timeoutMs: number) => {
+      given.push(timeoutMs);
+      return Promise.resolve({ status: 0, stdout: "", stderr: "" });
+    };
+    await runTypeCommand(ready, fakeRepo({ head }), roles, limits, clean);
+    expect(given).toEqual([90_000]);
+
+    await expect(check(fakeRepo({ head }), { status: null, stdout: "", timedOut: true }, ready, limits)).rejects.toThrow(
+      "the type command of api (mypy), run as bin/mypy -O json {files}, ran past its time limit of 1 min 30 s, and it and what it started were stopped. If it needs longer, raise type-command-seconds-max in .zita/thresholds.json",
+    );
+  });
 
   test("each error is placed by its file from the base and its line, with the line's text; notes, other lines and files outside the base are left out", async () => {
     const { found, calls } = await check(fakeRepo({ head }));
@@ -447,7 +463,8 @@ describe("zita baseline, with a type command", () => {
 
     const recorded = zita(root, "baseline");
 
-    expect(recorded.stderr).toBe("");
+    // The command is a step of its own: said when it starts and when it ends.
+    expect(recorded.stderr).toMatch(/^zita baseline: started the type command of api\nzita baseline: finished the type command of api in [\d.]+ s: 1 finding\n$/);
     expect(recorded.stdout).toContain("- BLD-1 No type errors: 1 finding in 1 file");
     // The subject is the flagged line with its whitespace stripped, as for a TypeScript error: no line number.
     expect(baselineOf(root).checks["BLD-1"]!.entries).toEqual([{ file: "api/app/old.py", subjectHash: subjectKey(flaggedCode('big: int = "big"')), count: 1, text: 'big: int = "big"' }]);

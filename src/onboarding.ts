@@ -5,7 +5,7 @@ import { ROLE_IDS, type RoleMap } from "./roles.ts";
 import type { Applied } from "./skills.ts";
 import { missingSetting, readProjects, STACK_FILE, type Stack } from "./stack.ts";
 import { namedTypeCommands } from "./type-command.ts";
-import { showValue, type ThresholdSet } from "./thresholds.ts";
+import { readBy, showValue, type ThresholdSet } from "./thresholds.ts";
 
 /** The progress file inside `.zita/`. */
 export const ONBOARDING_FILE = "onboarding.md";
@@ -108,7 +108,7 @@ function thresholdLines(set: ThresholdSet): string[] {
           `Overridden: ${plural(set.overrides.length, "threshold", "thresholds")}:`,
           "",
           ...set.overrides.map(
-            ({ threshold, value }) => `- ${threshold.name} (${threshold.checks.join(", ")}): ${showValue(threshold, value)}, zita's default ${showValue(threshold, threshold.default)}`,
+            ({ threshold, value }) => `- ${threshold.name} (${readBy(threshold)}): ${showValue(threshold, value)}, zita's default ${showValue(threshold, threshold.default)}`,
           ),
         ];
   if (set.problem !== null && set.problem !== "missing") lines.push("", `thresholds.json is invalid (${set.problem}); every threshold keeps zita's default.`);

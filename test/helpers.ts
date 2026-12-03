@@ -230,13 +230,18 @@ export function loadExtension(
 /** A command and event context for the session seam. It records what is shown. */
 export function makeContext(cwd: string, sessionId = "session-1", idle = true) {
   const notifications: { message: string; level: string }[] = [];
+  const statuses: { key: string; text: string | undefined }[] = [];
   return {
     cwd,
     hasUI: true,
-    ui: { notify: (message: string, level: string) => notifications.push({ message, level }) },
+    ui: {
+      notify: (message: string, level: string) => notifications.push({ message, level }),
+      setStatus: (key: string, text: string | undefined) => statuses.push({ key, text }),
+    },
     sessionManager: { getSessionId: () => sessionId },
     isIdle: () => idle,
     notifications,
+    statuses,
   };
 }
 

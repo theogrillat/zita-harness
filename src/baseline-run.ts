@@ -28,6 +28,7 @@ import { loadRules } from "./rules.ts";
 import { readStack } from "./stack.ts";
 import { readThresholds } from "./thresholds.ts";
 import type { Definitions } from "./baseline.ts";
+import { SILENT, type Progress } from "./progress.ts";
 
 /**
  * zita's checks that only look at the change, or only at what is staged:
@@ -85,12 +86,14 @@ export interface BaselinePlace {
 /**
  * Runs, over the whole repo, every check whose ID is `applied` and in `ids`,
  * and that a baseline records. Every finding is kept: no cap per file.
+ * `progress` is told of each step: each check, each of the repo's commands,
+ * the code scans, the rules and lint, and each type check.
  */
-export async function runBaselineChecks({ gitRoot, zitaDir, stateDir }: BaselinePlace, ids: ReadonlySet<string>): Promise<BaselineRun> {
+export async function runBaselineChecks({ gitRoot, zitaDir, stateDir }: BaselinePlace, ids: ReadonlySet<string>, progress: Progress = SILENT): Promise<BaselineRun> {
   const [manifest, definitions] = await Promise.all([readManifest(zitaDir), readDefinitions(zitaDir)]);
   const { roles, settings, thresholds } = definitions;
   const applied = new Set([...manifest.applied].filter((id) => ids.has(id)));
-  const code = await loadCodeChecks(zitaDir, roles, applied);
+  const code = await loadCodeChecks(zitaDir, roles, applied, thresholds);
   const recordable = new Set(recordableIds(applied, code));
   const notRecorded: NotRecorded[] = [...applied]
     .filter((id) => !recordable.has(id))
@@ -103,10 +106,13 @@ export async function runBaselineChecks({ gitRoot, zitaDir, stateDir }: Baseline
   const stack = await readStack(zitaDir, roles);
   // The stack says which projects the checks that parse the code read, and in which language.
   const read = withStack(settings, stack, roles);
-  const where = { base: roles.base, gitRoot, roles, applied, stack, stage: "push" as const, stateDir, settings: read, thresholds };
+  const where = { base: roles.base, gitRoot, roles, applied, stack, stage: "push" as const, stateDir, settings: read, thresholds, progress };
   const tools = await withToolbox(where, (toolbox) => runChecks(repo, toolbox, RECORDED_CHECKS));
-  const scans = runCodeScans(repo, roles, applied, read, failedFinding, undefined, thresholds);
-  const own = await runCodeChecks(repo, roles, code, undefined, Number.POSITIVE_INFINITY);
+  const runScans = () => runCodeScans(repo, roles, applied, read, failedFinding, undefined, thresholds);
+  const scans = CODE_SCANS.some((scan) => applied.has(scan.id))
+    ? await progress.step("the code scans", async () => runScans(), (ran) => ran.findings.length)
+    : runScans();
+  const own = await runCodeChecks(repo, roles, code, undefined, Number.POSITIVE_INFINITY, progress);
   const findings = withoutUnreadFindings({ ...tools, findings: [...tools.findings, ...scans.findings, ...own.findings] }, roles).findings;
   // A type check the stack gives no project to read, or whose command has no program here, did not run: it is not recorded as clean.
   const typesReason = typesNotRun(code.types);

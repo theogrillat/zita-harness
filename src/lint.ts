@@ -21,6 +21,7 @@ import { normalizeRelative } from "./globs.ts";
 import type { LintReply, LintRequest, LintWorkerData } from "./lint-worker.ts";
 import { isRole, placeOf, readRoleMap, unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 import { projectsIn, readStack, type LanguageScope } from "./stack.ts";
+import type { Thresholds } from "./thresholds.ts";
 import {
   findRuff,
   lintPython,
@@ -349,9 +350,12 @@ export class LintEngine {
   private readonly root: string;
   private readonly biome: readonly BiomeLintRule[];
   private readonly python: { ruff: Ruff; codes: string[]; settings: RuffSetting[] } | null;
+  /** The repo's thresholds, whose `lint-command-seconds-max` limits each run of its linter; null for no limit, as per edit. */
+  private readonly thresholds: Thresholds | null;
 
-  constructor(root: string, rules: readonly LintRule[], ruff: Ruff | null = null) {
+  constructor(root: string, rules: readonly LintRule[], ruff: Ruff | null = null, thresholds: Thresholds | null = null) {
     this.root = root;
+    this.thresholds = thresholds;
     this.biome = rules.filter((rule) => rule.linter === "biome");
     const ruffRules = rules.filter((rule) => rule.linter === "ruff");
     // The reader refuses a setting two rules give different values, so each key is passed once.
@@ -390,7 +394,7 @@ export class LintEngine {
   lint(path: string, source: string): Promise<LintDiagnostic[]> {
     if (LINTED_EXTENSIONS.ruff.has(extname(path).toLowerCase())) {
       const python = this.python;
-      return python === null ? Promise.resolve([]) : lintPython(python.ruff, python.codes, python.settings, path, source, this.root);
+      return python === null ? Promise.resolve([]) : lintPython(python.ruff, python.codes, python.settings, path, source, this.root, this.thresholds);
     }
     if (this.biome.length === 0) return Promise.resolve([]);
     const worker = this.start();
