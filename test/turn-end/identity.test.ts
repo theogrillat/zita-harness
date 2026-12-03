@@ -147,7 +147,7 @@ describe("rules at a gate", () => {
     const { rules } = await loadRules(join(root, ".zita"));
     const roles = mapOf([{ name: "app", root: ".", roles: { domain: { include: ["src/**"] } } }]);
     const find = async (source: string) => {
-      const run = await runCodeChecks(fakeRepo({ head: { "src/user.ts": source } }), roles, { rules, lint: [], ruff: null, lintOff: [], types: { kind: "not applied" }, stack: emptyStack(join(root, ".zita")) });
+      const run = await runCodeChecks(fakeRepo({ head: { "src/user.ts": source } }), roles, { rules, lint: [], ruff: null, lintOff: [], types: { kind: "not applied" }, stack: emptyStack(join(root, ".zita")), thresholds: DEFAULT_THRESHOLDS });
       return run.findings.map(identityOf);
     };
     const [first] = await find("const user = input as User;");

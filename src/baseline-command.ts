@@ -7,6 +7,9 @@
  *   zita baseline --shrink                removes the entries that no longer hold; never adds
  *   zita baseline --add <id> --reason <text>  adds one finding, by its ID, with a reason
  *
+ * Each says on stderr what it is doing while it runs, unless `--quiet`; the
+ * summary it prints at the end is on stdout.
+ *
  * The same in pi as `/zita baseline`. The command line refuses it in the
  * agent's shell: only a person writes the baseline.
  */
@@ -35,9 +38,10 @@ import { keyOf } from "./turn-end/disputes.ts";
 import { findingId, identityOf, type CheckFinding } from "./turn-end/findings.ts";
 import { headCommit, uncommittedFiles } from "./turn-end/git-repo.ts";
 import { dirname } from "node:path";
+import { SILENT, type Progress } from "./progress.ts";
 
 /** How the command is asked for, after its name. */
-export const BASELINE_USAGE = "baseline [--check <ID> | --shrink | --add <id> --reason <text>]";
+export const BASELINE_USAGE = "baseline [--check <ID> | --shrink | --add <id> --reason <text>] [--quiet]";
 
 /** What the arguments ask for. */
 export type BaselineRequest =
@@ -47,10 +51,20 @@ export type BaselineRequest =
   | { kind: "add"; id: string; reason: string };
 
 /**
- * Reads the arguments after `baseline`: the request, or why they are not the
- * command's. `command` is how the person typed it: `zita` or `/zita`.
+ * Reads the arguments after `baseline`: the request and whether it says
+ * nothing while it runs, or why they are not the command's. `--quiet` may come
+ * anywhere before `--reason`, whose text is the rest. `command` is how the
+ * person typed it: `zita` or `/zita`.
  */
-export function readBaselineArgs(args: readonly string[], command = "zita"): BaselineRequest | { problem: string } {
+export function readBaselineArgs(args: readonly string[], command = "zita"): { request: BaselineRequest; quiet: boolean } | { problem: string } {
+  const reasonAt = args.indexOf("--reason");
+  const options = reasonAt === -1 ? args : args.slice(0, reasonAt);
+  const rest = args.slice(options.length);
+  const request = readRequest([...options.filter((arg) => arg !== "--quiet"), ...rest], command);
+  return "problem" in request ? request : { request, quiet: options.includes("--quiet") };
+}
+
+function readRequest(args: readonly string[], command: string): BaselineRequest | { problem: string } {
   const [first, second, third, ...rest] = args;
   if (first === undefined) return { kind: "record" };
   if (first === "--shrink" && args.length === 1) return { kind: "shrink" };
@@ -64,9 +78,10 @@ export function readBaselineArgs(args: readonly string[], command = "zita"): Bas
   return { problem: `Usage: ${command} ${BASELINE_USAGE}` };
 }
 
-/** Where the baseline lives, and the baseline as it stands. */
+/** Where the baseline lives, the baseline as it stands, and what to say of each step while the checks run. */
 interface Place extends BaselinePlace {
   read: BaselineRead;
+  progress: Progress;
 }
 
 type Result = { text: string } | { error: string };
@@ -167,7 +182,7 @@ function uncommitted(place: Place): string | null {
 async function record(place: Place): Promise<Result> {
   const dirty = uncommitted(place);
   if (dirty !== null) return { error: dirty };
-  const run = await runBaselineChecks(place, ALL_CHECKS);
+  const run = await runBaselineChecks(place, ALL_CHECKS, place.progress);
   const before = startingPoint(place.read);
   const off = new Set(run.notRecorded.map((entry) => entry.check));
   const kept = Object.entries(before?.checks ?? {}).filter(([check]) => off.has(check));
@@ -189,7 +204,7 @@ async function recordOne(place: Place, check: string): Promise<Result> {
   if (!isCheckId(check)) return { error: `${check} is not a zita check ID.` };
   const dirty = uncommitted(place);
   if (dirty !== null) return { error: dirty };
-  const run = await runBaselineChecks(place, new Set([check]));
+  const run = await runBaselineChecks(place, new Set([check]), place.progress);
   if (!run.recorded.has(check)) {
     const why = run.notRecorded.find((off) => off.check === check)?.reason ?? "it is not applied in .zita/checks.json";
     return { error: `${named(check)} was not recorded: ${why}.${place.read.kind === "missing" ? "" : " The baseline is unchanged."}` };
@@ -216,7 +231,7 @@ async function shrink(place: Place): Promise<Result> {
   if (read.kind === "missing") return { error: `There is no ${read.file} to shrink. \`zita baseline\` records one.` };
   if (read.kind === "invalid") return { error: `${read.file} is invalid: ${read.problem}. \`zita baseline\` records it again.` };
   const recorded = read.kind === "valid" ? read.baseline.checks : { ...read.sides[0].checks, ...read.sides[1].checks };
-  const run = await runBaselineChecks(place, new Set(Object.keys(recorded)));
+  const run = await runBaselineChecks(place, new Set(Object.keys(recorded)), place.progress);
   const current = new Map(Object.keys(recorded).map((check) => [check, fingerprintOf(check, run.definitions)]));
   const before = read.kind === "valid" ? read.baseline : bothSidesHave(read.sides[0], read.sides[1], current);
   const removed: string[] = [];
@@ -260,7 +275,7 @@ async function add(place: Place, id: string, reason: string): Promise<Result> {
   if (read.kind === "invalid") return { error: `${read.file} is invalid: ${read.problem}. \`zita baseline\` records it again.` };
   if (read.kind === "conflicted") return { error: `${read.file} has merge conflict markers. \`zita baseline --shrink\` settles it first.` };
   const before = read.baseline;
-  const run = await runBaselineChecks(place, ALL_CHECKS);
+  const run = await runBaselineChecks(place, ALL_CHECKS, place.progress);
   const matching = [...run.recorded.values()].flat().filter((finding) => findingId(identityOf(finding)) === id);
   const [entry] = entriesOf(matching, undefined);
   const check = matching[0]?.check;
@@ -280,8 +295,8 @@ async function add(place: Place, id: string, reason: string): Promise<Result> {
   };
 }
 
-/** Runs `baseline` for the repo holding `cwd`, as a person. Returns what to print, or why it cannot run. */
-export async function runBaseline(cwd: string, request: BaselineRequest): Promise<Result> {
+/** Runs `baseline` for the repo holding `cwd`, as a person, telling `progress` of each step. Returns what to print, or why it cannot run. */
+export async function runBaseline(cwd: string, request: BaselineRequest, progress: Progress = SILENT): Promise<Result> {
   const status = await resolveStatus(cwd);
   if (status.state !== "active") return { error: `${describeStatus(status)} There is no baseline to write.` };
   const place: Place = {
@@ -289,6 +304,7 @@ export async function runBaseline(cwd: string, request: BaselineRequest): Promis
     zitaDir: status.zitaDir,
     stateDir: repoHome(status.gitRoot),
     read: await readBaseline(status.zitaDir),
+    progress,
   };
   switch (request.kind) {
     case "record":

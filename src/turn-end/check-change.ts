@@ -223,7 +223,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const checks = checksOf(stage);
   // Only the applied IDs whose zone is on run, whatever kind of check they are.
   const applied = runnable(manifest.applied, effectiveZones(manifest.zonesOff, context.zoneSessions ?? []));
-  const code = await loadCodeChecks(zitaDir, roles, applied);
+  const code = await loadCodeChecks(zitaDir, roles, applied, thresholds.values);
   // Every ID that would run here: the stage's checks, the code scans, and the rules, lint and type check.
   const ids = [
     ...new Set([...[...checks, ...CODE_SCANS, ...judged].map((check) => check.id).filter((id) => applied.has(id)), ...codeCheckIds(code)]),

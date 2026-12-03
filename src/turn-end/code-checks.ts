@@ -24,6 +24,8 @@ import type { RoleMap } from "../roles.ts";
 import { typeScriptOff } from "../code-scans/stack.ts";
 import { isLockfile, manifestsOf, readStack, STACK_FILE, typedProjects, type Stack, type TypedProject } from "../stack.ts";
 import { isTypeScriptFile, TYPE_CHECK, TypeCheck } from "../type-check.ts";
+import { SILENT, type Progress } from "../progress.ts";
+import type { Thresholds } from "../thresholds.ts";
 import { locateTypeCommands, runTypeCommand, typeCheckReach, typeCommandsSkipped, type LocatedTypeCommand } from "../type-command.ts";
 
 /** What runs again at a gate: the applied rules and lint rules whose roles are mapped and linter found, and whether BLD-1 is applied. */
@@ -44,10 +46,12 @@ export interface CodeChecks {
     | { kind: "applied"; typescript: { kind: "off"; reason: string } | { kind: "on"; projects: readonly TypedProject[] }; commands: readonly LocatedTypeCommand[] };
   /** The repo's stack: its lockfiles and its npm manifests say when a change reaches every project. */
   stack: Stack;
+  /** The repo's thresholds: the time limits of its type and lint commands. */
+  thresholds: Thresholds;
 }
 
 /** Reads the repo's rules and lint mapping through the per-edit readers, keeping what may run. */
-export async function loadCodeChecks(zitaDir: string, roles: RoleMap, applied: ReadonlySet<string>): Promise<CodeChecks> {
+export async function loadCodeChecks(zitaDir: string, roles: RoleMap, applied: ReadonlySet<string>, thresholds: Thresholds): Promise<CodeChecks> {
   const [ruleSet, lintSet, stack] = await Promise.all([loadRules(zitaDir), loadLint(zitaDir), readStack(zitaDir, roles)]);
   // One pass: each eligible lint rule either runs or is off with its linter's reason.
   const lint: LintRule[] = [];
@@ -65,6 +69,7 @@ export async function loadCodeChecks(zitaDir: string, roles: RoleMap, applied: R
     lintOff: off,
     types: applied.has(TYPE_CHECK.id) ? typesOf(stack, roles, await locateTypeCommands({ stack, roles, env: process.env })) : { kind: "not applied" },
     stack,
+    thresholds,
   };
 }
 
@@ -104,8 +109,8 @@ const FIX = `${TYPE_CHECK.skill} › Fixing, not passing`;
  * on the change, each error it reports a finding. None when the change gives
  * the command nothing to run.
  */
-async function commandFindings(repo: Repo, roles: RoleMap, command: Extract<LocatedTypeCommand, { kind: "ready" }>, ran: Set<string>, limit: number): Promise<CheckFinding[]> {
-  const files = await runTypeCommand(command, repo, roles);
+async function commandFindings(repo: Repo, roles: RoleMap, command: Extract<LocatedTypeCommand, { kind: "ready" }>, ran: Set<string>, limit: number, thresholds: Thresholds): Promise<CheckFinding[]> {
+  const files = await runTypeCommand(command, repo, roles, thresholds);
   if (files === null) return [];
   ran.add(TYPE_CHECK.id);
   const where = `${command.command.checker}, ${command.project.name}`;
@@ -163,13 +168,13 @@ function ruleFindings(repo: Repo, roles: RoleMap, rules: readonly Rule[], ran: S
   );
 }
 
-async function lintFindings(repo: Repo, roles: RoleMap, { lint: rules, ruff }: CodeChecks, ran: Set<string>, limit: number): Promise<CheckFinding[]> {
+async function lintFindings(repo: Repo, roles: RoleMap, { lint: rules, ruff, thresholds }: CodeChecks, ran: Set<string>, limit: number): Promise<CheckFinding[]> {
   const applied = new Set(rules.map((rule) => rule.check.id));
   const files = touchedFiles(repo)
     .map((file) => ({ ...file, rules: matchingLint(file.path, rules, roles, applied) }))
     .filter((file) => file.rules.length > 0);
   if (files.length === 0) return [];
-  const engine = new LintEngine(roles.base, rules, ruff);
+  const engine = new LintEngine(roles.base, rules, ruff, thresholds);
   try {
     const found: CheckFinding[] = [];
     for (const file of files) {
@@ -239,36 +244,46 @@ function projectsToCheck(repo: Repo, roles: RoleMap, types: TypeCheck, stack: St
   return everything ? [...new Set([...all, ...own])] : [...own];
 }
 
-function typeFindings(repo: Repo, roles: RoleMap, projects: readonly TypedProject[], given: TypeCheck | undefined, ran: Set<string>, limit: number, stack: Stack): CheckFinding[] {
+/** Where the type check reads, and what it may report: the role map, the projects the stack names, the session's type check, the cap per file. */
+interface TypeRead {
+  roles: RoleMap;
+  projects: readonly TypedProject[];
+  given: TypeCheck | undefined;
+  limit: number;
+  stack: Stack;
+}
+
+/** Every type error in one config's project, at most `limit` per file, those on added lines first. */
+function configFindings(repo: Repo, base: string, types: TypeCheck, config: string, ran: Set<string>, limit: number): CheckFinding[] {
+  const result = types.checkProject(config);
+  if (result === null) return [];
+  ran.add(TYPE_CHECK.id);
+  const added = (path: string) => new Set(repo.addedLines.filter((line) => line.path === path).map((line) => line.line));
+  const where = `TypeScript ${result.project.typescript.version}, ${relative(base, config) || config}`;
+  return result.files.flatMap(({ file, errors }) => {
+    const path = relative(base, file);
+    return changedFirst(errors, added(path), limit).map((error) =>
+      finding("types", TYPE_CHECK.id, "type check", path, error, `${TYPE_CHECK.name}: ${error.code} ${error.message.replaceAll("\n", " ")} (${where})`, FIX),
+    );
+  });
+}
+
+/** The type check of every project the change reaches, one step per compiler config. */
+async function typeFindings(repo: Repo, { roles, projects, given, limit, stack }: TypeRead, ran: Set<string>, progress: Progress): Promise<CheckFinding[]> {
   const { base } = roles;
   // The session's type check is reused only while it reads the stack as it is now.
   const reused = given?.reads(roles, projects) === true ? given : undefined;
   const types = reused ?? new TypeCheck(roles, projects);
   try {
-    const added = (path: string) => new Set(repo.addedLines.filter((line) => line.path === path).map((line) => line.line));
     // A config the stack names and that cannot be read is said, never skipped: nothing was checked with it.
     const unreadable = types.named.filter((config) => types.filesIn(config) === null).map((config) => relative(base, config));
     if (unreadable.length > 0) throw new Error(`${unreadable.join(", ")} cannot be read: fix typeConfig in .zita/stack.json`);
-    return projectsToCheck(repo, roles, types, stack).flatMap((config) => {
-      const result = types.checkProject(config);
-      if (result === null) return [];
-      ran.add(TYPE_CHECK.id);
-      const where = `TypeScript ${result.project.typescript.version}, ${relative(base, config) || config}`;
-      return result.files.flatMap(({ file, errors }) => {
-        const path = relative(base, file);
-        return changedFirst(errors, added(path), limit).map((error) =>
-          finding(
-            "types",
-            TYPE_CHECK.id,
-            "type check",
-            path,
-            error,
-            `${TYPE_CHECK.name}: ${error.code} ${error.message.replaceAll("\n", " ")} (${where})`,
-            FIX,
-          ),
-        );
-      });
-    });
+    const found: CheckFinding[] = [];
+    for (const config of projectsToCheck(repo, roles, types, stack)) {
+      const step = `the type check of ${relative(base, config) || config}`;
+      found.push(...(await progress.step(step, async () => configFindings(repo, base, types, config, ran, limit), (each) => each.length)));
+    }
+    return found;
   } finally {
     if (reused === undefined) types.dispose();
   }
@@ -285,7 +300,7 @@ function failed(source: CodeSource, ids: readonly string[], error: unknown): Che
  * loaded type check, when there is one. `limit` caps the findings per rule
  * and file (per file for the type check); a baseline takes them all.
  */
-export async function runCodeChecks(repo: Repo, roles: RoleMap, checks: CodeChecks, types?: TypeCheck, limit = MAX_RULE_FINDINGS): Promise<CheckRun> {
+export async function runCodeChecks(repo: Repo, roles: RoleMap, checks: CodeChecks, types?: TypeCheck, limit = MAX_RULE_FINDINGS, progress: Progress = SILENT): Promise<CheckRun> {
   const ran = new Set<string>();
   const findings: CheckFinding[] = [];
   const guard = async (source: CodeSource, ids: readonly string[], run: () => CheckFinding[] | Promise<CheckFinding[]>) => {
@@ -296,16 +311,25 @@ export async function runCodeChecks(repo: Repo, roles: RoleMap, checks: CodeChec
       findings.push(...failed(source, ids, error));
     }
   };
-  if (checks.rules.length > 0) await guard("rule", checks.rules.map((rule) => rule.check.id), () => ruleFindings(repo, roles, checks.rules, ran, limit));
-  if (checks.lint.length > 0) await guard("lint", checks.lint.map((rule) => rule.check.id), () => lintFindings(repo, roles, checks, ran, limit));
+  // Each a step: one that fails says it did not run, and its findings say so too.
+  const count = (found: readonly CheckFinding[]) => found.length;
+  if (checks.rules.length > 0)
+    await guard("rule", checks.rules.map((rule) => rule.check.id), () => progress.step("the rules", async () => ruleFindings(repo, roles, checks.rules, ran, limit), count));
+  if (checks.lint.length > 0)
+    await guard("lint", checks.lint.map((rule) => rule.check.id), () => progress.step("lint", () => lintFindings(repo, roles, checks, ran, limit), count));
   const unavailable = unavailableLint(repo, roles, checks.lintOff);
   if (checks.types.kind === "applied") {
     const { typescript, commands } = checks.types;
-    if (typescript.kind === "on") await guard("types", [TYPE_CHECK.id], () => typeFindings(repo, roles, typescript.projects, types, ran, limit, checks.stack));
+    if (typescript.kind === "on")
+      await guard("types", [TYPE_CHECK.id], () => typeFindings(repo, { roles, projects: typescript.projects, given: types, limit, stack: checks.stack }, ran, progress));
     // With no project read as TypeScript, the type check says so when the change touched a file it would have read.
     else if (repo.changedFiles.some((file) => file.kind !== "deleted" && isTypeScriptFile(file.path))) unavailable.push({ check: TYPE_CHECK.id, reason: `type check: ${typescript.reason}` });
     // Each command on its own: one that did not run is a blocking finding that says so, and the others still run.
-    for (const command of commands) if (command.kind === "ready") await guard("types", [TYPE_CHECK.id], () => commandFindings(repo, roles, command, ran, limit));
+    for (const command of commands)
+      if (command.kind === "ready")
+        await guard("types", [TYPE_CHECK.id], () =>
+          progress.step(`the type command of ${command.project.name}`, () => commandFindings(repo, roles, command, ran, limit, checks.thresholds), count),
+        );
     // A project where the type check is off says so when the change would have run its command.
     unavailable.push(...typeCommandsSkipped(commands, repo, roles).map((reason) => ({ check: TYPE_CHECK.id, reason: `type check: ${reason}` })));
   }

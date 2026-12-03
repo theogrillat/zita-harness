@@ -65,6 +65,7 @@ function session(cwd: string) {
   const entries: unknown[] = [];
   const sent: Message[] = [];
   const notifications: { message: string; level: string }[] = [];
+  const statuses: { key: string; text: string | undefined }[] = [];
   const api = {
     on: (name: string, handler: Handler) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
     registerCommand: (name: string, options: { handler: (args: string, ctx: unknown) => Promise<void> }) => commands.set(name, options),
@@ -101,6 +102,7 @@ function session(cwd: string) {
     },
     ui: {
       notify: (message: string, level: string) => notifications.push({ message, level }),
+      setStatus: (key: string, text: string | undefined) => statuses.push({ key, text }),
       setWidget: () => undefined,
       custom: () => Promise.resolve(),
     },
@@ -122,6 +124,7 @@ function session(cwd: string) {
     tools,
     sent,
     notifications,
+    statuses,
   };
 }
 
@@ -748,22 +751,50 @@ fixtures:
 `;
   const OLD = "export const a = input as Order;\n";
 
-  /** A repo with a cast rule and one old cast, and a session in which the developer recorded and committed the baseline. */
-  async function recorded() {
+  /** A committed repo with `checks` applied, a cast rule and one old cast, and a session started in it. */
+  async function castRepo(checks: readonly string[] = ["DAT-6"]) {
     const root = makeRepo();
     write(root, ".zita/zita.json", '{"version":1}');
-    write(root, ".zita/checks.json", JSON.stringify({ checks: { "DAT-6": { status: "applied" } } }));
+    write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, { status: "applied" }])) }));
     write(root, ".zita/rules/casts.yml", castRule());
     writeRoles(root);
     write(root, "src/orders.ts", OLD);
     commitAll(root);
     const pi = session(root);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    return { root, pi };
+  }
+
+  /** A repo with a cast rule and one old cast, and a session in which the developer recorded and committed the baseline. */
+  async function recorded() {
+    const { root, pi } = await castRepo();
     await pi.command("baseline");
     expect(pi.notifications.at(-1)!.message).toContain("- DAT-6 No blind casts: 1 finding in 1 file");
     commitAll(root);
     return { root, pi };
   }
+
+  test("/zita baseline shows the developer each step as it starts and ends, and gives the agent nothing", async () => {
+    const { pi } = await castRepo(["DAT-6", "DES-20"]);
+    const told = pi.notifications.length;
+
+    await pi.command("baseline");
+
+    const shown = pi.notifications.slice(told).map((notice) => notice.message);
+    expect(shown.slice(1, -1)).toEqual([
+      "zita baseline: started DES-20 Names that say what it does",
+      expect.stringMatching(/^zita baseline: finished DES-20 Names that say what it does in [\d.]+ s: 0 findings$/),
+      "zita baseline: started the rules",
+      expect.stringMatching(/^zita baseline: finished the rules in [\d.]+ s: 1 finding$/),
+    ]);
+    expect(shown.at(-1)).toContain("- DAT-6 No blind casts: 1 finding in 1 file");
+    // The status line is left clear, and the agent is given nothing.
+    expect(pi.statuses.at(-1)?.text).toBeUndefined();
+    expect(pi.sent).toEqual([]);
+
+    await pi.command("baseline --quiet");
+    expect(pi.notifications.slice(told + shown.length).map((notice) => notice.message).filter((message) => message.startsWith("zita baseline:"))).toEqual([]);
+  });
 
   test("an old finding is not sent back: the turn ends, and the log counts it without listing it", async () => {
     const { root, pi } = await recorded();
