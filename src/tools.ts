@@ -8,7 +8,7 @@
  * pack, which zita cannot ship. A check whose tool cannot be found is off,
  * with the reason; it is never a silent pass.
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
 import { access, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -195,18 +195,72 @@ export async function findUp(from: string, top: string, candidate: (dir: string)
   }
 }
 
-/** What a program did. `error` is set when it could not start. */
+/** What a program did. `error` is set when it could not start; `timedOut` when it ran past its time limit and was stopped. */
 export interface ToolRun {
   status: number | null;
   stdout: string;
   stderr: string;
   error?: string;
+  timedOut?: true;
 }
 
-/** Runs a program and waits for it, without blocking pi. With `timeoutMs`, a program still running then is killed: its status is null. */
+/** The processes `pid` started, and those they started, as `ps` lists them now. None where `ps` cannot say. */
+function descendantsOf(pid: number): number[] {
+  const listed = spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" });
+  if (listed.status !== 0) return [];
+  const children = new Map<number, number[]>();
+  for (const line of listed.stdout.split("\n")) {
+    const [child, parent] = line.trim().split(/\s+/).map(Number);
+    if (child !== undefined && parent !== undefined && Number.isInteger(child) && Number.isInteger(parent)) children.set(parent, [...(children.get(parent) ?? []), child]);
+  }
+  const found: number[] = [];
+  for (let next = [pid]; next.length > 0; next = next.flatMap((each) => children.get(each) ?? [])) found.push(...next.filter((each) => each !== pid));
+  return found;
+}
+
+/** Kills `child` and every process it started, all listed before any is killed, so none is left behind as an orphan. */
+function stopTree(child: ChildProcess): void {
+  if (child.pid === undefined) return;
+  for (const pid of [child.pid, ...descendantsOf(child.pid)]) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // It ended meanwhile.
+    }
+  }
+}
+
+/**
+ * Stops `child`, with what it started, once it has run `timeoutMs`. `passed`
+ * says whether it was; `clear` ends the clock when its output has closed.
+ *
+ * A child that has exited is not killed again: its pid may belong to another
+ * process by then. But a process it started may still hold its output open,
+ * so at the limit the output is closed all the same, and the run ends.
+ */
+export function stopAfter(child: ChildProcess, timeoutMs: number | undefined): { passed(): boolean; clear(): void } {
+  let passed = false;
+  const timer =
+    timeoutMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          passed = true;
+          if (child.exitCode === null && child.signalCode === null) stopTree(child);
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+        }, timeoutMs);
+  return { passed: () => passed, clear: () => clearTimeout(timer) };
+}
+
+/**
+ * Runs a program and waits for it, without blocking pi. With `timeoutMs`, a
+ * program still running then is killed with every process it started: its
+ * status is null and `timedOut` is set.
+ */
 export function execTool(file: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env, timeoutMs?: number): Promise<ToolRun> {
   return new Promise((done) => {
-    const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }) });
+    const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const limit = stopAfter(child, timeoutMs);
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let size = 0;
@@ -216,9 +270,13 @@ export function execTool(file: string, args: readonly string[], cwd: string, env
     };
     child.stdout.on("data", collect(out));
     child.stderr.on("data", collect(err));
-    child.on("error", (error) => done({ status: null, stdout: "", stderr: "", error: error.message }));
-    child.on("close", (status) =>
-      done({ status, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") }),
-    );
+    child.on("error", (error) => {
+      limit.clear();
+      done({ status: null, stdout: "", stderr: "", error: error.message });
+    });
+    child.on("close", (status) => {
+      limit.clear();
+      done({ status, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8"), ...(limit.passed() ? { timedOut: true as const } : {}) });
+    });
   });
 }

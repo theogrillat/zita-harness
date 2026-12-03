@@ -270,7 +270,8 @@ const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(valu
 /**
  * A fingerprint of a check's definition: zita's version of the check, the
  * repo's rules and lint rules on its ID with their options (and the version
- * of the linter zita brings when it has rules of it), the thresholds it reads and the role map. A
+ * of the linter zita brings when it has rules of it), the thresholds it reads
+ * (not the time limits on the repo's commands) and the role map. A
  * recorded check whose fingerprint changed is stale. The repo's library
  * names, which change what the code scans find, count for every check.
  */
@@ -286,7 +287,9 @@ export function fingerprintOf(check: string, { roles, rules, lint, thresholds, s
     lint: ownLint.map((rule) => [rule.linter, rule.name, rule.roles, rule.exceptRoles, rule.options ?? null]),
     // The linter zita brings is part of the definition; the repo's own linter is the repo's tool, as its tests are.
     linter: ownLint.some((rule) => rule.linter === "biome") ? LINT_ENGINE_VERSION : null,
-    thresholds: THRESHOLDS.filter((threshold) => threshold.checks.includes(check)).map((threshold) => [threshold.name, thresholds[threshold.name]]),
+    // A time limit says whether a command ran, not what a check finds: raising one leaves the check's entries as they are.
+    // (The linter's limit, the one read by `lint` rather than by IDs, is a time limit too.)
+    thresholds: THRESHOLDS.filter((threshold) => threshold.kind !== "seconds" && threshold.checks !== "lint" && threshold.checks.includes(check)).map((threshold) => [threshold.name, thresholds[threshold.name]]),
     roles: hash([roles.projects, roles.unread]),
     settings,
   });

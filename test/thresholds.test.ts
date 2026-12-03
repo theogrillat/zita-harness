@@ -30,6 +30,9 @@ function sourceFiles(dir: string): string[] {
 /** The folders that hold the checks: the code scans, the turn-end checks, the push gates and the judged checks. */
 const CHECK_SOURCES = [...sourceFiles("src/code-scans/scans"), ...sourceFiles("src/turn-end/checks"), ...sourceFiles("src/gates"), ...sourceFiles("src/judged")];
 
+/** What runs the repo's own commands: its tests, its type checker, its linter. */
+const COMMAND_RUNNERS = ["src/turn-end/test-runner.ts", "src/type-command.ts", "src/ruff.ts"];
+
 /**
  * Named numbers in the checks that are not thresholds: units, a fact about
  * booleans, an output buffer, how many planted bugs a message lists, and the
@@ -61,8 +64,11 @@ describe("zita's thresholds", () => {
     for (const threshold of THRESHOLDS) {
       expect(threshold.name).toMatch(/^[a-z]+(-[a-z]+)*$/);
       expect(threshold.measures, threshold.name).not.toBe("");
-      expect(threshold.checks.length, threshold.name).toBeGreaterThan(0);
-      for (const id of threshold.checks) expect(ids.has(id), `${threshold.name} reads ${id}`).toBe(true);
+      // `lint`: read by whatever check a lint rule of the repo's linter maps to. Otherwise, the IDs that read it.
+      if (threshold.checks !== "lint") {
+        expect(threshold.checks.length, threshold.name).toBeGreaterThan(0);
+        for (const id of threshold.checks) expect(ids.has(id), `${threshold.name} reads ${id}`).toBe(true);
+      }
       if (threshold.kind === "share") expect(threshold.default >= 0 && threshold.default <= 1, threshold.name).toBe(true);
       else expect(Number.isInteger(threshold.default) && threshold.default >= (threshold.min ?? 0), threshold.name).toBe(true);
     }
@@ -75,8 +81,8 @@ describe("zita's thresholds", () => {
     }
   });
 
-  test("every threshold is read by a check", () => {
-    const sources = CHECK_SOURCES.map((file) => readFileSync(join(ROOT, file), "utf8")).join("\n");
+  test("every threshold is read by a check, or, for a time limit, by what runs the repo's command", () => {
+    const sources = [...CHECK_SOURCES, ...COMMAND_RUNNERS].map((file) => readFileSync(join(ROOT, file), "utf8")).join("\n");
     for (const threshold of THRESHOLDS) expect(sources, threshold.name).toContain(`"${threshold.name}"`);
   });
 });

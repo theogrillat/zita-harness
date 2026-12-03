@@ -19,6 +19,7 @@ import { MYPY } from "./mypy.ts";
 import { placeOf, type RoleMap } from "./roles.ts";
 import { checkedByCommand, FILES_PLACEHOLDER, missingSetting, notSet, STACK_FILE, typeCommandText, typesSetting, type CommandChecker, type Language, type Stack, type TypeCommand } from "./stack.ts";
 import { execTool, locateCommandProgram, type ToolRun } from "./tools.ts";
+import { passedTimeLimit, timeLimitMs, type Thresholds } from "./thresholds.ts";
 import { TOOL_MISSING, type Off } from "./turn-end/findings.ts";
 import { printedBy } from "./turn-end/report.ts";
 import type { Repo } from "./turn-end/repo.ts";
@@ -209,8 +210,11 @@ export function typeCommandsSkipped(commands: readonly LocatedTypeCommand[], rep
   });
 }
 
-/** Runs a program and waits for it: `execTool`, or a test's stand-in. */
-export type Exec = (file: string, args: readonly string[], cwd: string) => Promise<ToolRun>;
+/** Runs a program and waits for it, stopping it after `timeoutMs`: `execTool`, or a test's stand-in. */
+export type Exec = (file: string, args: readonly string[], cwd: string, timeoutMs: number) => Promise<ToolRun>;
+
+/** The time limit on one run of a project's type command. */
+const TYPE_LIMIT = "type-command-seconds-max";
 
 /**
  * Runs one project's type command on the change, from the project's root, and
@@ -218,20 +222,23 @@ export type Exec = (file: string, args: readonly string[], cwd: string) => Promi
  * in the order the checker gave them. Null when the change gives it nothing
  * to run.
  *
- * A command that cannot start, or whose run its reader does not read as a
- * check, did not run: this throws, and the check says so.
+ * A command that cannot start, that runs past its time limit (the
+ * `type-command-seconds-max` threshold), or whose run its reader does not
+ * read as a check, did not run: this throws, and the check says so.
  */
 export async function runTypeCommand(
   { project, command, path: program }: Ready,
   repo: Repo,
   roles: RoleMap,
-  exec: Exec = (file, args, cwd) => execTool(file, args, cwd),
+  thresholds: Thresholds,
+  exec: Exec = (file, args, cwd, timeoutMs) => execTool(file, args, cwd, process.env, timeoutMs),
 ): Promise<{ file: string; errors: CommandError[] }[] | null> {
   const args = argsOn(project, command.args, repo, roles);
   if (args === null) return null;
   const cwd = resolve(roles.base, project.root);
-  const run = await exec(program, args, cwd);
+  const run = await exec(program, args, cwd, timeLimitMs(thresholds, TYPE_LIMIT));
   const name = `the type command of ${project.name} (${command.checker})`;
+  if (run.timedOut === true) throw new Error(passedTimeLimit(`${name}, run as ${typeCommandText(command)},`, TYPE_LIMIT, thresholds));
   if (run.error !== undefined) {
     const tooLong = run.error.includes("E2BIG") ? `: the list of files is too long for one command. Leave ${FILES_PLACEHOLDER} out, so the command checks the project as it names it` : "";
     throw new Error(`${name} could not start (${run.error})${tooLong}`);

@@ -8,6 +8,7 @@ import { codeSettings, type CodeSettings } from "../config.ts";
 import type { Stack } from "../stack.ts";
 import type { Stage } from "./run.ts";
 import { DEFAULT_THRESHOLDS, type Thresholds } from "../thresholds.ts";
+import { SILENT, type Progress } from "../progress.ts";
 
 /** Where the checks run: what a check reads to know whether it can run here. */
 export interface Where {
@@ -34,8 +35,10 @@ export interface Toolbox extends Where {
   settings: CodeSettings;
   /** The numbers the checks judge by: zita's defaults with the repo's overrides. */
   thresholds: Thresholds;
-  /** Runs a program and waits for it. */
-  exec(file: string, args: readonly string[], cwd: string): Promise<ToolRun>;
+  /** Runs a program and waits for it. With `timeoutMs`, one still running then is stopped with what it started, and `timedOut` is set. */
+  exec(file: string, args: readonly string[], cwd: string, timeoutMs?: number): Promise<ToolRun>;
+  /** What the run says of its steps while it works: `zita baseline`'s; silent at the gates. */
+  progress: Progress;
   /** Runs `make` once per run and key: checks that read one tool's report share it. */
   once<T>(key: string, make: () => Promise<T>): Promise<T>;
 }
@@ -60,10 +63,10 @@ export function inScanScope(found: readonly Found[], repo: Repo, scope: "tree" |
 
 /** Runs `use` with a real toolbox whose scratch folder lives in `stateDir`, and removes that folder after. */
 export async function withToolbox<T>(
-  where: Omit<Where, "env" | "packageRoot"> & { stage: Stage; stateDir: string; env?: NodeJS.ProcessEnv; settings?: CodeSettings; thresholds?: Thresholds },
+  where: Omit<Where, "env" | "packageRoot"> & { stage: Stage; stateDir: string; env?: NodeJS.ProcessEnv; settings?: CodeSettings; thresholds?: Thresholds; progress?: Progress },
   use: (tools: Toolbox) => Promise<T>,
 ): Promise<T> {
-  const { stateDir, env = process.env, settings = codeSettings(null), thresholds = DEFAULT_THRESHOLDS, ...rest } = where;
+  const { stateDir, env = process.env, settings = codeSettings(null), thresholds = DEFAULT_THRESHOLDS, progress = SILENT, ...rest } = where;
   await mkdir(stateDir, { recursive: true });
   const scratch = await mkdtemp(join(stateDir, "run-"));
   const shared = new Map<string, Promise<unknown>>();
@@ -74,7 +77,8 @@ export async function withToolbox<T>(
     scratch,
     settings,
     thresholds,
-    exec: (file, args, cwd) => execTool(file, args, cwd, env),
+    progress,
+    exec: (file, args, cwd, timeoutMs) => execTool(file, args, cwd, env, timeoutMs),
     once: <V>(key: string, make: () => Promise<V>) => {
       if (!shared.has(key)) shared.set(key, make());
       return shared.get(key) as Promise<V>;

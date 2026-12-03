@@ -12,20 +12,24 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { describeDuration } from "./progress.ts";
 
 /** The overrides' file name inside a repo's `.zita/`. */
 export const THRESHOLDS_FILE = "thresholds.json";
 
 /**
  * `count`: a whole number, `min` or more. `share`: a fraction, 0 to 1.
+ * `seconds`: a time limit on one run of a repo's command, a whole number of
+ * seconds, `min` or more. A time limit says whether a command ran, never what
+ * a check finds, so it is no part of a check's fingerprint.
  */
-export type ThresholdKind = "count" | "share";
+export type ThresholdKind = "count" | "share" | "seconds";
 
 export interface ThresholdDefinition {
   /** What it measures, as a name: `<what>-<min|max>` when it is a bound. */
   name: string;
-  /** The check IDs that read it. */
-  checks: readonly string[];
+  /** The check IDs that read it; `lint` for the linter's time limit, which holds any check a lint rule of the repo's linter maps to. */
+  checks: readonly string[] | "lint";
   default: number;
   kind: ThresholdKind;
   /** The smallest count that makes sense. Not set for a share. */
@@ -315,6 +319,30 @@ const DEFINITIONS = [
     min: 1,
     measures: "the most files from other features shown to the model beside a changed feature file",
   },
+  {
+    name: "test-command-seconds-max",
+    checks: ["BLD-2", "TST-8", "TST-19", "TST-21"],
+    default: 1800,
+    kind: "seconds",
+    min: 1,
+    measures: "the longest one run of a project's test command may take before it is stopped and its checks did not run",
+  },
+  {
+    name: "type-command-seconds-max",
+    checks: ["BLD-1"],
+    default: 600,
+    kind: "seconds",
+    min: 1,
+    measures: "the longest one run of a project's type command may take before it is stopped and the type check did not run",
+  },
+  {
+    name: "lint-command-seconds-max",
+    checks: "lint",
+    default: 60,
+    kind: "seconds",
+    min: 1,
+    measures: "the longest one run of the repo's linter on a file may take before it is stopped and its lint rules did not run",
+  },
 ] as const satisfies readonly ThresholdDefinition[];
 
 export type ThresholdName = (typeof DEFINITIONS)[number]["name"];
@@ -335,14 +363,41 @@ function isThresholdName(name: string): name is ThresholdName {
   return THRESHOLDS.some((threshold) => threshold.name === name);
 }
 
+/** The time limits on the repo's commands. */
+export type TimeLimitName = Extract<(typeof DEFINITIONS)[number], { kind: "seconds" }>["name"];
+
 /** What a value of this threshold must be. */
 export function expectedValue(threshold: ThresholdDefinition): string {
-  return threshold.kind === "share" ? "a number from 0 to 1" : `a whole number, ${String(threshold.min ?? 0)} or more`;
+  switch (threshold.kind) {
+    case "share":
+      return "a number from 0 to 1";
+    case "count":
+      return `a whole number, ${String(threshold.min ?? 0)} or more`;
+    case "seconds":
+      return `a whole number of seconds, ${String(threshold.min ?? 0)} or more`;
+  }
+}
+
+/** The checks that read a threshold, as the status shows them. */
+export const readBy = (threshold: ThresholdDefinition): string => (threshold.checks === "lint" ? "lint" : threshold.checks.join(", "));
+
+/** One run of a repo's command may take this long, in milliseconds. */
+export const timeLimitMs = (thresholds: Thresholds, name: TimeLimitName): number => thresholds[name] * 1000;
+
+/** Why a repo's command did not run: it passed its time limit `name`, and it and what it started were stopped. `command` names it and its project. */
+export function passedTimeLimit(command: string, name: TimeLimitName, thresholds: Thresholds): string {
+  return `${command} ran past its time limit of ${describeDuration(timeLimitMs(thresholds, name))}, and it and what it started were stopped. If it needs longer, raise ${name} in .zita/${THRESHOLDS_FILE}`;
 }
 
 function accepts(threshold: ThresholdDefinition, value: unknown): value is number {
   if (typeof value !== "number" || !Number.isFinite(value)) return false;
-  return threshold.kind === "share" ? value >= 0 && value <= 1 : Number.isInteger(value) && value >= (threshold.min ?? 0);
+  switch (threshold.kind) {
+    case "share":
+      return value >= 0 && value <= 1;
+    case "count":
+    case "seconds":
+      return Number.isInteger(value) && value >= (threshold.min ?? 0);
+  }
 }
 
 /** One threshold the repo sets, with zita's default beside it. */
@@ -440,7 +495,14 @@ export function thresholdsWarning(set: ThresholdSet): string | null {
 
 /** A number as the status prints it: a share as a percentage too. */
 export function showValue(threshold: ThresholdDefinition, value: number): string {
-  return threshold.kind === "share" ? `${String(value)} (${String(Math.round(value * 100))}%)` : String(value);
+  switch (threshold.kind) {
+    case "share":
+      return `${String(value)} (${String(Math.round(value * 100))}%)`;
+    case "count":
+      return String(value);
+    case "seconds":
+      return `${String(value)} s`;
+  }
 }
 
 /**
@@ -455,7 +517,7 @@ export function describeThresholds(set: ThresholdSet): string[] {
     lines.push(`Thresholds overridden in ${set.file} (${String(set.overrides.length)} of ${String(THRESHOLDS.length)}):`);
     for (const { threshold, value } of set.overrides) {
       const beside = value === threshold.default ? "same as zita's default" : `zita's default ${showValue(threshold, threshold.default)}`;
-      lines.push(`- ${threshold.name} (${threshold.checks.join(", ")}): ${showValue(threshold, value)}, ${beside}. Measures ${threshold.measures}.`);
+      lines.push(`- ${threshold.name} (${readBy(threshold)}): ${showValue(threshold, value)}, ${beside}. Measures ${threshold.measures}.`);
     }
   }
   if (set.flags.length > 0) {

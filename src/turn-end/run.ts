@@ -17,6 +17,7 @@ import { layoutOf } from "./layout.ts";
 import type { Repo } from "./repo.ts";
 import type { Toolbox, Where } from "./toolbox.ts";
 import { unmappedRoles } from "../roles.ts";
+import { findCheck } from "../checks.ts";
 import type { Unjudged } from "../judged/judge.ts";
 import type { BaselineUse } from "./ratchet.ts";
 
@@ -84,10 +85,12 @@ export function failedFinding(check: string, reason: string): CheckFinding {
   return { check, blocking: true, message: `${CHECK_FAILED}: ${reason}`, subject: named(CHECK_FAILED) };
 }
 
-/** A check that crashes is a blocking finding that says it did not run, never a silent pass. */
+/** A check that crashes is a blocking finding that says it did not run, never a silent pass. Each check is a step of the run's progress. */
 async function guarded(check: TurnEndCheck, repo: Repo, layout: ReturnType<typeof layoutOf>, tools: Toolbox): Promise<CheckFinding[]> {
   try {
-    return (await check.run(repo, layout, tools)).map((found) => ({ check: check.id, ...found }));
+    const step = `${check.id} ${findCheck(check.id)?.name ?? ""}`.trimEnd();
+    const found = await tools.progress.step(step, async () => check.run(repo, layout, tools), (each) => each.length);
+    return found.map((each) => ({ check: check.id, ...each }));
   } catch (error) {
     return [failedFinding(check.id, error instanceof Error ? error.message : String(error))];
   }

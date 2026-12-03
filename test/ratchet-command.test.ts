@@ -61,7 +61,7 @@ function recordedRepo(checks: readonly string[] = ["DAT-6"], files: Record<strin
   writeRoles(root);
   for (const [path, content] of Object.entries({ "src/orders.ts": OLD, ...files })) write(root, path, content);
   commitAll(root, "start");
-  const recorded = zita(root, "baseline");
+  const recorded = zita(root, "baseline", "--quiet");
   expect(recorded.stderr).toBe("");
   expect(recorded.stdout).toContain("- DAT-6 No blind casts: ");
   commitAll(root, "baseline");
