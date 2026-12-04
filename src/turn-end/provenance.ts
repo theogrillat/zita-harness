@@ -10,7 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { baseCommit, currentBranch, gitConfig, headCommit, remoteUrl } from "./git-repo.ts";
+import { baseCommit, currentBranch, gitConfig, headCommit, originUrl } from "./git-repo.ts";
 
 /** The file in zita's folder for a repo that names the repo. */
 export const REPO_FILE = "repo.json";
@@ -46,7 +46,7 @@ export function withoutCredentials(url: string): string {
 
 /** The repo at `gitRoot`, as a log line names it. */
 export function readRepo(gitRoot: string): LoggedRepo {
-  const url = remoteUrl(gitRoot, "origin");
+  const url = originUrl(gitRoot);
   return { name: basename(gitRoot), url: url === null ? null : withoutCredentials(url) };
 }
 
@@ -63,7 +63,7 @@ export function readProvenance(gitRoot: string): Provenance {
 }
 
 /** Writes `repo.json` in `stateDir`, zita's folder for the repo at `gitRoot`, unless it already says the same. */
-export async function nameRepo(stateDir: string, gitRoot: string, repo: LoggedRepo = readRepo(gitRoot)): Promise<void> {
+export async function nameRepo(gitRoot: string, stateDir: string, repo: LoggedRepo = readRepo(gitRoot)): Promise<void> {
   const text = `${JSON.stringify({ ...repo, path: gitRoot }, null, 2)}\n`;
   const file = join(stateDir, REPO_FILE);
   if ((await readFile(file, "utf8").catch(() => null)) === text) return;
@@ -77,6 +77,6 @@ export async function nameRepo(stateDir: string, gitRoot: string, repo: LoggedRe
 /** Reads where this run's log lines come from, once, and names the repo in zita's folder for it on the way. */
 export async function logProvenance(gitRoot: string, stateDir: string): Promise<Provenance> {
   const provenance = readProvenance(gitRoot);
-  await nameRepo(stateDir, gitRoot, provenance.repo);
+  await nameRepo(gitRoot, stateDir, provenance.repo);
   return provenance;
 }

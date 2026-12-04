@@ -172,9 +172,9 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
   pi.on("session_start", async (_event, ctx) => {
     const status = await resolveStatus(ctx.cwd);
     if (status.state !== "active") return;
-    // zita's folder for the repo is first used here: it names the repo it belongs to.
-    await nameRepo(repoHome(status.gitRoot), status.gitRoot);
     await zones.startIn(repoHome(status.gitRoot), (await readManifest(status.zitaDir)).zonesOff);
+    // zita's folder for the repo is first used here: it names the repo it belongs to. A failed write never stops the session.
+    await nameRepo(status.gitRoot, repoHome(status.gitRoot)).catch(() => undefined);
   });
 
   // While `.zita/` is open, the counts in onboarding.md follow what the agent writes there.

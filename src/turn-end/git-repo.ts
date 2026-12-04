@@ -69,9 +69,9 @@ export function gitConfig(gitRoot: string, key: string): string | null {
   return tryGit(gitRoot, ["config", "--get", key])?.trim() || null;
 }
 
-/** The URL of the remote `name`, or null when the repo has no such remote. */
-export function remoteUrl(gitRoot: string, name: string): string | null {
-  return tryGit(gitRoot, ["remote", "get-url", name])?.trim() || null;
+/** The URL of the `origin` remote, or null when the repo has no such remote. */
+export function originUrl(gitRoot: string): string | null {
+  return tryGit(gitRoot, ["remote", "get-url", "origin"])?.trim() || null;
 }
 
 /**

@@ -838,12 +838,12 @@ Every line, of every type, also says where it comes from, so a log can be read p
 - `branch`: the branch HEAD is on; `null` when HEAD is detached.
 - `commit`: the commit HEAD names; `null` in a repo with no commit.
 - `base`: the commit where the branch left the default branch, as the gates compute it; `null` in a repo with no commit.
-- `repo`: `{"name": ..., "url": ...}`, the name of the repo's folder and the URL of its `origin` remote, with any user name or password in the URL removed; `url` is `null` with no `origin` remote.
+- `repo`: `{"name": ..., "url": ...}`, the name of the repo's folder and the URL of its `origin` remote, with any credentials removed (the user name and password of a `scheme://` URL; a `user@host:path` URL has no password and is kept as it is); `url` is `null` with no `origin` remote.
 - `developer`: `{"name": ..., "email": ...}`, git's `user.name` and `user.email` as they apply in the checkout; either is `null` when git has none. zita asks for nothing and keeps no other identity.
 
 They are read through git once per run, decision or settlement, never per line: a run's `finding` lines and the judge's settlements in that run carry the run's values. Lines written before these fields existed have none of them, and every reader takes them as unknown. The log stays on the machine; nothing is sent anywhere.
 
-Since zita's folder for a repo is named by a hash of its path, it also holds `repo.json`, which names the repo: the same `name` and `url`, and the `path` of the git root. zita writes it when a session starts in the repo and whenever it writes to the log, and rewrites it when what it says changed, such as a new `origin` URL.
+Since zita's folder for a repo is named by a hash of its path, it also holds `repo.json`, which names the repo: the same `name` and `url`, and the `path` of the git root. zita writes it when a session starts in the repo and each time it reads where log lines come from, and rewrites it when what it says changed, such as a new `origin` URL.
 
 ### The findings summary
 
