@@ -6,43 +6,11 @@
  * teaches their fix, then by check, and each check shows how often the agent
  * rejected or disputed its findings, with the latest reasons.
  */
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { z } from "zod";
 import { findCheck } from "./checks.ts";
+import { counts, type Counts } from "./findings-counts.ts";
+import { readLog, type LogRecord, type LoggedDecision, type LoggedFinding, type LoggedSettlement } from "./findings-log.ts";
 import { repoHome } from "./home.ts";
 import { findGitRoot } from "./locate.ts";
-import { VERDICTS } from "./turn-end/disputes.ts";
-import { FINDINGS_LOG } from "./turn-end/log.ts";
-
-const RunSchema = z.object({ type: z.literal("run"), time: z.string(), stage: z.string() });
-const FindingSchema = z.object({
-  type: z.literal("finding"),
-  time: z.string(),
-  stage: z.string(),
-  check: z.string(),
-  file: z.string().optional(),
-});
-const DecisionSchema = z.object({
-  type: z.literal("decision"),
-  time: z.string(),
-  stage: z.string(),
-  check: z.string().nullable(),
-  decision: z.enum(["accept", "reject", "dispute"]),
-  reason: z.string(),
-});
-const SettlementSchema = z.object({
-  type: z.literal("settlement"),
-  time: z.string(),
-  check: z.string(),
-  state: z.enum(VERDICTS),
-});
-/** One line of the findings log: a run, a finding of that run, the agent's decision on a finding, or a dispute's settlement. */
-const LogRecordSchema = z.discriminatedUnion("type", [RunSchema, FindingSchema, DecisionSchema, SettlementSchema]);
-type LogRecord = z.infer<typeof LogRecordSchema>;
-type LoggedSettlement = z.infer<typeof SettlementSchema>;
-type LoggedFinding = z.infer<typeof FindingSchema>;
-type LoggedDecision = z.infer<typeof DecisionSchema>;
 
 /** Where a reviewer's finding goes when its title names none of the IDs the reviewer covers. */
 export const NO_CHECK = "(no check)";
@@ -50,22 +18,6 @@ export const NO_CHECK = "(no check)";
 export const UNKNOWN_SKILL = "(unknown skill)";
 /** How many of the latest rejection and dispute reasons each check shows. */
 export const REASONS_SHOWN = 3;
-
-/** How often findings came up, and what the agent decided on them. */
-export interface Counts {
-  /** The gate runs that logged a finding, plus the findings the agent decided after an edit. */
-  fired: number;
-  /** The runs (turn end, commit, push) that logged a finding. */
-  runs: number;
-  /** The different files those findings were in. */
-  files: number;
-  decided: number;
-  rejected: number;
-  disputed: number;
-  /** Disputes settled as wrong here (waived) or right (upheld), by a person or the judge. */
-  waived: number;
-  upheld: number;
-}
 
 export interface Reason {
   time: string;
@@ -101,24 +53,7 @@ export interface Summary {
   unreadable: number;
 }
 
-/** A run is known by when it happened and at which stage: all its lines share both. */
-const runOf = (record: { time: string; stage: string }) => `${record.time} ${record.stage}`;
 const DAY = "YYYY-MM-DD".length;
-
-function counts(findings: readonly LoggedFinding[], decisions: readonly LoggedDecision[], settlements: readonly LoggedSettlement[]): Counts {
-  const runs = new Set(findings.map(runOf)).size;
-  return {
-    // A turn-end decision is on a finding a run already counted.
-    fired: runs + decisions.filter((decision) => decision.stage === "edit").length,
-    runs,
-    files: new Set(findings.flatMap((finding) => (finding.file === undefined ? [] : [finding.file]))).size,
-    decided: decisions.length,
-    rejected: decisions.filter((decision) => decision.decision === "reject").length,
-    disputed: decisions.filter((decision) => decision.decision === "dispute").length,
-    waived: settlements.filter((settlement) => settlement.state === "waived").length,
-    upheld: settlements.filter((settlement) => settlement.state === "upheld").length,
-  };
-}
 
 const byMost = <Row extends Counts>(name: (row: Row) => string) => (left: Row, right: Row) =>
   right.fired - left.fired || right.decided - left.decided || name(left).localeCompare(name(right));
@@ -182,26 +117,6 @@ export function summarize(records: readonly LogRecord[], since: string | null = 
     skills: skills.toSorted(byMost((row) => row.skill)),
     unreadable,
   };
-}
-
-/** Reads the log's text into records. A line that is not one of the log's records is counted and left out. */
-export function parseLog(text: string): { records: LogRecord[]; unreadable: number } {
-  const records: LogRecord[] = [];
-  let unreadable = 0;
-  for (const line of text.split("\n")) {
-    if (line.trim() === "") continue;
-    let value: unknown;
-    try {
-      value = JSON.parse(line);
-    } catch {
-      unreadable += 1;
-      continue;
-    }
-    const parsed = LogRecordSchema.safeParse(value);
-    if (parsed.success) records.push(parsed.data);
-    else unreadable += 1;
-  }
-  return { records, unreadable };
 }
 
 const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? "" : "s"}`;
@@ -283,12 +198,6 @@ export async function summarizeFindings(cwd: string, args: readonly string[]): P
 
 /** Reads the findings log in `stateDir` and summarizes it from `since` on. A missing log reads as empty. */
 export async function summarizeLog(stateDir: string, since: string | null): Promise<string> {
-  let text = "";
-  try {
-    text = await readFile(join(stateDir, FINDINGS_LOG), "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  const { records, unreadable } = parseLog(text);
+  const { records, unreadable } = await readLog(stateDir);
   return formatSummary(summarize(records, since, unreadable));
 }
