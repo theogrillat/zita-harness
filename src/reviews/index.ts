@@ -1587,6 +1587,7 @@ export default function pairProgrammer(
           ? recordDispute(stateDir, { ...key, title: finding.title, reason: params.reason.trim() }).catch(() => undefined)
           : Promise.resolve();
       // Every decision goes to the findings log, for the summary of what the agent rejects and disputes.
+      // The folder as it is now: `stateDir` can change before the callback below runs.
       const logDir = stateDir;
       const logged =
         saved && finding !== undefined && logDir !== undefined
