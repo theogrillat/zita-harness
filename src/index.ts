@@ -24,6 +24,7 @@ import { readBaselineArgs, runBaseline } from "./baseline-command.ts";
 import { describeProgress, reportProgress, SILENT, type ProgressEvent } from "./progress.ts";
 import { readDefinitions, recordableIds } from "./baseline-run.ts";
 import { summarizeFindings } from "./findings-summary.ts";
+import { describePage, readReportArgs, runReport } from "./report/command.ts";
 import { listRepoFiles, readRoleMap, roleMapWarning } from "./roles.ts";
 import reviews, { type ReviewHandle } from "./reviews/index.ts";
 import { loadLint, lintWarning } from "./lint.ts";
@@ -48,7 +49,7 @@ import { describeZones, isZone, runnable, ZONES, type Zone } from "./zones.ts";
 export { ALIGN_SKILL } from "./align.ts";
 
 /** What `/zita` takes after its name for `.zita/` itself. The reviewers add their own commands. */
-const SUBCOMMANDS = ["status", "zones", "zone", "unlock", "lock", ALIGN_SKILL, "onboarding", "findings", "disputes", "baseline"] as const;
+const SUBCOMMANDS = ["status", "zones", "zone", "unlock", "lock", ALIGN_SKILL, "onboarding", "findings", "report", "disputes", "baseline"] as const;
 
 const ZONE_USAGE = `Usage: /zita zone on <ZONE> | off <ZONE> | reset. Zones: ${ZONES.map((zone) => zone.id).join(", ")}.`;
 
@@ -361,7 +362,7 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
   };
 
   pi.registerCommand("zita", {
-    description: `Show whether zita is active here and what each skill holds. \`status\` lists every check ID with its status, reason and what enforces it. \`zones\` lists each zone, on or off and why; \`zone on|off <ZONE>\` or \`zone reset\` overrides it for this session. \`unlock\` or \`lock\` opens or closes .zita/ for this session; \`align-harness\` opens it and starts the skill; \`onboarding\` updates the counts in .zita/onboarding.md; \`findings\` summarises the findings log; \`disputes\` lists the disputes, \`disputes waive|uphold <id> <reason>\` settles one; \`baseline [--check <ID> | --shrink | --add <id> --reason <text>]\` records what is already wrong in .zita/baseline.json; ${reviewCommands
+    description: `Show whether zita is active here and what each skill holds. \`status\` lists every check ID with its status, reason and what enforces it. \`zones\` lists each zone, on or off and why; \`zone on|off <ZONE>\` or \`zone reset\` overrides it for this session. \`unlock\` or \`lock\` opens or closes .zita/ for this session; \`align-harness\` opens it and starts the skill; \`onboarding\` updates the counts in .zita/onboarding.md; \`findings\` summarises the findings log; \`report [--since=YYYY-MM-DD] [--out <file>] [--no-open]\` writes one page of the findings logs and the baseline trend, and opens it; \`disputes\` lists the disputes, \`disputes waive|uphold <id> <reason>\` settles one; \`baseline [--check <ID> | --shrink | --add <id> --reason <text>]\` records what is already wrong in .zita/baseline.json; ${reviewCommands
       .names()
       .map((name) => `\`${name}\``)
       .join(", ")} drive the reviewers`,
@@ -398,6 +399,17 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
           const summary = await summarizeFindings(ctx.cwd, rest.filter((arg) => arg !== ""));
           if ("error" in summary) say(ctx, summary.error, "error");
           else say(ctx, summary.text, "info");
+          return;
+        }
+        case "report": {
+          // The same report as `zita report`, for the developer only: the page's path is a notice, and the agent is given nothing.
+          const request = readReportArgs(rest.filter((arg) => arg !== ""));
+          if ("problem" in request) say(ctx, request.problem.replace("Usage: zita ", "Usage: /zita "), "error");
+          else if (request.json) say(ctx, "/zita report writes the page; `zita report --json` in a terminal prints its data.", "error");
+          else {
+            const result = await runReport(ctx.cwd, request);
+            if (result.kind === "page") say(ctx, describePage(result), result.openProblem === null ? "info" : "warning");
+          }
           return;
         }
         case "disputes": {

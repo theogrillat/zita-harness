@@ -139,6 +139,11 @@ export function conflictSides(text: string): readonly [string, string] | null {
   return conflicted && part === "both" ? [ours.join("\n"), theirs.join("\n")] : null;
 }
 
+/** Reads one text as a baseline, as a commit held it: one with merge conflict markers is not one. */
+export function parseBaselineText(text: string): { baseline: Baseline } | { problem: string } {
+  return conflictSides(text) === null ? parse(text) : { problem: "merge conflict markers" };
+}
+
 /** Reads `<zitaDir>/baseline.json`. Never throws. */
 export async function readBaseline(zitaDir: string): Promise<BaselineRead> {
   const file = join(zitaDir, BASELINE_FILE);
