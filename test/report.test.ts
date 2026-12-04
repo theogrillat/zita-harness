@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { CHECKS } from "../src/checks.ts";
@@ -11,8 +11,10 @@ import { repoHome } from "../src/home.ts";
 import { readReportArgs, writeReport } from "../src/report/command.ts";
 import { reportRecords, type ReportData, type ReportRepo } from "../src/report/data.ts";
 import { DATA_BLOCK_ID, renderReport } from "../src/report/page.ts";
-import { FINDINGS_LOG } from "../src/turn-end/log.ts";
-import { loadExtension, makeContext, makeDir, makeRepo, write } from "./helpers.ts";
+import type { CheckRun } from "../src/turn-end/run.ts";
+import { FINDINGS_LOG, logDecision, logRun } from "../src/turn-end/log.ts";
+import { logProvenance, nameRepo, type Provenance } from "../src/turn-end/provenance.ts";
+import { loadExtension, makeContext, makeDir, makeRepo, PROVENANCE, write } from "./helpers.ts";
 
 const CLI = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "dist/cli.js");
 const FIXTURE = join(import.meta.dirname, "fixtures", "findings.jsonl");
@@ -25,7 +27,14 @@ function repoOf(key: string, lines: readonly object[]): ReportRepo {
   return { key, name: key, url: null, folders: [key], unreadable: 0, ...reportRecords(records) };
 }
 
-const where = (branch: string, developer: string) => ({ branch, developer: { name: developer, email: `${developer}@example.com` } });
+const BELIDOR = { name: "belidor", url: "git@github.com:acme/belidor.git" };
+/** Where a line comes from, in the shape zita logs it (`Provenance`): a branch, a developer and the repo; the rest as any test's. */
+const where = (branch: string, developer: string, repo: Provenance["repo"] = BELIDOR): Provenance => ({
+  ...PROVENANCE,
+  branch,
+  repo,
+  developer: { name: developer, email: `${developer}@example.com` },
+});
 const cast = (text: string) => ({ kind: "code", text });
 
 /** A small log: DAT-6 fired in two runs and was decided three ways, TST-8 once after an edit. */
@@ -113,6 +122,8 @@ describe("the report's counts", () => {
     const repo = { key: "old", name: "old", url: null, folders: ["old"], unreadable, ...reportRecords(records) };
     expect(repo.findings[0]).toMatchObject({ check: "DAT-6", branch: null, developer: null, code: "input as User", id: null });
     expect(checkRows({ repos: [repo] }, noFilter()).find((row) => row.check === "DAT-6")).toMatchObject({ runs: 2, distinct: null });
+    // A run line that does not say which checks ran reads as null.
+    expect(reportRecords(parseLog('{"type":"run","time":"2026-01-05T10:00:00.000Z","stage":"commit"}').records).runs[0]).toMatchObject({ ran: null, commit: null, branch: null });
   });
 
   test("the baseline trend sums entries in total, per zone or per check, in the period", () => {
@@ -168,10 +179,17 @@ const BASELINE = (entries: Record<string, number>) =>
 
 const env = (home: string) => ({ ...process.env, ZITA_HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" });
 
-/** A repo with three commits of `.zita/baseline.json` (5, 3 then 2 entries), and a zita home with its log, another repo's log, and a folder with no log. */
-function setup() {
+/**
+ * A repo with three commits of `.zita/baseline.json` (5, 3 then 2 entries), on branch `feat` by ann, and a zita home with
+ * its log (old lines, then a run zita's own writer logs there), another repo read from two checkouts, a folder named by
+ * its lines only, a folder of old lines only, and a folder with no log. New lines are written by zita's log writers.
+ */
+async function setup() {
   const home = makeDir("zita-home-");
   const root = makeRepo();
+  execFileSync("git", ["checkout", "-qb", "feat"], { cwd: root });
+  execFileSync("git", ["config", "user.name", "ann"], { cwd: root });
+  execFileSync("git", ["config", "user.email", "ann@example.com"], { cwd: root });
   const commit = (entries: Record<string, number>, date: string, message: string) => {
     write(root, ".zita/baseline.json", BASELINE(entries));
     execFileSync("git", ["add", "-A"], { cwd: root });
@@ -182,29 +200,33 @@ function setup() {
   commit({ "DAT-6": 2, "TST-8": 1 }, "2026-01-04T12:00:00Z", "shrink");
   commit({ "DAT-6": 2 }, "2026-01-06T12:00:00Z", "fix the tests");
 
+  // This repo's folder: the lines an older zita logged, then a run logged as zita logs it now, which names the repo.
   const here = repoHome(root, { ZITA_HOME: home });
   mkdirSync(here, { recursive: true });
-  writeFileSync(
-    join(here, FINDINGS_LOG),
-    [
-      ...readFileSync(FIXTURE, "utf8").split("\n").filter((line) => line !== ""),
-      JSON.stringify({ type: "run", time: "2026-01-07T09:00:00.000Z", stage: "commit", outcome: "clean", findings: 1, ...where("feat", "ann"), commit: "abc", baseline: { state: "used", counts: [{ check: "DAT-6", old: 4, new: 1, drift: 1 }], stale: [], notRecorded: [], baseRunFailed: [] } }),
-      JSON.stringify({ type: "finding", time: "2026-01-07T09:00:00.000Z", stage: "commit", check: "DAT-6", blocking: true, message: "a cast <b>bold</b>", file: "src/x.ts", line: 3, subject: cast('</script><img src="https://evil.example/x.png" onerror="alert(1)">'), ...where("feat", "ann") }),
-    ].join("\n") + "\n",
-  );
+  writeFileSync(join(here, FINDINGS_LOG), readFileSync(FIXTURE, "utf8"));
+  const run: CheckRun = {
+    ran: ["DAT-6"],
+    roleNotMapped: [],
+    unavailable: [],
+    findings: [{ check: "DAT-6", blocking: true, message: "a cast <b>bold</b>", file: "src/x.ts", line: 3, subject: { kind: "code", text: '</script><img src="https://evil.example/x.png" onerror="alert(1)">' } }],
+    baseline: { kind: "sorted", counts: [{ check: "DAT-6", old: 4, new: 1, drift: 1 }], shown: [], baseRunFailed: [] },
+  };
+  await logRun(here, await logProvenance(root, here), { stage: "commit", size: { files: 1, lines: 3 }, run, outcome: "clean" }, new Date("2026-01-07T09:00:00.000Z"));
+
+  // Another repo, from two checkouts: their folders' repo.json give the same remote URL.
   const other = join(home, "repos", "other-0123456789ab");
-  mkdirSync(other, { recursive: true });
-  writeFileSync(join(other, "repo.json"), JSON.stringify({ name: "belidor", url: "git@github.com:acme/belidor.git", path: "/somewhere" }));
+  await nameRepo("/somewhere/belidor", other, BELIDOR);
   writeFileSync(join(other, FINDINGS_LOG), SMALL.map((line) => JSON.stringify(line)).join("\n") + "\n");
-  // A worktree of the same repo: another folder, the same remote URL, under another folder name.
   const worktree = join(home, "repos", "belidor-wt-0123456789ab");
-  mkdirSync(worktree, { recursive: true });
-  writeFileSync(join(worktree, "repo.json"), JSON.stringify({ name: "belidor", url: "git@github.com:acme/belidor.git", path: "/somewhere-else" }));
-  writeFileSync(join(worktree, FINDINGS_LOG), JSON.stringify({ type: "decision", time: "2026-01-08T09:00:00.000Z", stage: "turn-end", check: "SIM-5", decision: "accept", reason: "shared it", ...where("wt", "ann") }) + "\n");
+  await nameRepo("/somewhere/belidor-wt", worktree, BELIDOR);
+  await logDecision(worktree, where("wt", "ann"), { stage: "turn-end", check: "SIM-5", blocking: false, decision: "accept", reason: "shared it", title: "SIM-5 copy" }, new Date("2026-01-08T09:00:00.000Z"));
   // A folder with no repo.json, named by its lines: no URL, so by name.
   const byLines = join(home, "repos", "x-0123456789ab");
-  mkdirSync(byLines, { recursive: true });
-  writeFileSync(join(byLines, FINDINGS_LOG), JSON.stringify({ type: "decision", time: "2026-01-08T09:00:00.000Z", stage: "turn-end", check: "TST-8", decision: "accept", reason: "ok", ...where("main", "bob"), repo: { name: "pigen", url: null } }) + "\n");
+  await logDecision(byLines, where("main", "bob", { name: "pigen", url: null }), { stage: "turn-end", check: "TST-8", blocking: false, decision: "accept", reason: "ok", title: "TST-8" }, new Date("2026-01-08T09:00:00.000Z"));
+  // A folder with old lines only, and no repo.json: a repo of its own, by its folder.
+  const old = join(home, "repos", "old-0123456789ab");
+  mkdirSync(old, { recursive: true });
+  writeFileSync(join(old, FINDINGS_LOG), JSON.stringify({ type: "decision", time: "2026-01-08T09:00:00.000Z", stage: "edit", check: "SIM-1", decision: "reject", reason: "used by a script" }) + "\n");
   mkdirSync(join(home, "repos", "nolog-0123456789ab", "logs"), { recursive: true });
   return { home, root, here, log: join(here, FINDINGS_LOG) };
 }
@@ -212,8 +234,8 @@ function setup() {
 const report = (cwd: string, home: string, ...args: string[]) => spawnSync(process.execPath, [CLI, "report", ...args], { cwd, encoding: "utf8", env: env(home) });
 
 describe("zita report", () => {
-  test("--json prints every repo's log, the check list and the baseline's history, and writes nothing", () => {
-    const { home, root, here, log } = setup();
+  test("--json prints every repo's log, the check list and the baseline's history, and writes nothing", async () => {
+    const { home, root, here, log } = await setup();
     const before = readFileSync(log);
     const result = report(root, home, "--json");
     expect(result.stderr).toBe("");
@@ -223,25 +245,28 @@ describe("zita report", () => {
     expect(data.checks).toHaveLength(CHECKS.length);
     expect(data.checks.find((check) => check.id === "DAT-6")).toEqual({ id: "DAT-6", name: "No blind casts", zone: "DAT", skill: "choose-the-right-state", reviewed: false });
     // One entry per repo: two folders with the same URL are one repo, a folder with no repo.json is named by its lines,
-    // one that names no repo is its own, by its folder; a folder with no log is left out.
+    // one that names no repo is its own, by its folder; a folder with no log is left out. This repo has no remote: by name.
     const folder = here.split("/").at(-1)!;
+    const name = basename(root);
     expect(data.repos.map((repo) => [repo.key, repo.name, repo.url, repo.folders])).toEqual([
       ["url:git@github.com:acme/belidor.git", "belidor", "git@github.com:acme/belidor.git", ["belidor-wt-0123456789ab", "other-0123456789ab"]],
+      ["folder:old-0123456789ab", "old-0123456789ab", null, ["old-0123456789ab"]],
       ["name:pigen", "pigen", null, ["x-0123456789ab"]],
-      [`folder:${folder}`, folder, null, [folder]],
+      [`name:${name}`, name, null, [folder]],
     ]);
-    expect(data.here).toBe(`folder:${folder}`);
+    expect(data.here).toBe(`name:${name}`);
     expect(data.repos[0]!.decisions.map((decision) => decision.check)).toEqual(["DAT-6", "DAT-6", "DAT-6", "TST-8", "SIM-5"]);
-    const mine = data.repos[2]!;
+    expect(data.repos[0]!.decisions.at(-1)).toMatchObject({ branch: "wt", developer: "ann <ann@example.com>" });
+    const mine = data.repos[3]!;
     // Old lines are read, with what they lack as unknown.
     expect(mine.unreadable).toBe(1);
     expect(mine.runs[0]).toMatchObject({ stage: "turn-end", branch: null, developer: null, commit: null, baseline: null });
-    expect(mine.runs.at(-1)).toMatchObject({ branch: "feat", developer: "ann <ann@example.com>", commit: "abc", baseline: { state: "used", counts: [{ check: "DAT-6", old: 4, new: 1, drift: 1 }] } });
+    expect(mine.runs.at(-1)).toMatchObject({ branch: "feat", developer: "ann <ann@example.com>", commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(), baseline: { state: "used", counts: [{ check: "DAT-6", old: 4, new: 1, drift: 1 }] } });
     expect(mine.findings.at(-1)).toMatchObject({ check: "DAT-6", file: "src/x.ts", line: 3, id: expect.stringMatching(/^[0-9a-f]{8}$/) });
     expect(data.totals.checks.find((row) => row.check === "DAT-6")).toMatchObject({ findings: 10, waived: 1 });
     // The runs say which checks ran: a line that does not say reads as null.
     expect(mine.runs[0]!.ran).toEqual(["DAT-6", "TST-8"]);
-    expect(mine.runs.at(-1)!.ran).toBeNull();
+    expect(mine.runs.at(-1)!.ran).toEqual(["DAT-6"]);
     expect(data.totals.ranNeverFired).toContainEqual({ check: "DAT-1", runs: 2 });
     expect(data.totals.neverRan).not.toContain("DAT-6");
     expect(data.totals.reviewedOnly).toContain("ARC-17");
@@ -258,8 +283,8 @@ describe("zita report", () => {
     expect(execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" })).toBe("");
   });
 
-  test("--since leaves out the log lines and the baseline's commits before that day", () => {
-    const { home, root } = setup();
+  test("--since leaves out the log lines and the baseline's commits before that day", async () => {
+    const { home, root } = await setup();
     const data = JSON.parse(report(root, home, "--json", "--since=2026-01-06").stdout) as ReportData;
     expect(data.since).toBe("2026-01-06");
     expect(data.repos.flatMap((repo) => repo.runs.map((run) => run.time.slice(0, 10)))).toEqual(["2026-01-06", "2026-01-06", "2026-01-07"]);
@@ -267,8 +292,8 @@ describe("zita report", () => {
     expect(data.baseline.points.map((point) => point.message)).toEqual(["fix the tests"]);
   });
 
-  test("writes the page in zita's folder, never in the repo, with the data block and nothing loaded from outside", () => {
-    const { home, root } = setup();
+  test("writes the page in zita's folder, never in the repo, with the data block and nothing loaded from outside", async () => {
+    const { home, root } = await setup();
     const result = report(root, home, "--no-open");
     expect(result.status).toBe(0);
     const file = join(home, "report.html");
@@ -288,11 +313,11 @@ describe("zita report", () => {
     expect(readFileSync(out, "utf8")).toContain(DATA_BLOCK_ID);
   });
 
-  test("works outside a git repo, with every log and no baseline trend", () => {
-    const { home } = setup();
+  test("works outside a git repo, with every log and no baseline trend", async () => {
+    const { home } = await setup();
     const data = JSON.parse(report(makeDir("zita-nogit-"), home, "--json").stdout) as ReportData;
     expect(data.here).toBeNull();
-    expect(data.repos).toHaveLength(3);
+    expect(data.repos).toHaveLength(4);
     expect(data.baseline).toMatchObject({ state: "none", reason: expect.stringContaining("not inside a git repo") });
   });
 
@@ -314,7 +339,7 @@ describe("zita report", () => {
 
 describe("the report's page", () => {
   test("a finding whose text holds markup is put on the page as text, never as markup", async () => {
-    const { home, root } = setup();
+    const { home, root } = await setup();
     const page = readFileSync((await writeReport(root, { kind: "page", since: null, out: null, open: false }, { env: env(home) })).file, "utf8");
     // The data block cannot end early or open a tag: every "<" in it is escaped.
     const block = page.slice(page.indexOf(`id="${DATA_BLOCK_ID}">`), page.indexOf("</script>", page.indexOf(`id="${DATA_BLOCK_ID}">`)));
@@ -334,7 +359,7 @@ describe("the report's page", () => {
   });
 
   test("opens the page with the opener it is given, and says so when it cannot", async () => {
-    const { home, root } = setup();
+    const { home, root } = await setup();
     const opened: string[] = [];
     const ok = await writeReport(root, { kind: "page", since: null, out: null, open: true }, { env: env(home), open: async (file) => (opened.push(file), null) });
     expect(ok).toEqual({ file: join(home, "report.html"), opened: { kind: "opened" } });
@@ -346,7 +371,7 @@ describe("the report's page", () => {
 
 describe("/zita report", () => {
   test("writes the page and tells the developer where; the agent is given nothing", async () => {
-    const { home, root } = setup();
+    const { home, root } = await setup();
     const saved = process.env["ZITA_HOME"];
     process.env["ZITA_HOME"] = home;
     try {
