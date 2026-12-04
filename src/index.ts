@@ -24,7 +24,7 @@ import { readBaselineArgs, runBaseline } from "./baseline-command.ts";
 import { describeProgress, reportProgress, SILENT, type ProgressEvent } from "./progress.ts";
 import { readDefinitions, recordableIds } from "./baseline-run.ts";
 import { summarizeFindings } from "./findings-summary.ts";
-import { describePage, readReportArgs, runReport } from "./report/command.ts";
+import { describePage, readReportArgs, writeReport } from "./report/command.ts";
 import { listRepoFiles, readRoleMap, roleMapWarning } from "./roles.ts";
 import reviews, { type ReviewHandle } from "./reviews/index.ts";
 import { loadLint, lintWarning } from "./lint.ts";
@@ -403,13 +403,13 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
         }
         case "report": {
           // The same report as `zita report`, for the developer only: the page's path is a notice, and the agent is given nothing.
-          const request = readReportArgs(rest.filter((arg) => arg !== ""));
-          if ("problem" in request) say(ctx, request.problem.replace("Usage: zita ", "Usage: /zita "), "error");
-          else if (request.json) say(ctx, "/zita report writes the page; `zita report --json` in a terminal prints its data.", "error");
-          else {
-            const result = await runReport(ctx.cwd, request);
-            if (result.kind === "page") say(ctx, describePage(result), result.openProblem === null ? "info" : "warning");
+          const request = readReportArgs(rest.filter((arg) => arg !== ""), "pi");
+          if ("problem" in request || request.kind !== "page") {
+            say(ctx, "problem" in request ? request.problem : "/zita report writes the page.", "error");
+            return;
           }
+          const page = await writeReport(ctx.cwd, request);
+          say(ctx, describePage(page), page.opened.kind === "failed" ? "warning" : "info");
           return;
         }
         case "disputes": {

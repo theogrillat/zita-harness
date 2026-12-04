@@ -152,8 +152,15 @@ export function checkRows(data: Pick<ReportData, "repos">, filter: ReportFilter)
   for (const repo of data.repos) {
     for (const finding of repo.findings) if (keeps(filter, repo.key, finding)) linesOf(finding.check, repo.key).findings.push(finding);
     for (const decision of repo.decisions) if (keeps(filter, repo.key, decision)) linesOf(decision.check, repo.key).decisions.push(decision);
-    for (const settlement of repo.settlements)
-      if (keeps(filter, repo.key, { ...settlement, stage: null })) linesOf(settlement.check, repo.key).settlements.push(settlement);
+    // A dispute settled again (a person reversing the judge) counts once, at its latest state.
+    const latest = new Map<string, ReportSettlement>();
+    const unnamed: ReportSettlement[] = [];
+    for (const settlement of repo.settlements) {
+      if (!keeps(filter, repo.key, { ...settlement, stage: null })) continue;
+      if (settlement.id === null) unnamed.push(settlement);
+      else if ((latest.get(settlement.id)?.time ?? "") <= settlement.time) latest.set(settlement.id, settlement);
+    }
+    for (const settlement of [...latest.values(), ...unnamed]) linesOf(settlement.check, repo.key).settlements.push(settlement);
   }
   const rows: CheckRow[] = [];
   for (const [check, byRepo] of groups) {
