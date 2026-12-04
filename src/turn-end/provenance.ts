@@ -9,13 +9,13 @@
  */
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
-import { baseCommit, currentBranch, gitConfig, headCommit, originUrl } from "./git-repo.ts";
+import { basename, dirname, join } from "node:path";
+import { baseCommit, commonGitDir, currentBranch, gitConfig, headCommit, originUrl } from "./git-repo.ts";
 
 /** The file in zita's folder for a repo that names the repo. */
 export const REPO_FILE = "repo.json";
 
-/** The repo a line comes from: its folder's name, and the URL of its `origin` remote without credentials (null with no such remote). */
+/** The repo a line comes from: its main checkout's folder name, and the URL of its `origin` remote without credentials (null with no such remote). */
 export interface LoggedRepo {
   name: string;
   url: string | null;
@@ -44,10 +44,21 @@ export function withoutCredentials(url: string): string {
   return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, "$1");
 }
 
+/**
+ * The repo's name: the folder of its main checkout, the one holding the `.git`
+ * folder every worktree shares, so each worktree of a repo gives the same
+ * name. A shared git folder not named `.git` (a submodule's, a bare repo's)
+ * says nothing of a checkout: the name is then this checkout's folder.
+ */
+function repoName(gitRoot: string): string {
+  const common = commonGitDir(gitRoot);
+  return common !== null && basename(common) === ".git" ? basename(dirname(common)) : basename(gitRoot);
+}
+
 /** The repo at `gitRoot`, as a log line names it. */
 export function readRepo(gitRoot: string): LoggedRepo {
   const url = originUrl(gitRoot);
-  return { name: basename(gitRoot), url: url === null ? null : withoutCredentials(url) };
+  return { name: repoName(gitRoot), url: url === null ? null : withoutCredentials(url) };
 }
 
 /** Where a line logged now in the checkout at `gitRoot` comes from. */

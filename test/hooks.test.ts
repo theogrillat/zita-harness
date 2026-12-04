@@ -167,6 +167,19 @@ describe("where each line of the findings log comes from", () => {
     expect(JSON.parse(readFileSync(join(repoHome(root, env), "repo.json"), "utf8"))).toEqual({ ...repo, path: root });
   });
 
+  test("a commit in a linked worktree names the main checkout's repo, and repo.json gives the worktree's own path", () => {
+    const main = zitaRepo();
+    zita(main, "hooks", "install");
+    const worktree = join(makeDir("zita-worktrees-"), "task-1");
+    expect(git(main, "worktree", "add", "-q", "-b", "task-1", worktree).code).toBe(0);
+
+    expect(commit(worktree, "src/utils.ts", "export const x = 1;\n").code).not.toBe(0);
+
+    const repo = { name: basename(main), url: null };
+    for (const line of logOf(worktree)) expect(line).toMatchObject({ branch: "task-1", repo });
+    expect(JSON.parse(readFileSync(join(repoHome(worktree, env), "repo.json"), "utf8"))).toEqual({ ...repo, path: worktree });
+  });
+
   test("a commit on a detached HEAD logs no branch, and a repo with no origin no URL", () => {
     const root = zitaRepo();
     git(root, "checkout", "-q", "--detach");
