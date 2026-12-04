@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import type { ChangedFile, DiffLine, Repo } from "./repo.ts";
 
 /** 256 MiB: room for a large diff, which would overflow Node's 1 MiB default. */
@@ -67,6 +67,12 @@ export function currentBranch(gitRoot: string): string | null {
 /** A setting of git's config as it applies in the checkout, or null when it is not set or empty. */
 export function gitConfig(gitRoot: string, key: string): string | null {
   return tryGit(gitRoot, ["config", "--get", key])?.trim() || null;
+}
+
+/** The git folder every worktree of the repo shares, as an absolute path; null when git cannot say. */
+export function commonGitDir(gitRoot: string): string | null {
+  const dir = tryGit(gitRoot, ["rev-parse", "--git-common-dir"])?.trim();
+  return dir ? resolve(gitRoot, dir) : null;
 }
 
 /** The URL of the `origin` remote, or null when the repo has no such remote. */
