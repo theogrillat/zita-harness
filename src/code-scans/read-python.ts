@@ -164,20 +164,58 @@ function isTopLevelOrMethod(definition: SgNode): boolean {
   return holder?.kind() === "module" || (holder?.kind() === "block" && holder.parent()?.kind() === "class_definition");
 }
 
-function testsOf(root: SgNode, asserting: readonly SgNode[], prefixes: readonly string[]): TestCase[] {
+/** The index of the first of `sorted` that is `at` or more, else `sorted.length`. */
+function firstAtOrAfter(sorted: readonly number[], at: number): number {
+  let [low, high] = [0, sorted.length];
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if ((sorted[middle] ?? Number.POSITIVE_INFINITY) < at) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/**
+ * The tests of a file. `assertionStarts` are where its assertions start, in
+ * order: syntax nodes nest, so an assertion that starts inside a statement
+ * ends inside it too, and one binary search tells whether a statement holds
+ * one. Comparing every statement with every assertion is quadratic in a
+ * large test file.
+ */
+function testsOf(root: SgNode, assertionStarts: readonly number[], prefixes: readonly string[]): TestCase[] {
+  const holdsAssertion = (statement: SgNode): boolean => {
+    const { start, end } = statement.range();
+    return (assertionStarts[firstAtOrAfter(assertionStarts, start.index)] ?? Number.POSITIVE_INFINITY) < end.index;
+  };
   return root
     .findAll({ rule: { kind: "function_definition" } })
     .filter((fn) => startsWithAny(fn.field("name")?.text() ?? "", prefixes) && isTopLevelOrMethod(fn))
     .map((fn) => {
       const body = fn.field("body");
       const statements = body === null ? [] : named(body);
-      const first = statements.findIndex((statement) => asserting.some((node) => contains(statement, node)));
+      const first = statements.findIndex(holdsAssertion);
       return { line: lineOf(written(fn)), endLine: endLineOf(fn), statements: statements.length, firstAssertion: first === -1 ? null : first };
     });
 }
 
+/**
+ * The models read in this process, by path and idioms: one turn end reads
+ * every judged Python file, and the next one finds most of them unchanged.
+ * One entry per path and idioms, replaced when the text changes.
+ */
+const read = new Map<string, { source: string; model: ModelFile }>();
+
 /** The model of one Python file, read with the repo's idioms. `path` is relative to the role map's base. */
 export function readPython(path: string, source: string, idioms: PythonIdioms): ModelFile {
+  const key = JSON.stringify([path, idioms]);
+  const known = read.get(key);
+  if (known?.source === source) return known.model;
+  const model = parseModel(path, source, idioms);
+  read.set(key, { source, model });
+  return model;
+}
+
+function parseModel(path: string, source: string, idioms: PythonIdioms): ModelFile {
   const root = parsePython(source);
   const assertions = assertionsOf(root, idioms);
   const first = named(root)[0];
@@ -191,7 +229,7 @@ export function readPython(path: string, source: string, idioms: PythonIdioms): 
     functions: root.findAll({ rule: { any: [{ kind: "function_definition" }, { kind: "lambda" }] } }).map(functionOf),
     tests: testsOf(
       root,
-      assertions.map(({ node }) => node),
+      assertions.map(({ node }) => node.range().start.index),
       idioms.testCalls,
     ),
     assertions: assertions.map(({ assertion }) => assertion),
