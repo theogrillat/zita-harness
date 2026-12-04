@@ -26,6 +26,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { findingId, flaggedCode, identityOf, subjectKey, type CheckFinding, type Identity, type ShownDispute } from "./findings.ts";
 import { logSettlement } from "./log.ts";
+import type { Provenance } from "./provenance.ts";
 import { CHECK_FAILED, type CheckRun, type Stage } from "./run.ts";
 
 /** The disputes file's name inside zita's folder for one checkout. */
@@ -154,12 +155,13 @@ export type SettleProblem = { kind: "unknown"; id: string } | { kind: "no-reason
  * judge's verdict. With `openSince`, it settles only a dispute still open and
  * made at that time: the judge, which asks a model in between, never
  * overwrites a person's settlement or a dispute the agent made again. The
- * settlement also goes to the findings log.
+ * settlement also goes to the findings log, from `provenance`.
  */
 export async function settleDispute(
   dir: string,
   id: string,
   settlement: { verdict: Verdict; by: Settler; reason: string; openSince?: string },
+  provenance: Provenance,
   time = new Date(),
 ): Promise<{ settled: Dispute } | { problem: SettleProblem }> {
   const reason = settlement.reason.trim();
@@ -178,7 +180,7 @@ export async function settleDispute(
     settledReason: reason,
   };
   await writeDisputes(dir, disputes.with(index, settled));
-  await logSettlement(dir, { id, check: dispute.check, state: settlement.verdict, settledBy: settlement.by, reason, title: dispute.title, ...(dispute.file === "" ? {} : { file: dispute.file }) }, time);
+  await logSettlement(dir, provenance, { id, check: dispute.check, state: settlement.verdict, settledBy: settlement.by, reason, title: dispute.title, ...(dispute.file === "" ? {} : { file: dispute.file }) }, time);
   return { settled };
 }
 

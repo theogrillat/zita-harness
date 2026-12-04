@@ -80,6 +80,7 @@ import {
 } from "../turn-end/disputes.ts";
 import { flaggedCode, subjectKey } from "../turn-end/findings.ts";
 import { logDecision, type LoggedDecision } from "../turn-end/log.ts";
+import { logProvenance } from "../turn-end/provenance.ts";
 import {
   findMatches,
   matchingRules,
@@ -372,6 +373,8 @@ function decidedReview(
 export interface ReviewSetup {
   /** zita's folder for the repo holding `cwd`: logs and task-start copies go under it. */
   stateDir(cwd: string): string;
+  /** The git root of the repo holding `cwd`: where a decision logged now comes from is read there. */
+  gitRoot(cwd: string): string;
   /** The check IDs the repo marks `applied`. A reviewer none of whose IDs is applied is off. */
   appliedChecks(cwd: string): Promise<ReadonlySet<string>>;
   /** The repo's role map. A reviewer reads the files that play its roles; one whose roles are all unmapped is off. */
@@ -1584,16 +1587,22 @@ export default function pairProgrammer(
           ? recordDispute(stateDir, { ...key, title: finding.title, reason: params.reason.trim() }).catch(() => undefined)
           : Promise.resolve();
       // Every decision goes to the findings log, for the summary of what the agent rejects and disputes.
+      // The folder as it is now: `stateDir` can change before the callback below runs.
+      const logDir = stateDir;
       const logged =
-        saved && finding !== undefined && stateDir !== undefined
-          ? logDecision(stateDir, {
-              ...decisionOrigin(finding),
-              blocking: finding.blocking === true,
-              decision: params.decision,
-              reason: params.reason.trim(),
-              title: finding.title,
-              ...(finding.file === "" ? {} : { file: finding.file, line: finding.line }),
-            }).catch(() => undefined)
+        saved && finding !== undefined && logDir !== undefined
+          ? logProvenance(setup.gitRoot(root), logDir)
+              .then((provenance) =>
+                logDecision(logDir, provenance, {
+                  ...decisionOrigin(finding),
+                  blocking: finding.blocking === true,
+                  decision: params.decision,
+                  reason: params.reason.trim(),
+                  title: finding.title,
+                  ...(finding.file === "" ? {} : { file: finding.file, line: finding.line }),
+                }),
+              )
+              .catch(() => undefined)
           : Promise.resolve();
       showState();
       logger?.log("finding.verdict", {

@@ -833,6 +833,18 @@ Every run goes to the findings log, `findings.jsonl` in zita's folder for the ch
 
 Every decision the agent takes with `zita_decide`, after an edit or at turn end, adds a `decision` line: its stage (`edit` or `turn-end`), the check ID, what produced the finding (`reviewer`, `rule`, `lint`, `types` or `turn-end`) and by name, whether it blocks, the decision (`accept`, `reject` or `dispute`), the agent's reason, the finding's title, file and line. A refused decision is not logged. Every settlement of a dispute adds a `settlement` line: the dispute's ID, the check ID, the state (`waived` or `upheld`), who settled it (`person` or `judge`), the reason, the finding's title and file. A reviewer's finding counts under the check ID its title starts with only when the reviewer covers that ID; any other title gives `null`, so a model that names the wrong ID does not count against another check.
 
+Every line, of every type, also says where it comes from, so a log can be read per branch or pull request, and logs from several developers or repos can be told apart:
+
+- `branch`: the branch HEAD is on; `null` when HEAD is detached.
+- `commit`: the commit HEAD names; `null` in a repo with no commit.
+- `base`: the commit where the branch left the default branch, as the gates compute it; `null` in a repo with no commit.
+- `repo`: `{"name": ..., "url": ...}`, the name of the main checkout's folder (the one holding the `.git` folder every worktree shares, so all worktrees of a repo give the same name) and the URL of its `origin` remote, with any credentials removed (the user name and password of a `scheme://` URL; a `user@host:path` URL has no password and is kept as it is); `url` is `null` with no `origin` remote.
+- `developer`: `{"name": ..., "email": ...}`, git's `user.name` and `user.email` as they apply in the checkout; either is `null` when git has none. zita asks for nothing and keeps no other identity.
+
+They are read through git once per run, decision or settlement, never per line: a run's `finding` lines and the judge's settlements in that run carry the run's values. Lines written before these fields existed have none of them, and every reader takes them as unknown. The log stays on the machine; nothing is sent anywhere.
+
+Since zita's folder for a repo is named by a hash of its path, it also holds `repo.json`, which names the repo: the same `name` and `url`, and the `path` of this checkout's git root (a worktree's own). zita writes it when a session starts in the repo and each time it reads where log lines come from, and rewrites it when what it says changed, such as a new `origin` URL.
+
 ### The findings summary
 
 `/zita findings [YYYY-MM-DD]`, or `node <zita>/dist/cli.js findings [--since=YYYY-MM-DD]`, prints what the findings log of the current checkout says, for improving the skills. It reads the log on the machine and never changes it. It works whether or not zita is on, anywhere inside a git repo.
@@ -1034,7 +1046,7 @@ When zita is off, the reviewer subcommands (`toggle`, `clear`, `feed`, `stats`) 
 
 ## Files on the machine
 
-zita keeps its own files in `zitaHome`: `$ZITA_HOME`, else `$PI_CODING_AGENT_DIR/zita`, else `~/.pi/agent/zita`. Machine-wide files sit directly inside it, such as the judged checks' verdicts (`judgements.json`). Each repo gets `<zitaHome>/repos/<name>-<hash>/`, keyed by its git root. The reviewers keep their logs (`logs/`) and the copies of files taken at task start (`baselines/`) there, and the turn-end, commit and push checks their findings log (`findings.jsonl`), the agent's disputes (`disputes.jsonl`) and what the checks found on the base commit (`base-run.json`, see [the baseline at the gates](#at-the-gates-old-new-and-drift)); the copy of the base commit they run on (`base-tree-*/`) is there only while a gate runs. A session that overrides a zone keeps its override record there (`zone-overrides/<pid>.json`) while it lasts. The key is the checkout's path, so each worktree has its own.
+zita keeps its own files in `zitaHome`: `$ZITA_HOME`, else `$PI_CODING_AGENT_DIR/zita`, else `~/.pi/agent/zita`. Machine-wide files sit directly inside it, such as the judged checks' verdicts (`judgements.json`). Each repo gets `<zitaHome>/repos/<name>-<hash>/`, keyed by its git root, with a `repo.json` that names the repo and its path (see [the findings log](#the-findings-log)). The reviewers keep their logs (`logs/`) and the copies of files taken at task start (`baselines/`) there, and the turn-end, commit and push checks their findings log (`findings.jsonl`), the agent's disputes (`disputes.jsonl`) and what the checks found on the base commit (`base-run.json`, see [the baseline at the gates](#at-the-gates-old-new-and-drift)); the copy of the base commit they run on (`base-tree-*/`) is there only while a gate runs. A session that overrides a zone keeps its override record there (`zone-overrides/<pid>.json`) while it lasts. The key is the checkout's path, so each worktree has its own.
 
 ## Credits
 

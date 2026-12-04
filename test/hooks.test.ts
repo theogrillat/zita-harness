@@ -4,7 +4,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { repoHome } from "../src/home.ts";
@@ -49,6 +49,10 @@ function commit(root: string, path: string, content: string) {
   git(root, "add", path);
   return git(root, "commit", "-qm", `add ${path}`);
 }
+
+/** The checkout's findings log, as text and line by line. */
+const logFile = (root: string) => readFileSync(join(repoHome(root, env), FINDINGS_LOG), "utf8");
+const logOf = (root: string) => logFile(root).trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
 
 describe("zita hooks install", () => {
   test("puts both hooks in the git folder, calling zita by its full path, and changes no tracked file", () => {
@@ -104,7 +108,7 @@ describe("a commit made outside pi", () => {
     expect(stderr).toContain("stage the fix and commit again");
     expect(git(root, "log", "--format=%s").stdout).toBe("start\n");
 
-    const log = readFileSync(join(repoHome(root, env), FINDINGS_LOG), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+    const log = logOf(root);
     expect(log[0]).toMatchObject({ type: "run", stage: "commit", outcome: "blocked", ran: ["DES-20"] });
     expect(log[1]).toMatchObject({ type: "finding", stage: "commit", check: "DES-20", blocking: true });
   });
@@ -134,6 +138,59 @@ describe("a commit made outside pi", () => {
     git(root, "rm", "-rq", ".zita");
 
     expect(commit(root, "src/utils.ts", "export const x = 1;\n").code).toBe(0);
+  });
+});
+
+describe("where each line of the findings log comes from", () => {
+  const head = (root: string) => git(root, "rev-parse", "HEAD").stdout.trim();
+
+  test("a commit on a branch logs its branch, commit, base, repo and developer, with no credential from the remote, and repo.json names the repo", () => {
+    const root = zitaRepo();
+    const base = head(root);
+    git(root, "config", "user.name", "Ada Lovelace");
+    git(root, "config", "user.email", "ada@example.com");
+    git(root, "remote", "add", "origin", "https://x-access-token:s3cret@example.com/team/app.git");
+    git(root, "checkout", "-qb", "feature/login");
+    zita(root, "hooks", "install");
+    expect(commit(root, "src/timer.ts", "export const t = 1;\n").code).toBe(0);
+    const second = head(root);
+
+    expect(commit(root, "src/utils.ts", "export const x = 1;\n").code).not.toBe(0);
+
+    const repo = { name: basename(root), url: "https://example.com/team/app.git" };
+    const origin = { branch: "feature/login", commit: second, base, repo, developer: { name: "Ada Lovelace", email: "ada@example.com" } };
+    const log = logOf(root);
+    expect(log.at(-2)).toMatchObject({ type: "run", outcome: "blocked", ...origin });
+    expect(log.at(-1)).toMatchObject({ type: "finding", check: "DES-20", ...origin });
+    expect(log[0]).toMatchObject({ type: "run", outcome: "clean", branch: "feature/login", commit: base, base });
+    expect(logFile(root)).not.toContain("s3cret");
+    expect(JSON.parse(readFileSync(join(repoHome(root, env), "repo.json"), "utf8"))).toEqual({ ...repo, path: root });
+  });
+
+  test("a commit in a linked worktree names the main checkout's repo, and repo.json gives the worktree's own path", () => {
+    const main = zitaRepo();
+    zita(main, "hooks", "install");
+    const worktree = join(makeDir("zita-worktrees-"), "task-1");
+    expect(git(main, "worktree", "add", "-q", "-b", "task-1", worktree).code).toBe(0);
+
+    expect(commit(worktree, "src/utils.ts", "export const x = 1;\n").code).not.toBe(0);
+
+    const repo = { name: basename(main), url: null };
+    for (const line of logOf(worktree)) expect(line).toMatchObject({ branch: "task-1", repo });
+    expect(JSON.parse(readFileSync(join(repoHome(worktree, env), "repo.json"), "utf8"))).toEqual({ ...repo, path: worktree });
+  });
+
+  test("a commit on a detached HEAD logs no branch, and a repo with no origin no URL", () => {
+    const root = zitaRepo();
+    git(root, "checkout", "-q", "--detach");
+    zita(root, "hooks", "install");
+
+    expect(commit(root, "src/utils.ts", "export const x = 1;\n").code).not.toBe(0);
+
+    // The identity is the one git gives the checkout, here from the test's own git config.
+    const origin = { branch: null, commit: head(root), base: head(root), repo: { name: basename(root), url: null }, developer: { name: "Test", email: "test@example.com" } };
+    expect(logOf(root).map((line) => line["type"])).toEqual(["run", "finding"]);
+    for (const line of logOf(root)) expect(line).toMatchObject(origin);
   });
 });
 
