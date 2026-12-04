@@ -874,36 +874,38 @@ Findings since 2026-01-06: 1 run (1 push) and 4 decisions, 2026-01-06 to 2026-01
 - **`--since`** leaves out the log lines and the baseline's commits before that day (UTC).
 - It reads the logs and the baseline's history, and changes neither, nor anything in a repo. It runs anywhere, in or outside a git repo (outside one, there is no baseline trend), and in the agent's shell too, as `zita findings` does. It exits 2 when the arguments are not its own, 0 otherwise.
 
-**What the page shows.** Each part follows the filters at the top: repo, period (from, to), zone, stage, branch and developer. The baseline trend is the history of one file in one repo, so it follows the period and the zone only. The filters, the sort and the check picked are kept in the page's address, so a refresh or a shared link keeps them.
+**What the page shows.** Four views, switched by tabs or the keys `1` to `4`. The filters at the top (repo, period, zone, stage, branch, developer) narrow every view; the repo filter starts on the repo the report is made in, and "all repos" is one pick away. The view, the filters and every pick live in the page's address, so a refresh, the back button or a shared link keeps them. Each chart says its one message in a caption, shows exact values on hover and on keyboard focus, and has a text alternative.
 
-- **Summary**: runs, findings shown, decided, the share overruled, the checks that fired and the checks that ran and never fired.
-- **Baseline trend**: the entries of `.zita/baseline.json` at each commit that changed it, as a line, in total, for one zone or for one check; under it, per check, the entries at the first and the last commit of the period and the change. A commit whose file was not a valid baseline, or that removed it, is a gap.
-- **At the gates**: the old, new and drift counts each run's log line reports (see [old, new and drift](#at-the-gates-old-new-and-drift)), newest first.
-- **Checks**: per check, sortable by any column: runs (the runs that logged a finding of it), shown (the findings the runs logged, plus the findings decided after an edit: an unfixed finding is shown again by every run), distinct (the different findings by check, file and subject, among the logged lines that carry a subject), accepted, rejected, disputed, waived, upheld, and the share **overruled**: rejected, or disputed and then waived, of those decided (at most 100%; a dash when none was decided).
-- **Most overruled**: the checks with the highest share overruled.
-- **Ran, never fired**: the checks zita defines, in the zone picked, that no line names under the filters (no finding, decision or settlement), split by the `ran` list of each run's line (the IDs whose check ran):
-  - **ran, never fired**: in some kept run's `ran`, with how many runs it ran in. The check ran and found nothing: the skill works, or the check is broken. This is the list to calibrate with.
-  - **never ran in these runs**, folded by default: in no kept run's `ran`, because it is not applied there (pending or not applicable), its zone is off, or a setting or a tool is missing. `/zita status` in that repo says which.
-  - Left out of both, and named in a note: a check that only zita's reviewers judge there. A reviewer runs after each edit and logs only the findings decided, so a review that finds nothing leaves no trace, and the log cannot say whether it ran. A check a reviewer judges that also ran at a gate (a rule on its ID, say) is sorted by its `ran` as usual.
-- **Check detail**: for the check picked in a table, its latest findings (with the flagged code and the finding's ID), the decisions on them with the agent's reasons, and the disputes settled with the settler's reasons.
-- **Repos**: per repo, its name, remote URL, how many checkouts it was read from, runs, findings shown, decided, share overruled, first and last day, and the lines of its logs that could not be read. A row picks that repo.
+- **Overview**, its first two answers above the fold on a laptop:
+  - **Distance to the target**: is the repo getting closer? The entries left in `.zita/baseline.json` (its latest commit, in the period and zone), what was **fixed** (entries removed) and **added by hand** (entries recorded later, the only way the distance grows) since the period's start, and how many checks are measured, **of those a baseline can measure here**: zita's own recordable checks and the IDs the repo has a rule, lint rule or type check for. The line steps at each commit that changed the baseline. A check **measured for the first time**, or **recorded again** after its definition changed, raises the line as a neutral, blue jump, never as getting worse. Under it, one row per zone (or, with a zone picked, per check of it): entries left on one scale, what was fixed, a small trend, measured of measurable. A line says what is not counted: the checks judged on each change only (reviewers, judged checks, push gates, change-only checks: a baseline never holds them), those measurable once a rule is written, and the pending ones; each opens its list.
+  - **Calibration**: which checks are noisy or wrong? Each check with a decided finding, placed by how many times its findings were shown (across, on a log scale) and the share of its decisions **overruled** (rejected, or disputed and then waived; up). Its size is its decisions. Under 5 decisions it is hollow and never called out. The corner to calibrate holds the checks shown at least as often as the middle one and overruled 3 times in 10 or more, listed worst first beside the chart.
+  - **Where the debt is**: the latest baseline's entries, grouped by path segments only, as a treemap two levels deep with a ranked list; a folder opens on a click or `⏎`, `esc` goes back up. It follows the zone and a check picked.
+  - **Getting past the ratchet**: per day (or per week past six weeks), the latest run of each branch, its **new** findings (flagged by the gates) and its **drift** (reached the default branch without zita stopping it), side by side; old findings are counted in the hover. The runs one by one are folded under it.
+- **Checks**: one row per check, sortable: its zone, its **state** (fired, ran and never fired, never ran, reviewers only, pending, not applicable, or no status when the repo's `.zita/` gives none), entries left in the baseline with a small trend, times shown with a small trend per day or week, its decisions as one split bar (accepted, upheld, rejected, waived, disputed and still open), and the share overruled. It opens on the checks with something to show, with a switch for all of them. A check picked opens its detail: three bands on one time axis (its entries in the baseline, findings shown, decisions by kind), its latest findings with the flagged code and the finding's ID, the decisions with the agent's reasons, and the disputes settled.
+- **Branches**: one row per branch, most recent first, with its main developer, days, runs, the latest run's outcome, new and drift, and its decisions. Lines that name no branch are grouped last as "(no branch)". A branch picked opens its timeline: a strip of its runs by outcome, then each run, with the findings that appeared, went away or stayed since the run before, the decisions with their reasons, and the disputes settled. No view ranks developers.
+- **Repos**: per repo, its name, remote URL, checkouts, runs, findings shown, decided, share overruled, first and last day, and the log lines that could not be read; the data's facts; and the words the page uses.
+
+**States.** Each part says what it lacks and what makes it appear: no data yet, a baseline and no log, a log and no baseline, a report made outside a repo or about another repo, one baseline commit, one run, a filter that matches nothing, a commit whose file was not a valid baseline (a gap in the line), and data of another version. Past 30 MB of data, the page says it holds more than it is tested at and suggests `--since`; it is tested at 3 months of a team of 6.
 
 **One repo, several checkouts.** zita keeps a folder per checkout, so a repo used from several worktrees has several folders. The report puts them together: folders are one repo when their `repo.json` gives the same remote URL, or, with no URL, the same name. A folder with no `repo.json` is named by the latest line of its log that gives its repo; one with neither is a repo of its own, by the folder's name. The repo filter lists repos, not folders.
 
-A settlement has no stage, so waived and upheld are counted only with all stages; the page says so beside the stage filter. A dispute settled again (a person reversing the judge) counts once, at its latest state, in the period it was settled in; so a period can hold a waiver whose dispute it does not, which is why the share overruled stops at 100%. A line with no branch or no developer (written before a log line said them, or with HEAD detached) is listed under `(none)`.
+A settlement has no stage, so waived and upheld are counted only with all stages. A dispute settled again (a person reversing the judge) counts once, at its latest state, in the period it was settled in; so a period can hold a waiver whose dispute it does not, which is why the share overruled stops at 100%. A line with no branch or no developer (written before a log line said them, or with HEAD detached) is listed as "(no branch)" or "(unknown developer)".
 
-**What it loads.** Nothing from outside: no script, style, font or image by URL. Its charts are drawn by its own code. Flagged code, reasons, titles and file names are put on the page as text, never as markup.
+**What it loads.** Nothing from outside: no script, style, font or image by URL. Its two fonts (JetBrains Mono, and IBM Plex Mono's digits) are carried inside it; the only URLs in it are those `data:` ones. Its charts are drawn by its own code. Flagged code, reasons, titles and file names are put on the page as text, never as markup. Its look follows [zita's page design](docs/page-design.md).
 
-**The data.** The page is a fixed template that reads only one block of data, embedded in it as `<script type="application/json" id="zita-report-data">`, so the same page can be fed by something else. It counts under its filters with the same functions as `zita report` (`src/findings-counts.ts`), carried in its script. The block is what `--json` prints:
+**The data.** The page is a fixed template that reads only one block of data, embedded in it as `<script type="application/json" id="zita-report-data">`, so the same page can be fed by something else. It counts under its filters, and works out its charts' shapes, with the same functions as `zita report` (`src/findings-counts.ts`), carried in its script. The block is what `--json` prints:
 
 ```text
 {
-  version: 1,                       the page reads only this version
+  version: 2,                       the page reads only this version
   generatedAt: ISO time,
   since: "YYYY-MM-DD" | null,
   here: repo key | null,            the repo it was made in; null outside a git repo or with no folder for its checkout
   zones:  [{ id, name }],           zita's zones
-  checks: [{ id, name, zone, skill, reviewed }],   every check zita defines; reviewed: one of zita's reviewers judges it
+  checks: [{ id, name, protects, zone, skill, reviewed,     every check zita defines; reviewed: one of zita's reviewers judges it
+             status,                its status in the repo's .zita/checks.json: "applied", "not-applicable", "pending", or null
+             measure }],            for an applied check: "measurable", "judged-only" or "needs-rule"; else null
+  setup: { state: "read" } | { state: "unread", reason },   whether the repo's .zita/ gave the statuses and measures
   repos: [{                         one per repo, from the folders under <zitaHome>/repos/ with a findings log (and the one it was made in)
     key,                            "url:<url>", "name:<name>" or "folder:<folder>": what makes its folders one repo
     name, url,                      from repo.json (else the latest line naming it); else the folder's name, and null
@@ -918,15 +920,20 @@ A settlement has no stage, so waived and upheld are counted only with all stages
   baseline: { state: "none", reason }
           | { state: "history", file,          the baseline's path from the git root
               points: [{ commit, date, message,  oldest first, one per commit that changed the file
-                         state: "valid", checks: { <ID>: { entries, findings } }
+                         state: "valid",
+                         checks: { <ID>: { entries, findings, recordedAt, fingerprint,
+                                           change: { kind: "first" } | { kind: "re-recorded" }
+                                                 | { kind: "same", removed, added, withReason } } },
+                         dropped: [IDs]
                        | state: "invalid", problem
-                       | state: "missing" }] },
-  totals: { checks: [ per-check row, as the checks table with no filter ],
+                       | state: "missing" }],
+              latest: { commit, files: [paths], counts: [[file index, ID, entries]] } | null },
+  totals: { checks: [ per-check row, with no filter ],
             ranNeverFired: [{ check, runs }], neverRan: [IDs], reviewedOnly: [IDs] }   as the page sorts them with no filter
 }
 ```
 
-Each line keeps what the findings log has. A field an older line lacks is `null`: such a line still counts. `developer` is `name <email>` (or whichever the line has); `code` is the flagged code, or what the finding is about (a measure, the names it gives); `id` is the finding's ID as the gates show it, from its check, file and subject, `null` on a line with no subject. A point's `entries` are its entry lines per check, `findings` the sum of their counts.
+Each line keeps what the findings log has. A field an older line lacks is `null`: such a line still counts. `developer` is `name <email>` (or whichever the line has); `code` is the flagged code, or what the finding is about (a measure, the names it gives); `id` is the finding's ID as the gates show it, from its check, file and subject, `null` on a line with no subject. A point's `entries` are its entry lines per check, `findings` the sum of their counts, `recordedAt` and `fingerprint` the commit and the definition the check was recorded with; `change` says what happened to the check's section against the commit before it (even one before `--since`): recorded for the first time, recorded again (at another commit, or with another definition), or the same recording with entries removed and added (`withReason` of them with a reason); `dropped` are the checks the commit before held and this one does not. `latest` holds the last valid commit's entries per file and check, whatever `--since`; a finding with no file has the file `""`.
 
 ## Checks at commit and push
 
