@@ -13,6 +13,7 @@ import { findCheck } from "./checks.ts";
 import { repoHome } from "./home.ts";
 import { findGitRoot } from "./locate.ts";
 import { disputeId, readDisputes, settleDispute, type Dispute, type SettleProblem, type Settler, type Verdict } from "./turn-end/disputes.ts";
+import { logProvenance } from "./turn-end/provenance.ts";
 
 /** How the command is asked for, on the command line and in pi. */
 export const DISPUTES_USAGE = "disputes [--json] | disputes waive|uphold <id> <reason>";
@@ -134,7 +135,7 @@ export async function runDisputes(cwd: string, request: DisputesRequest): Promis
     const disputes = await readDisputes(stateDir);
     return { text: request.json ? JSON.stringify(disputes.map(listed), null, 2) : formatDisputes(disputes) };
   }
-  const result = await settleDispute(stateDir, request.id, { verdict: request.verdict, by: "person", reason: request.reason });
+  const result = await settleDispute(stateDir, request.id, { verdict: request.verdict, by: "person", reason: request.reason }, await logProvenance(gitRoot, stateDir));
   if ("problem" in result) return { error: describeProblem(result.problem) };
   const { settled } = result;
   return { text: `Dispute ${request.id} (${settled.check}${settled.file === "" ? "" : `, ${settled.file}`}) is ${settled.state}. ${EFFECT[request.verdict]}` };

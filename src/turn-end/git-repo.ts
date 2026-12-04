@@ -59,6 +59,21 @@ export function headCommit(gitRoot: string): string | null {
   return tryGit(gitRoot, ["rev-parse", "-q", "--verify", "HEAD^{commit}"])?.trim() ?? null;
 }
 
+/** The branch HEAD is on, or null when HEAD is detached. */
+export function currentBranch(gitRoot: string): string | null {
+  return tryGit(gitRoot, ["symbolic-ref", "-q", "--short", "HEAD"])?.trim() || null;
+}
+
+/** A setting of git's config as it applies in the checkout, or null when it is not set or empty. */
+export function gitConfig(gitRoot: string, key: string): string | null {
+  return tryGit(gitRoot, ["config", "--get", key])?.trim() || null;
+}
+
+/** The URL of the remote `name`, or null when the repo has no such remote. */
+export function remoteUrl(gitRoot: string, name: string): string | null {
+  return tryGit(gitRoot, ["remote", "get-url", name])?.trim() || null;
+}
+
 /**
  * The files under `base` whose working copy differs from HEAD, untracked ones
  * included, `.zita/` left out: as `git status --short` lists them.

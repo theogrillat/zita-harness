@@ -22,6 +22,7 @@ import { CHECKS } from "../checks.ts";
 import { OPUS } from "../reviewer-cores.ts";
 import { disputeId, keyOf, settleDispute, withDispute, type Dispute, type Verdict as Settlement } from "../turn-end/disputes.ts";
 import { formatFinding, type CheckFinding } from "../turn-end/findings.ts";
+import type { Provenance } from "../turn-end/provenance.ts";
 import { readReport } from "../turn-end/report.ts";
 import { CHECK_FAILED, type CheckRun } from "../turn-end/run.ts";
 
@@ -160,11 +161,11 @@ async function verdictOn(question: Question, court: DisputeCourt): Promise<Verdi
  * Settles the dispute `id` as the judge, only if it is still open as it was
  * when the judge read it (made at `openSince`); why not, when it cannot.
  */
-async function recordVerdict(stateDir: string, id: string, openSince: string, verdict: Verdict): Promise<{ settled: SettledDispute } | { failed: string }> {
+async function recordVerdict(stateDir: string, provenance: Provenance, id: string, openSince: string, verdict: Verdict): Promise<{ settled: SettledDispute } | { failed: string }> {
   const state: Settlement = verdict.violation ? "upheld" : "waived";
   let result: Awaited<ReturnType<typeof settleDispute>>;
   try {
-    result = await settleDispute(stateDir, id, { verdict: state, by: "judge", reason: verdict.reason, openSince });
+    result = await settleDispute(stateDir, id, { verdict: state, by: "judge", reason: verdict.reason, openSince }, provenance);
   } catch (error) {
     return { failed: reasonOf(error) };
   }
@@ -189,9 +190,9 @@ async function recordVerdict(stateDir: string, id: string, openSince: string, ve
  * wrong, upheld otherwise. A verdict given before on the same question is
  * reused. A judge that cannot answer, or a settlement that cannot be written,
  * leaves the dispute open. `codeRoot` is the folder the findings' files are
- * relative to.
+ * relative to. Each settlement is logged from `provenance`, the run's.
  */
-export async function judgeDisputes(run: CheckRun, court: DisputeCourt, stateDir: string, codeRoot: string): Promise<JudgedDisputes> {
+export async function judgeDisputes(run: CheckRun, court: DisputeCourt, stateDir: string, codeRoot: string, provenance: Provenance): Promise<JudgedDisputes> {
   const open = new Map<string, CheckFinding & { dispute: { state: "open" } }>();
   for (const finding of run.findings) {
     const id = disputeId(keyOf(finding));
@@ -213,7 +214,7 @@ export async function judgeDisputes(run: CheckRun, court: DisputeCourt, stateDir
       judgements.push({ finding: answer.finding, failed: answer.failed });
       continue;
     }
-    const result = await recordVerdict(stateDir, answer.id, answer.finding.dispute.time, answer.verdict);
+    const result = await recordVerdict(stateDir, provenance, answer.id, answer.finding.dispute.time, answer.verdict);
     if ("failed" in result) {
       judgements.push({ finding: answer.finding, failed: `the verdict could not be recorded: ${result.failed}` });
       continue;

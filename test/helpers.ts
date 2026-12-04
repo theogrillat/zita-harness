@@ -7,6 +7,7 @@ import { CHECKS } from "../src/checks.ts";
 import { HOOK_MARKER, HOOK_NAMES } from "../src/hooks.ts";
 import type { RoleMap } from "../src/roles.ts";
 import { parseStack, type Stack } from "../src/stack.ts";
+import type { Provenance } from "../src/turn-end/provenance.ts";
 
 /** The real timer, kept before any test fakes the clock. */
 const realSetTimeout = globalThis.setTimeout;
@@ -51,6 +52,15 @@ export async function until(assertion: () => void, onEachTurn?: () => Promise<un
     waiting = false;
   }
 }
+
+/** Where a line a test logs comes from, for tests that are not about it. */
+export const PROVENANCE: Provenance = {
+  branch: "feature",
+  commit: "1111111111111111111111111111111111111111",
+  base: "0000000000000000000000000000000000000000",
+  repo: { name: "app", url: "https://example.com/team/app.git" },
+  developer: { name: "Ada Lovelace", email: "ada@example.com" },
+};
 
 /** A throwaway directory, resolved through symlinks (macOS /var → /private/var). */
 export function makeDir(prefix = "zita-"): string {

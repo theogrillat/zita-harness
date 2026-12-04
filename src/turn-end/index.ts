@@ -24,6 +24,7 @@ import { checkChange } from "./check-change.ts";
 import { keyOf, putToAgent } from "./disputes.ts";
 import { describeDispute, formatFinding, showFinding, type CheckFinding } from "./findings.ts";
 import { logRun, type RunOutcome } from "./log.ts";
+import { logProvenance } from "./provenance.ts";
 import { describeNoBaseline, describeSorted } from "./ratchet.ts";
 import { isRepeat, type TurnEndRun } from "./repeat.ts";
 import { FINDINGS_MESSAGE, type DecisionDesk, type OutsideFinding } from "../reviews/index.ts";
@@ -141,7 +142,8 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
   pi.on("agent_before_settle", async (event: AgentBeforeSettleEvent, ctx) => {
     if (event.outcome !== "completed") return undefined;
     const stateDir = setup.stateDir(ctx.cwd);
-    const checked = await checkChange(setup.gitRoot(ctx.cwd), setup.zitaDir(ctx.cwd), "turn-end", {
+    const gitRoot = setup.gitRoot(ctx.cwd);
+    const checked = await checkChange(gitRoot, setup.zitaDir(ctx.cwd), "turn-end", {
       stateDir,
       types: setup.typeCheck(),
       court: setup.court(ctx),
@@ -149,8 +151,10 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
     });
     if (checked === null) return undefined;
     const { size, fingerprint } = checked;
+    // Every line this run logs, its settlements included, comes from the same place.
+    const provenance = await logProvenance(gitRoot, stateDir);
     // The judge settles the open disputes it may before anything is put to the agent.
-    const settled = await judgeDisputes(checked.run, await setup.disputeCourt(ctx), stateDir, dirname(setup.zitaDir(ctx.cwd)));
+    const settled = await judgeDisputes(checked.run, await setup.disputeCourt(ctx), stateDir, dirname(setup.zitaDir(ctx.cwd)), provenance);
     const run = settled.run;
     for (const judgement of settled.judgements) {
       if ("failed" in judgement) continue;
@@ -183,7 +187,7 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
     const repeat = isRepeat(last, now);
     last = now;
 
-    const record = (outcome: RunOutcome) => logRun(stateDir, { stage: "turn-end", size, run, outcome });
+    const record = (outcome: RunOutcome) => logRun(stateDir, provenance, { stage: "turn-end", size, run, outcome });
     if (sendsBack.length === 0) {
       await record(run.findings.length === 0 ? "clean" : "recorded");
       return undefined;
