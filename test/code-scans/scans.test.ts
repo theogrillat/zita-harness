@@ -417,6 +417,14 @@ describe("SIM-2 built for today", () => {
     expect(run(builtForTodayScan, code)).toEqual([]);
   });
 
+  test("counts each interface's implementations on its own", () => {
+    const code = fakeCode({
+      "apps/server/src/common/adapters/ports.ts":
+        "export interface Clock { now(): number }\nexport interface Store { read(): string }\nexport const clock: Clock = { now: () => 1 };\nexport const store: Store = { read: () => 'a' };\nexport class MemoryStore implements Store { read() { return 'b'; } }",
+    });
+    expect(run(builtForTodayScan, code)).toMatchObject([{ check: "SIM-2", message: /^Clock has one implementation and no fake/ }]);
+  });
+
   test("flags an optional parameter no caller passes", () => {
     const code = fakeCode({
       "apps/server/src/common/titles.ts":
