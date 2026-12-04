@@ -28,13 +28,11 @@ import { repoKey, zitaHome } from "../home.ts";
 import { findGitRoot, findZitaDir } from "../locate.ts";
 import { findingId, identityOf } from "../turn-end/findings.ts";
 import { FINDINGS_LOG } from "../turn-end/log.ts";
+import { REPO_FILE } from "../turn-end/provenance.ts";
 import { ZONES, zoneOf } from "../zones.ts";
 
 /** The version of the report's data. The page reads only the version it was made for. */
 export const REPORT_VERSION = 1;
-
-/** The file in zita's folder for a repo that names the repo. */
-const REPO_FILE = "repo.json";
 
 /** Where a line comes from, as the filters read it. Null when the line does not say: an old line, or a detached HEAD for the branch. */
 export interface Origin {
