@@ -199,7 +199,7 @@ export function syntheticBaseline({ seed = 4570, checks, files: fileCount = 4300
   const now = new Map();
   const point = (offset, message, change) => {
     const out = {};
-    for (const [check, entriesNow] of now) out[check] = { entries: entriesNow, findings: entriesNow + Math.round(entriesNow * 0.4), change: change(check) };
+    for (const [check, entriesNow] of now) out[check] = { entries: entriesNow, findings: entriesNow + Math.round(entriesNow * 0.4), recordedAt: null, fingerprint: "0123456789abcdef", change: change(check) };
     points.push({ commit: hex(r, 40), date: day(offset), message, state: "valid", checks: out, dropped: [] });
   };
   batches.forEach((batch, index) => {

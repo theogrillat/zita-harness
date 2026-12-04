@@ -142,10 +142,21 @@ export interface ReportRepo {
  */
 export type SectionChange = { kind: "first" } | { kind: "re-recorded" } | { kind: "same"; removed: number; added: number; withReason: number };
 
-/** One commit that changed the baseline, with how many entries and findings it held per check, and what changed. */
+/** What one commit's baseline held for a check: its entries and findings, the commit and the definition it was recorded with, and what changed. */
+export interface HeldCheck {
+  entries: number;
+  findings: number;
+  /** The commit the check was recorded at; null in a repo with no commit then. */
+  recordedAt: string | null;
+  /** The fingerprint of the check's definition when it was recorded. */
+  fingerprint: string;
+  change: SectionChange;
+}
+
+/** One commit that changed the baseline, with what it held per check, and what changed. */
 export type BaselinePoint = { commit: string; date: string; message: string } & (
   /** `dropped`: the checks the commit before held that this one does not. */
-  | { state: "valid"; checks: Record<string, { entries: number; findings: number; change: SectionChange }>; dropped: string[] }
+  | { state: "valid"; checks: Record<string, HeldCheck>; dropped: string[] }
   /** The file at that commit was not a baseline. */
   | { state: "invalid"; problem: string }
   /** The commit removed the file. */
@@ -441,9 +452,15 @@ export async function baselineHistory(gitRoot: string, file: string, since: stri
     if (read === null) point = { ...commit, state: "missing" };
     else if ("problem" in read) point = { ...commit, state: "invalid", problem: read.problem };
     else {
-      const checks: Record<string, { entries: number; findings: number; change: SectionChange }> = {};
+      const checks: Record<string, HeldCheck> = {};
       for (const [check, section] of Object.entries(read.baseline.checks))
-        checks[check] = { entries: section.entries.length, findings: section.entries.reduce((sum, entry) => sum + entry.count, 0), change: sectionChange(before, read.baseline, check) };
+        checks[check] = {
+          entries: section.entries.length,
+          findings: section.entries.reduce((sum, entry) => sum + entry.count, 0),
+          recordedAt: section.commit,
+          fingerprint: section.fingerprint,
+          change: sectionChange(before, read.baseline, check),
+        };
       const dropped = before === null ? [] : Object.keys(before.checks).filter((check) => read.baseline.checks[check] === undefined);
       point = { ...commit, state: "valid", checks, dropped };
       before = read.baseline;

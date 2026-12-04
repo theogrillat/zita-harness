@@ -33,6 +33,9 @@ export const COLORS = {
 /** How faint a low frame or rule is, against a full one. */
 export const LOW_OPACITY = 0.3;
 
+/** How much quieter a part is drawn: `dimmed`, a second shade of one colour (waived beside rejected); `ghost`, the faint frame of an empty chart. */
+export const QUIET = { dimmed: 0.6, ghost: 0.45 } as const;
+
 /** Sizes, in CSS pixels. The unit of layout is the character cell (`ch`) and the row. */
 export const SIZES = {
   text: 13,
@@ -42,6 +45,8 @@ export const SIZES = {
   rowWide: 22,
   /** The one big number a view leads with. */
   headline: 36,
+  /** Labels and ticks inside a chart. */
+  chartText: 11.5,
   /** Rounded corners: panels, fields, tooltips. */
   radiusPanel: 10,
   radiusField: 6,
@@ -64,10 +69,10 @@ export type BorderLevel = "full" | "low";
 /** The one job of each border style: every frame and rule on a page takes the style of its job. */
 export const BORDERS: readonly { kind: BorderKind; level: BorderLevel; job: string }[] = [
   { kind: "single solid", level: "full", job: "the focused panel" },
-  { kind: "single solid", level: "low", job: "a panel at rest" },
+  { kind: "single solid", level: "low", job: "a panel or a field at rest" },
   { kind: "double solid", level: "full", job: "an opened detail (a check, a branch)" },
   { kind: "double solid", level: "low", job: "a dialog or the page's frame" },
-  { kind: "single dotted", level: "full", job: "a tooltip's leader, a filter that is set" },
+  { kind: "single dotted", level: "full", job: "a tooltip and its leader, a filter that is set" },
   { kind: "single dotted", level: "low", job: "rules inside a panel: rows, gridlines, the key line" },
   { kind: "double dotted", level: "full", job: "a panel narrowed by a filter" },
   { kind: "double dotted", level: "low", job: "an empty or partial state" },
@@ -86,8 +91,8 @@ export const MONO = `"zita digits", "zita mono", ui-monospace, Menlo, Consolas, 
 
 const FONTS_DIR = new URL("../../fonts/", import.meta.url);
 
-/** The fonts as `@font-face` rules carrying the files themselves, read once. */
 let fontFaces: string | null = null;
+/** The fonts as `@font-face` rules carrying the files themselves, read once. */
 export function fontStyle(): string {
   fontFaces ??= FONT_FILES.map((font) => {
     const data = readFileSync(new URL(font.file, FONTS_DIR)).toString("base64");
@@ -121,7 +126,7 @@ export function baseStyle(): string {
 ${fontStyle()}
 :root {
   --bg: ${c.bg}; --ink: ${c.ink}; --muted: ${c.muted}; --faint: ${c.faint}; --edge: ${c.edge}; --accent: ${c.accent}; --better: ${c.better}; --worse: ${c.worse};
-  --low: ${String(LOW_OPACITY)}; --sel: ${tint(c.ink, 0.11)}; --neutral: ${tint(c.accent, 0.22)}; --tint: ${tint(c.ink, 0.06)}; --tint-on: ${tint(c.ink, 0.12)}; --corner: ${tint(c.worse, 0.07)};
+  --low: ${String(LOW_OPACITY)}; --dimmed: ${String(QUIET.dimmed)}; --ghost: ${String(QUIET.ghost)}; --chart-text: ${String(SIZES.chartText)}px; --sel: ${tint(c.ink, 0.11)}; --neutral: ${tint(c.accent, 0.22)}; --tint: ${tint(c.ink, 0.06)}; --tint-on: ${tint(c.ink, 0.12)}; --corner: ${tint(c.worse, 0.07)};
   --bar: ${c.bar}; --edge-lo: ${tint(c.edge, LOW_OPACITY)}; --veil: ${tint(c.bg, 0.72)};
   --text: ${String(SIZES.text)}px; --row: ${String(SIZES.row)}px; --headline: ${String(SIZES.headline)}px;
   --r-panel: ${String(SIZES.radiusPanel)}px; --r-field: ${String(SIZES.radiusField)}px; --r-tip: ${String(SIZES.radiusTooltip)}px;

@@ -259,11 +259,12 @@ describe("zita report", () => {
     // One point per commit of the baseline, oldest first, with entries and findings per check, and what changed against the commit before.
     expect(data.baseline).toMatchObject({ state: "history", file: ".zita/baseline.json" });
     if (data.baseline.state !== "history") throw new Error("no history");
+    const held = (entries: number, change: object) => ({ entries, findings: entries * 2, recordedAt: null, fingerprint: "0123456789abcdef", change });
     const same = (removed: number) => ({ kind: "same", removed, added: 0, withReason: 0 });
     expect(data.baseline.points.map((point) => [point.date, point.message, point.state === "valid" ? point.checks : null, point.state === "valid" ? point.dropped : null])).toEqual([
-      ["2026-01-02T12:00:00.000Z", "record the baseline", { "DAT-6": { entries: 3, findings: 6, change: { kind: "first" } }, "TST-8": { entries: 2, findings: 4, change: { kind: "first" } } }, []],
-      ["2026-01-04T12:00:00.000Z", "shrink", { "DAT-6": { entries: 2, findings: 4, change: same(1) }, "TST-8": { entries: 1, findings: 2, change: same(1) } }, []],
-      ["2026-01-06T12:00:00.000Z", "fix the tests", { "DAT-6": { entries: 2, findings: 4, change: same(0) } }, ["TST-8"]],
+      ["2026-01-02T12:00:00.000Z", "record the baseline", { "DAT-6": held(3, { kind: "first" }), "TST-8": held(2, { kind: "first" }) }, []],
+      ["2026-01-04T12:00:00.000Z", "shrink", { "DAT-6": held(2, same(1)), "TST-8": held(1, same(1)) }, []],
+      ["2026-01-06T12:00:00.000Z", "fix the tests", { "DAT-6": held(2, same(0)) }, ["TST-8"]],
     ]);
     // The latest commit's entries per file and check, for the map of where the debt is.
     expect(data.baseline.latest).toEqual({ commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(), files: ["f0.ts", "f1.ts"], counts: [[0, "DAT-6", 1], [1, "DAT-6", 1]] });

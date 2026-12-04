@@ -8,9 +8,10 @@ import { join } from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { CHECKS } from "../src/checks.ts";
-import { checkRows, distanceOf, driftOf, noFilter, silentChecks } from "../src/findings-counts.ts";
+import { calibrationOf, checkRows, distanceOf, driftOf, ENOUGH_DECISIONS, noFilter, OVERRULED_ENOUGH, silentChecks } from "../src/findings-counts.ts";
 import { parseLog } from "../src/findings-log.ts";
 import { REPORT_VERSION, reportRecords, type ReportCheck, type ReportData } from "../src/report/data.ts";
+import { BORDERS } from "../src/report/design.ts";
 import { renderReport } from "../src/report/page.ts";
 import { ZONES, zoneOf } from "../src/zones.ts";
 // @ts-expect-error: a plain script, shared with scripts/report-screenshots.mjs, with no types.
@@ -85,6 +86,37 @@ describe("the report's page in a browser", () => {
     const bins = await alt("New and drift per");
     expect(bins.reduce((sum, row) => sum + Number(row[2]), 0)).toBe(drift.bins.reduce((sum, bin) => sum + bin.new, 0));
     expect(bins.reduce((sum, row) => sum + Number(row[3]), 0)).toBe(drift.bins.reduce((sum, bin) => sum + bin.drift, 0));
+    // The calibration chart's alternative lists every check placed on it.
+    const calibration = calibrationOf(checkRows(small, { ...noFilter(), repo: small.here }), ENOUGH_DECISIONS, OVERRULED_ENOUGH);
+    expect((await alt("Checks by times shown")).map((row) => row[0])).toEqual(calibration.dots.map((dot) => dot.check));
+    // The treemap names its biggest folders.
+    expect(await opened.getAttribute("svg.chart[aria-label^='Treemap']", "aria-label")).toMatch(/^Treemap of all files: \S+ [\d,]+/);
+    await opened.close();
+    // A check's story and a branch's runs each come with their numbers.
+    const { page: detail } = await page(small, "view=checks&check=DAT-6", "detail");
+    expect(await detail.$$eval("table[data-alt]", (all) => all.map((table) => table.getAttribute("data-alt")))).toEqual(["Entries in the baseline per commit", expect.stringMatching(/^Findings shown and decisions per (day|week)$/)]);
+    await detail.close();
+    const branch = small.repos[0]!.runs.at(-1)!.branch;
+    const { page: timeline } = await page(small, `view=branches&branchpick=${encodeURIComponent(`${small.here!} ${branch ?? ""}`)}`, "timeline");
+    expect(await timeline.$$eval("table[data-alt='Runs on this branch'] tbody tr", (rows) => rows.length)).toBeGreaterThan(0);
+    await timeline.close();
+  });
+
+  test("each frame is one of the eight line styles, by its job", async () => {
+    const styles = new Set(BORDERS.map((border) => `${border.kind} ${border.level}`));
+    for (const hash of ["", "zone=CTX&stage=push", "view=checks&check=DAT-6", "view=branches"]) {
+      const { page: opened } = await page(small, hash, "frames");
+      const frames = await opened.$$eval("[data-frame]", (all) => all.map((node) => node.getAttribute("data-frame") ?? ""));
+      expect(frames.length).toBeGreaterThan(0);
+      expect(frames.filter((frame) => !styles.has(frame))).toEqual([]);
+      await opened.close();
+    }
+  });
+
+  test("prints the four views one after another", async () => {
+    const { page: opened } = await page(small, "", "print");
+    await opened.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+    expect(await opened.$$eval(".print-view .print-title", (all) => all.map((title) => title.textContent))).toEqual(["overview", "checks", "branches", "repos"]);
     await opened.close();
   });
 
@@ -104,6 +136,14 @@ describe("the report's page in a browser", () => {
     await opened.keyboard.press("Enter");
     await expect.poll(hash).toBe(`#zone=${zone}`);
     // Esc clears the filters; a number key switches the view.
+    await opened.keyboard.press("Escape");
+    await expect.poll(hash).toBe("");
+    // In the debt map, Enter opens a folder and Esc goes back up as the map shows it.
+    await opened.focus('[data-key="panel:debt"]');
+    await opened.keyboard.press("j");
+    while (!(await focused()).startsWith("tm:")) await opened.keyboard.press("j");
+    await opened.keyboard.press("Enter");
+    await expect.poll(hash).toMatch(/^#path=/);
     await opened.keyboard.press("Escape");
     await expect.poll(hash).toBe("");
     await opened.keyboard.press("2");

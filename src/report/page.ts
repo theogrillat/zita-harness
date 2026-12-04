@@ -15,7 +15,8 @@
  */
 import { ENOUGH_DECISIONS, OVERRULED_ENOUGH, REPORT_CHARTS, REPORT_COUNTING } from "../findings-counts.ts";
 import { NO_CHECK } from "../findings-summary.ts";
-import { baseStyle, DESIGN_SCRIPT } from "./design.ts";
+import { STAGES } from "../turn-end/run.ts";
+import { baseStyle, DESIGN_SCRIPT, SIZES } from "./design.ts";
 import { REPORT_VERSION, type ReportData } from "./data.ts";
 import { PAGE_SCRIPT } from "./page-script.ts";
 
@@ -34,7 +35,7 @@ function dataBlock(data: ReportData): string {
 export function renderReport(data: ReportData): string {
   const carried = [...REPORT_COUNTING, ...REPORT_CHARTS, ...DESIGN_SCRIPT].map((fn) => fn.toString()).join("\n\n");
   // What the page's code shares with zita's: written in from their one owner.
-  const constants = Object.entries({ DATA_ID: DATA_BLOCK_ID, VERSION: REPORT_VERSION, NO_CHECK, ENOUGH: ENOUGH_DECISIONS, OFTEN: OVERRULED_ENOUGH, LARGE_BYTES: LARGE_DATA_BYTES })
+  const constants = Object.entries({ DATA_ID: DATA_BLOCK_ID, VERSION: REPORT_VERSION, NO_CHECK, STAGES: ["edit", ...STAGES], ENOUGH: ENOUGH_DECISIONS, OFTEN: OVERRULED_ENOUGH, LARGE_BYTES: LARGE_DATA_BYTES })
     .map(([name, value]) => `var ${name} = ${JSON.stringify(value)};`)
     .join("\n");
   return [
@@ -44,7 +45,7 @@ export function renderReport(data: ReportData): string {
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     "<title>zita report</title>",
-    `<style>${baseStyle()}${STYLE}</style>`,
+    `<style>${baseStyle()}${style()}</style>`,
     "</head>",
     '<body><div id="app"></div>',
     `<script type="application/json" id="${DATA_BLOCK_ID}">${dataBlock(data)}</script>`,
@@ -56,7 +57,7 @@ export function renderReport(data: ReportData): string {
 }
 
 /** The report's own layout, after the base style: the header, the views' grids, the charts' marks. */
-const STYLE = String.raw`
+const style = () => String.raw`
 .page { position: relative; min-height: 100vh; display: flex; flex-direction: column; max-width: 2480px; margin: 0 auto; }
 header.top { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 12px 20px 10px; display: grid; gap: 8px; }
 .wrap { flex-wrap: wrap; row-gap: 6px; }
@@ -77,12 +78,12 @@ footer.keys { position: sticky; bottom: 0; z-index: 5; }
 .note { margin-top: 6px; }
 .grid-over { display: grid; gap: 22px 18px; grid-template-columns: minmax(0, 2fr) minmax(360px, 1fr); align-items: start; }
 .grid-below, .grid-split { display: grid; gap: 22px 18px; grid-template-columns: minmax(0, 1fr); align-items: start; }
-@media (min-width: 2000px) {
+@media (min-width: ${String(SIZES.wide)}px) {
   .grid-over { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
   .grid-below { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
   .grid-split { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
 }
-@media (max-width: 1100px) { .grid-over { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: ${String(SIZES.narrow)}px) { .grid-over { grid-template-columns: minmax(0, 1fr); } }
 .headline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 3ch; white-space: pre; margin-bottom: 6px; }
 .headline .num { font-weight: 700; font-size: var(--headline); line-height: 1.05; letter-spacing: -0.01em; }
 th button { all: unset; cursor: pointer; }
@@ -100,16 +101,20 @@ tr.on > td:last-child, tr.pick:focus > td:last-child { border-radius: 0 5px 5px 
 caption.more { caption-side: bottom; text-align: left; padding-top: 4px; }
 .crumbs { gap: 1ch; margin-bottom: 8px; }
 .debt { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 3ch; align-items: start; }
-@media (max-width: 1100px) { .debt { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: ${String(SIZES.narrow)}px) { .debt { grid-template-columns: minmax(0, 1fr); } }
 .blk { color: var(--bar); }
 .blk .rest { color: var(--faint); }
+.term { text-decoration: underline dotted var(--faint); text-underline-offset: 3px; cursor: help; }
+.term:focus-visible { outline: 1px dotted var(--accent); }
+.line .code { margin: 1px 0 3px 4ch; }
+.empty.tall-empty { min-height: 320px; }
 .blk .fill { display: inline-block; height: 0.8em; vertical-align: -0.05em; background: currentColor; border-radius: 1px; }
 .blk .nj { color: var(--accent); }
 .blk.warm { color: var(--worse); }
-.dec .a { color: var(--bar); } .dec .u { color: var(--ink); } .dec .r { color: var(--worse); } .dec .w { color: var(--worse); opacity: 0.6; } .dec .o { color: var(--accent); }
+.dec .a { color: var(--bar); } .dec .u { color: var(--ink); } .dec .r { color: var(--worse); } .dec .w { color: var(--worse); opacity: var(--dimmed); } .dec .o { color: var(--accent); }
 .sized { min-width: 0; }
 svg.chart { display: block; width: 100%; height: auto; overflow: visible; }
-svg text { font: 11.5px var(--mono); fill: var(--muted); }
+svg text { font: var(--chart-text) var(--mono); fill: var(--muted); }
 svg .halo { paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
 svg .t-ink { fill: var(--ink); } svg .t-b { fill: var(--ink); font-weight: 700; } svg .t-fa { fill: var(--faint); } svg .t-mu { fill: var(--muted); }
 svg .t-better { fill: var(--better); } svg .t-worse { fill: var(--worse); } svg .t-ac { fill: var(--accent); }
@@ -131,7 +136,8 @@ svg .box.file { stroke-dasharray: 0 5; stroke-linecap: round; stroke-width: 1.5;
 svg .mark:hover .box, svg .mark:focus .box { stroke-opacity: 1; fill: var(--tint-on); }
 svg .dot-solid { fill: var(--muted); } svg .dot-hot { fill: var(--worse); } svg .dot-hollow { fill: var(--bg); stroke: var(--muted); stroke-width: 1.2; }
 svg .corner { fill: var(--corner); }
-svg .bar-new, svg .bar-acc, svg .bar-shown { fill: var(--bar); } svg .bar-drift, svg .bar-rej { fill: var(--worse); } svg .bar-dis { fill: var(--accent); }
+svg .bar-new, svg .bar-acc, svg .bar-shown { fill: var(--bar); } svg .bar-rej { fill: var(--worse); } svg .bar-dis { fill: var(--accent); }
+svg .bar-drift { fill: var(--bg); stroke: var(--worse); stroke-width: 1.5; }
 .items { display: grid; gap: 10px; align-content: start; margin-top: 10px; }
 .item { display: grid; gap: 2px; padding-bottom: 9px; background: var(--rule-lo) repeat-x left bottom; }
 .item:last-child { background: none; }
@@ -151,7 +157,7 @@ details > summary::-webkit-details-marker { display: none; }
 .empty { display: grid; place-content: center; text-align: center; gap: 2px; min-height: 140px; padding: 10px; }
 .empty.short { min-height: 110px; }
 .empty .mu { max-width: 64ch; margin: 0 auto; }
-.ghost { opacity: 0.45; }
+.ghost { opacity: var(--ghost); }
 .stack { position: relative; }
 .stack > .over { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
 .stack > .over > div { background: var(--bg); padding: 8px 14px; display: grid; gap: 2px; }
@@ -161,5 +167,12 @@ dialog::backdrop { background: var(--veil); }
 dl.terms { display: grid; grid-template-columns: max-content 1fr; gap: 8px 3ch; margin: 0; }
 dl.terms dt { color: var(--ink); font-weight: 700; white-space: pre; }
 dl.terms dd { margin: 0; color: var(--muted); max-width: 80ch; }
-@media print { header.top, footer.keys { position: static; } .tip { display: none; } }
+.print-title { display: none; }
+@media print {
+  header.top, footer.keys { position: static; }
+  .tip, footer.keys, .fields { display: none; }
+  .print-view { break-before: page; display: grid; gap: 22px; }
+  .print-view:first-child { break-before: auto; }
+  .print-title { display: block; margin: 0; font-size: var(--text); color: var(--muted); }
+}
 `;
