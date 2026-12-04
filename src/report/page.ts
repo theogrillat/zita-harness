@@ -121,6 +121,9 @@ tbody tr.on { background: var(--accent-soft); }
 .pill.upheld { color: var(--bad); }
 .chips { display: flex; flex-wrap: wrap; gap: 4px 6px; }
 .chips .zone { width: 100%; font-size: 11px; color: var(--muted); margin-top: 4px; }
+.short { max-height: 300px; overflow-y: auto; }
+details summary { cursor: pointer; color: var(--muted); }
+details[open] { display: grid; gap: 6px; }
 .chip { font: 12px var(--mono); padding: 1px 6px; border-radius: 4px; background: var(--sunken); }
 .chart svg { width: 100%; height: auto; display: block; color: var(--muted); }
 .chart .axis { stroke: var(--line); }
@@ -156,7 +159,7 @@ const BODY = String.raw`
   <section id="checks"><h2>Checks</h2><div id="checks-body" class="scroll"></div></section>
   <div class="row">
     <section id="overruled"><h2>Most overruled</h2><div id="overruled-body"></div></section>
-    <section id="never"><h2>Never fired</h2><div id="never-body"></div></section>
+    <section id="never"><h2>Ran, never fired</h2><div id="never-body"></div></section>
   </div>
   <section id="detail"><h2>Check detail</h2><div id="detail-body"></div></section>
   <section id="repos"><h2>Repos</h2><div id="repos-body" class="scroll"></div></section>
@@ -229,7 +232,7 @@ function repoName(key) {
 }
 
 /* The address holds the filters, the sort, the picked check and the trend's pick. */
-var STATE_KEYS = ["repo", "from", "to", "zone", "stage", "branch", "developer", "sort", "dir", "check", "pick"];
+var STATE_KEYS = ["repo", "from", "to", "zone", "stage", "branch", "developer", "sort", "dir", "check", "pick", "never"];
 function readState() {
   var params = new URLSearchParams(location.hash.slice(1));
   var state = {};
@@ -299,7 +302,7 @@ function keptRuns(filter) {
   return runs;
 }
 
-function drawSummary(filter, rows) {
+function drawSummary(filter, rows, silent) {
   var decided = sum(rows, "decided");
   var tile = function (value, label) { return el("div", { class: "tile" }, [el("b", { text: String(value) }), el("span", { text: label })]); };
   fill("summary", [el("div", { class: "tiles" }, [
@@ -308,7 +311,7 @@ function drawSummary(filter, rows) {
     tile(decided, "decided"),
     tile(pct(overruledOf(rows)), "overruled"),
     tile(rows.filter(function (row) { return row.findings > 0; }).length, "checks fired"),
-    tile(neverFired(DATA.checks, rows, filter).length, "never fired"),
+    tile(silent.ranNeverFired.length, "ran, never fired"),
   ])]);
 }
 
@@ -471,9 +474,8 @@ function drawOverruled(rows) {
   }))])]);
 }
 
-function drawNever(filter, rows) {
-  var ids = neverFired(DATA.checks, rows, filter);
-  if (ids.length === 0) { fill("never-body", [el("p", { class: "empty", text: "Every check fired." })]); return; }
+/* Check IDs as chips, grouped by zone. */
+function zoneChips(ids) {
   var chips = [];
   DATA.zones.forEach(function (zone) {
     var mine = ids.filter(function (id) { return zoneOfCheck(id) === zone.id; });
@@ -481,7 +483,32 @@ function drawNever(filter, rows) {
     chips.push(el("span", { class: "zone", text: zone.id + " " + zone.name + " (" + mine.length + ")" }));
     mine.forEach(function (id) { chips.push(el("span", { class: "chip", title: checkName(id), text: id })); });
   });
-  fill("never-body", [el("p", { class: "muted", text: ids.length + " of " + DATA.checks.length + " checks logged no finding under these filters." }), el("div", { class: "chips" }, chips)]);
+  return el("div", { class: "chips" }, chips);
+}
+
+function drawNever(state, silent) {
+  var ran = silent.ranNeverFired.slice().sort(function (a, b) { return b.runs - a.runs || a.check.localeCompare(b.check); });
+  var parts = [];
+  if (ran.length === 0) parts.push(el("p", { class: "empty", text: "No check ran without firing under these filters." }));
+  else {
+    parts.push(el("p", { class: "muted", text: ran.length + (ran.length === 1 ? " check" : " checks") + " ran and found nothing: the skill works, or the check is broken." }));
+    parts.push(el("div", { class: "scroll short" }, [el("table", null, [
+      el("thead", null, [el("tr", null, [el("th", { text: "Check" }), el("th", { class: "n", text: "Runs it ran in" })])]),
+      el("tbody", null, ran.map(function (row) { return el("tr", null, [checkCell(row.check), el("td", { class: "n", text: String(row.runs) })]); })),
+    ])]));
+  }
+  if (silent.neverRan.length > 0) {
+    var details = el("details", { ontoggle: function (event) { if (event.target.open !== (state.never === "open")) writeState({ never: event.target.open ? "open" : null }); } }, [
+      el("summary", { text: "Never ran in these runs: " + silent.neverRan.length + (silent.neverRan.length === 1 ? " check" : " checks") }),
+      el("p", { class: "muted", text: "No run under these filters ran them: not applied here (pending or not applicable), their zone off, or a setting or a tool missing. /zita status says which, in that repo." }),
+      zoneChips(silent.neverRan),
+    ]);
+    details.open = state.never === "open";
+    parts.push(details);
+  }
+  if (silent.reviewedOnly.length > 0)
+    parts.push(el("p", { class: "faint", text: "Left out of both: " + silent.reviewedOnly.join(", ") + ". Only zita's reviewers judge them here, after each edit, and a review that finds nothing logs nothing, so the log cannot say whether they ran." }));
+  fill("never-body", parts);
 }
 
 function latest(list, limit) { return list.slice().sort(function (a, b) { return b.time.localeCompare(a.time); }).slice(0, limit); }
@@ -573,12 +600,13 @@ function render() {
   var filter = filterOf(state);
   var rows = checkRows(DATA, filter);
   drawFilters(state);
-  drawSummary(filter, rows);
+  var silent = silentChecks(DATA, rows, filter);
+  drawSummary(filter, rows, silent);
   drawTrend(state, filter);
   drawGates(filter);
   drawChecks(state, rows);
   drawOverruled(rows);
-  drawNever(filter, rows);
+  drawNever(state, silent);
   drawDetail(state, filter);
   drawRepos(filter);
 }

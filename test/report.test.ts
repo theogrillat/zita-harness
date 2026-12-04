@@ -4,7 +4,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { CHECKS } from "../src/checks.ts";
-import { checkRows, keeps, mostOverruled, neverFired, noFilter, notKnown, overruledShare, trendPoints, type ReportFilter } from "../src/findings-counts.ts";
+import { REVIEWER_CORES } from "../src/reviewer-cores.ts";
+import { checkRows, keeps, mostOverruled, noFilter, silentChecks, notKnown, overruledShare, trendPoints, type ReportFilter } from "../src/findings-counts.ts";
 import { parseLog } from "../src/findings-log.ts";
 import { repoHome } from "../src/home.ts";
 import { readReportArgs, writeReport } from "../src/report/command.ts";
@@ -29,12 +30,12 @@ const cast = (text: string) => ({ kind: "code", text });
 
 /** A small log: DAT-6 fired in two runs and was decided three ways, TST-8 once after an edit. */
 const SMALL = [
-  { type: "run", time: DAY_1, stage: "turn-end", ...where("feat", "ann") },
+  { type: "run", time: DAY_1, stage: "turn-end", ran: ["DAT-6", "DAT-1", "TST-8"], ...where("feat", "ann") },
   { type: "finding", time: DAY_1, stage: "turn-end", check: "DAT-6", file: "a.ts", line: 1, message: "a cast", subject: cast("x as A"), ...where("feat", "ann") },
   { type: "finding", time: DAY_1, stage: "turn-end", check: "DAT-6", file: "b.ts", line: 2, message: "a cast", subject: cast("y as B"), ...where("feat", "ann") },
   { type: "decision", time: DAY_1, stage: "turn-end", check: "DAT-6", decision: "reject", reason: "parsed upstream", ...where("feat", "ann") },
   { type: "decision", time: DAY_1, stage: "turn-end", check: "DAT-6", decision: "dispute", reason: "the library types it", ...where("feat", "ann") },
-  { type: "run", time: DAY_2, stage: "push", ...where("main", "bob") },
+  { type: "run", time: DAY_2, stage: "push", ran: ["DAT-6", "DAT-1", "ARC-2"], ...where("main", "bob") },
   { type: "finding", time: DAY_2, stage: "push", check: "DAT-6", file: "a.ts", line: 3, message: "a cast", subject: cast("x  as A"), ...where("main", "bob") },
   { type: "decision", time: DAY_2, stage: "edit", check: "DAT-6", decision: "accept", reason: "fixing", ...where("main", "bob") },
   { type: "decision", time: DAY_2, stage: "edit", check: "TST-8", decision: "accept", reason: "fair", ...where("main", "bob") },
@@ -56,13 +57,26 @@ describe("the report's counts", () => {
     expect(overruledShare({ decided: 1, rejected: 1, waived: 1 })).toBe(1);
   });
 
-  test("the checks that never fired are zita's checks, in the zone picked, with no finding shown", () => {
-    const rows = checkRows({ repos: [repoOf("r", SMALL)] }, noFilter());
-    const never = neverFired(CHECKS.map((check) => ({ id: check.id, zone: check.id.split("-")[0]! })), rows, noFilter());
-    expect(never).toHaveLength(CHECKS.length - 2);
-    expect(never).not.toContain("DAT-6");
-    const inData = neverFired(CHECKS.map((check) => ({ id: check.id, zone: check.id.split("-")[0]! })), rows, { ...noFilter(), zone: "DAT" });
-    expect(inData).toEqual(CHECKS.filter((check) => check.id.startsWith("DAT-") && check.id !== "DAT-6").map((check) => check.id));
+  test("a check no line names either ran and found nothing, with the runs it ran in, or never ran; one only a reviewer judges is told apart", () => {
+    const reviewed = new Set(REVIEWER_CORES.flatMap((core) => core.checks.map((covered) => covered.id)));
+    const checks = CHECKS.map((check) => ({ id: check.id, zone: check.id.split("-")[0]!, name: check.name, skill: check.skill, reviewed: reviewed.has(check.id) }));
+    const data = { repos: [repoOf("r", SMALL)], checks };
+    const silent = (filter: Partial<ReportFilter>) => silentChecks(data, checkRows(data, { ...noFilter(), ...filter }), { ...noFilter(), ...filter });
+    const all = silent({});
+    // DAT-6 fired and TST-8 was decided: neither is silent. DAT-1 ran in both runs, ARC-2 in one.
+    expect(all.ranNeverFired).toEqual([{ check: "ARC-2", runs: 1 }, { check: "DAT-1", runs: 2 }]);
+    expect(all.neverRan).not.toContain("DAT-6");
+    expect(all.neverRan).not.toContain("DAT-1");
+    // A reviewer judges DAT-1 too, but it ran at the gates: it is not left out as reviewed only.
+    expect(reviewed.has("DAT-1")).toBe(true);
+    expect(all.reviewedOnly).toEqual(checks.filter((check) => check.reviewed && check.id !== "DAT-1").map((check) => check.id));
+    expect(all.neverRan).toHaveLength(CHECKS.length - 4 - all.reviewedOnly.length);
+    // The filters narrow the runs counted, and the zone the checks listed.
+    // At turn end only, TST-8's decision (after an edit) is left out: it ran there and found nothing.
+    expect(silent({ stage: "turn-end" }).ranNeverFired).toEqual([{ check: "DAT-1", runs: 1 }, { check: "TST-8", runs: 1 }]);
+    expect(silent({ stage: "turn-end" }).neverRan).toContain("ARC-2");
+    expect(silent({ zone: "DAT" }).ranNeverFired).toEqual([{ check: "DAT-1", runs: 2 }]);
+    expect(silent({ zone: "DAT" }).neverRan.every((id) => id.startsWith("DAT-"))).toBe(true);
   });
 
   test("a dispute settled again counts once, at its latest state", () => {
@@ -207,7 +221,7 @@ describe("zita report", () => {
     const data = JSON.parse(result.stdout) as ReportData;
     expect(data).toMatchObject({ version: 1, since: null });
     expect(data.checks).toHaveLength(CHECKS.length);
-    expect(data.checks.find((check) => check.id === "DAT-6")).toEqual({ id: "DAT-6", name: "No blind casts", zone: "DAT", skill: "choose-the-right-state" });
+    expect(data.checks.find((check) => check.id === "DAT-6")).toEqual({ id: "DAT-6", name: "No blind casts", zone: "DAT", skill: "choose-the-right-state", reviewed: false });
     // One entry per repo: two folders with the same URL are one repo, a folder with no repo.json is named by its lines,
     // one that names no repo is its own, by its folder; a folder with no log is left out.
     const folder = here.split("/").at(-1)!;
@@ -225,7 +239,12 @@ describe("zita report", () => {
     expect(mine.runs.at(-1)).toMatchObject({ branch: "feat", developer: "ann <ann@example.com>", commit: "abc", baseline: { state: "used", counts: [{ check: "DAT-6", old: 4, new: 1, drift: 1 }] } });
     expect(mine.findings.at(-1)).toMatchObject({ check: "DAT-6", file: "src/x.ts", line: 3, id: expect.stringMatching(/^[0-9a-f]{8}$/) });
     expect(data.totals.checks.find((row) => row.check === "DAT-6")).toMatchObject({ findings: 10, waived: 1 });
-    expect(data.totals.neverFired).not.toContain("DAT-6");
+    // The runs say which checks ran: a line that does not say reads as null.
+    expect(mine.runs[0]!.ran).toEqual(["DAT-6", "TST-8"]);
+    expect(mine.runs.at(-1)!.ran).toBeNull();
+    expect(data.totals.ranNeverFired).toContainEqual({ check: "DAT-1", runs: 2 });
+    expect(data.totals.neverRan).not.toContain("DAT-6");
+    expect(data.totals.reviewedOnly).toContain("ARC-17");
     // One point per commit of the baseline, oldest first, with entries and findings per check.
     expect(data.baseline).toMatchObject({ state: "history", file: ".zita/baseline.json" });
     if (data.baseline.state !== "history") throw new Error("no history");
@@ -308,9 +327,9 @@ describe("the report's page", () => {
   });
 
   test("carries the counting functions it shares with the builder, and its script parses", () => {
-    const page = renderReport({ version: 1, generatedAt: DAY_1, since: null, here: null, zones: [], checks: [], repos: [], baseline: { state: "none", reason: "none" }, totals: { checks: [], neverFired: [] } });
+    const page = renderReport({ version: 1, generatedAt: DAY_1, since: null, here: null, zones: [], checks: [], repos: [], baseline: { state: "none", reason: "none" }, totals: { checks: [], ranNeverFired: [], neverRan: [], reviewedOnly: [] } });
     const script = page.slice(page.lastIndexOf("<script>") + "<script>".length, page.lastIndexOf("</script>"));
-    for (const name of ["checkRows", "neverFired", "overruledShare", "keeps", "trendPoints", "gateRows"]) expect(script).toContain(`function ${name}(`);
+    for (const name of ["checkRows", "silentChecks", "overruledShare", "keeps", "trendPoints", "gateRows"]) expect(script).toContain(`function ${name}(`);
     expect(() => new Function(script)).not.toThrow();
   });
 
