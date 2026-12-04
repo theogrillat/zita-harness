@@ -7,7 +7,7 @@ import { named } from "../src/turn-end/findings.ts";
 import { formatSummary, isDay, NO_CHECK, parseLog, readSince, summarize, summarizeLog } from "../src/findings-summary.ts";
 import { repoHome } from "../src/home.ts";
 import { FINDINGS_LOG, logDecision, logRun, logSettlement } from "../src/turn-end/log.ts";
-import { makeDir, makeRepo } from "./helpers.ts";
+import { makeDir, makeRepo, PROVENANCE } from "./helpers.ts";
 
 const CLI = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "dist/cli.js");
 const FIXTURE = join(import.meta.dirname, "fixtures", "findings.jsonl");
@@ -85,9 +85,9 @@ describe("summarising the findings log", () => {
   test("counts the disputes waived and upheld per check, from the settlements a person or the judge made", async () => {
     const dir = makeDir("zita-log-");
     const time = new Date("2026-01-05T10:00:00.000Z");
-    await logSettlement(dir, { id: "aaaa1111", check: "DAT-6", state: "waived", settledBy: "person", reason: "parsed upstream", title: "DAT-6 No blind casts", file: "a.ts" }, time);
-    await logSettlement(dir, { id: "bbbb2222", check: "DAT-6", state: "upheld", settledBy: "person", reason: "parse it", title: "DAT-6 No blind casts" }, time);
-    await logSettlement(dir, { id: "cccc3333", check: "DAT-6", state: "waived", settledBy: "judge", reason: "fine here", title: "DAT-6 No blind casts" }, time);
+    await logSettlement(dir, PROVENANCE, { id: "aaaa1111", check: "DAT-6", state: "waived", settledBy: "person", reason: "parsed upstream", title: "DAT-6 No blind casts", file: "a.ts" }, time);
+    await logSettlement(dir, PROVENANCE, { id: "bbbb2222", check: "DAT-6", state: "upheld", settledBy: "person", reason: "parse it", title: "DAT-6 No blind casts" }, time);
+    await logSettlement(dir, PROVENANCE, { id: "cccc3333", check: "DAT-6", state: "waived", settledBy: "judge", reason: "fine here", title: "DAT-6 No blind casts" }, time);
     const { records, unreadable } = parseLog(readFileSync(join(dir, FINDINGS_LOG), "utf8"));
     expect(unreadable).toBe(0);
     const [skill] = summarize(records).skills;
@@ -107,8 +107,8 @@ describe("summarising the findings log", () => {
     const dir = makeDir("zita-log-");
     const time = new Date("2026-01-05T10:00:00.000Z");
     const run = { ran: ["TST-8"], roleNotMapped: [], unavailable: [], findings: [{ check: "TST-8", blocking: false, message: "cannot fail", file: "a.test.ts", subject: named("no test runs this file") }] };
-    await logRun(dir, { stage: "turn-end", size: { files: 1, lines: 3 }, run, outcome: "recorded" }, time);
-    await logDecision(dir, { stage: "edit", check: "TST-8", source: "reviewer", by: "tests", blocking: false, decision: "reject", reason: "it can", title: "TST-8 cannot fail" }, time);
+    await logRun(dir, PROVENANCE, { stage: "turn-end", size: { files: 1, lines: 3 }, run, outcome: "recorded" }, time);
+    await logDecision(dir, PROVENANCE, { stage: "edit", check: "TST-8", source: "reviewer", by: "tests", blocking: false, decision: "reject", reason: "it can", title: "TST-8 cannot fail" }, time);
     const { records, unreadable } = parseLog(readFileSync(join(dir, FINDINGS_LOG), "utf8"));
     expect(unreadable).toBe(0);
     expect(records.map((record) => record.type)).toEqual(["run", "finding", "decision"]);
@@ -163,6 +163,20 @@ describe("zita findings", () => {
     const outside = run(makeDir("zita-nogit-"), home);
     expect(outside.status).toBe(1);
     expect(outside.stderr).toContain("is not inside a git repo");
+  });
+
+  test("reads a log whose old lines say nothing of where they come from beside new lines that do", async () => {
+    const { root, home, log } = repoWithLog();
+    const time = new Date("2026-01-07T10:00:00.000Z");
+    const checked = { ran: ["DAT-6"], roleNotMapped: [], unavailable: [], findings: [{ check: "DAT-6", blocking: true, message: "cast", file: "b.ts", subject: named("a cast") }] };
+    await logRun(dirname(log), PROVENANCE, { stage: "commit", size: { files: 1, lines: 1 }, run: checked, outcome: "blocked" }, time);
+    await logDecision(dirname(log), PROVENANCE, { stage: "edit", check: "DAT-6", blocking: true, decision: "dispute", reason: "parsed upstream", title: "DAT-6 cast" }, time);
+
+    const result = run(root, home);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("Findings: 3 runs (1 turn-end, 1 push, 1 commit) and 8 decisions, 2026-01-05 to 2026-01-07.");
+    // Only the fixture's one broken line is left out.
+    expect(result.stdout).toContain("1 line of the log could not be read and was left out.");
   });
 
   test("says the log has nothing in a repo with no log yet", () => {

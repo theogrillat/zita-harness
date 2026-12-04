@@ -9,7 +9,7 @@ import { DISPUTES_FILE, disputeId, putToAgent, readDisputes, recordDispute, sett
 import { flaggedCode, measured, named, subjectKey, type CheckFinding } from "../../src/turn-end/findings.ts";
 import { FINDINGS_LOG } from "../../src/turn-end/log.ts";
 import type { CheckRun, Stage } from "../../src/turn-end/run.ts";
-import { makeDir } from "../helpers.ts";
+import { makeDir, PROVENANCE } from "../helpers.ts";
 
 const cast = { source: "rule", check: "DAT-6", file: "src/user.ts", subjectHash: subjectKey(flaggedCode("input as User")), text: "input as User" } as const;
 const finding: CheckFinding = { check: "DAT-6", blocking: true, message: "No blind casts", file: "src/user.ts", line: 3, source: "rule", subject: flaggedCode("input as User") };
@@ -89,10 +89,10 @@ describe("a finding with a dispute", () => {
   test("upheld blocks everywhere; waived nowhere; a person can reverse the judge, and each settlement is logged", async () => {
     const dir = await disputed();
     const id = disputeId(cast);
-    expect(await settleDispute(dir, id, { verdict: "waived", by: "judge", reason: "it is parsed" })).toMatchObject({ settled: { state: "waived", settledBy: "judge" } });
+    expect(await settleDispute(dir, id, { verdict: "waived", by: "judge", reason: "it is parsed" }, PROVENANCE)).toMatchObject({ settled: { state: "waived", settledBy: "judge" } });
     expect([await blocksAt(dir, "turn-end"), await blocksAt(dir, "commit"), await blocksAt(dir, "push")]).toEqual([false, false, false]);
 
-    expect(await settleDispute(dir, id, { verdict: "upheld", by: "person", reason: "parse at the edge" })).toMatchObject({
+    expect(await settleDispute(dir, id, { verdict: "upheld", by: "person", reason: "parse at the edge" }, PROVENANCE)).toMatchObject({
       settled: { state: "upheld", settledBy: "person", settledReason: "parse at the edge", reason: "parsed by the caller" },
     });
     expect([await blocksAt(dir, "turn-end"), await blocksAt(dir, "commit"), await blocksAt(dir, "push")]).toEqual([true, true, true]);
@@ -100,8 +100,8 @@ describe("a finding with a dispute", () => {
 
     const log = readFileSync(join(dir, FINDINGS_LOG), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(log).toEqual([
-      expect.objectContaining({ type: "settlement", id, check: "DAT-6", state: "waived", settledBy: "judge", reason: "it is parsed", file: "src/user.ts" }),
-      expect.objectContaining({ type: "settlement", id, check: "DAT-6", state: "upheld", settledBy: "person", reason: "parse at the edge" }),
+      expect.objectContaining({ type: "settlement", ...PROVENANCE, id, check: "DAT-6", state: "waived", settledBy: "judge", reason: "it is parsed", file: "src/user.ts" }),
+      expect.objectContaining({ type: "settlement", ...PROVENANCE, id, check: "DAT-6", state: "upheld", settledBy: "person", reason: "parse at the edge" }),
     ]);
   });
 
@@ -115,14 +115,14 @@ describe("a finding with a dispute", () => {
 
   test("a settlement needs a known ID and a reason", async () => {
     const dir = await disputed();
-    expect(await settleDispute(dir, "nope", { verdict: "waived", by: "person", reason: "x" })).toEqual({ problem: { kind: "unknown", id: "nope" } });
-    expect(await settleDispute(dir, disputeId(cast), { verdict: "waived", by: "person", reason: "  " })).toEqual({ problem: { kind: "no-reason" } });
+    expect(await settleDispute(dir, "nope", { verdict: "waived", by: "person", reason: "x" }, PROVENANCE)).toEqual({ problem: { kind: "unknown", id: "nope" } });
+    expect(await settleDispute(dir, disputeId(cast), { verdict: "waived", by: "person", reason: "  " }, PROVENANCE)).toEqual({ problem: { kind: "no-reason" } });
     expect((await readDisputes(dir))[0]!.state).toBe("open");
   });
 
   test("a dispute whose check did not run stays, whatever its state, and shows on no finding", async () => {
     const dir = await disputed();
-    await settleDispute(dir, disputeId(cast), { verdict: "upheld", by: "person", reason: "fix it" });
+    await settleDispute(dir, disputeId(cast), { verdict: "upheld", by: "person", reason: "fix it" }, PROVENANCE);
     // DAT-6 is in a zone that is off: it did not run, so its dispute shows nowhere and is kept for when it runs again.
     const run = await withDisputes(dir, { ran: ["SIM-1"], roleNotMapped: [], unavailable: [], findings: [] }, "push");
     expect(run.findings).toEqual([]);

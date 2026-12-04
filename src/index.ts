@@ -31,6 +31,7 @@ import { loadRules, rulesWarning } from "./rules.ts";
 import { buildSkills, findShadows, readApplied, servedFile, SKILLS } from "./skills.ts";
 import turnEnd from "./turn-end/index.ts";
 import { loadCodeChecks } from "./turn-end/code-checks.ts";
+import { nameRepo } from "./turn-end/provenance.ts";
 import { fileJudgements } from "./judged/judgements.ts";
 import { piJudge } from "./judged/pi-judge.ts";
 import { hostOf } from "./reviews/host.ts";
@@ -171,6 +172,8 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
   pi.on("session_start", async (_event, ctx) => {
     const status = await resolveStatus(ctx.cwd);
     if (status.state !== "active") return;
+    // zita's folder for the repo is first used here: it names the repo it belongs to.
+    await nameRepo(repoHome(status.gitRoot), status.gitRoot);
     await zones.startIn(repoHome(status.gitRoot), (await readManifest(status.zitaDir)).zonesOff);
   });
 
@@ -498,6 +501,7 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[], zones: Se
   });
   const desk = reviews(gated, {
     stateDir: () => repoHome(active().gitRoot),
+    gitRoot: () => active().gitRoot,
     appliedChecks: async () => (await readManifest(active().zitaDir)).applied,
     blockingOverrides: async () => (await readManifest(active().zitaDir)).overrides,
     roleMap: () => readRoleMap(active().zitaDir),

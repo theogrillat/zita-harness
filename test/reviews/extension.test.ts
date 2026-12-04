@@ -392,6 +392,7 @@ async function setup(
     },
   } as unknown as ExtensionAPI, {
     stateDir: () => state,
+    gitRoot: (sessionCwd) => sessionCwd,
     reviewers: (sessionCwd) => loadListed(sessionCwd),
     appliedChecks: () => Promise.resolve(new Set(["DAT-2"])),
     blockingOverrides: () => Promise.resolve(new Map()),
