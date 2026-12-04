@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { CHECKS } from "../src/checks.ts";
 import { REVIEWER_CORES } from "../src/reviewer-cores.ts";
-import { checkRows, keeps, mostOverruled, noFilter, silentChecks, notKnown, overruledShare, trendPoints, type ReportFilter } from "../src/findings-counts.ts";
+import { checkRows, keeps, noFilter, silentChecks, notKnown, overruledShare, type ReportFilter } from "../src/findings-counts.ts";
 import { parseLog } from "../src/findings-log.ts";
 import { repoHome } from "../src/home.ts";
 import { readReportArgs, writeReport } from "../src/report/command.ts";
@@ -14,7 +14,7 @@ import { DATA_BLOCK_ID, renderReport } from "../src/report/page.ts";
 import type { CheckRun } from "../src/turn-end/run.ts";
 import { FINDINGS_LOG, logDecision, logRun } from "../src/turn-end/log.ts";
 import { logProvenance, nameRepo, type Provenance } from "../src/turn-end/provenance.ts";
-import { loadExtension, makeContext, makeDir, makeRepo, PROVENANCE, write } from "./helpers.ts";
+import { loadExtension, makeContext, makeDir, makeRepo, PROVENANCE, write, writeRoles } from "./helpers.ts";
 
 const CLI = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "dist/cli.js");
 const FIXTURE = join(import.meta.dirname, "fixtures", "findings.jsonl");
@@ -97,11 +97,6 @@ describe("the report's counts", () => {
     expect(checkRows({ repos: [repoOf("r", resettled)] }, noFilter()).find((row) => row.check === "DAT-5")).toMatchObject({ waived: 0, upheld: 1 });
   });
 
-  test("the most overruled come by share, then by count", () => {
-    const rows = checkRows({ repos: [repoOf("r", SMALL)] }, noFilter());
-    expect(mostOverruled(rows, 5).map((row) => row.check)).toEqual(["DAT-6"]);
-  });
-
   test("filters keep lines by repo, period, zone, stage, branch and developer; a settlement only with all stages", () => {
     const data = { repos: [repoOf("r", SMALL), repoOf("s", SMALL.slice(0, 2))] };
     const only = (filter: Partial<ReportFilter>) => checkRows(data, { ...noFilter(), ...filter });
@@ -126,26 +121,6 @@ describe("the report's counts", () => {
     expect(reportRecords(parseLog('{"type":"run","time":"2026-01-05T10:00:00.000Z","stage":"commit"}').records).runs[0]).toMatchObject({ ran: null, commit: null, branch: null });
   });
 
-  test("the baseline trend sums entries in total, per zone or per check, in the period", () => {
-    const point = (commit: string, date: string, checks: Record<string, number>) => ({
-      commit,
-      date,
-      message: commit,
-      state: "valid" as const,
-      checks: Object.fromEntries(Object.entries(checks).map(([check, entries]) => [check, { entries, findings: entries }])),
-    });
-    const data = {
-      baseline: {
-        state: "history" as const,
-        file: ".zita/baseline.json",
-        points: [point("a", DAY_1, { "DAT-6": 3, "TST-8": 2 }), { commit: "b", date: DAY_2, message: "b", state: "missing" as const }, point("c", "2026-01-07T00:00:00.000Z", { "DAT-6": 1 })],
-      },
-    };
-    expect(trendPoints(data, noFilter(), null).map((p) => p.entries)).toEqual([5, null, 1]);
-    expect(trendPoints(data, noFilter(), "TST").map((p) => p.entries)).toEqual([2, null, 0]);
-    expect(trendPoints(data, { ...noFilter(), zone: "DAT" }, null).map((p) => p.entries)).toEqual([3, null, 1]);
-    expect(trendPoints(data, { ...noFilter(), from: "2026-01-06" }, "DAT-6").map((p) => p.commit)).toEqual(["b", "c"]);
-  });
 });
 
 describe("the report's arguments", () => {
@@ -241,9 +216,20 @@ describe("zita report", () => {
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     const data = JSON.parse(result.stdout) as ReportData;
-    expect(data).toMatchObject({ version: 1, since: null });
+    expect(data).toMatchObject({ version: 2, since: null });
     expect(data.checks).toHaveLength(CHECKS.length);
-    expect(data.checks.find((check) => check.id === "DAT-6")).toEqual({ id: "DAT-6", name: "No blind casts", zone: "DAT", skill: "choose-the-right-state", reviewed: false });
+    // This repo's .zita/ gives no statuses: each check's status and measure are not known, and the page says why.
+    expect(data.setup).toEqual({ state: "unread", reason: expect.stringContaining("checks.json") });
+    expect(data.checks.find((check) => check.id === "DAT-6")).toEqual({
+      id: "DAT-6",
+      name: "No blind casts",
+      protects: "A value's type is proven by parsing or narrowing, never asserted.",
+      zone: "DAT",
+      skill: "choose-the-right-state",
+      reviewed: false,
+      status: null,
+      measure: null,
+    });
     // One entry per repo: two folders with the same URL are one repo, a folder with no repo.json is named by its lines,
     // one that names no repo is its own, by its folder; a folder with no log is left out. This repo has no remote: by name.
     const folder = here.split("/").at(-1)!;
@@ -270,14 +256,17 @@ describe("zita report", () => {
     expect(data.totals.ranNeverFired).toContainEqual({ check: "DAT-1", runs: 2 });
     expect(data.totals.neverRan).not.toContain("DAT-6");
     expect(data.totals.reviewedOnly).toContain("ARC-17");
-    // One point per commit of the baseline, oldest first, with entries and findings per check.
+    // One point per commit of the baseline, oldest first, with entries and findings per check, and what changed against the commit before.
     expect(data.baseline).toMatchObject({ state: "history", file: ".zita/baseline.json" });
     if (data.baseline.state !== "history") throw new Error("no history");
-    expect(data.baseline.points.map((point) => [point.date, point.message, point.state === "valid" ? point.checks : null])).toEqual([
-      ["2026-01-02T12:00:00.000Z", "record the baseline", { "DAT-6": { entries: 3, findings: 6 }, "TST-8": { entries: 2, findings: 4 } }],
-      ["2026-01-04T12:00:00.000Z", "shrink", { "DAT-6": { entries: 2, findings: 4 }, "TST-8": { entries: 1, findings: 2 } }],
-      ["2026-01-06T12:00:00.000Z", "fix the tests", { "DAT-6": { entries: 2, findings: 4 } }],
+    const same = (removed: number) => ({ kind: "same", removed, added: 0, withReason: 0 });
+    expect(data.baseline.points.map((point) => [point.date, point.message, point.state === "valid" ? point.checks : null, point.state === "valid" ? point.dropped : null])).toEqual([
+      ["2026-01-02T12:00:00.000Z", "record the baseline", { "DAT-6": { entries: 3, findings: 6, change: { kind: "first" } }, "TST-8": { entries: 2, findings: 4, change: { kind: "first" } } }, []],
+      ["2026-01-04T12:00:00.000Z", "shrink", { "DAT-6": { entries: 2, findings: 4, change: same(1) }, "TST-8": { entries: 1, findings: 2, change: same(1) } }, []],
+      ["2026-01-06T12:00:00.000Z", "fix the tests", { "DAT-6": { entries: 2, findings: 4, change: same(0) } }, ["TST-8"]],
     ]);
+    // The latest commit's entries per file and check, for the map of where the debt is.
+    expect(data.baseline.latest).toEqual({ commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(), files: ["f0.ts", "f1.ts"], counts: [[0, "DAT-6", 1], [1, "DAT-6", 1]] });
     expect(readFileSync(log)).toEqual(before);
     expect(existsSync(join(home, "report.html"))).toBe(false);
     expect(execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" })).toBe("");
@@ -290,6 +279,9 @@ describe("zita report", () => {
     expect(data.repos.flatMap((repo) => repo.runs.map((run) => run.time.slice(0, 10)))).toEqual(["2026-01-06", "2026-01-06", "2026-01-07"]);
     if (data.baseline.state !== "history") throw new Error("no history");
     expect(data.baseline.points.map((point) => point.message)).toEqual(["fix the tests"]);
+    // What changed is still measured against the commit before, even before that day.
+    expect(data.baseline.points[0]).toMatchObject({ dropped: ["TST-8"], checks: { "DAT-6": { change: { kind: "same", removed: 0 } } } });
+    expect(data.baseline.latest).toMatchObject({ files: ["f0.ts", "f1.ts"] });
   });
 
   test("writes the page in zita's folder, never in the repo, with the data block and nothing loaded from outside", async () => {
@@ -301,16 +293,52 @@ describe("zita report", () => {
     const page = readFileSync(file, "utf8");
     const block = new RegExp(`<script type="application/json" id="${DATA_BLOCK_ID}">([^<]*)</script>`).exec(page);
     expect(block).not.toBeNull();
-    expect((JSON.parse(block![1]!) as ReportData).version).toBe(1);
-    // No tag points outside the page, and nothing is fetched by the style or the script.
+    expect((JSON.parse(block![1]!) as ReportData).version).toBe(2);
+    // No tag points outside the page, and nothing is fetched by the style or the script: the only URLs are the
+    // data: URLs that carry the page's own fonts and dotted rules.
     const tags = page.match(/<[a-z][^>]*>/gi) ?? [];
     expect(tags.filter((tag) => /\s(src|href)\s*=/i.test(tag))).toEqual([]);
-    expect(page).not.toMatch(/@import|url\(|fetch\(|XMLHttpRequest|<link/i);
+    expect(page).not.toMatch(/@import|url\((?!\s*["']?data:)|fetch\(|XMLHttpRequest|<link/i);
+    expect(page).toContain('src: url(data:font/woff2;base64,');
     expect(execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" })).toBe("");
 
     const out = join(makeDir("zita-out-"), "nested", "mine.html");
     expect(report(root, home, "--no-open", "--out", out).stdout.trim()).toBe(`The report is at ${out}.`);
     expect(readFileSync(out, "utf8")).toContain(DATA_BLOCK_ID);
+  });
+
+  test("reads each check's status and whether a baseline can measure it from the repo's .zita/, writing nothing", async () => {
+    const { home, root } = await setup();
+    writeRoles(root);
+    write(
+      root,
+      ".zita/checks.json",
+      JSON.stringify({
+        checks: {
+          "TST-8": { status: "applied" },
+          "ARC-17": { status: "applied" },
+          "PRD-18": { status: "applied" },
+          "DAT-6": { status: "applied" },
+          "TST-1": { status: "pending", reason: "no mutation tool yet" },
+          "FEA-4": { status: "not-applicable", reason: "one app, no features" },
+        },
+      }),
+    );
+    execFileSync("git", ["add", "-A"], { cwd: root });
+    execFileSync("git", ["commit", "-qm", "statuses"], { cwd: root, env: env(home) });
+    const data = JSON.parse(report(root, home, "--json").stdout) as ReportData;
+    expect(data.setup).toEqual({ state: "read" });
+    const of = (id: string) => data.checks.find((check) => check.id === id);
+    // zita's own scan records TST-8; a reviewer judges ARC-17 and PRD-18 reads only a change: a baseline never holds them;
+    // no scan of zita's records DAT-6, so it waits for a rule.
+    expect(of("TST-8")).toMatchObject({ status: "applied", measure: "measurable" });
+    expect(of("ARC-17")).toMatchObject({ status: "applied", measure: "judged-only" });
+    expect(of("PRD-18")).toMatchObject({ status: "applied", measure: "judged-only" });
+    expect(of("DAT-6")).toMatchObject({ status: "applied", measure: "needs-rule" });
+    expect(of("TST-1")).toMatchObject({ status: "pending", measure: null });
+    expect(of("FEA-4")).toMatchObject({ status: "not-applicable", measure: null });
+    expect(of("SIM-1")).toMatchObject({ status: null, measure: null });
+    expect(execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" })).toBe("");
   });
 
   test("works outside a git repo, with every log and no baseline trend", async () => {
@@ -319,6 +347,7 @@ describe("zita report", () => {
     expect(data.here).toBeNull();
     expect(data.repos).toHaveLength(4);
     expect(data.baseline).toMatchObject({ state: "none", reason: expect.stringContaining("not inside a git repo") });
+    expect(data.setup).toEqual({ state: "unread", reason: expect.stringContaining("not inside a git repo") });
   });
 
   test("a repo whose baseline has no history in git yet still gets the logs, and says why there is no trend", () => {
@@ -352,9 +381,20 @@ describe("the report's page", () => {
   });
 
   test("carries the counting functions it shares with the builder, and its script parses", () => {
-    const page = renderReport({ version: 1, generatedAt: DAY_1, since: null, here: null, zones: [], checks: [], repos: [], baseline: { state: "none", reason: "none" }, totals: { checks: [], ranNeverFired: [], neverRan: [], reviewedOnly: [] } });
+    const page = renderReport({
+      version: 2,
+      generatedAt: DAY_1,
+      since: null,
+      here: null,
+      zones: [],
+      checks: [],
+      setup: { state: "unread", reason: "none" },
+      repos: [],
+      baseline: { state: "none", reason: "none" },
+      totals: { checks: [], ranNeverFired: [], neverRan: [], reviewedOnly: [] },
+    });
     const script = page.slice(page.lastIndexOf("<script>") + "<script>".length, page.lastIndexOf("</script>"));
-    for (const name of ["checkRows", "silentChecks", "overruledShare", "keeps", "trendPoints", "gateRows"]) expect(script).toContain(`function ${name}(`);
+    for (const name of ["checkRows", "silentChecks", "overruledShare", "keeps", "distanceOf", "calibrationOf", "squarify", "debtTree", "driftOf", "branchesOf", "timelineOf", "frame"]) expect(script).toContain(`function ${name}(`);
     expect(() => new Function(script)).not.toThrow();
   });
 
