@@ -21,7 +21,7 @@ const DAY_2 = "2026-01-06T09:00:00.000Z";
 /** One repo's data, from log lines. */
 function repoOf(key: string, lines: readonly object[]): ReportRepo {
   const { records } = parseLog(lines.map((line) => JSON.stringify(line)).join("\n"));
-  return { key, name: key, remote: null, unreadable: 0, ...reportRecords(records) };
+  return { key, name: key, url: null, folders: [key], unreadable: 0, ...reportRecords(records) };
 }
 
 const where = (branch: string, developer: string) => ({ branch, developer: { name: developer, email: `${developer}@example.com` } });
@@ -87,7 +87,7 @@ describe("the report's counts", () => {
   test("an old line lacks the fields added since, and still counts with them unknown", () => {
     const { records, unreadable } = parseLog(readFileSync(FIXTURE, "utf8"));
     expect(unreadable).toBe(1);
-    const repo = { key: "old", name: "old", remote: null, unreadable, ...reportRecords(records) };
+    const repo = { key: "old", name: "old", url: null, folders: ["old"], unreadable, ...reportRecords(records) };
     expect(repo.findings[0]).toMatchObject({ check: "DAT-6", branch: null, developer: null, code: "input as User", id: null });
     expect(checkRows({ repos: [repo] }, noFilter()).find((row) => row.check === "DAT-6")).toMatchObject({ runs: 2, distinct: null });
   });
@@ -169,8 +169,17 @@ function setup() {
   );
   const other = join(home, "repos", "other-0123456789ab");
   mkdirSync(other, { recursive: true });
-  writeFileSync(join(other, "repo.json"), JSON.stringify({ name: "belidor", remote: "git@github.com:acme/belidor.git", root: "/somewhere" }));
+  writeFileSync(join(other, "repo.json"), JSON.stringify({ name: "belidor", url: "git@github.com:acme/belidor.git", path: "/somewhere" }));
   writeFileSync(join(other, FINDINGS_LOG), SMALL.map((line) => JSON.stringify(line)).join("\n") + "\n");
+  // A worktree of the same repo: another folder, the same remote URL, under another folder name.
+  const worktree = join(home, "repos", "belidor-wt-0123456789ab");
+  mkdirSync(worktree, { recursive: true });
+  writeFileSync(join(worktree, "repo.json"), JSON.stringify({ name: "belidor", url: "git@github.com:acme/belidor.git", path: "/somewhere-else" }));
+  writeFileSync(join(worktree, FINDINGS_LOG), JSON.stringify({ type: "decision", time: "2026-01-08T09:00:00.000Z", stage: "turn-end", check: "SIM-5", decision: "accept", reason: "shared it", ...where("wt", "ann") }) + "\n");
+  // A folder with no repo.json, named by its lines: no URL, so by name.
+  const byLines = join(home, "repos", "x-0123456789ab");
+  mkdirSync(byLines, { recursive: true });
+  writeFileSync(join(byLines, FINDINGS_LOG), JSON.stringify({ type: "decision", time: "2026-01-08T09:00:00.000Z", stage: "turn-end", check: "TST-8", decision: "accept", reason: "ok", ...where("main", "bob"), repo: { name: "pigen", url: null } }) + "\n");
   mkdirSync(join(home, "repos", "nolog-0123456789ab", "logs"), { recursive: true });
   return { home, root, here, log: join(here, FINDINGS_LOG) };
 }
@@ -185,15 +194,20 @@ describe("zita report", () => {
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     const data = JSON.parse(result.stdout) as ReportData;
-    expect(data).toMatchObject({ version: 1, since: null, here: here.split("/").at(-1) });
+    expect(data).toMatchObject({ version: 1, since: null });
     expect(data.checks).toHaveLength(CHECKS.length);
     expect(data.checks.find((check) => check.id === "DAT-6")).toEqual({ id: "DAT-6", name: "No blind casts", zone: "DAT", skill: "choose-the-right-state" });
-    // Named by repo.json, else by folder; a folder with no log is left out.
-    expect(data.repos.map((repo) => [repo.name, repo.remote])).toEqual([
-      ["belidor", "git@github.com:acme/belidor.git"],
-      [here.split("/").at(-1), null],
+    // One entry per repo: two folders with the same URL are one repo, a folder with no repo.json is named by its lines,
+    // one that names no repo is its own, by its folder; a folder with no log is left out.
+    const folder = here.split("/").at(-1)!;
+    expect(data.repos.map((repo) => [repo.key, repo.name, repo.url, repo.folders])).toEqual([
+      ["url:git@github.com:acme/belidor.git", "belidor", "git@github.com:acme/belidor.git", ["belidor-wt-0123456789ab", "other-0123456789ab"]],
+      ["name:pigen", "pigen", null, ["x-0123456789ab"]],
+      [`folder:${folder}`, folder, null, [folder]],
     ]);
-    const mine = data.repos[1]!;
+    expect(data.here).toBe(`folder:${folder}`);
+    expect(data.repos[0]!.decisions.map((decision) => decision.check)).toEqual(["DAT-6", "DAT-6", "DAT-6", "TST-8", "SIM-5"]);
+    const mine = data.repos[2]!;
     // Old lines are read, with what they lack as unknown.
     expect(mine.unreadable).toBe(1);
     expect(mine.runs[0]).toMatchObject({ stage: "turn-end", branch: null, developer: null, commit: null, baseline: null });
@@ -248,7 +262,7 @@ describe("zita report", () => {
     const { home } = setup();
     const data = JSON.parse(report(makeDir("zita-nogit-"), home, "--json").stdout) as ReportData;
     expect(data.here).toBeNull();
-    expect(data.repos).toHaveLength(2);
+    expect(data.repos).toHaveLength(3);
     expect(data.baseline).toMatchObject({ state: "none", reason: expect.stringContaining("not inside a git repo") });
   });
 

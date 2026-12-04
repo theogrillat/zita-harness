@@ -883,7 +883,9 @@ Findings since 2026-01-06: 1 run (1 push) and 4 decisions, 2026-01-06 to 2026-01
 - **Most overruled**: the checks with the highest share overruled.
 - **Never fired**: the checks zita defines, in the zone picked, with no finding shown under the filters, by zone.
 - **Check detail**: for the check picked in a table, its latest findings (with the flagged code and the finding's ID), the decisions on them with the agent's reasons, and the disputes settled with the settler's reasons.
-- **Repos**: per repo, its name, remote, runs, findings shown, decided, share overruled, first and last day, and the lines of its log that could not be read. A row picks that repo.
+- **Repos**: per repo, its name, remote URL, how many checkouts it was read from, runs, findings shown, decided, share overruled, first and last day, and the lines of its logs that could not be read. A row picks that repo.
+
+**One repo, several checkouts.** zita keeps a folder per checkout, so a repo used from several worktrees has several folders. The report puts them together: folders are one repo when their `repo.json` gives the same remote URL, or, with no URL, the same name. A folder with no `repo.json` is named by the latest line of its log that gives its repo; one with neither is a repo of its own, by the folder's name. The repo filter lists repos, not folders.
 
 A settlement has no stage, so waived and upheld are counted only with all stages; the page says so beside the stage filter. A line with no branch or no developer (written before a log line said them, or with HEAD detached) is listed under `(none)`.
 
@@ -896,12 +898,13 @@ A settlement has no stage, so waived and upheld are counted only with all stages
   version: 1,                       the page reads only this version
   generatedAt: ISO time,
   since: "YYYY-MM-DD" | null,
-  here: repo key | null,            the repo it was made in; null outside a git repo or with no folder for it
+  here: repo key | null,            the repo it was made in; null outside a git repo or with no folder for its checkout
   zones:  [{ id, name }],           zita's zones
   checks: [{ id, name, zone, skill }],   every check zita defines
-  repos: [{                         one per folder under <zitaHome>/repos/ with a findings log (and the one it was made in)
-    key,                            the folder's name, unique on the machine
-    name, remote,                   from the folder's repo.json; else the folder's name, and null
+  repos: [{                         one per repo, from the folders under <zitaHome>/repos/ with a findings log (and the one it was made in)
+    key,                            "url:<url>", "name:<name>" or "folder:<folder>": what makes its folders one repo
+    name, url,                      from repo.json (else the latest line naming it); else the folder's name, and null
+    folders: [folder names],        zita's folders it was read from, one per checkout
     unreadable,                     log lines that could not be read
     runs:        [{ time, stage, outcome, files, lines, findings, commit, branch, developer,
                     baseline: { state, counts: [{ check, old, new, drift }] } | null }],

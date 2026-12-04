@@ -21,7 +21,7 @@ const WHERE = {
   branch: maybe(z.string().nullable()),
   commit: maybe(z.string().nullable()),
   base: maybe(z.string().nullable()),
-  repo: maybe(z.object({ name: maybe(z.string().nullable()), remote: maybe(z.string().nullable()) })),
+  repo: maybe(z.object({ name: maybe(z.string().nullable()), url: maybe(z.string().nullable()) })),
   developer: maybe(z.object({ name: maybe(z.string().nullable()), email: maybe(z.string().nullable()) })),
 };
 
