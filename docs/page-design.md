@@ -39,7 +39,9 @@ Colour carries meaning, never alone: a shape, a sign or a word says it too (▼ 
 | `better` | `#7fc490` | closer to the target: fixed, clean |
 | `worse` | `#ee8a6f` | further from it: added, overruled, drift, to calibrate |
 
-Blue, green and orange-red stay apart for the common colour blindnesses on black; the signs make them safe either way. A tinted value is built from these with `tint()`, never typed as a literal.
+Blue, green and orange-red stay apart for the common colour blindnesses on black; the signs make them safe either way. A tinted value is built from these with `tint()`, never typed as a literal; a quieter shade uses `QUIET`.
+
+Two series in one chart differ by more than colour: by position and fill (new drawn solid on the left, drift as an outline on the right), or by character (accepted `█`, upheld `▆`, rejected `▓`, waived `▒`, still open `░`).
 
 ## Lines
 
@@ -47,9 +49,9 @@ Four styles, each full or low. Full is for what is picked, focused or narrowed n
 
 | Style | Full | Low |
 |---|---|---|
-| single solid | the focused panel | a panel at rest |
+| single solid | the focused panel | a panel or a field at rest |
 | double solid | an opened detail (a check, a branch) | a dialog, the page's frame |
-| single dotted | a tooltip's leader, a filter that is set | rules inside a panel: rows, gridlines, the key line |
+| single dotted | a tooltip and its leader, a filter that is set | rules inside a panel: rows, gridlines, the key line |
 | double dotted | a panel narrowed by a filter | an empty or partial state |
 
 Dotted lines are round dots 7 px apart; double lines are two lines 6 px apart. A CSS border cannot space its dots, so frames are drawn as shapes by `frame(kind, level)`, put first in the element they frame.
@@ -66,19 +68,20 @@ Dotted lines are round dots 7 px apart; double lines are two lines 6 px apart. A
 - **One message per chart**, said in its caption. A chart answers one question.
 - **Labels on the marks**, not in a legend, when there is room. Gridlines are dotted and low.
 - **Exact values on hover and on focus**: every mark is reachable by keyboard and shows its tooltip.
-- **A text alternative**: an `aria-label` sentence on the chart, and a table with its numbers for a screen reader.
+- **A text alternative**: an `aria-label` sentence on the chart, and a table with its numbers for a screen reader. A small trend in a table says its first and last values in words.
 - **The scale says the truth.** A line's scale starts at zero unless its lowest value sits in the top three quarters; then it starts at a round number below it, so a small change shows.
 - **The shapes are tested functions.** What a chart draws is worked out by plain functions (`REPORT_CHARTS` in `src/findings-counts.ts`) tested on small data; the page's code only draws what they return. No chart library.
 
 ## Interaction
 
 - **The address owns the view, the filters and the picks**: a refresh, the back button or a shared link brings them back.
-- **Keys, shown in the key line**: `1`–`4` views, `/` the filters, `tab` the next panel, `j` `k` or the arrows to move within a panel, `⏎` to open, `esc` to go back a level (a second clears the filters), `?` for the words. Keys never fire while typing in a field. Every key has a mouse equivalent.
+- **Keys, shown in the key line**: `1`–`4` views, `/` the filters, `tab` the next panel, `j` `k` or the arrows to move within a panel, `⏎` to open, `esc` to go back a level in the view showing (once nothing is open there, it clears the filters), `?` for the words.
+- **Print** lays every view out one after another. Keys never fire while typing in a field. Every key has a mouse equivalent.
 - **Text from the data goes in as text**, never as markup.
 
 ## Words
 
-- Plain words, short sentences. A term zita uses (baseline, entry, drift, overruled) is defined where it appears, in the tooltip, and in "how to read this".
+- Plain words, short sentences. A term zita uses (baseline, entry, drift, overruled) is underlined with dots where it appears: its definition shows on hover and on focus, and in "how to read this".
 - A number says what it counts: "23,677 entries left", "9 of 14 overruled".
 - An empty state says what is missing, why, and what makes it appear.
 

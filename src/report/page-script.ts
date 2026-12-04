@@ -5,8 +5,9 @@
  * it). Text from the data only ever goes in as text (`textContent`, text
  * nodes, `setAttribute`).
  *
- * It needs, written in above it: DATA_ID, VERSION, NO_CHECK, ENOUGH, OFTEN,
- * LARGE_BYTES; the counting and chart functions; and `frame` (`design.ts`).
+ * It needs, written in above it: DATA_ID, VERSION, NO_CHECK, STAGES, ENOUGH,
+ * OFTEN, LARGE_BYTES; the counting and chart functions; and `frame`
+ * (`design.ts`).
  */
 export const PAGE_SCRIPT = String.raw`
 var TEXT = document.getElementById(DATA_ID).textContent;
@@ -89,6 +90,11 @@ function panel(opts) {
     h("span", { class: "t" }, h("b", { text: opts.title }), opts.question ? "  " + opts.question : null, opts.note ? h("span", { class: "ac", text: "  " + opts.note }) : null),
     kids);
 }
+/* A panel's frame by its job: narrowed by a filter (double dotted, full), at rest (single solid, low), or empty (double dotted, low). */
+function frameFor(isNarrowed) { return isNarrowed ? { kind: "double dotted", level: "full" } : { kind: "single solid", level: "low" }; }
+function emptyFrame(isNarrowed) { return { kind: "double dotted", level: isNarrowed ? "full" : "low" }; }
+/* A word of zita's, explained where it appears: its definition on hover and on focus. */
+function term(word, shown) { var found = TERMS.find(function (t) { return t[0] === word || t[0].split(" · ").indexOf(word) >= 0; }); return h("span", { class: "term", "data-tip": word + "\n" + (found ? found[1] : ""), tabindex: "0", text: shown || word }); }
 /* An item a panel's keys move between: a row, a mark, a box. act: the address patch Enter or a click applies. */
 function item(node, key, act, tip) {
   node.setAttribute("tabindex", "-1");
@@ -101,17 +107,18 @@ function item(node, key, act, tip) {
 /* A bar on the character grid: its filled part is drawn as one solid block, in eighths of a cell, so no seam shows between characters; the rest of the track is dots. */
 function bar(value, max, cells, warm) {
   var b = barCells(value, max, cells);
-  var eighths = b.filled.length === 0 ? 0 : (cells - b.rest - 1) * 8 + (b.filled.slice(-1) === "█" ? 8 : "▏▎▍▌▋▊▉".indexOf(b.filled.slice(-1)) + 1);
-  return h("span", { class: "blk" + (warm ? " warm" : ""), "aria-hidden": "true" }, eighths > 0 ? h("span", { class: "fill", style: "width:" + eighths / 8 + "ch" }) : null, h("span", { class: "rest", text: "·".repeat(Math.max(0, b.rest)) }));
+  return h("span", { class: "blk" + (warm ? " warm" : ""), "aria-hidden": "true" }, b.eighths > 0 ? h("span", { class: "fill", style: "width:" + b.eighths / 8 + "ch" }) : null, h("span", { class: "rest", text: "·".repeat(Math.max(0, b.rest)) }));
 }
-function spark(values, cells) {
-  return h("span", { class: "blk", "aria-hidden": "true" }, sparkCells(values, cells).map(function (c) { return c.neutral ? h("span", { class: "nj", text: c.char }) : c.char; }));
+/* A small trend: block characters for the eye, and the same in words for a screen reader. */
+function spark(values, cells, unit) {
+  var words = values.length === 0 ? "" : values.length === 1 ? fmt(values[0].value) + " " + unit : "from " + fmt(values[0].value) + " to " + fmt(values[values.length - 1].value) + " " + unit + (values.some(function (v) { return v.neutral; }) ? ", with checks measured for the first time or again" : "");
+  return h("span", null, h("span", { class: "blk", "aria-hidden": "true" }, sparkCells(values, cells).map(function (c) { return c.neutral ? h("span", { class: "nj", text: c.char }) : c.char; })), words ? h("span", { class: "sr", text: words }) : null);
 }
 /* Decisions as one split bar: accepted, upheld | rejected, waived | disputed and still open. */
 function decisionBar(row, cells) {
   var total = row.accepted + row.rejected + row.disputed;
   if (total === 0) return h("span", { class: "fa", "aria-hidden": "true", text: "·".repeat(cells) });
-  var parts = [["a", row.accepted, "█"], ["u", row.upheld, "█"], ["r", row.rejected, "▓"], ["w", row.waived, "▒"], ["o", Math.max(0, row.disputed - row.upheld - row.waived), "░"]];
+  var parts = [["a", row.accepted, "█"], ["u", row.upheld, "▆"], ["r", row.rejected, "▓"], ["w", row.waived, "▒"], ["o", Math.max(0, row.disputed - row.upheld - row.waived), "░"]];
   var left = cells;
   return h("span", { class: "dec", "aria-hidden": "true" }, parts.map(function (p) {
     var c = Math.round((p[1] / total) * cells);
@@ -143,8 +150,8 @@ function header(state) {
   var tabs = [["overview", "1 overview"], ["checks", "2 checks"], ["branches", "3 branches"], ["repos", "4 repos"]];
   function lineValues(key) {
     var v = new Set();
-    DATA.repos.forEach(function (r) { ["runs", "findings", "decisions", "settlements"].forEach(function (k) { r[k].forEach(function (l) { v.add(l[key] === null ? notKnown() : l[key]); }); }); });
-    return Array.from(v).sort();
+    DATA.repos.forEach(function (r) { ["runs", "findings", "decisions", "settlements"].forEach(function (k) { r[k].forEach(function (l) { if (key in l) v.add(l[key] === null ? notKnown() : l[key]); }); }); });
+    return Array.from(v).sort(function (a, b) { return (a === notKnown()) - (b === notKnown()) || (a < b ? -1 : a > b ? 1 : 0); });
   }
   function field(name, label, options, value, otherwise, onchange) {
     var current = value === null ? otherwise : value;
@@ -155,8 +162,13 @@ function header(state) {
     return h("label", { class: "field" }, frame(value !== null ? "single dotted" : "single solid", value !== null ? "full" : "low"), label + " ", h("span", { class: "v", text: shown ? shown[1] : String(current) }), " ▾", select);
   }
   var period = periodName(state);
-  var periodOptions = [["all", "all time"], ["7", "last 7 days"], ["30", "last 30 days"], ["90", "last 90 days"]];
-  if (period !== "all" && ["7", "30", "90"].indexOf(period) < 0) periodOptions.push([period, period]);
+  var periodOptions = [["all", "all time"], ["7", "last 7 days"], ["30", "last 30 days"], ["90", "last 90 days"], ["custom", "from … to …"]];
+  /* A day field of the period: shown once the period is a custom one. */
+  function day(name) {
+    var input = h("input", { type: "date", name: name, "aria-label": name, "data-key": "field:" + name, value: state[name] || "", onchange: function (e) { var p = {}; p[name] = e.target.value || null; go(p); } });
+    return h("label", { class: "field" }, frame(state[name] !== null ? "single dotted" : "single solid", state[name] !== null ? "full" : "low"), name + " ", input);
+  }
+  var stages = STAGES.concat(lineValues("stage").filter(function (v) { return v !== notKnown() && STAGES.indexOf(v) < 0; }));
   return h("header", { class: "top" },
     h("div", { class: "row" }, h("b", { text: "zita report" }), h("span", { class: "mu", text: HERE_NAME }),
       h("span", { class: "fa", text: "· " + plural(DATA.repos.length, "repo") + " on this machine" + (DATA.since ? " · since " + DATA.since : "") }),
@@ -168,9 +180,10 @@ function header(state) {
       })),
       h("span", { class: "right fields", role: "group", "aria-label": "Filters" },
         field("repo", "repo", [["*", "all repos"]].concat(DATA.repos.map(function (r) { return [r.key, r.name + (r.key === DATA.here ? " (here)" : "")]; })), state.repo, DATA.here === null ? "*" : DATA.here),
-        field("period", "period", periodOptions, period === "all" ? null : period, "all", function (e) { var r = periodRange(e.target.value); go({ from: r[0], to: r[1] }); }),
+        field("period", "period", periodOptions, period === "all" ? null : period, "all", function (e) { var r = e.target.value === "custom" ? [state.from || DATA.generatedAt.slice(0, 10), state.to] : periodRange(e.target.value); go({ from: r[0], to: r[1] }); }),
+        period === "custom" ? [day("from"), day("to")] : null,
         field("zone", "zone", [["", "all"]].concat(DATA.zones.map(function (z) { return [z.id, z.id + " " + z.name]; })), state.zone, ""),
-        field("stage", "stage", [["", "all"], ["edit", "after an edit"], ["turn-end", "turn end"], ["commit", "commit"], ["push", "push"]], state.stage, ""),
+        field("stage", "stage", [["", "all"]].concat(stages.map(function (v) { return [v, v === "edit" ? "after an edit" : v.replace("-", " ")]; })), state.stage, ""),
         field("branch", "branch", [["", "all"]].concat(lineValues("branch").map(function (v) { return [v, branchLabel(v)]; })), state.branch, ""),
         field("developer", "developer", [["", "all"]].concat(lineValues("developer").map(function (v) { return [v, who(v)]; })), state.developer, ""))));
 }
@@ -183,7 +196,7 @@ function periodName(state) {
   if (state.from === null && state.to === null) return "all";
   var names = ["7", "30", "90"];
   for (var i = 0; i < names.length; i += 1) { var r = periodRange(names[i]); if (r[0] === state.from && state.to === null) return names[i]; }
-  return (state.from || "…") + " → " + (state.to || "now");
+  return "custom";
 }
 
 /* ---------- Overview: distance to the target ---------- */
@@ -199,15 +212,15 @@ function distancePanel(state, filter) {
   var d = distanceOf(DATA.baseline, filter, null);
   var m = measuredOf(DATA.checks, filter, d.latestChecks);
   if (filter.zone !== null && m.measurable === 0)
-    return panel(Object.assign(base, { kind: "double dotted", level: "full" }), emptyState("No check of zone " + filter.zone + " can be measured by a baseline here.", plural(m.judgedOnly, "check") + " judged on each change only, " + m.pending + " pending. Esc clears the zone."));
+    return panel(Object.assign(base, emptyFrame(true)), emptyState("No check of zone " + filter.zone + " can be measured by a baseline here.", plural(m.judgedOnly, "check") + " judged on each change only, " + m.pending + " pending. Esc clears the filters."));
   var valid = d.points.filter(function (p) { return p.state === "valid"; });
   var since = d.since ? dayLabel(d.since) : "the start";
   var measuredText = DATA.setup.state === "read" ? m.measured + " of " + m.measurable + " measurable checks measured" : plural(m.measured, "check") + " measured";
   var headline = h("div", { class: "headline" },
-    h("span", null, h("span", { class: "num", text: d.left === null ? "–" : fmt(d.left) }), " entries left"),
+    h("span", null, h("span", { class: "num", text: d.left === null ? "–" : fmt(d.left) }), " ", term("entry", "entries"), " left"),
     d.fixed === 0 && d.added === 0 ? h("span", { class: "mu", text: "nothing fixed yet since " + since })
-      : h("span", null, d.fixed > 0 ? h("span", { class: "better", text: "▼ " + fmt(d.fixed) + " fixed" }) : h("span", { class: "mu", text: "nothing fixed" }), h("span", { class: "mu", text: " since " + since }), d.added > 0 ? h("span", { class: "worse", text: "  ▲ " + fmt(d.added) + " added by hand" }) : null),
-    h("span", { class: "mu", text: measuredText }));
+      : h("span", null, d.fixed > 0 ? h("span", { class: "better" }, "▼ " + fmt(d.fixed) + " ", term("fixed")) : h("span", { class: "mu", text: "nothing fixed" }), h("span", { class: "mu", text: " since " + since }), d.added > 0 ? h("span", { class: "worse" }, "  ▲ " + fmt(d.added) + " ", term("added by hand")) : null),
+    h("span", { class: "mu" }, measuredText.replace(/measured$/, ""), term("measured")));
   var rows = distanceRows(DATA, filter);
   var max = Math.max.apply(null, [1].concat(rows.map(function (r) { return r.left; })));
   var table = h("table", { "aria-label": filter.zone === null ? "Entries left per zone" : "Entries left per check of " + filter.zone },
@@ -218,7 +231,7 @@ function distancePanel(state, filter) {
       var on = r.check === null && filter.zone === r.key;
       var tr = h("tr", { class: "pick" + (on ? " on" : "") },
         h("td", null, on ? h("span", { class: "ac", text: "▸ " }) : "  ", h("span", { class: "mu", text: r.check ? pad(r.key, 7) : r.key + " " }), clip(r.name, 26)),
-        h("td", null, bar(r.left, max, 24)), h("td", { class: "n", text: fmt(r.left) }), h("td", { class: "n" }, change), h("td", null, spark(r.trend, 10)),
+        h("td", null, bar(r.left, max, 24)), h("td", { class: "n", text: fmt(r.left) }), h("td", { class: "n" }, change), h("td", null, spark(r.trend, 10, "entries")),
         h("td", { class: "n mu", text: r.check ? (r.measured ? "measured" : "not yet") : r.measurable === 0 ? "–" : r.measured + " of " + r.measurable }));
       var tip = r.key + " " + r.name + "\n" + fmt(r.left) + " entries left\n" + (r.fixed ? fmt(r.fixed) + " fixed" : "nothing fixed") + (r.added ? ", " + fmt(r.added) + " added by hand" : "") + " since " + since + (r.check ? "" : "\n" + r.measured + " of " + r.measurable + " measurable checks measured") + (r.trend.some(function (t) { return t.neutral; }) ? "\nblue: measured for the first time or again" : "");
       return item(tr, "zone:" + r.key, r.check ? { view: "checks", check: r.check } : { zone: on ? null : r.key }, tip);
@@ -230,7 +243,7 @@ function distancePanel(state, filter) {
         item(h("span", { class: "ac", text: m.pending + " pending" }), "left:pending", { view: "checks", measure: "pending", check: null }, "Checks this repo cannot check yet."))
     : h("p", { class: "cap fa", text: "What a baseline can measure here was not read: " + DATA.setup.reason });
   var isNarrowed = narrowed(state, ["zone", "from", "to"]);
-  return panel(Object.assign(base, { kind: isNarrowed ? "double dotted" : "single solid", level: isNarrowed ? "full" : "low" }), headline,
+  return panel(Object.assign(base, frameFor(isNarrowed)), headline,
     h("p", { class: "cap", text: "Each entry is something already wrong that the baseline holds. A check measured for the first time raises the line; that is not a regression." + (DATA.repos.length > 1 && filter.repo === null ? " " + hereName + " only: the baseline is read from the repo the report was made in." : "") }),
     valid.length <= 1 ? onePoint(valid[0]) : sized(function (W) { return distanceChart(d, W); }),
     altTable("Baseline entries per commit", ["commit", "date", "entries", "measured for the first time", "recorded again", "fixed", "added by hand"], valid.map(function (p) { return [p.commit.slice(0, 8), p.date, p.entries, p.first.entries, p.again.delta, p.removed, p.added]; })),
@@ -302,6 +315,8 @@ function distanceChart(d, W) {
     if (p.again.checks.length) parts.push((p.again.delta >= 0 ? "+" : "−") + fmt(Math.abs(p.again.delta)) + " recorded again: " + plural(p.again.checks.length, "check"));
     if (p.removed) parts.push("−" + fmt(p.removed) + " fixed, then removed");
     if (p.added) parts.push("+" + fmt(p.added) + " added by hand" + (p.withReason ? ", " + p.withReason + " with a reason" : ""));
+    p.moved.slice(0, 5).forEach(function (one) { parts.push("  " + pad(one.check, 7) + (one.removed ? " −" + fmt(one.removed) : "") + (one.added ? " +" + fmt(one.added) : "")); });
+    if (p.moved.length > 5) parts.push("  and " + plural(p.moved.length - 5, "check") + " more");
     if (p.dropped.checks.length) parts.push("−" + fmt(p.dropped.entries) + " no longer measured: " + p.dropped.checks.join(" "));
     if (parts.length === 0) parts.push("no change here");
     var g = item(s("g", { class: "mark" }), "dist:" + p.commit, null, timeLabel(p.date) + "  " + p.commit.slice(0, 8) + "\n" + p.message + "\n" + fmt(p.entries) + " entries\n" + parts.join("\n"));
@@ -328,15 +343,15 @@ function calibrationPanel(state, filter, rows) {
   var chart = calibrationOf(rows, ENOUGH, OFTEN);
   var isNarrowed = narrowed(state, ["repo", "zone", "stage", "branch", "developer", "from", "to"]);
   if (chart.dots.length === 0)
-    return panel(Object.assign(base, { kind: "double dotted", level: isNarrowed ? "full" : "low" }), emptyState(isNarrowed ? "Nothing decided under these filters." : "No finding decided yet.", isNarrowed ? "Filters: " + filtersSet(state).join(", ") + ". Esc clears them." : "A check shows here once the agent has accepted, rejected or disputed one of its findings."));
+    return panel(Object.assign(base, emptyFrame(isNarrowed)), emptyState(isNarrowed ? "Nothing decided under these filters." : "No finding decided yet.", isNarrowed ? "Filters: " + filtersSet(state).join(", ") + ". Esc clears them." : "A check shows here once the agent has accepted, rejected or disputed one of its findings."));
   var list = h("table", { "aria-label": "Checks to calibrate first" },
     h("thead", null, h("tr", null, h("th", { text: "  to calibrate first" }), h("th", { class: "n", text: "overruled" }), h("th", { class: "n", text: "shown" }))),
     h("tbody", null, chart.first.length === 0 ? h("tr", null, h("td", { colspan: "3", class: "mu", text: "  No check is both shown often and often overruled." })) : chart.first.slice(0, 6).map(function (d) {
       return item(h("tr", { class: "pick" + (state.check === d.check ? " on" : "") }, h("td", null, "  ", h("span", { class: "worse", text: pad(d.check, 7) }), clip(checkName(d.check), 20)), h("td", { class: "n" }, h("span", { class: "worse", text: pct(d.share) }), h("span", { class: "mu", text: " " + d.overruled + "/" + d.decided })), h("td", { class: "n mu", text: fmt(d.shown) + "×" })),
         "cal:" + d.check, { view: "checks", check: d.check }, d.check + " " + checkName(d.check) + "\nshown " + fmt(d.shown) + " times\n" + d.overruled + " of " + d.decided + " decisions overruled (" + pct(d.share) + ")");
     })));
-  return panel(Object.assign(base, { kind: isNarrowed ? "double dotted" : "single solid", level: isNarrowed ? "full" : "low" }),
-    h("p", { class: "cap", text: "Top right: shown at least as often as most checks, and overruled 3 times in 10 or more. Size: how many decisions." }),
+  return panel(Object.assign(base, frameFor(isNarrowed)),
+    h("p", { class: "cap" }, "Top right: ", term("shown"), " at least as often as most checks, and ", term("overruled"), " 3 times in 10 or more. Size: how many decisions."),
     sized(function (W) { return scatterChart(chart, W); }),
     altTable("Checks by times shown and share overruled", ["check", "shown", "decided", "overruled", "to calibrate"], chart.dots.map(function (d) { return [d.check, d.shown, d.decided, pct(d.share), d.corner ? "yes" : "no"]; })),
     list, h("p", { class: "mu note", text: "□ hollow: fewer than " + ENOUGH + " decisions, not called out.  " + plural(chart.undecided, "check") + " with findings not decided yet." }));
@@ -402,7 +417,7 @@ function debtPanel(state, filter) {
             "list:" + k.path, { path: k.path }, (k.path || "(no file)") + "\n" + fmt(k.entries) + " entries (" + pct(k.entries / node.entries) + ")");
         })),
         node.kids.length > 14 ? h("caption", { class: "mu more", text: (node.kids.length - 14) + " more, " + fmt(node.kids.slice(14).reduce(function (a, k) { return a + k.entries; }, 0)) + " entries" }) : null);
-  return panel(Object.assign(base, { kind: state.check || filter.zone ? "double dotted" : "single solid", level: state.check || filter.zone ? "full" : "low" }),
+  return panel(Object.assign(base, frameFor(Boolean(state.check || filter.zone))),
     h("p", { class: "cap", text: "The latest baseline, grouped by path. Area is entries. Enter or a click opens a folder; Esc goes back up." }), crumbs,
     h("div", { class: "debt" }, node.file ? h("p", { class: "mu", text: "A file: its entries per check are listed beside." }) : sized(function (W) { return treemap(node, W); }), list));
 }
@@ -444,19 +459,19 @@ function driftPanel(state, filter) {
   var isNarrowed = narrowed(state, ["zone", "stage", "branch", "developer", "from", "to"]);
   if (dr.runs.length === 0) {
     var anyRun = DATA.repos.some(function (r) { return (filter.repo === null || r.key === filter.repo) && r.runs.length > 0; });
-    return panel(Object.assign(base, { kind: "double dotted", level: isNarrowed ? "full" : "low" }), emptyState(anyRun ? "No run sorted its findings with a baseline here." : "No run logged yet.", anyRun ? "Old, new and drift are counted once a run reads .zita/baseline.json." : "Each turn end, commit and push zita runs will be counted here."));
+    return panel(Object.assign(base, emptyFrame(isNarrowed)), emptyState(anyRun ? "No run sorted its findings with a baseline " + (isNarrowed ? "under these filters." : "here.") : "No run logged yet.", isNarrowed ? "Filters: " + filtersSet(state).join(", ") + ". Esc clears them." : anyRun ? "Old, new and drift are counted once a run reads .zita/baseline.json." : "Each turn end, commit and push zita runs will be counted here."));
   }
   var runs = h("details", { "data-key": "drift-runs" }, h("summary", { text: "runs, one by one (" + fmt(dr.runs.length) + ")" }),
     h("div", { class: "scroll tall" }, h("table", null, h("thead", null, h("tr", null, ["when", "repo", "stage", "branch", "outcome", "old", "new", "drift"].map(function (x, i) { return h("th", { class: i >= 5 ? "n" : "", text: x }); }))),
       h("tbody", null, dr.runs.slice(0, 200).map(function (r) { return h("tr", null, h("td", { text: timeLabel(r.time) }), h("td", { text: repoName(r.repo) }), h("td", { text: r.stage }), h("td", { text: branchLabel(r.branch) }), h("td", { class: "mu", text: r.outcome || "" }), h("td", { class: "n mu", text: fmt(r.old) }), h("td", { class: "n", text: String(r.new) }), h("td", { class: "n worse", text: String(r.drift) })); })))),
     dr.runs.length > 200 ? h("p", { class: "mu", text: (dr.runs.length - 200) + " older runs: narrow the period to see them." }) : null);
   if (dr.bins.every(function (b) { return b.new + b.drift === 0; }))
-    return panel(Object.assign(base, { kind: "double dotted", level: isNarrowed ? "full" : "low" }), emptyState("Nothing new and no drift" + (filter.zone ? " in zone " + filter.zone : "") + " in " + plural(dr.runs.length, "run") + ".", "Their old findings, all held by the baseline: " + fmt(dr.runs.reduce(function (a, r) { return a + r.old; }, 0)) + "."), runs);
+    return panel(Object.assign(base, emptyFrame(isNarrowed)), emptyState("Nothing new and no drift in " + plural(dr.runs.length, "run") + (isNarrowed ? " under these filters." : "."), (isNarrowed ? "Filters: " + filtersSet(state).join(", ") + ". Esc clears them. " : "") + "Their old findings, all held by the baseline: " + fmt(dr.runs.reduce(function (a, r) { return a + r.old; }, 0)) + "."), runs);
   var chart = dr.runs.length === 1
     ? h("div", { class: "empty short" }, h("b", { text: "One run so far: new " + dr.runs[0].new + ", drift " + dr.runs[0].drift + ", old " + fmt(dr.runs[0].old) + "." }), h("span", { class: "mu", text: "The bars start with the next run that reads the baseline." }))
     : sized(function (W) { return driftChart(dr, W); });
-  return panel(Object.assign(base, { kind: isNarrowed ? "double dotted" : "single solid", level: isNarrowed ? "full" : "low" }),
-    h("p", { class: "cap", text: "Per " + dr.unit + ", the latest run of each branch. Drift reached the default branch without zita stopping it; new is what the gates flagged on a change. Old findings are only counted: hover a bar." }),
+  return panel(Object.assign(base, frameFor(isNarrowed)),
+    h("p", { class: "cap" }, "Per " + dr.unit + ", the latest run of each branch. ", term("drift", "Drift"), " reached the default branch without zita stopping it; ", term("new"), " is what the gates flagged on a change, drawn solid; drift is drawn as an outline. ", term("old", "Old"), " findings are only counted: hover a bar."),
     chart, altTable("New and drift per " + dr.unit + ", the latest run of each branch", [dr.unit, "branches", "new", "drift", "old"], dr.bins.map(function (b) { return [b.start.slice(0, 10), b.branches, b.new, b.drift, b.old]; })), runs);
 }
 function driftChart(dr, W) {
@@ -476,7 +491,7 @@ function driftChart(dr, W) {
     svg.appendChild(g);
   });
   [0, Math.floor(bins.length / 2), bins.length - 1].forEach(function (i, n) { svg.appendChild(s("text", { x: L + i * bw + bw / 2, y: H - 5, "text-anchor": n === 0 ? "start" : n === 2 ? "end" : "middle" }, dayLabel(bins[i].start))); });
-  svg.appendChild(s("text", { class: "t-ink", x: W - R, y: 12, "text-anchor": "end" }, "left ▌ new: flagged by the gates    right ▐ drift: reached the default branch unchecked"));
+  svg.appendChild(s("text", { class: "t-ink", x: W - R, y: 12, "text-anchor": "end" }, "left, solid: new    right, outline: drift"));
   return svg;
 }
 
@@ -506,7 +521,7 @@ function checksView(state, filter, rows) {
   else if (state.all !== "1") list = list.filter(function (x) { return x.state === "fired" || (x.entries || 0) > 0; });
   var sort = state.sort || "entries";
   var dir = state.dir === "asc" ? 1 : -1;
-  function val(x) { return sort === "check" ? x.c.id : sort === "state" ? x.state : sort === "shown" ? x.shown : sort === "decided" ? x.decided : sort === "overruled" ? (x.overruled === null ? -1 : x.overruled) : x.entries === undefined ? -1 : x.entries; }
+  function val(x) { return sort === "check" ? x.c.id : sort === "zone" ? x.c.zone : sort === "state" ? x.state : sort === "shown" ? x.shown : sort === "decided" ? x.decided : sort === "overruled" ? (x.overruled === null ? -1 : x.overruled) : x.entries === undefined ? -1 : x.entries; }
   list.sort(function (a, b) { var p = val(a), q = val(b); return (p < q ? -1 : p > q ? 1 : 0) * dir || a.c.id.localeCompare(b.c.id); });
   var maxEntries = Math.max.apply(null, [1].concat(list.map(function (x) { return x.entries || 0; })));
   function head(key, label, num) {
@@ -518,26 +533,30 @@ function checksView(state, filter, rows) {
   var switcher = h("p", { class: "cap" }, "Showing ", h("b", { class: "ink", text: plural(list.length, "check") + " " + showing }), ".  ",
     item(h("span", { class: "ac", text: state.all === "1" || measure ? "only the checks with something to show" : "all " + inZone.length + " checks" }), "switch:all", { all: state.all === "1" || measure ? null : "1", measure: null }));
   var table = h("table", { "aria-label": "Checks" },
-    h("thead", null, h("tr", null, head("check", "  check", false), head("state", "state", false), head("entries", "entries left", true), h("th", { text: "" }), head("shown", "shown", true), h("th", { text: "per " + (axis ? axis.unit : "day") }), head("decided", "decisions", true), h("th", { text: "" }), head("overruled", "overruled", true))),
+    h("thead", null, h("tr", null, head("check", "  check", false), head("zone", "zone", false), head("state", "state", false), head("entries", "entries left", true), h("th", { text: "" }), head("shown", "shown", true), h("th", { text: "per " + (axis ? axis.unit : "day") }), head("decided", "decisions", true), h("th", { text: "" }), head("overruled", "overruled", true))),
     h("tbody", null, list.map(function (x) {
       var on = state.check === x.c.id, r = x.row;
       var tr = h("tr", { class: "pick" + (on ? " on" : "") },
         h("td", null, on ? h("span", { class: "ac", text: "▸ " }) : "  ", h("span", { class: "mu", text: pad(x.c.id, 7) }), clip(x.c.name, 34)),
+        h("td", { class: "mu", text: x.c.zone }),
         h("td", { class: x.state === "fired" ? "ink" : x.state === "ran, never fired" || x.state === "reviewers only" ? "mu" : "fa", text: x.state }),
         h("td", { class: "n", text: x.entries === undefined ? "–" : fmt(x.entries) }),
-        h("td", null, x.entries === undefined ? "" : series[x.c.id] && series[x.c.id].length > 1 ? spark(series[x.c.id], 8) : bar(x.entries, maxEntries, 8)),
+        h("td", null, x.entries === undefined ? "" : series[x.c.id] && series[x.c.id].length > 1 ? spark(series[x.c.id], 8, "entries in the baseline") : bar(x.entries, maxEntries, 8)),
         h("td", { class: "n" + (x.shown ? "" : " fa"), text: fmt(x.shown) }),
-        h("td", null, shownBins[x.c.id] ? spark(shownBins[x.c.id].map(function (v) { return { value: v, neutral: false }; }), 12) : ""),
+        h("td", null, shownBins[x.c.id] ? spark(shownBins[x.c.id].map(function (v) { return { value: v, neutral: false }; }), 12, "shown per " + axis.unit) : ""),
         h("td", { class: "n" + (x.decided ? "" : " fa"), text: String(x.decided) }),
         h("td", null, r ? decisionBar(r, 10) : h("span", { class: "fa", "aria-hidden": "true", text: "·".repeat(10) })),
         h("td", { class: "n" + (x.overruled ? " worse" : " fa"), text: pct(x.overruled) }));
       var tip = x.c.id + " " + x.c.name + "\n" + x.state + (x.entries !== undefined ? "\n" + fmt(x.entries) + " entries left in the baseline" : "") + (r ? "\nshown " + fmt(r.findings) + " times\n" + decisionWords(r) : "");
       return item(tr, "check:" + x.c.id, { check: on ? null : x.c.id }, tip);
     })));
-  var legend = h("p", { class: "mu note" }, "decisions: ", h("span", { class: "dec" }, h("span", { class: "a", text: "█" }), " accepted  ", h("span", { class: "u", text: "█" }), " upheld  ", h("span", { class: "r", text: "▓" }), " rejected  ", h("span", { class: "w", text: "▒" }), " waived  ", h("span", { class: "o", text: "░" }), " disputed, open"), "     blue trend cells: measured for the first time or again");
+  var legend = h("p", { class: "mu note" }, "decisions: ", h("span", { class: "dec" }, h("span", { class: "a", text: "█" }), " accepted  ", h("span", { class: "u", text: "▆" }), " upheld  ", h("span", { class: "r", text: "▓" }), " rejected  ", h("span", { class: "w", text: "▒" }), " waived  ", h("span", { class: "o", text: "░" }), " disputed, open"), "     blue trend cells: measured for the first time or again");
   var isNarrowed = narrowed(state, ["zone", "stage", "branch", "developer", "from", "to"]) || measure !== null;
+  var base = { key: "checks", title: "checks", question: "how does each check behave?", note: filter.zone ? "zone " + filter.zone : null };
   return h("div", { class: "grid-split" },
-    panel({ key: "checks", title: "checks", question: "how does each check behave?", kind: isNarrowed ? "double dotted" : "single solid", level: isNarrowed ? "full" : "low", note: filter.zone ? "zone " + filter.zone : null }, switcher, h("div", { class: "scroll" }, table), legend),
+    list.length === 0
+      ? panel(Object.assign(base, emptyFrame(isNarrowed)), switcher, emptyState("No check to show " + (isNarrowed ? "under these filters." : "yet."), isNarrowed ? "Filters: " + filtersSet(state).concat(measure ? ["only " + showing] : []).join(", ") + ". Esc clears them." : "A check shows here once it fires or the baseline holds it."))
+      : panel(Object.assign(base, frameFor(isNarrowed)), switcher, h("div", { class: "scroll" }, table), legend),
     state.check ? checkDetail(state, filter) : null);
 }
 function checkDetail(state, filter) {
@@ -552,7 +571,8 @@ function checkDetail(state, filter) {
   return panel({ key: "detail", title: (id || NO_CHECK) + " " + (c ? c.name : ""), question: c ? "zone " + c.zone + " · " + c.skill + " · " + (c.status || "no status") + (c.measure ? " · " + c.measure : "") : "", kind: "double solid", level: "full" },
     c ? h("p", { class: "cap", text: c.protects }) : null,
     sized(function (W) { return storyChart(story, W); }),
-    altTable("Over time", ["from", "findings shown", "accepted", "rejected", "disputed"], story.axis ? story.axis.bins.map(function (b, i) { return [b.start.slice(0, 10), story.shown[i], story.decided[i].accept, story.decided[i].reject, story.decided[i].dispute]; }) : []),
+    altTable("Entries in the baseline per commit", ["commit", "date", "entries"], story.distance ? story.distance.points.filter(function (p) { return p.state === "valid"; }).map(function (p) { return [p.commit.slice(0, 8), p.date, p.entries]; }) : []),
+    altTable("Findings shown and decisions per " + (story.axis ? story.axis.unit : "day"), ["from", "findings shown", "accepted", "rejected", "disputed"], story.axis ? story.axis.bins.map(function (b, i) { return [b.start.slice(0, 10), story.shown[i], story.decided[i].accept, story.decided[i].reject, story.decided[i].dispute]; }) : []),
     h("div", { class: "cols" },
       h("div", { class: "items" }, h("b", { text: "latest findings" + total(story.findings, 12) }), findings.length ? findings : h("p", { class: "mu", text: "No finding logged under these filters." })),
       h("div", { class: "items" }, h("b", { text: "decisions" + total(story.decisions, 12) }), decisions.length ? decisions : h("p", { class: "mu", text: "No decision under these filters." }),
@@ -578,8 +598,11 @@ function storyChart(story, W) {
   function lane(i, label) { var top = i * band + 8; svg.appendChild(s("text", { class: "t-ink", x: 0, y: top + 14 }, label)); svg.appendChild(s("line", { class: "axis", x1: L, x2: W - R, y1: top + band - 12.5, y2: top + band - 12.5 })); return top; }
   var top = lane(0, "entries");
   if (valid.length > 0) {
-    var hi = Math.max.apply(null, [1].concat(valid.map(function (p) { return p.entries; })));
-    var y = function (v) { return top + 14 + (1 - v / hi) * (band - 30); };
+    var hi = niceTop(Math.max.apply(null, [1].concat(valid.map(function (p) { return p.entries; }))));
+    var lo = niceBottom(Math.min.apply(null, valid.map(function (p) { return p.entries; })), hi);
+    var y = function (v) { return top + 14 + (1 - (v - lo) / (hi - lo)) * (band - 30); };
+    svg.appendChild(s("text", { x: L - 8, y: top + 18, "text-anchor": "end" }, short(hi)));
+    svg.appendChild(s("text", { x: L - 8, y: top + band - 14, "text-anchor": "end" }, short(lo)));
     var path = "";
     valid.forEach(function (p, i) { path += i === 0 ? "M" + x(p.date) + " " + y(p.entries) : " H" + x(p.date) + " V" + y(p.entries); });
     svg.appendChild(s("path", { class: "line", d: path + " H" + (W - R) }));
@@ -624,7 +647,7 @@ function outcomeOf(outcome) { return OUTCOME[outcome] || ["·", "mu", outcome ||
 function branchesView(state, filter) {
   var list = branchesOf(DATA, filter);
   var isNarrowed = narrowed(state, ["repo", "zone", "stage", "developer", "from", "to"]);
-  if (list.length === 0) return panel({ key: "branches", title: "branches", question: "what happened on each branch?", kind: "double dotted", level: isNarrowed ? "full" : "low" }, emptyState(isNarrowed ? "No branch under these filters." : "No run logged yet.", isNarrowed ? "Filters: " + filtersSet(state).join(", ") + ". Esc clears them." : "Each branch zita runs on shows here, with what fired and what the agent decided."));
+  if (list.length === 0) return panel(Object.assign({ key: "branches", title: "branches", question: "what happened on each branch?" }, emptyFrame(isNarrowed)), emptyState(isNarrowed ? "No branch under these filters." : "No run logged yet.", isNarrowed ? "Filters: " + filtersSet(state).join(", ") + ". Esc clears them." : "Each branch zita runs on shows here, with what fired and what the agent decided."));
   var picked = state.branchpick ? list.find(function (b) { return b.key === state.branchpick; }) : null;
   var table = h("table", { "aria-label": "Branches" },
     h("thead", null, h("tr", null, ["  branch", "developer", "days", "runs", "latest", "new", "drift", "decisions"].map(function (x, i) { return h("th", { class: i === 3 || i === 5 || i === 6 ? "n" : "", text: x }); }))),
@@ -642,14 +665,17 @@ function branchesView(state, filter) {
       return item(tr, "branch:" + b.key, { branchpick: on ? null : b.key }, branchLabel(b.branch) + "\n" + plural(b.runs, "run") + ", " + timeLabel(b.first) + " – " + timeLabel(b.last) + "\n" + decisionWords(b));
     })));
   return h("div", { class: "grid-split" },
-    panel({ key: "branches", title: "branches", question: "what happened on each branch?", kind: isNarrowed ? "double dotted" : "single solid", level: isNarrowed ? "full" : "low" },
+    panel(Object.assign({ key: "branches", title: "branches", question: "what happened on each branch?" }, frameFor(isNarrowed)),
       h("p", { class: "cap", text: "Most recent first. Pick a branch to read it run by run. Lines that name no branch are grouped last." }), h("div", { class: "scroll" }, table),
       list.length > 60 ? h("p", { class: "mu", text: (list.length - 60) + " older branches: narrow the period to see them." }) : null),
     picked ? timelinePanel(picked, filter) : null);
 }
 function timelinePanel(b, filter) {
   var tl = timelineOf(DATA, b.repo, b.branch, filter);
-  function finding(x, sign) { return h("div", { class: "pre" }, h("span", { class: sign === "+" ? "worse" : sign === "−" ? "better" : "fa", text: sign + " " }), h("span", { class: "mu", text: pad(x.check, 7) }), x.message || "", h("span", { class: "fa", text: "  " + where(x) })); }
+  function finding(x, sign) {
+    return h("div", { class: "line" }, h("div", { class: "pre" }, h("span", { class: sign === "+" ? "worse" : sign === "−" ? "better" : "fa", text: sign + " " }), h("span", { class: "mu", text: pad(x.check, 7) }), x.message || "", h("span", { class: "fa", text: "  " + where(x) })),
+      sign === "+" && x.code ? h("div", { class: "code", text: x.code }) : null);
+  }
   var steps = tl.steps.map(function (st, i) {
     var o = outcomeOf(st.run.outcome);
     return item(h("div", { class: "item" },
@@ -661,6 +687,7 @@ function timelinePanel(b, filter) {
   });
   return panel({ key: "timeline", title: branchLabel(b.branch), question: who(b.developer) + " · " + plural(tl.steps.length, "run"), kind: "double solid", level: "full" },
     tl.steps.length > 0 ? sized(function (W) { return stripChart(tl, b, W); }) : null,
+    altTable("Runs on this branch", ["time", "stage", "outcome", "appeared", "went away", "unchanged"], tl.steps.map(function (st) { return [st.run.time, st.run.stage, outcomeOf(st.run.outcome)[2], st.appeared.length, st.gone.length, st.unchanged.length]; })),
     h("p", { class: "mu", text: "● clean  ▲ sent back  ■ left standing  ◆ recorded  ✕ blocked     + appeared  − went away  = unchanged" }),
     tl.before.length ? h("div", { class: "items" }, h("b", { text: "decided before the first run" }), tl.before.map(decisionItem)) : null,
     h("div", { class: "items" }, steps));
@@ -733,11 +760,35 @@ function reposView(state, filter) {
 }
 
 /* ---------- the page ---------- */
+function viewOf(view, state, filter, rows) {
+  return view === "checks" ? checksView(state, filter, rows) : view === "branches" ? branchesView(state, filter) : view === "repos" ? reposView(state, filter)
+    : [h("div", { class: "grid-over" }, distancePanel(state, filter), calibrationPanel(state, filter, rows)), h("div", { class: "grid-below" }, debtPanel(state, filter), driftPanel(state, filter))];
+}
+/* No log and no baseline: one screen that says what will appear, and how to start. */
+function nothingYet() {
+  return panel({ key: "nothing", title: "zita report", question: "nothing to show yet", kind: "double dotted", level: "low" },
+    h("div", { class: "empty tall-empty" },
+      h("b", { text: "zita has no findings log on this machine, and this repo has no baseline yet." }),
+      h("span", { class: "mu", text: "This page shows how far a repo is from zita's target, and which checks are noisy or wrong." }),
+      h("span", { class: "mu", text: "To start: in a repo with zita set up, run zita baseline (or /zita baseline in pi) and commit .zita/baseline.json;" }),
+      h("span", { class: "mu", text: "then work with zita in pi: each turn end, commit and push it runs at is logged here. Make the report again from that repo." })));
+}
+/* For print: the four views, one after another. */
+function printAll() {
+  var state = readState();
+  var filter = filterOf(state);
+  var rows = checkRows(DATA, filter);
+  PENDING.length = 0;
+  var main = document.getElementById("main");
+  if (!main) return;
+  main.replaceChildren.apply(main, ["overview", "checks", "branches", "repos"].map(function (view) { return h("div", { class: "print-view" }, h("h2", { class: "print-title", text: view }), viewOf(view, Object.assign({}, state, { view: view }), filter, rows)); }));
+  drawSized();
+}
 var tipBox = h("div", { class: "tip", role: "tooltip", id: "tip" });
 function showTip(target, event) {
   var text = target.getAttribute("data-tip");
   if (!text) return;
-  tipBox.replaceChildren(frame("single solid", "full"), text.split("\n").map(function (lineText, i) { return i === 0 ? h("b", { text: lineText + "\n" }) : lineText + "\n"; }));
+  tipBox.replaceChildren(frame("single dotted", "full"), text.split("\n").map(function (lineText, i) { return i === 0 ? h("b", { text: lineText + "\n" }) : lineText + "\n"; }));
   tipBox.classList.add("on");
   var box = target.getBoundingClientRect();
   var px = event ? event.clientX + 14 : box.right + 8, py = event ? event.clientY + 14 : box.top;
@@ -763,8 +814,7 @@ function render() {
   var rows = checkRows(DATA, filter);
   var view = state.view || "overview";
   PENDING.length = 0;
-  var body = view === "checks" ? checksView(state, filter, rows) : view === "branches" ? branchesView(state, filter) : view === "repos" ? reposView(state, filter)
-    : [h("div", { class: "grid-over" }, distancePanel(state, filter), calibrationPanel(state, filter, rows)), h("div", { class: "grid-below" }, debtPanel(state, filter), driftPanel(state, filter))];
+  var body = DATA.repos.length === 0 && DATA.baseline.state !== "history" && view !== "repos" ? nothingYet() : viewOf(view, state, filter, rows);
   root.replaceChildren(h("div", { class: "page" }, header(state), h("main", { id: "main" }, body), h("footer", { class: "keys" }, KEYLINE.map(function (k) { return h("span", null, h("b", { text: k[0] }), " " + k[1]); }))), tipBox);
   drawSized();
   if (focused) { var again = root.querySelector('[data-key="' + CSS.escape(focused) + '"]'); if (again) again.focus({ preventScroll: true }); }
@@ -779,11 +829,7 @@ document.addEventListener("keydown", function (e) {
   if (e.key === "/") { var first = document.querySelector(".fields select"); if (first) first.focus(); e.preventDefault(); return; }
   if (e.key === "?") { openHelp(); e.preventDefault(); return; }
   if (e.key === "Escape") {
-    if (state.path) go({ path: state.path.indexOf("/") > 0 ? state.path.slice(0, state.path.lastIndexOf("/")) : null });
-    else if (state.check) go({ check: null });
-    else if (state.branchpick) go({ branchpick: null });
-    else if (state.measure || state.all) go({ measure: null, all: null });
-    else go({ repo: null, from: null, to: null, zone: null, stage: null, branch: null, developer: null });
+    go(backFrom(state));
     e.preventDefault();
     return;
   }
@@ -802,11 +848,30 @@ document.addEventListener("keydown", function (e) {
   }
   if (e.key === "Enter" && at >= 0) { items[at].dispatchEvent(new MouseEvent("click", { bubbles: true })); e.preventDefault(); }
 });
+/* What Esc undoes, in the view showing: its deepest pick first, then the filters. */
+function backFrom(state) {
+  var view = state.view || "overview";
+  var filters = { repo: null, from: null, to: null, zone: null, stage: null, branch: null, developer: null };
+  if (view === "overview" && state.path) return { path: debtParent(state) };
+  if ((view === "overview" || view === "checks") && state.check) return { check: null };
+  if (view === "checks" && (state.measure || state.all)) return { measure: null, all: null };
+  if (view === "branches" && state.branchpick) return { branchpick: null };
+  return filters;
+}
+/* The folder above the one open in the debt map, as the map shows it (a folder holding one folder is one step). */
+function debtParent(state) {
+  if (DATA.baseline.state !== "history" || DATA.baseline.latest === null) return null;
+  var at = debtAt(debtTree(DATA.baseline.latest, filterOf(state), state.check), state.path);
+  var up = at.trail[at.trail.length - 1];
+  return up && up.path !== "" ? up.path : null;
+}
 var resizing = null;
 if (DATA.version !== VERSION) {
   document.getElementById("app").replaceChildren(h("main", null, panel({ key: "version", title: "zita report", kind: "double dotted", level: "low" }, emptyState("This page reads version " + VERSION + " of the report's data; the data is version " + DATA.version + ".", "Make the report again with the zita that wrote this data."))));
 } else {
   window.addEventListener("hashchange", render);
+  window.addEventListener("beforeprint", printAll);
+  window.addEventListener("afterprint", render);
   window.addEventListener("resize", function () { clearTimeout(resizing); resizing = setTimeout(render, 120); });
   render();
 }

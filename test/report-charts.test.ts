@@ -26,7 +26,7 @@ import { reportRecords, type BaselinePoint, type BaselineTrend, type ReportCheck
 
 const filter = (patch: Partial<ReportFilter> = {}): ReportFilter => ({ ...noFilter(), ...patch });
 const same = (removed = 0, added = 0, withReason = 0): SectionChange => ({ kind: "same", removed, added, withReason });
-const held = (entries: number, change: SectionChange) => ({ entries, findings: entries, change });
+const held = (entries: number, change: SectionChange) => ({ entries, findings: entries, recordedAt: null, fingerprint: "0123456789abcdef", change });
 const point = (commit: string, date: string, checks: BaselinePoint extends infer P ? (P extends { state: "valid"; checks: infer C } ? C : never) : never, dropped: string[] = []): BaselinePoint => ({
   commit,
   date,
@@ -60,7 +60,7 @@ describe("the distance to the target", () => {
     const valid = distance.points.filter((p) => p.state === "valid");
     expect(valid.map((p) => p.entries)).toEqual([30, 60, 55, 37]);
     expect(valid[1]).toMatchObject({ first: { checks: ["TST-4"], entries: 30 }, removed: 0 });
-    expect(valid[2]).toMatchObject({ removed: 6, added: 1, withReason: 1 });
+    expect(valid[2]).toMatchObject({ removed: 6, added: 1, withReason: 1, moved: [{ check: "DAT-6", removed: 4, added: 1 }, { check: "TST-4", removed: 2, added: 0 }] });
     // DAT-6 recorded again: +2 against the commit before; TST-8 dropped with its 20 entries.
     expect(valid[3]).toMatchObject({ again: { checks: ["DAT-6"], delta: 2 }, dropped: { checks: ["TST-8"], entries: 20 } });
     expect(distance.points.find((p) => p.commit === "d")).toMatchObject({ state: "invalid", problem: "merge conflict markers" });
@@ -277,10 +277,11 @@ describe("small marks and scales", () => {
   });
 
   test("a bar in eighths of a cell, never empty above zero", () => {
-    expect(barCells(10, 10, 4)).toEqual({ filled: "████", rest: 0 });
-    expect(barCells(5, 10, 4)).toEqual({ filled: "██", rest: 2 });
-    expect(barCells(1, 1000, 4)).toEqual({ filled: "▏", rest: 3 });
-    expect(barCells(0, 10, 4)).toEqual({ filled: "", rest: 4 });
+    expect(barCells(10, 10, 4)).toEqual({ eighths: 32, rest: 0 });
+    expect(barCells(5, 10, 4)).toEqual({ eighths: 16, rest: 2 });
+    expect(barCells(3, 10, 4)).toEqual({ eighths: 10, rest: 2 });
+    expect(barCells(1, 1000, 4)).toEqual({ eighths: 1, rest: 3 });
+    expect(barCells(0, 10, 4)).toEqual({ eighths: 0, rest: 4 });
   });
 
   test("round scale ends", () => {
@@ -289,6 +290,8 @@ describe("small marks and scales", () => {
     expect(niceBottom(5000, 24000)).toBe(0);
     expect(niceBottom(9558, 24000)).toBe(5000);
     expect(niceBottom(17912, 20000)).toBe(15000);
+    // A flat line at a round number keeps room under it.
+    expect(niceBottom(20, niceTop(20))).toBeLessThan(20);
   });
 });
 

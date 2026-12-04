@@ -252,6 +252,8 @@ export type DistancePoint = { commit: string; date: string; message: string } & 
       removed: number;
       added: number;
       withReason: number;
+      /** The checks whose entries were fixed or added by hand, most moved first. */
+      moved: { check: string; removed: number; added: number }[];
     }
   | { state: "invalid" | "missing"; problem: string | null }
 );
@@ -307,6 +309,7 @@ export function distanceOf(baseline: BaselineTrend, filter: Pick<ReportFilter, "
     let removed = 0;
     let added = 0;
     let withReason = 0;
+    const moved: { check: string; removed: number; added: number }[] = [];
     for (const [check, held] of Object.entries(point.checks)) {
       if (!inScope(filter, only, check)) continue;
       checks[check] = held.entries;
@@ -322,6 +325,7 @@ export function distanceOf(baseline: BaselineTrend, filter: Pick<ReportFilter, "
         removed += change.removed;
         added += change.added;
         withReason += change.withReason;
+        if (change.removed + change.added > 0) moved.push({ check, removed: change.removed, added: change.added });
       }
     }
     for (const check of point.dropped) {
@@ -330,7 +334,8 @@ export function distanceOf(baseline: BaselineTrend, filter: Pick<ReportFilter, "
       dropped.checks.push(check);
       dropped.entries += was;
     }
-    all.push({ ...where, state: "valid", entries, checks, first, again, dropped, removed, added, withReason });
+    moved.sort((left, right) => right.removed + right.added - (left.removed + left.added) || left.check.localeCompare(right.check));
+    all.push({ ...where, state: "valid", entries, checks, first, again, dropped, removed, added, withReason, moved });
     before = checks;
   }
   const points = all.filter((point) => inPeriod(point.date, filter));
@@ -648,7 +653,7 @@ export function driftOf(data: Pick<ReportData, "repos">, filter: ReportFilter): 
     for (const run of repo.runs) {
       if (run.baseline === null || run.baseline.counts.length === 0) continue;
       if (!keeps({ ...filter, zone: null }, repo.key, { ...run, check: null })) continue;
-      const counted = run.baseline.counts.filter((count) => filter.zone === null || zoneOfCheck(count.check) === filter.zone);
+      const counted = run.baseline.counts.filter((count) => inScope(filter, null, count.check));
       runs.push({
         repo: repo.key,
         time: run.time,
@@ -746,7 +751,7 @@ export function branchesOf(data: Pick<ReportData, "repos">, filter: ReportFilter
   }
   return [...groups.values()]
     .map(({ developers, latest, ...row }): BranchRow => {
-      const counted = (latest?.baseline?.counts ?? []).filter((count) => filter.zone === null || zoneOfCheck(count.check) === filter.zone);
+      const counted = (latest?.baseline?.counts ?? []).filter((count) => inScope(filter, null, count.check));
       const top = [...developers.entries()].toSorted((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))[0];
       return {
         ...row,
@@ -882,12 +887,10 @@ export function sparkCells(values: readonly { value: number; neutral: boolean }[
   return taken.map((one) => ({ char: high === low ? "▄" : steps.charAt(Math.round(((one.value - low) / (high - low)) * 7)), neutral: one.neutral }));
 }
 
-/** A bar of `cells` block characters for `value` out of `max`, in eighths: the full cells, then one partial cell; never empty for a value above 0. */
-export function barCells(value: number, max: number, cells: number): { filled: string; rest: number } {
+/** A bar of `cells` character cells for `value` out of `max`: how many eighths of a cell it fills (never none above 0), and the cells left empty. */
+export function barCells(value: number, max: number, cells: number): { eighths: number; rest: number } {
   const eighths = max <= 0 || value <= 0 ? 0 : Math.max(1, Math.round((Math.min(value, max) / max) * cells * 8));
-  const full = Math.floor(eighths / 8);
-  const part = eighths % 8;
-  return { filled: "█".repeat(full) + (part > 0 ? "▏▎▍▌▋▊▉".charAt(part - 1) : ""), rest: cells - full - (part > 0 ? 1 : 0) };
+  return { eighths, rest: cells - Math.ceil(eighths / 8) };
 }
 
 /** The top of a chart's scale: the first round number at or above the value. */
@@ -898,11 +901,13 @@ export function niceTop(value: number): number {
   return 10 * power;
 }
 
-/** The bottom of a chart's scale: zero when the lowest value is in its bottom quarter, else a round number below it, so a small change stays visible. */
+/** The bottom of a chart's scale: zero when the lowest value is in its bottom quarter, else a round number below it, so a small change stays visible; always below `top`. */
 export function niceBottom(value: number, top: number): number {
   if (value <= top * 0.25) return 0;
   const step = Math.pow(10, Math.floor(Math.log10(top))) / 2;
-  return Math.floor(value / step) * step;
+  const bottom = Math.floor(value / step) * step;
+  // A flat line at a round number: keep room under it, so the scale never has no height.
+  return bottom < top ? bottom : Math.max(0, top - 2 * step);
 }
 
 /** The functions the report's page carries, in its own script, after `REPORT_COUNTING`, to shape its charts. */
