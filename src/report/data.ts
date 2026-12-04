@@ -33,7 +33,7 @@ import { ZONES, zoneOf } from "../zones.ts";
 export const REPORT_VERSION = 1;
 
 /** The file in zita's folder for a repo that names the repo. */
-export const REPO_FILE = "repo.json";
+const REPO_FILE = "repo.json";
 
 /** Where a line comes from, as the filters read it. Null when the line does not say: an old line, or a detached HEAD for the branch. */
 export interface Origin {
@@ -98,14 +98,23 @@ export interface ReportSettlement extends Origin {
   id: string | null;
 }
 
-/** One repo's findings log. */
+/**
+ * One repo's findings logs. zita keeps a folder per checkout, so a repo used
+ * from several worktrees has several folders: they are one repo when their
+ * `repo.json` (else their latest line that says it) gives the same remote
+ * URL, or, with no URL, the same name. A folder that names no repo is a repo
+ * of its own, by the folder's name.
+ */
 export interface ReportRepo {
-  /** The name of zita's folder for it: unique on the machine. */
+  /** What makes it one repo: `url:<url>`, `name:<name>` or `folder:<folder>`. Unique in the report. */
   key: string;
-  /** The name its `repo.json` gives, else the folder's. */
+  /** The repo's name, else the folder's. */
   name: string;
-  remote: string | null;
-  /** Lines of its log that could not be read and were left out. */
+  /** The URL of its `origin` remote, or null. */
+  url: string | null;
+  /** zita's folders it was read from, one per checkout. */
+  folders: string[];
+  /** Lines of its logs that could not be read and were left out. */
   unreadable: number;
   runs: ReportRun[];
   findings: ReportFinding[];
@@ -133,7 +142,7 @@ export interface ReportData {
   generatedAt: string;
   /** The day the report starts at, `YYYY-MM-DD`, or null for everything. */
   since: string | null;
-  /** The key of the repo it was made in, or null outside a git repo or when zita has no folder for it. */
+  /** The key of the repo it was made in, or null outside a git repo or when zita has no folder for its checkout. */
   here: string | null;
   zones: { id: string; name: string }[];
   checks: { id: string; name: string; zone: string; skill: string }[];
@@ -143,19 +152,37 @@ export interface ReportData {
   totals: { checks: CheckRow[]; neverFired: string[] };
 }
 
-const RepoFileSchema = z.object({
-  name: z.string().min(1).optional().catch(undefined),
-  remote: z.string().nullable().optional().catch(undefined),
-});
+/** A repo as `repo.json` and the log lines name it: its name, and the URL of its `origin` remote (null with none). */
+interface NamedRepo {
+  name: string;
+  url: string | null;
+}
 
-/** What `repo.json` in zita's folder for a repo says of it; nothing when it is missing or unreadable. */
-async function readRepoFile(dir: string): Promise<{ name?: string | undefined; remote?: string | null | undefined }> {
+const RepoFileSchema = z.object({ name: z.string().min(1), url: z.string().min(1).nullable().optional().catch(null) });
+
+/** What `repo.json` in a folder of zita's names; null when it is missing or names no repo. */
+async function readRepoFile(dir: string): Promise<NamedRepo | null> {
   try {
     const parsed = RepoFileSchema.safeParse(JSON.parse(await readFile(join(dir, REPO_FILE), "utf8")));
-    return parsed.success ? parsed.data : {};
+    return parsed.success ? { name: parsed.data.name, url: parsed.data.url ?? null } : null;
   } catch {
-    return {};
+    return null;
   }
+}
+
+/** The repo the latest line that names one gives; null when none does. */
+function repoOfLines(records: readonly LogRecord[]): NamedRepo | null {
+  for (const record of records.toReversed()) {
+    const name = record.repo?.name;
+    if (typeof name === "string" && name !== "") return { name, url: record.repo?.url ?? null };
+  }
+  return null;
+}
+
+/** What makes folders one repo: the same URL; with none, the same name; with no name, the folder alone. */
+export function repoIdentity(named: NamedRepo | null, folder: string): string {
+  if (named === null) return `folder:${folder}`;
+  return named.url === null ? `name:${named.name}` : `url:${named.url}`;
 }
 
 /** A developer as the filters name them: `name <email>`, or whichever the line has; null when it has neither. */
@@ -253,27 +280,39 @@ export function reportRecords(records: readonly LogRecord[]): Pick<ReportRepo, "
 const exists = (path: string) => readFile(path).then(() => true, () => false);
 
 /**
- * Every repo zita keeps a findings log for under `home`, and the one at
- * `here` even with none yet: its lines from `since` on (UTC).
+ * Every repo zita keeps a findings log for under `home`, its folders put
+ * together, with the folder `here` (the checkout the report is made in) even
+ * with no log yet: their lines from `since` on (UTC). Also the key of the
+ * repo that folder belongs to, or null when zita has no folder for it.
  */
-async function readRepos(home: string, here: string | null, since: string | null): Promise<ReportRepo[]> {
+async function readRepos(home: string, here: string | null, since: string | null): Promise<{ repos: ReportRepo[]; hereKey: string | null }> {
   const reposDir = join(home, "repos");
   const folders = await readdir(reposDir, { withFileTypes: true }).catch(() => []);
-  const repos: ReportRepo[] = [];
+  const repos = new Map<string, ReportRepo>();
+  let hereKey: string | null = null;
   for (const folder of folders.filter((entry) => entry.isDirectory()).toSorted((left, right) => left.name.localeCompare(right.name))) {
     const dir = join(reposDir, folder.name);
     if (folder.name !== here && !(await exists(join(dir, FINDINGS_LOG)))) continue;
     const { records, unreadable } = await readLog(dir);
-    const named = await readRepoFile(dir);
-    repos.push({
-      key: folder.name,
-      name: named.name ?? folder.name,
-      remote: named.remote ?? null,
-      unreadable,
-      ...reportRecords(records.filter((record) => since === null || record.time >= since)),
-    });
+    const named = (await readRepoFile(dir)) ?? repoOfLines(records);
+    const key = repoIdentity(named, folder.name);
+    if (folder.name === here) hereKey = key;
+    const lines = reportRecords(records.filter((record) => since === null || record.time >= since));
+    const known = repos.get(key);
+    if (known === undefined) {
+      repos.set(key, { key, name: named?.name ?? folder.name, url: named?.url ?? null, folders: [folder.name], unreadable, ...lines });
+      continue;
+    }
+    known.folders.push(folder.name);
+    known.unreadable += unreadable;
+    known.runs.push(...lines.runs);
+    known.findings.push(...lines.findings);
+    known.decisions.push(...lines.decisions);
+    known.settlements.push(...lines.settlements);
   }
-  return repos;
+  const byTime = (left: { time: string }, right: { time: string }) => left.time.localeCompare(right.time);
+  for (const repo of repos.values()) for (const lines of [repo.runs, repo.findings, repo.decisions, repo.settlements]) lines.sort(byTime);
+  return { repos: [...repos.values()].toSorted((left, right) => left.name.localeCompare(right.name) || left.key.localeCompare(right.key)), hereKey };
 }
 
 const git = promisify(execFile);
@@ -330,14 +369,14 @@ async function baselineTrend(cwd: string, gitRoot: string | null, since: string 
 export async function buildReport(cwd: string, since: string | null, env: NodeJS.ProcessEnv = process.env, now = new Date()): Promise<ReportData> {
   const gitRoot = await findGitRoot(cwd);
   const here = gitRoot === null ? null : repoKey(gitRoot);
-  const repos = await readRepos(zitaHome(env), here, since);
+  const { repos, hereKey } = await readRepos(zitaHome(env), here, since);
   const checks = CHECKS.map((check) => ({ id: check.id, name: check.name, zone: zoneOf(check.id) ?? "", skill: check.skill }));
   const rows = checkRows({ repos }, noFilter());
   return {
     version: REPORT_VERSION,
     generatedAt: now.toISOString(),
     since,
-    here: repos.some((repo) => repo.key === here) ? here : null,
+    here: hereKey,
     zones: ZONES.map((zone) => ({ id: zone.id, name: zone.name })),
     checks,
     repos,

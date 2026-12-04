@@ -18,7 +18,7 @@ import type { ReportData } from "./data.ts";
 export const DATA_BLOCK_ID = "zita-report-data";
 
 /** The data as a JSON block's text: a `<` is escaped, so no text in it can end the block or open a tag. */
-export function dataBlock(data: ReportData): string {
+function dataBlock(data: ReportData): string {
   return JSON.stringify(data).replaceAll("<", "\\u003c");
 }
 
@@ -193,6 +193,20 @@ function facts(items) {
     return typeof item === "string" ? el("span", { text: item }) : item;
   }));
 }
+/* A check's ID and name, as every table shows it. */
+function checkCell(check) {
+  return el("td", null, [el("span", { class: "mono", text: checkLabel(check) }), " ", el("span", { class: "muted", text: checkName(check) })]);
+}
+/* A share as a bar and a percent; a dash for none. */
+function shareCell(share) {
+  return el("td", { class: "n" }, [el("span", { class: "bar" }, [el("i", { style: "width:" + Math.round((share || 0) * 100) + "%" })]), pct(share)]);
+}
+/* A row that picks something when clicked or on Enter: it writes the patch to the address. */
+function pickRow(on, title, patch, cells) {
+  var pick = function () { writeState(patch); };
+  return el("tr", { class: "pick" + (on ? " on" : ""), tabindex: "0", title: title, onclick: pick,
+    onkeydown: function (event) { if (event.key === "Enter") pick(); } }, cells);
+}
 function fill(id, nodes) {
   var target = document.getElementById(id);
   target.replaceChildren.apply(target, nodes);
@@ -363,7 +377,7 @@ function drawTrend(state, filter) {
     el("tbody", null, rows.map(function (row) {
       var change = row.now - row.then;
       return el("tr", null, [
-        el("td", null, [el("span", { class: "mono", text: row.check }), " ", el("span", { class: "muted", text: checkName(row.check) })]),
+        checkCell(row.check),
         el("td", { class: "n", text: String(row.then) }),
         el("td", { class: "n", text: String(row.now) }),
         el("td", { class: "n" + (change === 0 ? " zero" : ""), text: (change > 0 ? "+" : "") + change }),
@@ -427,14 +441,12 @@ function drawChecks(state, rows) {
     var key = checkLabel(row.check);
     var cells = COLUMNS.map(function (column) {
       var value = cellValue(row, column[0]);
-      if (column[0] === "check") return el("td", null, [el("span", { class: "mono", text: key }), " ", el("span", { class: "muted", text: checkName(row.check) })]);
-      if (column[0] === "overruled") return el("td", { class: "n" }, [el("span", { class: "bar" }, [el("i", { style: "width:" + Math.round((value || 0) * 100) + "%" })]), pct(value)]);
+      if (column[0] === "check") return checkCell(row.check);
+      if (column[0] === "overruled") return shareCell(value);
       if (TEXT_COLUMNS.indexOf(column[0]) >= 0) return el("td", { class: "muted", text: value });
       return el("td", { class: "n" + (value === 0 ? " zero" : ""), text: value === null ? "–" : String(value) });
     });
-    return el("tr", { class: "pick" + (state.check === key ? " on" : ""), tabindex: "0", title: "Show " + key + " below",
-      onclick: function () { writeState({ check: key }); },
-      onkeydown: function (event) { if (event.key === "Enter") writeState({ check: key }); } }, cells);
+    return pickRow(state.check === key, "Show " + key + " below", { check: key }, cells);
   });
   fill("checks-body", [el("table", null, [el("thead", null, [head]), el("tbody", null, body)]),
     el("p", { class: "faint", text: "Shown: findings the runs logged, plus findings decided after an edit; an unfixed finding is shown again by every run. Distinct: different findings by check, file and subject, among logged lines that carry one. Overruled: rejected, or disputed and then waived, of those decided." })]);
@@ -445,9 +457,9 @@ function drawOverruled(rows) {
   if (top.length === 0) { fill("overruled-body", [el("p", { class: "empty", text: "No decided finding was overruled." })]); return; }
   fill("overruled-body", [el("table", null, [el("tbody", null, top.map(function (row) {
     var key = checkLabel(row.check);
-    return el("tr", { class: "pick", tabindex: "0", onclick: function () { writeState({ check: key }); } }, [
-      el("td", null, [el("span", { class: "mono", text: key }), " ", el("span", { class: "muted", text: checkName(row.check) })]),
-      el("td", { class: "n" }, [el("span", { class: "bar" }, [el("i", { style: "width:" + Math.round(row.overruled * 100) + "%" })]), pct(row.overruled)]),
+    return pickRow(false, "Show " + key + " below", { check: key }, [
+      checkCell(row.check),
+      shareCell(row.overruled),
       el("td", { class: "n muted", text: (row.rejected + row.waived) + " of " + row.decided }),
     ]);
   }))])]);
@@ -517,17 +529,17 @@ function drawDetail(state, filter) {
 
 function drawRepos(filter) {
   if (DATA.repos.length === 0) { fill("repos-body", [el("p", { class: "empty", text: "zita has no findings log on this machine yet." })]); return; }
-  var head = el("tr", null, ["Repo", "Remote", "Runs", "Shown", "Decided", "Overruled", "First", "Last", "Unread lines"].map(function (h, i) { return el("th", { class: i >= 2 && i <= 5 || i === 8 ? "n" : "", text: h }); }));
+  var head = el("tr", null, ["Repo", "Remote", "Checkouts", "Runs", "Shown", "Decided", "Overruled", "First", "Last", "Unread lines"].map(function (h, i) { return el("th", { class: i >= 2 && i <= 6 || i === 9 ? "n" : "", text: h }); }));
   var body = DATA.repos.map(function (repo) {
     var mine = Object.assign({}, filter, { repo: repo.key });
     var rows = checkRows({ repos: [repo] }, mine);
     var decided = sum(rows, "decided");
     var runs = keptRuns(mine);
     var days = runs.map(function (run) { return day(run.time); }).sort();
-    return el("tr", { class: "pick" + (filter.repo === repo.key ? " on" : ""), tabindex: "0", title: "Show only " + repo.name,
-      onclick: function () { writeState({ repo: filter.repo === repo.key ? null : repo.key }); } }, [
+    return pickRow(filter.repo === repo.key, "Show only " + repo.name, { repo: filter.repo === repo.key ? null : repo.key }, [
       el("td", null, [repo.name, repo.key === DATA.here ? el("span", { class: "faint", text: " (here)" }) : null]),
-      el("td", { class: "muted mono", text: repo.remote === null ? "" : repo.remote }),
+      el("td", { class: "muted mono", text: repo.url === null ? "" : repo.url }),
+      el("td", { class: "n", title: repo.folders.join("\n"), text: String(repo.folders.length) }),
       el("td", { class: "n", text: String(runs.length) }),
       el("td", { class: "n", text: String(sum(rows, "findings")) }),
       el("td", { class: "n", text: String(decided) }),
