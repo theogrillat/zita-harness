@@ -12,7 +12,9 @@
  * keeps them.
  */
 import { REPORT_COUNTING } from "../findings-counts.ts";
-import type { ReportData } from "./data.ts";
+import { NO_CHECK } from "../findings-summary.ts";
+import { STAGES } from "../turn-end/run.ts";
+import { REPORT_VERSION, type ReportData } from "./data.ts";
 
 /** The id of the block that holds the data. */
 export const DATA_BLOCK_ID = "zita-report-data";
@@ -25,6 +27,10 @@ function dataBlock(data: ReportData): string {
 /** The page, with `data` embedded. */
 export function renderReport(data: ReportData): string {
   const counting = REPORT_COUNTING.map((fn) => fn.toString()).join("\n\n");
+  // What the page's code shares with zita's: written in from their one owner.
+  const constants = Object.entries({ DATA_ID: DATA_BLOCK_ID, VERSION: REPORT_VERSION, NO_CHECK, STAGES: ["edit", ...STAGES] })
+    .map(([name, value]) => `var ${name} = ${JSON.stringify(value)};`)
+    .join("\n");
   return [
     "<!doctype html>",
     '<html lang="en">',
@@ -36,7 +42,7 @@ export function renderReport(data: ReportData): string {
     "</head>",
     `<body>${BODY}`,
     `<script type="application/json" id="${DATA_BLOCK_ID}">${dataBlock(data)}</script>`,
-    `<script>\n"use strict";\nvar DATA_ID = ${JSON.stringify(DATA_BLOCK_ID)};\n${counting}\n${SCRIPT}\n</script>`,
+    `<script>\n"use strict";\n${constants}\n${counting}\n${SCRIPT}\n</script>`,
     "</body>",
     "</html>",
     "",
@@ -163,8 +169,6 @@ const BODY = String.raw`
  * from the data only ever goes in as text (`textContent`, text nodes).
  */
 const SCRIPT = String.raw`
-var STAGES = ["edit", "turn-end", "commit", "push"];
-var NO_CHECK = "(no check)";
 var DATA = JSON.parse(document.getElementById(DATA_ID).textContent);
 
 function el(tag, props, children) {
@@ -248,7 +252,7 @@ function optionsOf(field) {
   var values = new Set();
   DATA.repos.forEach(function (repo) {
     ["runs", "findings", "decisions", "settlements"].forEach(function (kind) {
-      repo[kind].forEach(function (line) { values.add(line[field] === null ? notKnown() : line[field]); });
+      repo[kind].forEach(function (line) { if (field in line) values.add(line[field] === null ? notKnown() : line[field]); });
     });
   });
   return Array.from(values).sort();
@@ -283,6 +287,8 @@ function drawFilters(state) {
 }
 
 function sum(rows, key) { return rows.reduce(function (total, row) { return total + row[key]; }, 0); }
+/* The share overruled over several checks' rows. */
+function overruledOf(rows) { return overruledShare({ decided: sum(rows, "decided"), rejected: sum(rows, "rejected"), waived: sum(rows, "waived") }); }
 function keptRuns(filter) {
   var runs = [];
   DATA.repos.forEach(function (repo) {
@@ -300,7 +306,7 @@ function drawSummary(filter, rows) {
     tile(keptRuns(filter).length, "runs"),
     tile(sum(rows, "findings"), "findings shown"),
     tile(decided, "decided"),
-    tile(pct(overruledShare({ decided: decided, rejected: sum(rows, "rejected"), waived: sum(rows, "waived") })), "overruled"),
+    tile(pct(overruledOf(rows)), "overruled"),
     tile(rows.filter(function (row) { return row.findings > 0; }).length, "checks fired"),
     tile(neverFired(DATA.checks, rows, filter).length, "never fired"),
   ])]);
@@ -535,7 +541,11 @@ function drawRepos(filter) {
     var rows = checkRows({ repos: [repo] }, mine);
     var decided = sum(rows, "decided");
     var runs = keptRuns(mine);
-    var days = runs.map(function (run) { return day(run.time); }).sort();
+    var days = [];
+    ["runs", "findings", "decisions", "settlements"].forEach(function (kind) {
+      repo[kind].forEach(function (line) { if (keeps(Object.assign({}, mine, { zone: null }), repo.key, Object.assign({ stage: null, check: null }, line))) days.push(day(line.time)); });
+    });
+    days.sort();
     return pickRow(filter.repo === repo.key, "Show only " + repo.name, { repo: filter.repo === repo.key ? null : repo.key }, [
       el("td", null, [repo.name, repo.key === DATA.here ? el("span", { class: "faint", text: " (here)" }) : null]),
       el("td", { class: "muted mono", text: repo.url === null ? "" : repo.url }),
@@ -543,7 +553,7 @@ function drawRepos(filter) {
       el("td", { class: "n", text: String(runs.length) }),
       el("td", { class: "n", text: String(sum(rows, "findings")) }),
       el("td", { class: "n", text: String(decided) }),
-      el("td", { class: "n", text: pct(overruledShare({ decided: decided, rejected: sum(rows, "rejected"), waived: sum(rows, "waived") })) }),
+      el("td", { class: "n", text: pct(overruledOf(rows)) }),
       el("td", { text: days[0] || "" }), el("td", { text: days[days.length - 1] || "" }),
       el("td", { class: "n" + (repo.unreadable === 0 ? " zero" : ""), text: String(repo.unreadable) }),
     ]);
@@ -573,8 +583,8 @@ function render() {
   drawRepos(filter);
 }
 
-if (DATA.version !== 1) {
-  document.querySelector("main").replaceChildren(el("p", { class: "empty", text: "This page reads version 1 of the report's data; the data is version " + DATA.version + "." }));
+if (DATA.version !== VERSION) {
+  document.querySelector("main").replaceChildren(el("p", { class: "empty", text: "This page reads version " + VERSION + " of the report's data; the data is version " + DATA.version + "." }));
 } else {
   drawMeta();
   render();

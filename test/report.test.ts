@@ -7,7 +7,7 @@ import { CHECKS } from "../src/checks.ts";
 import { checkRows, keeps, mostOverruled, neverFired, noFilter, notKnown, overruledShare, trendPoints, type ReportFilter } from "../src/findings-counts.ts";
 import { parseLog } from "../src/findings-log.ts";
 import { repoHome } from "../src/home.ts";
-import { readReportArgs, runReport } from "../src/report/command.ts";
+import { readReportArgs, writeReport } from "../src/report/command.ts";
 import { reportRecords, type ReportData, type ReportRepo } from "../src/report/data.ts";
 import { DATA_BLOCK_ID, renderReport } from "../src/report/page.ts";
 import { FINDINGS_LOG } from "../src/turn-end/log.ts";
@@ -65,6 +65,15 @@ describe("the report's counts", () => {
     expect(inData).toEqual(CHECKS.filter((check) => check.id.startsWith("DAT-") && check.id !== "DAT-6").map((check) => check.id));
   });
 
+  test("a dispute settled again counts once, at its latest state", () => {
+    const resettled = [
+      ...SMALL,
+      { type: "settlement", time: DAY_2, id: "d1", check: "DAT-5", state: "waived", settledBy: "judge" },
+      { type: "settlement", time: "2026-01-07T09:00:00.000Z", id: "d1", check: "DAT-5", state: "upheld", settledBy: "person" },
+    ];
+    expect(checkRows({ repos: [repoOf("r", resettled)] }, noFilter()).find((row) => row.check === "DAT-5")).toMatchObject({ waived: 0, upheld: 1 });
+  });
+
   test("the most overruled come by share, then by count", () => {
     const rows = checkRows({ repos: [repoOf("r", SMALL)] }, noFilter());
     expect(mostOverruled(rows, 5).map((row) => row.check)).toEqual(["DAT-6"]);
@@ -116,9 +125,11 @@ describe("the report's counts", () => {
 
 describe("the report's arguments", () => {
   test("takes a start day, a file, --no-open and --json", () => {
-    expect(readReportArgs([])).toEqual({ since: null, out: null, open: true, json: false });
-    expect(readReportArgs(["--since=2026-01-05", "--out", "r.html", "--no-open"])).toEqual({ since: "2026-01-05", out: "r.html", open: false, json: false });
-    expect(readReportArgs(["--json"])).toMatchObject({ json: true });
+    expect(readReportArgs([])).toEqual({ kind: "page", since: null, out: null, open: true });
+    expect(readReportArgs(["--since=2026-01-05", "--out", "r.html", "--no-open"])).toEqual({ kind: "page", since: "2026-01-05", out: "r.html", open: false });
+    expect(readReportArgs(["--json"])).toEqual({ kind: "json", since: null });
+    // In pi the report is a page: --json is refused, and the usage is the slash command's.
+    expect(readReportArgs(["--json"], "pi")).toMatchObject({ problem: expect.stringContaining("Usage: /zita report [--since=YYYY-MM-DD] [--out <file>] [--no-open]") });
     expect(readReportArgs(["--since=yesterday"])).toMatchObject({ problem: expect.stringContaining("must be a day") });
     expect(readReportArgs(["--out"])).toMatchObject({ problem: expect.stringContaining("--out needs a file") });
     expect(readReportArgs(["--json", "--out", "x"])).toMatchObject({ problem: expect.stringContaining("writes no page") });
@@ -266,6 +277,15 @@ describe("zita report", () => {
     expect(data.baseline).toMatchObject({ state: "none", reason: expect.stringContaining("not inside a git repo") });
   });
 
+  test("a repo whose baseline has no history in git yet still gets the logs, and says why there is no trend", () => {
+    const home = makeDir("zita-home-");
+    const root = makeRepo();
+    write(root, ".zita/baseline.json", BASELINE({ "DAT-6": 1 }));
+    const result = report(root, home, "--json");
+    expect(result.status).toBe(0);
+    expect((JSON.parse(result.stdout) as ReportData).baseline).toMatchObject({ state: "none", reason: expect.stringContaining("could not be read from git") });
+  });
+
   test("refuses arguments that are not its own", () => {
     const result = report(makeDir("zita-nogit-"), makeDir("zita-home-"), "--since=soon");
     expect(result.status).toBe(2);
@@ -276,7 +296,7 @@ describe("zita report", () => {
 describe("the report's page", () => {
   test("a finding whose text holds markup is put on the page as text, never as markup", async () => {
     const { home, root } = setup();
-    const page = readFileSync((await runReport(root, { since: null, out: null, open: false, json: false }, { env: env(home) })).kind === "page" ? join(home, "report.html") : "", "utf8");
+    const page = readFileSync((await writeReport(root, { kind: "page", since: null, out: null, open: false }, { env: env(home) })).file, "utf8");
     // The data block cannot end early or open a tag: every "<" in it is escaped.
     const block = page.slice(page.indexOf(`id="${DATA_BLOCK_ID}">`), page.indexOf("</script>", page.indexOf(`id="${DATA_BLOCK_ID}">`)));
     expect(block).toContain("\\u003c/script>\\u003cimg src=");
@@ -297,11 +317,11 @@ describe("the report's page", () => {
   test("opens the page with the opener it is given, and says so when it cannot", async () => {
     const { home, root } = setup();
     const opened: string[] = [];
-    const ok = await runReport(root, { since: null, out: null, open: true, json: false }, { env: env(home), open: async (file) => (opened.push(file), null) });
-    expect(ok).toMatchObject({ kind: "page", opened: true, openProblem: null });
+    const ok = await writeReport(root, { kind: "page", since: null, out: null, open: true }, { env: env(home), open: async (file) => (opened.push(file), null) });
+    expect(ok).toEqual({ file: join(home, "report.html"), opened: { kind: "opened" } });
     expect(opened).toEqual([join(home, "report.html")]);
-    const failed = await runReport(root, { since: null, out: null, open: true, json: false }, { env: env(home), open: async () => "no handler" });
-    expect(failed).toMatchObject({ kind: "page", opened: false, openProblem: "no handler" });
+    const failed = await writeReport(root, { kind: "page", since: null, out: null, open: true }, { env: env(home), open: async () => "no handler" });
+    expect(failed.opened).toEqual({ kind: "failed", problem: "no handler" });
   });
 });
 
@@ -319,7 +339,7 @@ describe("/zita report", () => {
       expect(existsSync(join(home, "report.html"))).toBe(true);
       expect(pi.sent).toEqual([]);
       await pi.commands.get("zita")!("report --json", ctx);
-      expect(ctx.notifications.at(-1)).toMatchObject({ level: "error", message: expect.stringContaining("zita report --json") });
+      expect(ctx.notifications.at(-1)).toMatchObject({ level: "error", message: expect.stringContaining("`zita report --json` in a terminal") });
       await pi.commands.get("zita")!("report --since=soon", ctx);
       expect(ctx.notifications.at(-1)).toMatchObject({ level: "error", message: expect.stringContaining("Usage: /zita report") });
     } finally {

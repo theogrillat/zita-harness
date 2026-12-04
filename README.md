@@ -874,7 +874,7 @@ Findings since 2026-01-06: 1 run (1 push) and 4 decisions, 2026-01-06 to 2026-01
 - **`--since`** leaves out the log lines and the baseline's commits before that day (UTC).
 - It reads the logs and the baseline's history, and changes neither, nor anything in a repo. It runs anywhere, in or outside a git repo (outside one, there is no baseline trend), and in the agent's shell too, as `zita findings` does. It exits 2 when the arguments are not its own, 0 otherwise.
 
-**What the page shows.** Each part follows the filters at the top: repo, period (from, to), zone, stage, branch and developer. The filters, the sort and the check picked are kept in the page's address, so a refresh or a shared link keeps them.
+**What the page shows.** Each part follows the filters at the top: repo, period (from, to), zone, stage, branch and developer. The baseline trend is the history of one file in one repo, so it follows the period and the zone only. The filters, the sort and the check picked are kept in the page's address, so a refresh or a shared link keeps them.
 
 - **Summary**: runs, findings shown, decided, the share overruled, the checks that fired and the checks that never did.
 - **Baseline trend**: the entries of `.zita/baseline.json` at each commit that changed it, as a line, in total, for one zone or for one check; under it, per check, the entries at the first and the last commit of the period and the change. A commit whose file was not a valid baseline, or that removed it, is a gap.
@@ -887,7 +887,7 @@ Findings since 2026-01-06: 1 run (1 push) and 4 decisions, 2026-01-06 to 2026-01
 
 **One repo, several checkouts.** zita keeps a folder per checkout, so a repo used from several worktrees has several folders. The report puts them together: folders are one repo when their `repo.json` gives the same remote URL, or, with no URL, the same name. A folder with no `repo.json` is named by the latest line of its log that gives its repo; one with neither is a repo of its own, by the folder's name. The repo filter lists repos, not folders.
 
-A settlement has no stage, so waived and upheld are counted only with all stages; the page says so beside the stage filter. A line with no branch or no developer (written before a log line said them, or with HEAD detached) is listed under `(none)`.
+A settlement has no stage, so waived and upheld are counted only with all stages; the page says so beside the stage filter. A dispute settled again (a person reversing the judge) counts once, at its latest state, in the period it was settled in; so a period can hold a waiver whose dispute it does not, which is why the share overruled stops at 100%. A line with no branch or no developer (written before a log line said them, or with HEAD detached) is listed under `(none)`.
 
 **What it loads.** Nothing from outside: no script, style, font or image by URL. Its charts are drawn by its own code. Flagged code, reasons, titles and file names are put on the page as text, never as markup.
 

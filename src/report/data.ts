@@ -15,7 +15,7 @@
  * It reads; it never writes a log, the baseline or anything in a repo.
  */
 import { execFile } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -25,7 +25,7 @@ import { checkRows, neverFired, noFilter, type CheckRow } from "../findings-coun
 import { readLog, type LogRecord, type LoggedFinding } from "../findings-log.ts";
 import { repoKey, zitaHome } from "../home.ts";
 import { findGitRoot, findZitaDir } from "../locate.ts";
-import { findingId, subjectKey } from "../turn-end/findings.ts";
+import { findingId, identityOf } from "../turn-end/findings.ts";
 import { FINDINGS_LOG } from "../turn-end/log.ts";
 import { ZONES, zoneOf } from "../zones.ts";
 
@@ -240,7 +240,7 @@ export function reportRecords(records: readonly LogRecord[]): Pick<ReportRepo, "
           source: record.source ?? null,
           by: record.by ?? null,
           blocking: record.blocking ?? null,
-          id: record.subject === undefined ? null : findingId({ check: record.check, file: record.file ?? "", subjectHash: subjectKey(record.subject) }),
+          id: record.subject === undefined ? null : findingId(identityOf({ check: record.check, subject: record.subject, ...(record.file === undefined ? {} : { file: record.file }) })),
         });
         break;
       case "decision":
@@ -277,7 +277,7 @@ export function reportRecords(records: readonly LogRecord[]): Pick<ReportRepo, "
   return lines;
 }
 
-const exists = (path: string) => readFile(path).then(() => true, () => false);
+const exists = (path: string) => access(path).then(() => true, () => false);
 
 /**
  * Every repo zita keeps a findings log for under `home`, its folders put
@@ -362,7 +362,12 @@ async function baselineTrend(cwd: string, gitRoot: string | null, since: string 
   const zitaDir = await findZitaDir(cwd, gitRoot);
   const file = zitaDir === null ? null : join(zitaDir, BASELINE_FILE);
   if (file === null || !(await exists(file))) return { state: "none", reason: `${gitRoot} has no .zita/${BASELINE_FILE}.` };
-  return { state: "history", file: relative(gitRoot, file).split(sep).join("/"), points: await baselineHistory(gitRoot, file, since) };
+  try {
+    return { state: "history", file: relative(gitRoot, file).split(sep).join("/"), points: await baselineHistory(gitRoot, file, since) };
+  } catch (error) {
+    // Such as a repo with no commit yet: the report still shows the logs.
+    return { state: "none", reason: `the history of .zita/${BASELINE_FILE} could not be read from git: ${error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error)}` };
+  }
 }
 
 /** The report's data, as made in `cwd`, from `since` on. */

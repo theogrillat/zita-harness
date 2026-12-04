@@ -68,7 +68,7 @@ import { installHooks, uninstallHooks } from "./hooks.ts";
 import { loadLint, ruffOf } from "./lint.ts";
 import { findGitRoot, findZitaDir } from "./locate.ts";
 import { previewManifest } from "./manifest-preview.ts";
-import { describePage, readReportArgs, REPORT_USAGE, runReport } from "./report/command.ts";
+import { describePage, readReportArgs, REPORT_USAGE, reportJson, writeReport } from "./report/command.ts";
 import { readManifest, readManifestFile } from "./manifest.ts";
 import { loadReviewers } from "./reviews/reviewers.ts";
 import { previewRoleMap, type RepoEnforcers } from "./role-preview.ts";
@@ -227,8 +227,7 @@ export async function showReport(cwd: string, args: readonly string[], { out, er
     err(request.problem);
     return 2;
   }
-  const result = await runReport(cwd, request);
-  out(result.kind === "json" ? result.text : describePage(result));
+  out(request.kind === "json" ? await reportJson(cwd, request) : describePage(await writeReport(cwd, request)));
   return 0;
 }
 
