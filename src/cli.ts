@@ -11,6 +11,8 @@
  *   zita statuses <file>         shows a manifest (proposed, or `.zita/checks.json`) beside the evidence, by skill
  *   zita applied <skill> [dir]   shows a skill's applied part (proposed in a copy of `.zita/`, or `.zita/`) beside the evidence
  *   zita findings [--since=YYYY-MM-DD]  summarises this checkout's findings log, by skill and check
+ *   zita report [--since=YYYY-MM-DD] [--out <file>] [--no-open] [--json]
+ *                                writes one page of every repo's findings log and this repo's baseline trend, and opens it
  *   zita disputes [--json]       lists the disputes standing in this checkout
  *   zita disputes waive|uphold <id> <reason>  settles one, as a person
  *   zita baseline [--check <ID> | --shrink | --add <id> --reason <text>] [--quiet]
@@ -37,6 +39,9 @@
  *   or be flagged; 0 otherwise.
  * - findings: 1 when the start date is not a day or the folder is in no
  *   git repo; 0 otherwise, also when the log is empty. It never writes.
+ * - report: 2 when the arguments are not the command's; 0 otherwise, also
+ *   outside a git repo, with no log, or when the page could not be opened.
+ *   It writes only the page.
  * - disputes: 1 when the folder is in no git repo, the dispute is unknown,
  *   or a settlement is asked in the agent's shell; 0 otherwise.
  * - baseline: 1 when it runs in the agent's shell, zita is off here, a check
@@ -63,6 +68,7 @@ import { installHooks, uninstallHooks } from "./hooks.ts";
 import { loadLint, ruffOf } from "./lint.ts";
 import { findGitRoot, findZitaDir } from "./locate.ts";
 import { previewManifest } from "./manifest-preview.ts";
+import { describePage, readReportArgs, REPORT_USAGE, reportJson, writeReport } from "./report/command.ts";
 import { readManifest, readManifestFile } from "./manifest.ts";
 import { loadReviewers } from "./reviews/reviewers.ts";
 import { previewRoleMap, type RepoEnforcers } from "./role-preview.ts";
@@ -83,6 +89,7 @@ const USAGE = [
   "       zita statuses <file>",
   "       zita applied <skill> [dir]",
   `       zita ${FINDINGS_USAGE}`,
+  `       zita ${REPORT_USAGE}`,
   "       zita disputes [--json]",
   "       zita disputes waive | uphold <id> <reason>",
   `       zita ${BASELINE_USAGE}`,
@@ -205,6 +212,22 @@ export async function showFindings(cwd: string, args: readonly string[], { out, 
     return 1;
   }
   out(summary.text);
+  return 0;
+}
+
+/**
+ * `zita report`: writes the report's page in zita's folder (or `--out`),
+ * prints where, and opens it; with `--json`, prints its data and writes no
+ * page. Reads the logs and the baseline's history, never writes them. Like
+ * `zita findings`, it runs in the agent's shell too. Returns the exit code.
+ */
+export async function showReport(cwd: string, args: readonly string[], { out, err }: Output): Promise<number> {
+  const request = readReportArgs(args);
+  if ("problem" in request) {
+    err(request.problem);
+    return 2;
+  }
+  out(request.kind === "json" ? await reportJson(cwd, request) : describePage(await writeReport(cwd, request)));
   return 0;
 }
 
@@ -363,6 +386,7 @@ export async function main(args: readonly string[], cwd: string, output: Output)
   if (command === "applied" && (rest.length === 1 || rest.length === 2)) return previewAppliedPart(cwd, rest[0]!, rest[1], output);
   if (command === "findings" && rest.length <= 1 && rest.every((arg) => arg.startsWith("--since=")))
     return showFindings(cwd, rest, output);
+  if (command === "report") return showReport(cwd, rest, output);
   const disputes = command === "disputes" ? readDisputesArgs(rest) : undefined;
   if (disputes !== undefined) return showDisputes(cwd, disputes, process.env, output);
   if (command === "baseline") return recordBaseline(cwd, rest, process.env, output);
