@@ -1,5 +1,5 @@
-import { type BindingElement, Node, type ParameterDeclaration, SyntaxKind } from "ts-morph";
-import { type CodeScan, findingAt, productionFiles } from "../code.ts";
+import { type BindingElement, Node, type ParameterDeclaration } from "ts-morph";
+import { type CodeScan, findingAt, namesWithin, productionFiles } from "../code.ts";
 import { calledFunction, type FunctionLike, functionNamed, functionsIn, isFunctionLike, nameOf } from "../functions.ts";
 import { scopeOf } from "../scope.ts";
 
@@ -48,21 +48,25 @@ function usesOf(binding: Binding): Node[] {
   const name = binding.getNameNode();
   const owner = binding.getFirstAncestor(isFunctionLike);
   if (owner === undefined) return [];
-  return owner
-    .getDescendantsOfKind(SyntaxKind.Identifier)
-    .filter(
-      (identifier) =>
-        identifier !== name &&
-        identifier.getText() === name.getText() &&
-        (Node.isShorthandPropertyAssignment(identifier.getParent()) || identifier.getSymbol()?.getDeclarations().includes(binding) === true),
-    );
+  return namesWithin(owner, name.getText()).filter(
+    (identifier) =>
+      identifier !== name &&
+      (Node.isShorthandPropertyAssignment(identifier.getParent()) || identifier.getSymbol()?.getDeclarations().includes(binding) === true),
+  );
 }
+
+/** Where each binding asked about goes: chains that meet follow the same receivers. */
+const handedOn = new WeakMap<Binding, Binding | null>();
 
 /** Where a binding goes when its one and only use is to be handed on. */
 function handedTo(binding: Binding): Binding | null {
+  const known = handedOn.get(binding);
+  if (known !== undefined) return known;
   const uses = usesOf(binding);
   const [onlyUse] = uses;
-  return uses.length === 1 && onlyUse !== undefined ? receiverOf(onlyUse) : null;
+  const receiver = uses.length === 1 && onlyUse !== undefined ? receiverOf(onlyUse) : null;
+  handedOn.set(binding, receiver);
+  return receiver;
 }
 
 /** The functions a value passes through untouched, starting at a binding: `maxChain` at most. */

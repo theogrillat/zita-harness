@@ -36,8 +36,10 @@ export const smallInterfacesScan: CodeScan = {
       .filter(scope.reports)
       .flatMap((parameter) => {
         const members = membersOf(parameter);
+        // Reading the uses costs far more than counting the members: only a large type needs it.
+        if (members.length < limits["interface-members-min"]) return [];
         const read = membersRead(code, parameter);
-        return read !== null && read.size > 0 && members.length >= limits["interface-members-min"] && read.size / members.length <= limits["interface-read-share-max"]
+        return read !== null && read.size > 0 && read.size / members.length <= limits["interface-read-share-max"]
           ? [
               findingAt(code, parameter, {
                 blocking: false,
