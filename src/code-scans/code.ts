@@ -64,7 +64,7 @@ export function isJudged(layout: Layout, path: string): boolean {
 }
 
 /** The declaration a symbol stands for, as one value that holds across programs. */
-function keyOf(symbol: MorphSymbol | undefined): string | undefined {
+export function keyOf(symbol: MorphSymbol | undefined): string | undefined {
   const declaration = symbol?.getDeclarations()[0];
   return declaration === undefined ? undefined : `${declaration.getSourceFile().getFilePath()}:${String(declaration.getStart())}`;
 }
@@ -94,7 +94,10 @@ export function codeOf(files: readonly SourceFile[], base: string, layout: Layou
   const namesWritten = (text: string): Node[] => {
     if (byText.size === 0) {
       for (const identifier of files.flatMap((file) => file.getDescendantsOfKind(SyntaxKind.Identifier))) {
-        byText.set(identifier.getText(), [...(byText.get(identifier.getText()) ?? []), identifier]);
+        const text = identifier.getText();
+        const named = byText.get(text);
+        if (named === undefined) byText.set(text, [identifier]);
+        else named.push(identifier);
       }
     }
     return byText.get(text) ?? [];
