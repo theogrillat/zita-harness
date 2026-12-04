@@ -5,7 +5,7 @@
  * It holds, from zita's folder on the machine, the findings log of every repo
  * zita was used on here, as the log has them (old lines included, with the
  * fields they lack as unknown); zita's check list, so the page can list the
- * checks that never fired; and, for the repo the report is made in, the
+ * checks that ran and never fired, and those that never ran; and, for the repo the report is made in, the
  * history of its `.zita/baseline.json` in git, one point per commit that
  * changed it. What does not depend on the page's filters is worked out here:
  * each line's day, check and developer as the filters read them, each
@@ -21,7 +21,8 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { BASELINE_FILE, parseBaselineText } from "../baseline.ts";
 import { CHECKS } from "../checks.ts";
-import { checkRows, neverFired, noFilter, type CheckRow } from "../findings-counts.ts";
+import { checkRows, noFilter, silentChecks, type CheckRow } from "../findings-counts.ts";
+import { REVIEWER_CORES } from "../reviewer-cores.ts";
 import { readLog, type LogRecord, type LoggedFinding } from "../findings-log.ts";
 import { repoKey, zitaHome } from "../home.ts";
 import { findGitRoot, findZitaDir } from "../locate.ts";
@@ -49,6 +50,8 @@ export interface ReportRun extends Origin {
   /** The size of the change: files and lines. */
   files: number | null;
   lines: number | null;
+  /** The IDs whose check ran; null on a line that does not say. */
+  ran: string[] | null;
   /** How many findings the run logged. */
   findings: number | null;
   commit: string | null;
@@ -145,11 +148,12 @@ export interface ReportData {
   /** The key of the repo it was made in, or null outside a git repo or when zita has no folder for its checkout. */
   here: string | null;
   zones: { id: string; name: string }[];
-  checks: { id: string; name: string; zone: string; skill: string }[];
+  /** `reviewed`: one of zita's reviewers judges it after each edit, which logs nothing when it finds nothing. */
+  checks: { id: string; name: string; zone: string; skill: string; reviewed: boolean }[];
   repos: ReportRepo[];
   baseline: BaselineTrend;
-  /** With no filter: per check, and the checks that never fired. The page counts the same way under its filters. */
-  totals: { checks: CheckRow[]; neverFired: string[] };
+  /** With no filter: per check, and the checks no line names, by whether they ran. The page counts the same way under its filters. */
+  totals: { checks: CheckRow[] } & ReturnType<typeof silentChecks>;
 }
 
 /** A repo as `repo.json` and the log lines name it: its name, and the URL of its `origin` remote (null with none). */
@@ -223,6 +227,7 @@ export function reportRecords(records: readonly LogRecord[]): Pick<ReportRepo, "
           files: record.files ?? null,
           lines: record.lines ?? null,
           findings: record.findings ?? null,
+          ran: record.ran ?? null,
           commit: record.commit ?? null,
           baseline: record.baseline === undefined ? null : { state: record.baseline.state, counts: record.baseline.counts ?? [] },
         });
@@ -375,7 +380,8 @@ export async function buildReport(cwd: string, since: string | null, env: NodeJS
   const gitRoot = await findGitRoot(cwd);
   const here = gitRoot === null ? null : repoKey(gitRoot);
   const { repos, hereKey } = await readRepos(zitaHome(env), here, since);
-  const checks = CHECKS.map((check) => ({ id: check.id, name: check.name, zone: zoneOf(check.id) ?? "", skill: check.skill }));
+  const reviewed = new Set(REVIEWER_CORES.flatMap((core) => core.checks.map((covered) => covered.id)));
+  const checks = CHECKS.map((check) => ({ id: check.id, name: check.name, zone: zoneOf(check.id) ?? "", skill: check.skill, reviewed: reviewed.has(check.id) }));
   const rows = checkRows({ repos }, noFilter());
   return {
     version: REPORT_VERSION,
@@ -386,6 +392,6 @@ export async function buildReport(cwd: string, since: string | null, env: NodeJS
     checks,
     repos,
     baseline: await baselineTrend(cwd, gitRoot, since),
-    totals: { checks: rows, neverFired: neverFired(checks, rows, noFilter()) },
+    totals: { checks: rows, ...silentChecks({ repos, checks }, rows, noFilter()) },
   };
 }

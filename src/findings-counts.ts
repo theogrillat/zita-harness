@@ -183,10 +183,38 @@ export function checkRows(data: Pick<ReportData, "repos">, filter: ReportFilter)
   return rows.toSorted((left, right) => right.findings - left.findings || right.decided - left.decided || String(left.check).localeCompare(String(right.check)));
 }
 
-/** The checks zita defines, in the filter's zone, that no kept line shows a finding of. */
-export function neverFired(checks: readonly { id: string; zone: string }[], rows: readonly CheckRow[], filter: ReportFilter): string[] {
-  const fired = new Set(rows.filter((row) => row.findings > 0).map((row) => row.check));
-  return checks.filter((check) => (filter.zone === null || check.zone === filter.zone) && !fired.has(check.id)).map((check) => check.id);
+/**
+ * The checks zita defines, in the filter's zone, that no kept line names (no
+ * finding, decision or settlement), split by whether they ran:
+ * - `ranNeverFired`: in the `ran` list of some kept run, with how many: the
+ *   check ran and found nothing, so the skill works or the check is broken;
+ * - `neverRan`: in no kept run's `ran`: not applied here, its zone off, or a
+ *   setting or a tool missing;
+ * - `reviewedOnly`: in no kept run's `ran`, but judged by one of zita's
+ *   reviewers after each edit, which logs nothing when it finds nothing: whether
+ *   it ran cannot be told.
+ */
+export function silentChecks(
+  data: Pick<ReportData, "repos" | "checks">,
+  rows: readonly CheckRow[],
+  filter: ReportFilter,
+): { ranNeverFired: { check: string; runs: number }[]; neverRan: string[]; reviewedOnly: string[] } {
+  const ranIn = new Map<string, number>();
+  for (const repo of data.repos)
+    for (const run of repo.runs) {
+      if (run.ran === null || !keeps({ ...filter, zone: null }, repo.key, { ...run, check: null })) continue;
+      for (const check of new Set(run.ran)) ranIn.set(check, (ranIn.get(check) ?? 0) + 1);
+    }
+  const named = new Set(rows.map((row) => row.check));
+  const silent = data.checks.filter((check) => (filter.zone === null || check.zone === filter.zone) && !named.has(check.id));
+  return {
+    ranNeverFired: silent.flatMap((check) => {
+      const runs = ranIn.get(check.id) ?? 0;
+      return runs > 0 ? [{ check: check.id, runs }] : [];
+    }),
+    neverRan: silent.filter((check) => !ranIn.has(check.id) && !check.reviewed).map((check) => check.id),
+    reviewedOnly: silent.filter((check) => !ranIn.has(check.id) && check.reviewed).map((check) => check.id),
+  };
 }
 
 /** The checks most often overruled: by share, then by how many, among those with a decided finding. */
@@ -259,4 +287,4 @@ export function trendPoints(data: Pick<ReportData, "baseline">, filter: ReportFi
 }
 
 /** The functions the report's page carries, in its own script, to count under its filters. */
-export const REPORT_COUNTING = [counts, noFilter, notKnown, zoneOfCheck, keeps, overruledShare, checkRows, neverFired, mostOverruled, gateRows, trendPoints] as const;
+export const REPORT_COUNTING = [counts, noFilter, notKnown, zoneOfCheck, keeps, overruledShare, checkRows, silentChecks, mostOverruled, gateRows, trendPoints] as const;

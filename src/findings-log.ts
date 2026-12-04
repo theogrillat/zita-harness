@@ -46,6 +46,8 @@ const RunSchema = z.object({
   files: maybe(z.number()),
   lines: maybe(z.number()),
   findings: maybe(z.number()),
+  /** The IDs whose check ran. */
+  ran: maybe(z.array(z.string())),
   baseline: maybe(LoggedBaselineSchema),
   ...WHERE,
 });
