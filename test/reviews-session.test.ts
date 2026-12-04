@@ -1,6 +1,7 @@
 import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { zitaWith } from "../src/index.ts";
 import { coreText, REVIEWER_CORES, type ReviewerCore } from "../src/reviewer-cores.ts";
@@ -525,16 +526,18 @@ describe("reviewers from .zita/", () => {
   });
 });
 
-/** The decision lines in the findings log of the checkout at `root`. */
-const decisionsLogged = (root: string): Record<string, unknown>[] => {
+/** The lines of one type in the findings log of the checkout at `root`. */
+const logged = (root: string, type: string): Record<string, unknown>[] => {
   const log = join(repoHome(root), "findings.jsonl");
   if (!existsSync(log)) return [];
   return readFileSync(log, "utf8")
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line) as Record<string, unknown>)
-    .filter((record) => record["type"] === "decision");
+    .filter((record) => record["type"] === type);
 };
+/** The decision lines in the findings log of the checkout at `root`. */
+const decisionsLogged = (root: string) => logged(root, "decision");
 
 /** A rule for DAT-6 that flags every cast but `as const`, in domain code. */
 const castRule = `id: no-blind-casts
@@ -1021,15 +1024,32 @@ describe("blocking checks: fix or dispute", () => {
     expect(status).toContain("Open disputes in this session: 0");
   });
 
-  test("each decision goes to the findings log with its check, its source and its reason; a reviewer's counts only under an ID it covers", async () => {
+  test("each decision and settlement goes to the findings log with its check, its source, its reason and where it comes from; a reviewer's counts only under an ID it covers", async () => {
     const model = fakeModel(makeDir("zita-model-"), [
       { ...finding, title: "DAT-5 Null read" },
       { ...finding, line: 1, quote: "const user", title: "FEA-1 Reaches into a feature" },
     ]);
     process.argv[1] = model.script;
     const root = repo();
+    // A branch with one commit, a configured identity, and a remote whose URL holds a password.
+    const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
+    git("config", "user.name", "Ada Lovelace");
+    git("config", "user.email", "ada@example.com");
+    git("remote", "add", "origin", "https://ada:s3cret@example.com/team/app.git");
+    git("checkout", "-qb", "feature/login");
+    git("commit", "-q", "--allow-empty", "--no-verify", "-m", "start");
+    const commit = git("rev-parse", "HEAD");
+    const provenance = {
+      branch: "feature/login",
+      commit,
+      base: commit,
+      repo: { name: basename(root), url: "https://example.com/team/app.git" },
+      developer: { name: "Ada Lovelace", email: "ada@example.com" },
+    };
     const pi = session(root, [], [nulls]);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    // From the session's start, zita's folder for the repo names it.
+    expect(JSON.parse(readFileSync(join(repoHome(root), "repo.json"), "utf8"))).toEqual({ ...provenance.repo, path: root });
     write(root, "src/user.ts", "const user = input as User;\nconsole.log(user.name);\n");
     await writeChecked(pi, "src/user.ts", 3);
     const ids = () => [...pi.sent.map((message) => message.content).join("\n").matchAll(/- ([0-9a-f]+) src\/user\.ts:\d+ (\S+)/g)];
@@ -1044,12 +1064,19 @@ describe("blocking checks: fix or dispute", () => {
     // A refused decision is not logged.
     await decide.execute("c4", { findingId: idOf("DAT-6"), decision: "accept", reason: "again" });
 
+    // A person settles the dispute in the session.
+    await pi.command("disputes");
+    const id = /^([0-9a-f]{8}) {2}OPEN /m.exec(pi.notifications.at(-1)!.message)![1]!;
+    await pi.command(`disputes waive ${id} parsed upstream`);
+
     expect(decisionsLogged(root)).toEqual([
-      { type: "decision", time: expect.any(String), stage: "edit", source: "reviewer", check: "DAT-5", by: "nulls", blocking: false, decision: "reject", reason: "user is never null here", title: "DAT-5 Null read", file: "src/user.ts", line: 2 },
+      { type: "decision", time: expect.any(String), ...provenance, stage: "edit", source: "reviewer", check: "DAT-5", by: "nulls", blocking: false, decision: "reject", reason: "user is never null here", title: "DAT-5 Null read", file: "src/user.ts", line: 2 },
       // FEA-1 is not an ID the reviewer covers: it counts under no check.
-      { type: "decision", time: expect.any(String), stage: "edit", source: "reviewer", check: null, by: "nulls", blocking: false, decision: "accept", reason: "moving it", title: "FEA-1 Reaches into a feature", file: "src/user.ts", line: 1 },
-      { type: "decision", time: expect.any(String), stage: "edit", source: "rule", check: "DAT-6", by: "no-blind-casts", blocking: true, decision: "dispute", reason: "input is already parsed", title: "DAT-6 No blind casts", file: "src/user.ts", line: 1 },
+      { type: "decision", time: expect.any(String), ...provenance, stage: "edit", source: "reviewer", check: null, by: "nulls", blocking: false, decision: "accept", reason: "moving it", title: "FEA-1 Reaches into a feature", file: "src/user.ts", line: 1 },
+      { type: "decision", time: expect.any(String), ...provenance, stage: "edit", source: "rule", check: "DAT-6", by: "no-blind-casts", blocking: true, decision: "dispute", reason: "input is already parsed", title: "DAT-6 No blind casts", file: "src/user.ts", line: 1 },
     ]);
+    expect(logged(root, "settlement")).toEqual([expect.objectContaining({ ...provenance, check: "DAT-6", state: "waived", settledBy: "person", reason: "parsed upstream" })]);
+    expect(readFileSync(join(repoHome(root), "findings.jsonl"), "utf8")).not.toContain("s3cret");
   });
 
   test("a reviewer's finding is accepted or rejected by default, and blocks when the repo makes one of its IDs blocking", async () => {

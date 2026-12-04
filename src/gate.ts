@@ -20,6 +20,7 @@ import { describeStatus, resolveStatus } from "./status.ts";
 import { checkChange } from "./turn-end/check-change.ts";
 import { showFinding, type CheckFinding } from "./turn-end/findings.ts";
 import { logRun } from "./turn-end/log.ts";
+import { logProvenance } from "./turn-end/provenance.ts";
 import { describeNoBaseline, describeSorted } from "./turn-end/ratchet.ts";
 import type { Stage } from "./turn-end/run.ts";
 
@@ -62,6 +63,7 @@ export async function checkStage(stage: HookStage, dir: string, { out, err }: Ou
   const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir, zoneSessions });
   if (checked === null) return 0;
   const { run, size } = checked;
+  const provenance = await logProvenance(status.gitRoot, stateDir);
   // A check that cannot run here is said, never silently skipped.
   if (run.unavailable.length > 0)
     out([`zita: ${plural(run.unavailable.length, "check")} did not run at this ${stage}:`, ...run.unavailable.map((off) => `- ${off.check}: ${off.reason}`)].join("\n"));
@@ -70,11 +72,11 @@ export async function checkStage(stage: HookStage, dir: string, { out, err }: Ou
   const blocking = run.findings.filter((finding) => finding.blocking);
   const others = run.findings.filter((finding) => !finding.blocking);
   if (blocking.length === 0) {
-    await logRun(stateDir, { stage, size, run, outcome: others.length > 0 ? "recorded" : "clean" });
+    await logRun(stateDir, provenance, { stage, size, run, outcome: others.length > 0 ? "recorded" : "clean" });
     if (others.length > 0) out([`zita: the ${stage} checks passed, with ${plural(others.length, "note")}:`, ...list(others)].join("\n"));
     return 0;
   }
-  await logRun(stateDir, { stage, size, run, outcome: "blocked" });
+  await logRun(stateDir, provenance, { stage, size, run, outcome: "blocked" });
   const noBaseline = describeNoBaseline(run.baseline);
   err(
     [

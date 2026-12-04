@@ -2,6 +2,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Settler, Verdict } from "./disputes.ts";
 import type { CheckFinding, CodeSource } from "./findings.ts";
+import type { Provenance } from "./provenance.ts";
 import { loggedBaseline } from "./ratchet.ts";
 import type { CheckRun, Stage } from "./run.ts";
 
@@ -47,9 +48,10 @@ export interface LoggedDecision {
 /**
  * Appends the agent's decision on one finding to the findings log in `dir`, so
  * the summary can count rejections and disputes per check, with their reasons.
+ * Like every line, it says where it comes from (`provenance`).
  */
-export async function logDecision(dir: string, entry: LoggedDecision, time = new Date()): Promise<void> {
-  const record = { type: "decision", time: time.toISOString(), ...entry };
+export async function logDecision(dir: string, provenance: Provenance, entry: LoggedDecision, time = new Date()): Promise<void> {
+  const record = { type: "decision", time: time.toISOString(), ...provenance, ...entry };
   await mkdir(dir, { recursive: true });
   await appendFile(join(dir, FINDINGS_LOG), `${JSON.stringify(record)}\n`);
 }
@@ -69,9 +71,9 @@ export interface LoggedSettlement {
 }
 
 /** Appends a dispute's settlement to the findings log in `dir`, so the summary can count waived and upheld per check. */
-export async function logSettlement(dir: string, entry: LoggedSettlement, time = new Date()): Promise<void> {
+export async function logSettlement(dir: string, provenance: Provenance, entry: LoggedSettlement, time = new Date()): Promise<void> {
   await mkdir(dir, { recursive: true });
-  await appendFile(join(dir, FINDINGS_LOG), `${JSON.stringify({ type: "settlement", time: time.toISOString(), ...entry })}\n`);
+  await appendFile(join(dir, FINDINGS_LOG), `${JSON.stringify({ type: "settlement", time: time.toISOString(), ...provenance, ...entry })}\n`);
 }
 
 /**
@@ -79,15 +81,17 @@ export async function logSettlement(dir: string, entry: LoggedSettlement, time =
  * can be computed, then a line per finding. The run's line says what the
  * baseline did: per check, how many findings are old, new and drift. Old
  * findings, drift and the findings of a stale or unrecorded check get no line
- * of their own. Lives on the machine, never in the repo.
+ * of their own. Every line says where it comes from (`provenance`), read once for
+ * the run. Lives on the machine, never in the repo.
  */
-export async function logRun(dir: string, entry: LoggedRun, time = new Date()): Promise<void> {
+export async function logRun(dir: string, provenance: Provenance, entry: LoggedRun, time = new Date()): Promise<void> {
   const stamp = time.toISOString();
   const findings = entry.run.findings;
   const records = [
     {
       type: "run",
       time: stamp,
+      ...provenance,
       stage: entry.stage,
       ...entry.size,
       outcome: entry.outcome,
@@ -100,7 +104,7 @@ export async function logRun(dir: string, entry: LoggedRun, time = new Date()): 
       ...(entry.run.baseline === undefined ? {} : { baseline: loggedBaseline(entry.run.baseline) }),
       findings: findings.length,
     },
-    ...findings.map((finding: CheckFinding) => ({ type: "finding", time: stamp, stage: entry.stage, ...finding })),
+    ...findings.map((finding: CheckFinding) => ({ type: "finding", time: stamp, ...provenance, stage: entry.stage, ...finding })),
   ];
   await mkdir(dir, { recursive: true });
   await appendFile(join(dir, FINDINGS_LOG), records.map((record) => `${JSON.stringify(record)}\n`).join(""));
