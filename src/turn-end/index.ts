@@ -20,6 +20,7 @@
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { baseRunStatus, type BaseRunEvent } from "./base-run-progress.ts";
 import { checkChange } from "./check-change.ts";
 import { keyOf, putToAgent } from "./disputes.ts";
 import { describeDispute, formatFinding, showFinding, type CheckFinding } from "./findings.ts";
@@ -131,6 +132,18 @@ function show(ctx: ExtensionContext, message: string, level: "info" | "warning")
   else process.stdout.write(`${message}\n`);
 }
 
+/** The status line a run on the base commit keeps while it runs. */
+const BASE_RUN_STATUS = "zita-base-run";
+
+/** Shows a run on the base commit on pi's status line, step by step, and clears it when the run is over. */
+function baseRunShown(ctx: ExtensionContext): (event: BaseRunEvent) => void {
+  const status = baseRunStatus();
+  return (event) => {
+    const line = status(event);
+    if (line !== undefined && ctx.hasUI) ctx.ui.setStatus(BASE_RUN_STATUS, line ?? undefined);
+  };
+}
+
 export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: DecisionDesk): void {
   /** The last run of this session: one send-back per change. */
   let last: TurnEndRun | null = null;
@@ -148,6 +161,7 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
       types: setup.typeCheck(),
       court: setup.court(ctx),
       zoneSessions: setup.zoneSessions(),
+      tellBaseRun: baseRunShown(ctx),
     });
     if (checked === null) return undefined;
     const { size, fingerprint } = checked;

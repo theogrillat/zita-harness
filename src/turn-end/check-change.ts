@@ -1,4 +1,5 @@
 import { baseRunner } from "./base-run.ts";
+import type { BaseRunEvent } from "./base-run-progress.ts";
 import { changeSize } from "./checks/ctx-1-change-size.ts";
 import { codeCheckIds, loadCodeChecks, runCodeChecks } from "./code-checks.ts";
 import { withDisputes } from "./disputes.ts";
@@ -131,6 +132,8 @@ export interface StageContext {
   zoneSessions?: readonly ZoneSession[] | undefined;
   /** What the checks find on the base commit, for the baseline to tell drift from new. A gate runs them on a copy of that commit. */
   atBase?: BaseRunner | undefined;
+  /** Told what a run on a copy of the base commit does, while it runs: shown to the developer. */
+  tellBaseRun?: ((event: BaseRunEvent) => void) | undefined;
 }
 
 /**
@@ -270,7 +273,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const sort = async (held: Baseline): Promise<CheckRun> => {
     const definitions = await readDefinitions(zitaDir);
     const fingerprint = (check: string) => definitionOf(check, definitions);
-    const atBase = context.atBase ?? baseRunner({ gitRoot, zitaDir, stateDir, commit: () => baseCommit(gitRoot), fingerprint });
+    const atBase = context.atBase ?? baseRunner({ gitRoot, zitaDir, stateDir, commit: () => baseCommit(gitRoot), fingerprint, tell: context.tellBaseRun });
     const sorted = await sortByBaseline(found, { baseline: held, fingerprint, repo: change, atBase });
     return { ...sorted, findings: capped(sorted.findings) };
   };

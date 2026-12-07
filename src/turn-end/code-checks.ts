@@ -24,7 +24,7 @@ import type { RoleMap } from "../roles.ts";
 import { typeScriptOff } from "../code-scans/stack.ts";
 import { isLockfile, manifestsOf, readStack, STACK_FILE, typedProjects, type Stack, type TypedProject } from "../stack.ts";
 import { isTypeScriptFile, TYPE_CHECK, TypeCheck } from "../type-check.ts";
-import { SILENT, type Progress } from "../progress.ts";
+import { PHASES, SILENT, type Phase, type Progress } from "../progress.ts";
 import type { Thresholds } from "../thresholds.ts";
 import { locateTypeCommands, runTypeCommand, typeCheckReach, typeCommandsSkipped, type LocatedTypeCommand } from "../type-command.ts";
 
@@ -289,6 +289,21 @@ async function typeFindings(repo: Repo, { roles, projects, given, limit, stack }
   }
 }
 
+/** Whether the type check reads anything: TypeScript, or a project's ready command. */
+function typeCheckRuns(checks: CodeChecks): boolean {
+  if (checks.types.kind !== "applied") return false;
+  return checks.types.typescript.kind === "on" || checks.types.commands.some((command) => command.kind === "ready");
+}
+
+/** The phases `runCodeChecks` goes through with `checks`, in order. */
+export function codeCheckPhases(checks: CodeChecks): Phase[] {
+  return [
+    ...(checks.rules.length > 0 ? [PHASES.rules] : []),
+    ...(checks.lint.length > 0 ? [PHASES.lint] : []),
+    ...(typeCheckRuns(checks) ? [PHASES.types] : []),
+  ];
+}
+
 /** A source that crashed: a blocking finding per check ID it would have run, saying it did not run. */
 function failed(source: CodeSource, ids: readonly string[], error: unknown): CheckFinding[] {
   const reason = error instanceof Error ? error.message : String(error);
@@ -313,13 +328,18 @@ export async function runCodeChecks(repo: Repo, roles: RoleMap, checks: CodeChec
   };
   // Each a step: one that fails says it did not run, and its findings say so too.
   const count = (found: readonly CheckFinding[]) => found.length;
-  if (checks.rules.length > 0)
+  if (checks.rules.length > 0) {
+    progress.phase?.(PHASES.rules);
     await guard("rule", checks.rules.map((rule) => rule.check.id), () => progress.step("the rules", async () => ruleFindings(repo, roles, checks.rules, ran, limit), count));
-  if (checks.lint.length > 0)
+  }
+  if (checks.lint.length > 0) {
+    progress.phase?.(PHASES.lint);
     await guard("lint", checks.lint.map((rule) => rule.check.id), () => progress.step("lint", () => lintFindings(repo, roles, checks, ran, limit), count));
+  }
   const unavailable = unavailableLint(repo, roles, checks.lintOff);
   if (checks.types.kind === "applied") {
     const { typescript, commands } = checks.types;
+    if (typeCheckRuns(checks)) progress.phase?.(PHASES.types);
     if (typescript.kind === "on")
       await guard("types", [TYPE_CHECK.id], () => typeFindings(repo, { roles, projects: typescript.projects, given: types, limit, stack: checks.stack }, ran, progress));
     // With no project read as TypeScript, the type check says so when the change touched a file it would have read.
