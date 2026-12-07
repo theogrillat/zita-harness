@@ -898,6 +898,31 @@ describe("PRD-17 security findings", () => {
     const gone = await runChecks(repo, fakeTools({ roles: pigenMap(), applied: ["PRD-17"], env: { PATH: bin, ZITA_HOME: home, ZITA_OPENGREP_RULES: join(home, "gone.yaml") } }), checksOf("PRD-17"));
     expect(gone.unavailable).toEqual([{ check: "PRD-17", reason: expect.stringMatching(/^opengrep rule pack is not on this machine\./) }]);
   });
+
+  /** opengrep's arguments on each of three turn ends: `.semgrepignore` at the repo's top, then a file of a project, change. */
+  async function scansOverThreeTurns(gitRoot?: string): Promise<string[][]> {
+    const bin = makeDir("zita-bin-");
+    chmodSync(write(bin, "opengrep", "#!/bin/sh\n"), 0o755);
+    const home = makeDir("zita-home-");
+    write(home, "rules/opengrep.yaml", "rules: []\n");
+    const tools = fakeTools({ roles: pigenMap(), ...(gitRoot === undefined ? {} : { gitRoot }), applied: ["PRD-17"], env: { PATH: bin, ZITA_HOME: home }, exec: () => ({ stdout: '{"results":[]}' }) });
+    for (const head of [
+      { ".semgrepignore": "dist", "packages/a.ts": "x" },
+      { ".semgrepignore": "dist\nbuild", "packages/a.ts": "x" },
+      { ".semgrepignore": "dist\nbuild", "packages/a.ts": "y" },
+    ]) {
+      await runChecks(fakeRepo({ head }), tools, checksOf("PRD-17"));
+    }
+    return tools.calls.map((call) => call.args.filter((arg) => arg.startsWith("--include")));
+  }
+
+  test("scans the whole tree again when the repo's own .semgrepignore changes, though it sits outside every project", async () => {
+    expect(await scansOverThreeTurns()).toEqual([[], [], ["--include=/packages/a.ts"]]);
+  });
+
+  test("scans the whole tree every time when .zita/ sits below the git root", async () => {
+    expect(await scansOverThreeTurns(makeDir("zita-git-root-"))).toEqual([[], [], []]);
+  });
 });
 
 describe("the tool-backed checks", () => {

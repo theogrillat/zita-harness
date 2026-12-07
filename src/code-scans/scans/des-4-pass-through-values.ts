@@ -55,7 +55,7 @@ function usesOf(binding: Binding): Node[] {
   );
 }
 
-/** Where each binding asked about goes: chains that meet follow the same receivers. */
+/** Where each binding asked about goes: chains that meet follow the same receivers. Keyed by the binding's node, so it goes with its program. */
 const handedOn = new WeakMap<Binding, Binding | null>();
 
 /** Where a binding goes when its one and only use is to be handed on. */
