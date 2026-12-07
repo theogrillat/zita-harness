@@ -70,7 +70,16 @@ function withOverrides(run: CheckRun, overrides: BlockingOverrides): CheckRun {
  */
 export function withoutUnread(repo: Repo, roles: RoleMap): Repo {
   if (roles.unread.length === 0) return repo;
-  const read = (file: { path: string }) => !isUnread(roles, file.path);
+  // A change read against the empty tree has a line for every line of the repo: ask once per path.
+  const unread = new Map<string, boolean>();
+  const read = ({ path }: { path: string }) => {
+    let answer = unread.get(path);
+    if (answer === undefined) {
+      answer = isUnread(roles, path);
+      unread.set(path, answer);
+    }
+    return !answer;
+  };
   return {
     files: repo.files,
     filesAtBase: repo.filesAtBase,
