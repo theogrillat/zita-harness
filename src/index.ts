@@ -160,7 +160,7 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       const refusal = refusalForCall(event.input, ctx.cwd);
       if (refusal !== null) return { block: true, reason: refusalMessage(refusal, ctx.cwd) };
       const status = await resolveStatus(ctx.cwd);
-      const closed = status.state === "active" ? closedRefusalForCall(event.input, ctx.cwd, closedList(status.zitaDir, status.config.closed)) : null;
+      const closed = status.state === "active" ? closedRefusalForCall(event.input, ctx.cwd, closedList(status.zitaDir, status.config)) : null;
       if (closed !== null) return { block: true, reason: closedRefusalMessage(closed, ctx.cwd) };
     }
     // Opening `.zita/` for an alignment opens nothing else: the hooks stay closed.
@@ -189,7 +189,7 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
   pi.on("before_agent_start", async (event, ctx) => {
     const status = await resolveStatus(ctx.cwd);
     const notice =
-      status.state === "active" && !open.has(sessionOf(ctx)) ? closedNotice(closedList(status.zitaDir, status.config.closed)) : null;
+      status.state === "active" && !open.has(sessionOf(ctx)) ? closedNotice(closedList(status.zitaDir, status.config)) : null;
     const sections = (event.systemPromptOptions as Partial<typeof event.systemPromptOptions> | undefined)?.sections;
     if (sections !== undefined) {
       if (notice === null) delete sections[CLOSED_SECTION];
@@ -332,7 +332,7 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
     const recordable = recordableIds(manifest.applied, await loadCodeChecks(status.zitaDir, roles, manifest.applied, definitions.thresholds));
     const baselineLines = describeBaseline(baseline, (check) => fingerprintOf(check, definitions), recordable);
     const hooks = describeHooks(await readHooks(ctx.cwd), CLI_FILE);
-    const list = closedList(status.zitaDir, status.config.closed);
+    const list = closedList(status.zitaDir, status.config);
     const closed = describeClosed(list, await listRepoFiles(list.base));
     const flagged = report.flagged || hooks.flagged || closed.flagged || baselineWarning(baseline) !== null;
     say(ctx, `${report.text}\n\n${baselineLines.join("\n")}\n\n${closed.text}\n\n${hooks.text}`, flagged ? "warning" : "info");
@@ -619,7 +619,7 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[], zones: Se
       if (hooks !== null) say(ctx, hooks, "warning");
       const stack = stackWarning(await readStack(status.zitaDir, await readRoleMap(status.zitaDir)));
       if (stack !== null) say(ctx, stack, "warning");
-      const closed = closedWarning(closedList(status.zitaDir, status.config.closed));
+      const closed = closedWarning(closedList(status.zitaDir, status.config));
       if (closed !== null) say(ctx, closed, "warning");
     }
     const on = status.state === "active";
