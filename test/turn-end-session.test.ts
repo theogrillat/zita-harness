@@ -75,6 +75,8 @@ function session(cwd: string) {
     },
     registerShortcut: () => undefined,
     registerMessageRenderer: () => undefined,
+    registerEntryRenderer: () => undefined,
+    registerToolRenderer: () => undefined,
     getActiveTools: () => activeTools,
     setActiveTools: (names: string[]) => {
       activeTools = names;
@@ -553,6 +555,8 @@ describe("checks when a turn ends", () => {
     // Each decision is the same card as a per-edit finding's.
     const cards = pi.sent.filter((sent) => sent.customType === "zita-decision");
     expect(cards).toHaveLength(2);
+    // A turn-end finding has no card of its own, so its decision is shown as one.
+    expect(cards.map((card) => card.display)).toEqual([true, true]);
     expect(cards.map((card) => card.details)).toEqual([
       expect.objectContaining({ title: "CTX-1 · 1 lines changed in 1 files", file: "", line: 0, decision: "reject", reviewer: "turn-end check" }),
       expect.objectContaining({ file: "src/clock.ts", line: 1, decision: "dispute", reviewer: "turn-end check" }),

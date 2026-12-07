@@ -378,6 +378,8 @@ async function setup(
         transcript.push(entry);
         return;
       }
+      // A finding's card, for the developer: the session tests cover it.
+      if (customType === "zita-finding") return;
       entryAttempts += 1;
       if (entryError !== undefined) throw entryError;
       if (customType !== "zita-review")
