@@ -1,5 +1,5 @@
 import path from "node:path";
-import { minimatch } from "minimatch";
+import { Minimatch } from "minimatch";
 
 /** How zita matches a path against a glob: dotfiles match, and `!` or `#` mean nothing special. */
 export const MATCH_OPTIONS = { dot: true, nonegate: true, nocomment: true } as const;
@@ -53,6 +53,28 @@ export function normalizeRelative(file: string): string | null {
   return normalized === "." || normalized === ".." || normalized.startsWith("../") ? null : normalized;
 }
 
+/** How many compiled globs `compiled` keeps; the oldest goes first past it. A repo's lists hold far fewer. */
+const COMPILED_LIMIT = 1000;
+
+/**
+ * Each glob compiled once, by pattern: compiling builds a regex, and a
+ * check matches the same few patterns against thousands of paths. The
+ * options never change, so the pattern is the whole key.
+ */
+const compiled = new Map<string, Minimatch>();
+
+function compiledGlob(pattern: string): Minimatch {
+  const known = compiled.get(pattern);
+  if (known !== undefined) return known;
+  const glob = new Minimatch(pattern, MATCH_OPTIONS);
+  if (compiled.size >= COMPILED_LIMIT) {
+    const oldest = compiled.keys().next();
+    if (oldest.done !== true) compiled.delete(oldest.value);
+  }
+  compiled.set(pattern, glob);
+  return glob;
+}
+
 export function matchesGlob(file: string, pattern: string): boolean {
-  return minimatch(file, pattern, MATCH_OPTIONS);
+  return compiledGlob(pattern).match(file);
 }
