@@ -114,12 +114,13 @@ export async function baselinePhases(zitaDir: string, ids: ReadonlySet<string>):
  * and that a baseline records. Every finding is kept: no cap per file.
  * `progress` is told of each step: each check, each of the repo's commands,
  * the code scans, the rules and lint, and each type check; and of each
- * phase as it begins, as `baselinePhases` lists them.
+ * phase as it begins, after the list of them all.
  */
 export async function runBaselineChecks({ gitRoot, zitaDir, stateDir }: BaselinePlace, ids: ReadonlySet<string>, progress: Progress = SILENT): Promise<BaselineRun> {
   const { definitions, applied, code } = await readRun(zitaDir, ids);
   const { roles, settings, thresholds } = definitions;
   const phases = phasesOf(applied, code);
+  progress.plan?.(phases);
   const recordable = new Set(recordableIds(applied, code));
   const notRecorded: NotRecorded[] = [...applied]
     .filter((id) => !recordable.has(id))

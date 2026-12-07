@@ -25,6 +25,8 @@ export interface Progress {
    * the run on the base commit listens; `zita baseline` says each step alone.
    */
   phase?(name: Phase): void;
+  /** Says, before the first phase, which phases the run goes through, in order. */
+  plan?(phases: Phase[]): void;
 }
 
 /**
@@ -39,9 +41,10 @@ export const PHASES = {
   lint: "lint",
   types: "the type check",
 } as const;
+/** One phase of a run over the whole repo, by what a person reads. */
 export type Phase = (typeof PHASES)[keyof typeof PHASES];
 
-/** A run that says nothing: every gate's, and a baseline asked to be quiet. */
+/** A run that says nothing: a gate's own checks, and a baseline asked to be quiet. */
 export const SILENT: Progress = { step: (_name, work) => work() };
 
 const MINUTE_MS = 60_000;
