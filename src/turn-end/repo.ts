@@ -31,3 +31,29 @@ export interface Repo {
   read(path: string): string | null;
   readAtBase(path: string): string | null;
 }
+
+const EMPTY: ReadonlySet<number> = new Set();
+
+/** The added lines of each change, by file: a change never changes, and its entry goes with it. */
+const grouped = new WeakMap<Repo, ReadonlyMap<string, ReadonlySet<number>>>();
+
+/**
+ * The line numbers the change added in `path`. Read against the empty tree,
+ * every line of the repo is added: the lines are grouped by file once per
+ * change, so asking for one file's lines does not go through every line of
+ * the repo.
+ */
+export function addedLinesIn(repo: Repo, path: string): ReadonlySet<number> {
+  let byPath = grouped.get(repo);
+  if (byPath === undefined) {
+    const lines = new Map<string, Set<number>>();
+    for (const { path: file, line } of repo.addedLines) {
+      const known = lines.get(file);
+      if (known === undefined) lines.set(file, new Set([line]));
+      else known.add(line);
+    }
+    byPath = lines;
+    grouped.set(repo, byPath);
+  }
+  return byPath.get(path) ?? EMPTY;
+}
