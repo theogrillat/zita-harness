@@ -8,7 +8,7 @@
  */
 import { mkdtemp, readFile } from "node:fs/promises";
 import { join, posix, resolve } from "node:path";
-import { CHANGED_ABSOLUTE_PLACEHOLDER, CHANGED_PLACEHOLDER, CHANGED_PLACEHOLDERS, JUNIT_PLACEHOLDER, LCOV_PLACEHOLDER, notSet, REPORTS_PLACEHOLDER, STACK_FILE, type ProjectTests, type Stack } from "../stack.ts";
+import { CHANGED_ABSOLUTE_PLACEHOLDER, CHANGED_PLACEHOLDER, isChangedPlaceholder, JUNIT_PLACEHOLDER, LCOV_PLACEHOLDER, notSet, REPORTS_PLACEHOLDER, STACK_FILE, type ProjectTests, type Stack } from "../stack.ts";
 import { locateCommandProgram, type ToolRun } from "../tools.ts";
 import { TOOL_MISSING, type Off } from "./findings.ts";
 import type { Layout } from "./layout.ts";
@@ -141,7 +141,7 @@ export async function runProject(
   const args = commandAt(project.tests, options.stage);
   if (args === null) return null;
   const changed = changedUnder(project, options.repo, options.layout);
-  if (args.some((arg) => (CHANGED_PLACEHOLDERS as readonly string[]).includes(arg)) && changed.length === 0) return null;
+  if (args.some(isChangedPlaceholder) && changed.length === 0) return null;
   // A copy of the tree holds only what git lists: a program in an ignored folder (a virtual environment, say) is found in the working tree.
   let program = await locateProgram(options.base, project, args, tools.env);
   if ("missing" in program && options.base !== tools.base) program = await locateProgram(tools.base, project, args, tools.env);

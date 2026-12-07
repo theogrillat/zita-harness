@@ -166,7 +166,7 @@ export const JUNIT_PLACEHOLDER = "{junit}";
 export const LCOV_PLACEHOLDER = "{lcov}";
 /** The changed files under the project's root that play a role, one argument each, relative to that root. */
 export const CHANGED_PLACEHOLDER = "{changed}";
-/** The same files as absolute paths: for a runner whose own root is not the project's (a `--root` or `--config` that moves it). */
+/** The same files as absolute paths: for a command that moves the runner's root away from the project's (a `--root` or `--config` that points elsewhere). */
 export const CHANGED_ABSOLUTE_PLACEHOLDER = "{changedAbsolute}";
 /** The placeholders that stand for the changed files: each a whole argument, and only in `related`. */
 export const CHANGED_PLACEHOLDERS = [CHANGED_PLACEHOLDER, CHANGED_ABSOLUTE_PLACEHOLDER] as const;
@@ -174,7 +174,7 @@ export const CHANGED_PLACEHOLDERS = [CHANGED_PLACEHOLDER, CHANGED_ABSOLUTE_PLACE
 const PLACEHOLDERS = [REPORTS_PLACEHOLDER, JUNIT_PLACEHOLDER, LCOV_PLACEHOLDER, ...CHANGED_PLACEHOLDERS];
 
 /** Whether an argument is one placeholder of the changed files. */
-const isChanged = (arg: string) => (CHANGED_PLACEHOLDERS as readonly string[]).includes(arg);
+export const isChangedPlaceholder = (arg: string) => (CHANGED_PLACEHOLDERS as readonly string[]).includes(arg);
 
 /** A program and its arguments, run with no shell from the project's root. */
 const Command = z
@@ -197,7 +197,11 @@ const TestsSchema = z.strictObject({
       if (args.includes(placeholder)) context.addIssue({ code: "custom", message: `the full suite takes no ${placeholder}: put that in related` });
   }),
   /** The tests the changed files affect. With it, the tests run at turn end and push; without it, only the full suite, at push. */
-  related: Command.refine((args) => args.some(isChanged), { message: `related must take the changed files, ${CHANGED_PLACEHOLDERS.join(" or ")}` }).optional(),
+  related: Command.refine((args) => args.some(isChangedPlaceholder), { message: `related must take the changed files, ${CHANGED_PLACEHOLDERS.join(" or ")}` })
+    .refine((args) => CHANGED_PLACEHOLDERS.some((placeholder) => !args.includes(placeholder)), {
+      message: `related takes ${CHANGED_PLACEHOLDERS.join(" or ")}, not both: each stands for the same files`,
+    })
+    .optional(),
   /** The arguments that run the tests in a random order, added when TST-20 is applied and on TST-21's reruns. */
   shuffle: z
     .array(z.string().min(1))
