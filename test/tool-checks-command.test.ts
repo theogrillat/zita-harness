@@ -90,6 +90,38 @@ describe("the affected tests, with the repo's own vitest", () => {
   });
 });
 
+describe("the affected tests, with a runner rooted above the project's root", () => {
+  /** A repo whose project is rooted at `src/`, and runs vitest from there with `--root ..`: the runner resolves paths from the repo's root. */
+  function rootedAboveRepo(changed: string): string {
+    const vitest = (...args: string[]) => ["../node_modules/.bin/vitest", ...args, "--root", "..", "--reporter=junit", "--outputFile.junit={junit}"];
+    const root = zitaRepo(["BLD-2"], {
+      ".gitignore": "node_modules\n",
+      "package.json": JSON.stringify({ type: "module", devDependencies: { vitest: "*" } }),
+      ".zita/roles.json": JSON.stringify({
+        projects: [{ name: "app", root: "src", roles: { domain: { include: ["**/*.ts"], exclude: ["**/*.test.ts"] }, test: { include: ["**/*.test.ts"] } } }],
+      }),
+      ".zita/stack.json": JSON.stringify({
+        version: 1,
+        projects: { app: { tests: { command: vitest("run"), related: vitest("related", "--run", changed, "--passWithNoTests") } } },
+        files: { lockfiles: [] },
+      }),
+      "src/clock.ts": "export function tick(): number {\n  return 1;\n}\n",
+      "src/clock.test.ts": 'import { expect, test } from "vitest";\nimport { tick } from "./clock.ts";\n\ntest("ticks", () => {\n  expect(tick()).toBe(1);\n});\n',
+    });
+    symlinkSync(join(ZITA, "node_modules"), join(root, "node_modules"));
+    write(root, "src/clock.ts", "export function tick(): number {\n  return 2;\n}\n");
+    return root;
+  }
+  const failed = async (root: string) =>
+    (await checkChange(root, join(root, ".zita"), "turn-end", { stateDir: makeDir("zita-state-") }))!.run.findings.filter((found) => found.check === "BLD-2");
+
+  test("{changedAbsolute} finds the test a change breaks at turn end, where {changed} finds none", async () => {
+    expect(await failed(rootedAboveRepo("{changedAbsolute}"))).toEqual([expect.objectContaining({ blocking: true, message: expect.stringContaining("test failed: ticks") })]);
+    // Paths from the project's root do not resolve from the runner's: it runs no test, and says nothing.
+    expect(await failed(rootedAboveRepo("{changed}"))).toEqual([]);
+  });
+});
+
 /** Whether this machine's `python3` has pytest and its coverage plugin: the Python tests need both. */
 const PYTEST = spawnSync("python3", ["-c", "import pytest, pytest_cov"], { encoding: "utf8" }).status === 0;
 
