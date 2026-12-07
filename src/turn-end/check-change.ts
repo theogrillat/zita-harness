@@ -27,6 +27,18 @@ import { readThresholds } from "../thresholds.ts";
 import type { TypeCheck } from "../type-check.ts";
 import { effectiveZones, runnable, type ZoneSession } from "../zones.ts";
 
+/**
+ * How long the tools get to start their processes before the code scans take
+ * this thread. Too short only runs them one after the other, as before.
+ */
+const TOOLS_HEAD_START_MS = 1000;
+
+const noop = (): void => undefined;
+const delay = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms).unref();
+  });
+
 /** What the checks of one stage found on the change. */
 export interface CheckedChange {
   run: CheckRun;
@@ -254,12 +266,17 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const where = { base: roles.base, gitRoot, roles, applied, stack, stage, stateDir, settings, thresholds: limits };
   // A change to unread files alone runs only the checks that still read them.
   const others = onlyUnread ? [] : checks.filter((check) => !READS_UNREAD.has(check.id));
-  const tools = await withToolbox(where, async (toolbox) => merge(await runChecks(change, toolbox, others), await runChecks(whole, toolbox, readsUnread)));
+  const toolsRun = withToolbox(where, async (toolbox) => merge(await runChecks(change, toolbox, others), await runChecks(whole, toolbox, readsUnread)));
   // The code scans, the judged checks and the code checks read no unread file:
   // a change to unread files alone gives them nothing to read.
-  let run = tools;
-  if (!onlyUnread) {
+  let run: CheckRun;
+  if (onlyUnread) run = await toolsRun;
+  else {
+    // The code scans keep this thread busy for seconds and need nothing the
+    // tools find: the tools start their processes first, then both run at once.
+    await Promise.race([toolsRun.then(noop, noop), delay(TOOLS_HEAD_START_MS)]);
     const scans = runCodeScans(change, roles, applied, settings, failedFinding, loadCode, limits);
+    const tools = await toolsRun;
     const judging = court === undefined ? [] : [await runJudgedChecks(change, roles, applied, settings, court, failedFinding, loadCode, limits)];
     run = merge(
       tools,

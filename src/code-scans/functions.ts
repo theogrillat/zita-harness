@@ -7,9 +7,17 @@ export function isFunctionLike(node: Node): node is FunctionLike {
   return Node.isFunctionDeclaration(node) || Node.isMethodDeclaration(node) || Node.isArrowFunction(node) || Node.isFunctionExpression(node);
 }
 
+/** The functions of each file asked about: most scans ask for every file's. Keyed by the file, so it goes with its program, and each turn end loads a new one. */
+const functionsOf = new WeakMap<SourceFile, FunctionLike[]>();
+
 /** Every function, method and arrow function in a file, nested ones included. */
 export function functionsIn(file: SourceFile): FunctionLike[] {
-  return file.getDescendants().filter(isFunctionLike);
+  let found = functionsOf.get(file);
+  if (found === undefined) {
+    found = file.getDescendants().filter(isFunctionLike);
+    functionsOf.set(file, found);
+  }
+  return [...found];
 }
 
 /** The name a function is known by: its own, or the variable it is assigned to. */

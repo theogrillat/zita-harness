@@ -78,8 +78,28 @@ function assertionOf(expectCall: CallExpression): Assertion {
   return { line, on: Node.isCallExpression(subject) || Node.isAwaitExpression(subject) ? "result of a call" : "value" };
 }
 
+/**
+ * The models read in this process, by path and call names. The model reads
+ * syntax only, so a file whose text did not change since the last turn end
+ * gives the same model, though it was parsed again into a new program. An
+ * entry is kept with its text and replaced when the text changes, so it never
+ * answers for another text; it lasts for the process, one per path the repo
+ * has held, as a session reads the same files turn after turn.
+ */
+const models = new Map<string, { text: string; model: ModelFile }>();
+
 /** The model of one TypeScript file. `path` is relative to the role map's base. */
 export function readTypeScript(file: SourceFile, path: string, matchCalls: ReadonlySet<string>): ModelFile {
+  const key = JSON.stringify([path, [...matchCalls].toSorted()]);
+  const text = file.getFullText();
+  const known = models.get(key);
+  if (known?.text === text) return known.model;
+  const model = parseModel(file, path, matchCalls);
+  models.set(key, { text, model });
+  return model;
+}
+
+function parseModel(file: SourceFile, path: string, matchCalls: ReadonlySet<string>): ModelFile {
   const calls = file.getDescendantsOfKind(SyntaxKind.CallExpression);
   const topLevel = topLevelOf(file);
   return {
