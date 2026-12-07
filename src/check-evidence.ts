@@ -56,6 +56,8 @@ export interface Surroundings {
   unavailable: ReadonlyMap<string, Off>;
   /** zita's checks that run at fewer stages here, by ID, with those stages and why. */
   narrowed?: ReadonlyMap<string, StagesHere>;
+  /** zita's checks that are off in some projects here, by ID, with where and why. */
+  offIn?: ReadonlyMap<string, string>;
   /** The repo's stack: which role-map projects are TypeScript or Python, and what each is read with. */
   stack: Stack;
   /** The projects a command type-checks, as found on this machine; left out, they are read as the stack names them. */
@@ -85,6 +87,8 @@ export function gatherEvidence(where: Surroundings): Evidence[] {
         `${stages?.length === 1 ? `${stages[0]!} check` : "turn-end check"}${here === undefined ? "" : ` (${here.reason})`}`,
         missing.length > 0 ? roleOff(missing) : cannot !== undefined ? `cannot run here: ${cannot.reason}` : null,
       );
+      const offIn = where.offIn?.get(check.id);
+      if (missing.length === 0 && cannot === undefined && offIn !== undefined) partly = `the ${stages?.length === 1 ? `${stages[0]!} check` : "turn-end check"} is ${offIn}`;
     }
     const scan = CODE_SCANS.find((candidate) => candidate.id === check.id);
     if (scan !== undefined) {

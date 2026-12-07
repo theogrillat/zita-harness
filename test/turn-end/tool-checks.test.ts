@@ -325,15 +325,23 @@ describe("the repo's test commands", () => {
     const root = stackRepo();
     const run = (stack: Stack) => runChecks(fakeRepo({ head: { [PY]: "x" } }), fakeTools({ roles: pigenMap(), base: root, stage: "push", stack, applied: ["TST-21"] }), checksOf("TST-21"));
 
-    expect(await run(stackWith({ server: PYTEST, web: PYTEST }, null))).toMatchObject({
+    const related = { ...PYTEST, related: PYTEST.command };
+    expect(await run(stackWith({ server: related, web: related }, null))).toMatchObject({
       ran: [],
       unavailable: [{ check: "TST-21", reason: "not set in .zita/stack.json: projects.server.installed, projects.web.installed (run the stack stage of /zita align-harness)" }],
     });
-    // An empty list says the project installs nothing: the gate runs.
-    expect((await run(stackWith({ server: PYTEST }, []))).unavailable).toEqual([]);
+    // Only the projects it reruns need their folders listed: web's full suite is never rerun.
+    expect((await run(stackWith({ server: related, web: PYTEST }, null))).unavailable).toEqual([
+      { check: "TST-21", reason: "not set in .zita/stack.json: projects.server.installed (run the stack stage of /zita align-harness)" },
+    ]);
+    // An empty list says the project installs nothing: the gate runs, where a project names its related tests.
+    expect((await run(stackWith({ server: PYTEST }, []))).unavailable).toEqual([
+      { check: "TST-21", reason: "not set in .zita/stack.json: projects.server.tests.related (run the stack stage of /zita align-harness)" },
+    ]);
+    expect((await run(stackWith({ server: related }, []))).unavailable).toEqual([]);
   });
 
-  test("TST-21 reruns each project's tests as the push runs them, shuffled with its shuffle arguments, in the runner's order without them", async () => {
+  test("TST-21 reruns each project's related tests, shuffled with its shuffle arguments, in the runner's order without them", async () => {
     const run = async (pytest: ProjectTests) => {
       const root = stackRepo();
       // The reruns work on a copy of the tree, which git lists. The programs sit in an ignored folder, as a
@@ -353,10 +361,12 @@ describe("the repo's test commands", () => {
       return { found: found.findings, args: tools.calls.map((call) => call.args.slice(3)) };
     };
 
-    const shuffled = await run(PYTEST);
+    // The related command is the full one here, so the arguments read the same.
+    const related = { ...PYTEST, related: PYTEST.command };
+    const shuffled = await run(related);
     expect(shuffled.found).toMatchObject([{ check: "TST-21", file: PY_TEST, message: expect.stringMatching(/^this test passed 2 times and failed 1 times/) }]);
     expect(shuffled.args).toEqual(Array.from({ length: 3 }, () => ["-p", "randomly"]));
-    const { shuffle: _shuffle, ...unshuffled } = PYTEST;
+    const { shuffle: _shuffle, ...unshuffled } = related;
     expect((await run(unshuffled)).args).toEqual(Array.from({ length: 3 }, () => []));
   });
 

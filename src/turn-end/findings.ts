@@ -171,6 +171,12 @@ export interface TurnEndCheck {
    * not off: it simply does not run there.
    */
   stagesHere?(where: Where): Promise<StagesHere | null>;
+  /**
+   * Where it runs only in part here: the projects it is off in, and the
+   * setting each needs; null when it runs in every project. It still runs,
+   * and this never blocks: the push and `/zita status` say it.
+   */
+  offIn?(where: Where): Promise<string | null>;
   /** What it found. `tools` runs the programs a tool-backed check needs; the others ignore it. */
   run(repo: Repo, layout: Layout, tools: Toolbox): Found[] | Promise<Found[]>;
 }
