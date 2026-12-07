@@ -175,7 +175,8 @@ describe("the copy a push gate works on, for a project whose tools sit in a virt
     write(root, ".zita/zita.json", '{"version":1}');
     write(root, ".zita/checks.json", JSON.stringify({ checks: { "TST-21": { status: "applied" } } }));
     writeRoles(root, [{ name: "api", root: "api", roles: { core: { include: ["app/**"] }, test: { include: ["tests/**"] } } }]);
-    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { api: { language: "python", tests: { command: [".venv/bin/run-tests", "{junit}"] }, installed } } }));
+    const run = [".venv/bin/run-tests", "{junit}"];
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { api: { language: "python", tests: { command: run, related: [...run, "{changed}"] }, installed } } }));
     write(root, ".gitignore", ".venv\n");
     write(root, "api/app/clock.py", "def tick():\n    return 1\n");
     git(root, "add", ".");
@@ -214,5 +215,48 @@ describe("the copy a push gate works on, for a project whose tools sit in a virt
     expect(`${stdout}${stderr}`).toContain(
       "zita: 1 check did not run at this push:\n- TST-21: not set in .zita/stack.json: projects.api.installed (run the stack stage of /zita align-harness)",
     );
+  });
+});
+
+describe("TST-21 reruns only the tests chosen for the change, at push", () => {
+  /**
+   * Two projects with the same stand-in test command: `web` names its related
+   * tests, `api` does not. The command writes its project and how it was run
+   * (`full` or `related`) to the file `RAN` names, then a passing report.
+   */
+  function twoProjects(): string {
+    const root = makeDir();
+    git(root, "init", "-q");
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "BLD-2": { status: "applied" }, "TST-21": { status: "applied" } } }));
+    const roles = { core: { include: ["src/**"] }, test: { include: ["tests/**"] } };
+    writeRoles(root, [
+      { name: "web", root: "web", roles },
+      { name: "api", root: "api", roles },
+    ]);
+    const tests = (related: boolean) => ({ command: ["./run-tests", "full", "{junit}"], ...(related ? { related: ["./run-tests", "related", "{junit}", "{changed}"] } : {}) });
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { web: { tests: tests(true), installed: [] }, api: { tests: tests(false), installed: [] } } }));
+    const report = '<testsuites><testsuite name="s"><testcase classname="t" name="passes" time="0.001"/></testsuite></testsuites>';
+    for (const project of ["web", "api"]) {
+      chmodSync(write(root, `${project}/run-tests`, `#!/bin/sh\necho "${project} $1" >> "$RAN"\nprintf '%s' '${report}' > "$2"\n`), 0o755);
+      write(root, `${project}/src/a.ts`, "export const a = 1;\n");
+    }
+    git(root, "add", ".");
+    expect(git(root, "commit", "-qm", "start", "--no-verify").code).toBe(0);
+    for (const project of ["web", "api"]) write(root, `${project}/src/a.ts`, "export const a = 2;\n");
+    return root;
+  }
+
+  test("the reruns call only the related command of the project that has one; the other's full suite runs once, and the push says TST-21 is off there", () => {
+    const root = twoProjects();
+    const ran = join(makeDir("zita-ran-"), "ran.txt");
+
+    const { code, stdout, stderr } = zita(root, ["check", "push"], { RAN: ran });
+
+    expect(code).toBe(0);
+    const calls = readFileSync(ran, "utf8").trim().split("\n").toSorted();
+    // BLD-2 runs each project once; TST-21 reruns web's related tests three times, and nothing of api.
+    expect(calls).toEqual(["api full", "web related", "web related", "web related", "web related"]);
+    expect(`${stdout}${stderr}`).toContain("TST-21 · off in api: it needs projects.api.tests.related: its full suite is not rerun");
   });
 });

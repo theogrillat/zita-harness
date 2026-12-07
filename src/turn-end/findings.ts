@@ -144,7 +144,7 @@ export function offOf(reason: string | Off): Off {
   return typeof reason === "string" ? { tag: TOOL_MISSING, reason } : reason;
 }
 
-/** The stages a check runs at in one repo, when fewer than its own, and why. */
+/** The stages a check runs at in one repo, when fewer than its own, or the projects it is off in, and why. */
 export interface StagesHere {
   stages: readonly Stage[];
   reason: string;
@@ -166,8 +166,9 @@ export interface TurnEndCheck {
    */
   unavailable?(where: Where): Promise<string | Off | null>;
   /**
-   * The stages it runs at in this repo, when they are fewer than `stages`, and
-   * why; null when it runs at all of them. A check left out of a stage here is
+   * The stages it runs at in this repo, when they are fewer than `stages`, or
+   * the projects it is off in, and why; null when it runs at all of them,
+   * everywhere. A check left out of a stage here is
    * not off: it simply does not run there.
    */
   stagesHere?(where: Where): Promise<StagesHere | null>;

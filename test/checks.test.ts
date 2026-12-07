@@ -285,9 +285,28 @@ describe("/zita status", () => {
 
     const set = (await status(root)).message;
 
-    for (const id of ["CTX-1", "PRD-18", "TST-21"]) expect(row(set, id).at(-1), id).not.toContain("off");
+    for (const id of ["CTX-1", "PRD-18"]) expect(row(set, id).at(-1), id).not.toContain("off");
+    // With its folders listed, TST-21 still needs the tests a change affects: it never reruns a full suite.
+    expect(row(set, "TST-21").at(-1)).toBe("push check (off: not set in .zita/stack.json: projects.app.tests.related)");
     expect(set).toContain("; manifests pyproject.toml (pep621); installed .venv");
     expect(set).toContain("- files.lockfiles: uv.lock");
+  });
+
+  test("says TST-21 is off in a project that does not name its related tests, with the setting to write", async () => {
+    const root = repoWith(JSON.stringify({ checks: { "TST-21": { status: "applied" } } }));
+    for (const project of ["web", "api"]) chmodSync(write(root, `${project}/bin/pytest`, "#!/bin/sh\n"), 0o755);
+    const roles = { core: { include: ["src/**"] } };
+    writeRoles(root, [
+      { name: "web", root: "web", roles },
+      { name: "api", root: "api", roles },
+    ]);
+    const command = ["bin/pytest", "--junitxml={junit}"];
+    const projects = { web: { tests: { command, related: [...command, "{changed}"] }, installed: [] }, api: { tests: { command }, installed: [] } };
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects }));
+
+    const { message } = await status(root);
+
+    expect(row(message, "TST-21").at(-1)).toBe("push check (blocking set per finding; off in api: it needs projects.api.tests.related)");
   });
 
   test("without checks.json every ID has no status and is flagged", async () => {
