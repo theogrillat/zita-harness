@@ -8,8 +8,9 @@ import { ZITA_DIR } from "./locate.ts";
  *
  * Brought in from pi-off-limits (same author, MIT). The path reading is
  * unchanged: every path argument of every tool, and every word of a command
- * or a script. What changed: `.zita/` is the only closed path, so there is no
- * config file, and the refusal carries zita's own message.
+ * or a script. What changed: there is no config file of its own, and the
+ * refusal carries zita's own message. The paths a repo closes besides
+ * `.zita/` (`closed-paths.ts`) are read from calls with the same reading.
  *
  * Known limits, kept on purpose: a search over the whole repo still shows
  * matching lines, and a command can be written to get around this. It stops
@@ -56,13 +57,33 @@ function strings(value: unknown): string[] {
  * from the working directory and from every folder the text moves into with
  * `cd`, since `cd project && cat tools/x` names `project/tools/x`.
  */
-function pathsInFreeText(text: string, cwd: string): string[] {
+function wordsInFreeText(text: string, cwd: string): NamedWord[] {
   const words = text.split(TOKEN_BREAK).filter((word) => word !== "");
   const folders = [cwd];
   words.forEach((word, index) => {
     if (words[index - 1] === "cd") folders.push(absolute(word, folders[folders.length - 1] ?? cwd));
   });
-  return words.flatMap((word) => folders.map((folder) => absolute(word, folder)));
+  return words.flatMap((word) => folders.map((folder) => ({ word, folder })));
+}
+
+/** A path, glob or command word a tool call names, with the folder it is read from. */
+interface NamedWord {
+  word: string;
+  folder: string;
+}
+
+/** Every path argument and command word of a tool call, each with the folder it is read from. */
+function wordsNamedBy(input: unknown, cwd: string): NamedWord[] {
+  if (typeof input !== "object" || input === null) return [];
+  return Object.entries(input).flatMap(([key, value]): NamedWord[] => {
+    if (IGNORED_KEYS.has(key)) return [];
+    if (FREE_TEXT_KEYS.has(key)) return strings(value).flatMap((text) => wordsInFreeText(text, cwd));
+    if (PATH_KEY.test(key)) return strings(value).map((word) => ({ word, folder: cwd }));
+    // Nested arguments, such as a list of tasks that each carry a `cwd`.
+    return (Array.isArray(value) ? value : [value]).flatMap((nested) =>
+      typeof nested === "object" && nested !== null ? wordsNamedBy(nested, cwd) : [],
+    );
+  });
 }
 
 /** Every command and script a tool call carries, nested arguments included. */
@@ -76,17 +97,26 @@ export function freeTextsOf(input: unknown): string[] {
 
 /** Every absolute path the arguments of a tool call name, whatever the tool. */
 export function pathsNamedBy(input: unknown, cwd: string): string[] {
-  if (typeof input !== "object" || input === null) return [];
-  const named = Object.entries(input).flatMap(([key, value]): string[] => {
-    if (IGNORED_KEYS.has(key)) return [];
-    if (FREE_TEXT_KEYS.has(key)) return strings(value).flatMap((text) => pathsInFreeText(text, cwd));
-    if (PATH_KEY.test(key)) return strings(value).map((path) => absolute(path, cwd));
-    // Nested arguments, such as a list of tasks that each carry a `cwd`.
-    return (Array.isArray(value) ? value : [value]).flatMap((nested) =>
-      typeof nested === "object" && nested !== null ? pathsNamedBy(nested, cwd) : [],
-    );
+  return [...new Set(wordsNamedBy(input, cwd).map(({ word, folder }) => absolute(word, folder)))];
+}
+
+/**
+ * Every glob the arguments of a tool call name, as an absolute glob: the
+ * words that hold a wildcard, such as `docs/*.md` in `cat docs/*.md`, read
+ * from their folder as `pathsNamedBy` reads a path.
+ */
+export function globsNamedBy(input: unknown, cwd: string): string[] {
+  const globs = wordsNamedBy(input, cwd).flatMap(({ word, folder }) => {
+    const trimmed = word.trim();
+    const wildcard = trimmed.search(GLOB_START);
+    if (wildcard === -1) return [];
+    // The folder part before the wildcard is a path; what follows stays a glob.
+    const cut = trimmed.lastIndexOf("/", wildcard) + 1;
+    const literal = trimmed.slice(0, cut);
+    const expanded = literal === "~/" || literal.startsWith("~/") ? join(homedir(), literal.slice(1)) : literal;
+    return [`${resolve(folder, expanded).split(sep).join("/")}/${trimmed.slice(cut)}`.replace(/^\/\//, "/")];
   });
-  return [...new Set(named)];
+  return [...new Set(globs)];
 }
 
 function isDirectory(path: string): boolean {

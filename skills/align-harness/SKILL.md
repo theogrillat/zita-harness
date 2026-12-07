@@ -32,7 +32,7 @@ The alignment runs in stages, in this order. Each stage can be run alone, and ru
 1. **The role map**: which paths of each project play which of zita's roles.
 2. **The stack**: what zita must know about each project's stack and does not guess, in `.zita/stack.json`: its language, what its code is read with, how its tests run, its manifests and the folders its packages are installed in, and the repo's lockfiles.
 3. **The check statuses**: a status and a reason for every check ID in `.zita/checks.json`.
-4. **Applied text and rules**: one skill at a time, how its paradigm is carried out in this repo.
+4. **Applied text and rules**: one skill at a time, how its paradigm is carried out in this repo. In this stage you also propose which of the repo's own agent rules zita sessions close (see [Close the repo's own agent rules](#close-the-repos-own-agent-rules)).
 
 Run the role map when it is not done, when the developer asks for it, or when the notes or the repo show the layout has changed since it was written (a project added, folders moved). Otherwise say it is done and go to the next step. The stack and the check statuses need the role map: when it is not done, map the roles first.
 
@@ -476,6 +476,19 @@ Update the notes in `onboarding.md`:
 - Remove the open questions the skill answered.
 
 Then ask the developer whether to go on to the next skill or stop. They can stop after any skill: what is written holds, and the next run starts from the next step. When they stop, or when no skill is left, go to [the baseline](#last-the-baseline).
+
+### Close the repo's own agent rules
+
+The repo may have its own rules for agents, which zita's skills replace: rule files, a learnings log, a retrospective skill. Teammates without zita still use them, so they stay in the repo, unchanged. A zita session closes them to the agent instead: they are listed under `closed` in `.zita/zita.json`, and zita refuses the agent's tool calls on them, as it refuses `.zita/`. They are open to you in this run, with `.zita/`.
+
+Do this step once the first skill's applied text is written, and again in a later run when the notes or the repo show rule files the list does not hold.
+
+1. **Read** the repo's agent-facing files: its instruction file (`AGENTS.md`, `CLAUDE.md` or the like) and every file it tells the agent to read, its rule folders, its learnings logs, and its agent skills. Keep, for each, what it teaches.
+2. **Sort** them. A file that teaches how to write or review code (architecture, state, tests, naming, conventions, lessons learned about code) is replaced by zita's skills: propose to close it. A workflow file (opening a PR, deploying, releasing, a product or design process, a domain glossary) is not: it stays open. The instruction file itself stays open too: zita never closes or edits it, and tells the agent at session start that it may point at closed files.
+3. **Propose** the list, one entry per file or folder, as a path or a glob relative to the folder holding `.zita/` (`docs/rules/backend.md`, `docs/rules/learnings/**`). When one file is replaced by one zita skill, write the entry as `{ "path": "<glob>", "skill": "<skill>" }`: the refusal then names that skill. A file that several skills replace names none. Show the developer, per entry, what the file teaches, why zita replaces it (and by which skill), and how many files the glob matches (`git ls-files -- '<glob>'`); then the files you leave open, and why.
+4. **Write** the list under `closed` in `.zita/zita.json` once the developer agrees, keeping the file's other keys as they are, and note it under Decisions in `onboarding.md`. Tell the developer that `/zita status` lists the closed paths with their file counts and flags a bad entry, and that the paths close as soon as `.zita/` closes (at `/zita lock` or when this session ends); the next session's agent is told about them at its start.
+
+Never edit, move or delete the repo's own rule files, and never edit its instruction file.
 
 ### Run again
 

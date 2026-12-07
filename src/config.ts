@@ -38,6 +38,12 @@ export const ConfigSchema = z.strictObject({
   version: z.literal(1),
   code: CodeSchema.optional(),
   judge: JudgeSchema.optional(),
+  /**
+   * The repo's own agent rules a zita session closes to the agent. Read
+   * entry by entry in `closed-paths.ts`: an invalid entry is flagged and
+   * ignored, and never turns zita off.
+   */
+  closed: z.unknown().optional(),
 });
 
 export type ZitaConfig = z.infer<typeof ConfigSchema>;
