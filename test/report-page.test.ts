@@ -131,6 +131,10 @@ describe("the report's page in a browser", () => {
     await opened.keyboard.press("j");
     expect(await focused()).toMatch(/^(dist|zone):/);
     expect(await opened.isVisible(".tip.on")).toBe(true);
+    // The tooltip shows the mark's words as text, its first line in bold.
+    const tip = await opened.textContent(".tip.on");
+    expect(tip).not.toContain("[object");
+    expect(tip).toBe(await opened.evaluate(() => `${document.activeElement?.getAttribute("data-tip") ?? ""}\n`));
     while (!(await focused()).startsWith("zone:")) await opened.keyboard.press("j");
     const zone = (await focused()).slice("zone:".length);
     await opened.keyboard.press("Enter");

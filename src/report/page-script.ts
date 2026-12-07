@@ -788,7 +788,8 @@ var tipBox = h("div", { class: "tip", role: "tooltip", id: "tip" });
 function showTip(target, event) {
   var text = target.getAttribute("data-tip");
   if (!text) return;
-  tipBox.replaceChildren(frame("single dotted", "full"), text.split("\n").map(function (lineText, i) { return i === 0 ? h("b", { text: lineText + "\n" }) : lineText + "\n"; }));
+  tipBox.replaceChildren();
+  put(tipBox, null, [frame("single dotted", "full"), text.split("\n").map(function (lineText, i) { return i === 0 ? h("b", { text: lineText + "\n" }) : lineText + "\n"; })]);
   tipBox.classList.add("on");
   var box = target.getBoundingClientRect();
   var px = event ? event.clientX + 14 : box.right + 8, py = event ? event.clientY + 14 : box.top;
