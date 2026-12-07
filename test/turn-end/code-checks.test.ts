@@ -4,7 +4,9 @@
  * reads it (about 600k lines over 7k files). ast-grep's parser is wrapped to
  * count the files it parses; it still parses as it does.
  */
+import { createRequire } from "node:module";
 import { join } from "node:path";
+import type * as TS from "typescript";
 import { describe, expect, test, vi } from "vitest";
 import { loadRules, type Rule } from "../../src/rules.ts";
 import { emptyStack } from "../../src/stack.ts";
@@ -15,6 +17,17 @@ import { makeDir, write } from "../helpers.ts";
 import { fakeRepo, mapOf } from "./fake-repo.ts";
 
 const parses = vi.hoisted(() => ({ count: 0 }));
+const stats = vi.hoisted(() => ({ paths: [] as string[] }));
+
+// zita's own reads of a file's size and time; TypeScript's go through its own `fs` and are not counted.
+vi.mock("node:fs", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs")>();
+  const statSync = ((path: string, ...rest: unknown[]) => {
+    stats.paths.push(String(path));
+    return (original.statSync as (...args: unknown[]) => unknown)(path, ...rest);
+  }) as typeof original.statSync;
+  return { ...original, default: { ...original, statSync }, statSync };
+});
 
 vi.mock("@ast-grep/napi", async (importOriginal) => {
   const original = await importOriginal<typeof import("@ast-grep/napi")>();
@@ -116,4 +129,44 @@ describe("rules at a gate", () => {
     expect(run.findings).toHaveLength(7000);
     expect(elapsed).toBeLessThan(10_000);
   }, 60_000);
+});
+
+describe("the type check at a gate", () => {
+  /** A project whose code and tests have a config each, every file new: one error in the code, one in a test, and `tests` clean test files. */
+  function project(tests: number) {
+    const root = makeDir("zita-code-checks-types-");
+    const head: Record<string, string> = {
+      "tsconfig.json": JSON.stringify({ compilerOptions: { strict: true, noEmit: true, types: [] }, include: ["src"] }),
+      "tsconfig.test.json": JSON.stringify({ compilerOptions: { strict: true, noEmit: true, types: [] }, include: ["tests"] }),
+      "src/a.ts": 'export const a: number = "one";\n',
+      "src/b.ts": 'import { a } from "./a";\nexport const b = a + 1;\n',
+      "tests/broken.test.ts": 'import { b } from "../src/b";\nexport const c: string = b;\n',
+    };
+    for (let index = 0; index < tests; index += 1) head[`tests/t${String(index)}.test.ts`] = `import { b } from "../src/b";\nexport const t${String(index)} = b * 2;\n`;
+    for (const [path, text] of Object.entries(head)) write(root, path, text);
+    const roles = { ...mapOf([{ name: "app", root: ".", roles: { domain: { include: ["src/**"] }, test: { include: ["tests/**"] } } }]), base: root };
+    const checks: CodeChecks = {
+      ...checksOf([], join(root, ".zita")),
+      types: { kind: "applied", typescript: { kind: "on", projects: [{ name: "app", configs: ["tsconfig.json", "tsconfig.test.json"], compiler: null }] }, commands: [] },
+    };
+    return { root, repo: fakeRepo({ head }), roles, checks };
+  }
+
+  test("reports each project's errors, and reads each file's version and each config a bounded number of times, however many files the change holds (TypeScript's own reads are not counted)", async () => {
+    const ts = createRequire(import.meta.url)("typescript") as typeof TS;
+    const configs = vi.spyOn(ts.sys, "readFile");
+    const { root, repo, roles, checks } = project(60);
+    stats.paths.length = 0;
+    const run = await runCodeChecks(repo, roles, checks);
+    expect(run.findings.map((finding) => `${finding.file ?? ""}:${String(finding.line)} ${finding.message.split(" (")[0] ?? ""}`)).toEqual([
+      "src/a.ts:1 No type errors: TS2322 Type 'string' is not assignable to type 'number'.",
+      "tests/broken.test.ts:2 No type errors: TS2322 Type 'number' is not assignable to type 'string'.",
+    ]);
+    const perFile = new Map<string, number>();
+    for (const path of stats.paths) if (path.startsWith(root)) perFile.set(path, (perFile.get(path) ?? 0) + 1);
+    expect(Math.max(...perFile.values())).toBeLessThanOrEqual(4);
+    const configReads = configs.mock.calls.filter(([path]) => path.startsWith(root) && path.endsWith(".json")).length;
+    expect(configReads).toBeLessThanOrEqual(8);
+    configs.mockRestore();
+  });
 });

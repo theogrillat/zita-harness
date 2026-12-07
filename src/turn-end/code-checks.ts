@@ -233,7 +233,7 @@ function projectsToCheck(repo: Repo, roles: RoleMap, types: TypeCheck, stack: St
   const all = types.withReferences(types.named);
   const shared = sharedPackages(repo, stack, roles);
   const changed = repo.changedFiles.map((file) => file.path);
-  const own = new Set(changed.flatMap((path) => types.projectsOf(join(base, path))));
+  const own = new Set(types.projectsOfEach(changed.map((path) => join(base, path))));
   // A config the stack names, or one they reference, counts as a compiler config whatever its name.
   const configs = new Set(all);
   const everything =
