@@ -39,10 +39,10 @@ export const stagedSecretsCheck: TurnEndCheck = {
   id: "PRD-13",
   roles: [],
   stages: ["commit"],
-  unavailable: async (where) => ((await GITLEAKS.locate(where.env)) === null ? missingMachineTool(GITLEAKS) : null),
+  unavailable: async (where) => ((await GITLEAKS.locate(where.env)) === null ? missingMachineTool(GITLEAKS, where.env) : null),
   async run(_repo, _layout, tools) {
     const gitleaks = await GITLEAKS.locate(tools.env);
-    if (gitleaks === null) throw new Error(missingMachineTool(GITLEAKS));
+    if (gitleaks === null) throw new Error(missingMachineTool(GITLEAKS, tools.env));
     const reportFile = join(tools.scratch, "gitleaks.json");
     const run = await tools.exec(
       gitleaks,

@@ -125,7 +125,7 @@ export async function checkTools(repo: { base: string; stack: Stack; roles: Role
   }
   for (const tool of MACHINE_TOOLS) {
     const found = await tool.locate(env);
-    checks.push(found !== null ? ok("machine", tool.name, found) : missing("machine", tool.name, `not found; ${tool.why}`, tool.install));
+    checks.push(found !== null ? ok("machine", tool.name, found) : missing("machine", tool.name, `not found; ${tool.why}`, tool.install(env)));
   }
   checks.push(
     env[MODEL_SERVICE_KEY]

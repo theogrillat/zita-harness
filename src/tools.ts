@@ -11,9 +11,9 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
 import { access, readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { zitaHome } from "./home.ts";
 
 /** zita's package root. Its dependencies are found from here, the way Node finds them. */
 export const PACKAGE_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -120,54 +120,67 @@ export async function binOf(folder: string, bin: string): Promise<string | null>
 export interface MachineTool {
   name: string;
   why: string;
-  install: string;
+  /** How to get it, for the machine `env` describes. */
+  install(env: NodeJS.ProcessEnv): string;
   /** Where it is on this machine, or null. */
   locate(env: NodeJS.ProcessEnv): Promise<string | null>;
-}
-
-/** Where pi-lens keeps the tools it installs: `$PI_LENS_HOME`, else `~/.pi-lens`. */
-function piLensHome(env: NodeJS.ProcessEnv): string {
-  return env["PI_LENS_HOME"] ?? join(env["HOME"] ?? homedir(), ".pi-lens");
 }
 
 export const GITLEAKS: MachineTool = {
   name: "gitleaks",
   why: "scans staged changes for secrets (PRD-13)",
-  install: "brew install gitleaks (or https://github.com/gitleaks/gitleaks#installing)",
+  install: () => "brew install gitleaks (or https://github.com/gitleaks/gitleaks#installing)",
   locate: (env) => which("gitleaks", env),
 };
 
+/** opengrep, looked for on `PATH` only. */
 export const OPENGREP: MachineTool = {
   name: "opengrep",
   why: "runs the security rules (PRD-17)",
-  install: "put opengrep on PATH (https://github.com/opengrep/opengrep#installation), or install pi-lens, which keeps it in ~/.pi-lens/bin",
-  locate: async (env) => {
-    const onPath = await which("opengrep", env);
-    if (onPath !== null) return onPath;
-    const piLens = join(piLensHome(env), "bin", "opengrep");
-    return (await isExecutable(piLens)) ? piLens : null;
-  },
+  install: () => "put opengrep on PATH (https://github.com/opengrep/opengrep#installation)",
+  locate: (env) => which("opengrep", env),
 };
 
 /** The environment variable that names the security rule pack. */
 export const OPENGREP_RULES_VARIABLE = "ZITA_OPENGREP_RULES";
 
+/** Where the Semgrep registry serves its default pack. */
+const OPENGREP_RULES_URL = "https://semgrep.dev/c/p/default";
+
+/** The rule pack zita looks for when `ZITA_OPENGREP_RULES` is not set: `<zita's folder>/rules/opengrep.yaml`. */
+function defaultOpengrepRules(env: NodeJS.ProcessEnv): string {
+  return join(zitaHome(env), "rules", "opengrep.yaml");
+}
+
+/**
+ * The security rule pack: the file `ZITA_OPENGREP_RULES` names, else the one
+ * in zita's folder. A named file that is not there is not replaced by the
+ * default. The registry's pack is under the Semgrep Rules License, which keeps
+ * it out of zita: the developer fetches it. The registry answers a client
+ * that accepts gzip with JSON, so the fetch asks for no encoding to get YAML.
+ */
 export const OPENGREP_RULES: MachineTool = {
   name: "opengrep rule pack",
   why: "the security rules opengrep runs (PRD-17); its licence keeps it out of zita",
-  install: `set ${OPENGREP_RULES_VARIABLE} to a rule file, or install pi-lens, which keeps the registry pack in ~/.pi-lens/rules/opengrep-registry.yaml`,
+  install: (env) =>
+    `curl -fsSL --create-dirs -H 'Accept-Encoding: identity' -o ${shellQuoted(defaultOpengrepRules(env))} ${OPENGREP_RULES_URL} (the Semgrep registry's default pack, under the Semgrep Rules License), or set ${OPENGREP_RULES_VARIABLE} to a rule file`,
   locate: async (env) => {
-    const file = env[OPENGREP_RULES_VARIABLE] || join(piLensHome(env), "rules", "opengrep-registry.yaml");
+    const file = env[OPENGREP_RULES_VARIABLE] || defaultOpengrepRules(env);
     return (await isReadable(file)) ? resolve(file) : null;
   },
 };
+
+/** `text` in single quotes, for a command the developer pastes into a shell. */
+function shellQuoted(text: string): string {
+  return `'${text.replaceAll("'", `'\\''`)}'`;
+}
 
 /** The tools the machine must have. */
 export const MACHINE_TOOLS: readonly MachineTool[] = [GITLEAKS, OPENGREP, OPENGREP_RULES];
 
 /** Why a machine tool is missing, for the check it turns off. */
-export function missingMachineTool(tool: MachineTool): string {
-  return `${tool.name} is not on this machine. Install: ${tool.install}`;
+export function missingMachineTool(tool: MachineTool, env: NodeJS.ProcessEnv): string {
+  return `${tool.name} is not on this machine. Install: ${tool.install(env)}`;
 }
 
 /**
