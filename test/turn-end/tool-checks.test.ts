@@ -232,6 +232,9 @@ describe("the repo's test commands", () => {
     expect(flagsOf({ command, related: ["bin/vitest", "--files={changedAbsolute}", "--junit={junit}"] })).toEqual([
       "projects.web.tests: related: {changedAbsolute} must be a whole argument: it stands for several files; related: related must take the changed files, {changed} or {changedAbsolute}",
     ]);
+    expect(flagsOf({ command, related: ["bin/vitest", "{changed}", "{changedAbsolute}", "--junit={junit}"] })).toEqual([
+      "projects.web.tests: related: related takes {changed} or {changedAbsolute}, not both: each stands for the same files",
+    ]);
     expect(flagsOf({ command: [...command, "{changedAbsolute}"] })).toEqual(["projects.web.tests: command: the full suite takes no {changedAbsolute}: put that in related"]);
     expect(flagsOf({ command: ["{changedAbsolute}", "--junit={junit}"] })).toEqual([expect.stringContaining("the program, the first item, takes no placeholder")]);
     expect(flagsOf({ command, shuffle: ["{changedAbsolute}"] })).toEqual(["projects.web.tests: shuffle: the shuffle arguments take no placeholder"]);
@@ -355,6 +358,28 @@ describe("the repo's test commands", () => {
     expect(shuffled.args).toEqual(Array.from({ length: 3 }, () => ["-p", "randomly"]));
     const { shuffle: _shuffle, ...unshuffled } = PYTEST;
     expect((await run(unshuffled)).args).toEqual(Array.from({ length: 3 }, () => []));
+  });
+
+  test("TST-21's reruns on a copy of the tree give {changedAbsolute} as paths in the copy", async () => {
+    const root = stackRepo();
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    write(root, ".gitignore", "bin/\n");
+    const tools = fakeTools({
+      roles: pigenMap(),
+      base: root,
+      gitRoot: root,
+      stage: "push",
+      stack: stackOf({ web: { command: ["bin/vitest", "run", "--junit={junit}"], related: ["bin/vitest", "related", "{changedAbsolute}", "--junit={junit}"] } }),
+      applied: ["TST-21"],
+      exec: (call) => void write(reportsOf(call.args), "junit.xml", junit([["common/a.test.ts", "a"]])),
+    });
+    await runChecks(fakeRepo({ head: { [CLOCK]: "x" } }), tools, checksOf("TST-21"));
+
+    expect(tools.calls).toHaveLength(3);
+    for (const call of tools.calls) {
+      expect(call.cwd.startsWith(root)).toBe(false);
+      expect(call.args[1]).toBe(join(call.cwd, "common/clock.ts"));
+    }
   });
 });
 
