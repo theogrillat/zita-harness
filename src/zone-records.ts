@@ -42,7 +42,8 @@ export function processStart(pid: number): string | null {
   }
 }
 
-function isRunning(pid: number): boolean {
+/** Whether a process with the ID `pid` runs, whoever owns it. */
+export function isRunning(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
