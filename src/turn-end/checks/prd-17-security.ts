@@ -55,7 +55,7 @@ export const securityCheck: TurnEndCheck = {
   id: "PRD-17",
   roles: [],
   async unavailable(where) {
-    for (const tool of [OPENGREP, OPENGREP_RULES]) if ((await tool.locate(where.env)) === null) return missingMachineTool(tool);
+    for (const tool of [OPENGREP, OPENGREP_RULES]) if ((await tool.locate(where.env)) === null) return missingMachineTool(tool, where.env);
     return null;
   },
   async run(repo, _layout, tools) {

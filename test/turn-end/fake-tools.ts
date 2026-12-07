@@ -46,7 +46,7 @@ export function fakeTools(
     applied: new Set(options.applied ?? []),
     stack: options.stack ?? emptyStack("/no-zita"),
     stage: options.stage ?? "turn-end",
-    env: options.env ?? { PATH: "", HOME: makeDir("zita-no-home-") },
+    env: options.env ?? { PATH: "", HOME: makeDir("zita-no-home-"), ZITA_HOME: makeDir("zita-no-zita-home-") },
     packageRoot: options.packageRoot ?? makeDir("zita-no-package-"),
     scratch,
     settings: options.settings ?? codeSettings(null),
