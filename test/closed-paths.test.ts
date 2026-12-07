@@ -133,6 +133,32 @@ describe("the paths a repo closes are refused to the agent", () => {
     }
   });
 
+  test("a wildcard in a command that reaches a closed file is refused; one that does not passes", async () => {
+    const { emit } = loadExtension(zita);
+    const listed = makeContext(repoWithRules());
+    for (const command of ["cat docs/rules/*", "head docs/*/backend.md", "cat **/*.md", "ls docs/rules/learnings/*.md"]) {
+      expect(((await emit("tool_call", call("bash", { command }), listed)) as Result)?.block, command).toBe(true);
+    }
+    for (const command of ["ls src/*.ts", "ls docs/*", "rg -n x -g '*.ts'"]) {
+      expect(await emit("tool_call", call("bash", { command }), listed), command).toBeUndefined();
+    }
+    const globbed = makeContext(repoWithRules(["docs/rules/*.md"]));
+    for (const command of ["cat docs/rules/*.md", "cat docs/rules/b*.md", "cat docs/rules/*"]) {
+      expect(((await emit("tool_call", call("bash", { command }), globbed)) as Result)?.block, command).toBe(true);
+    }
+  });
+
+  test("a closed folder that is a link is closed where it really is too", async () => {
+    const root = repoWithRules(["docs/linked/**"]);
+    write(root, "real/rules.md", "# rules\n");
+    symlinkSync(join(root, "real"), join(root, "docs/linked"));
+    const { emit } = loadExtension(zita);
+    const ctx = makeContext(root);
+    for (const path of ["docs/linked/rules.md", "real/rules.md"]) {
+      expect(((await emit("tool_call", call("read", { path }), ctx)) as Result)?.block, path).toBe(true);
+    }
+  });
+
   test("with no list, or with zita off, nothing beyond .zita/ is refused", async () => {
     const { emit } = loadExtension(zita);
     const noList = repoWithRules(null);
@@ -223,13 +249,14 @@ describe("an invalid closed entry is flagged and ignored", () => {
       "",
       7,
       { path: "docs/a.md", skill: "no-such-skill" },
-      { path: "docs/b.md", why: "x" },
+      { path: "docs/b.md", skil: "testing" },
       { skill: "testing" },
       "docs/[unclosed",
     ]);
     expect(paths).toEqual([
       { glob: "docs/rules/*.md", replacedBy: null },
       { glob: "docs/a.md", replacedBy: null },
+      { glob: "docs/b.md", replacedBy: null },
     ]);
     expect(flags.map((flag) => flag.where)).toEqual([
       "closed[1]",
@@ -243,6 +270,7 @@ describe("an invalid closed entry is flagged and ignored", () => {
     ]);
     expect(flags[0]!.problem).toMatch(/^"\.\.\/outside\.md" is not a path or glob relative to the folder holding \.zita\/.*; ignored$/);
     expect(flags[4]!.problem).toBe('"no-such-skill" is not a zita skill; docs/a.md stays closed, and its refusal names no skill');
+    expect(flags[5]!.problem).toBe("has unknown key skil, ignored; docs/b.md stays closed");
   });
 
   test("a closed value that is not a list is flagged, and closes nothing", () => {
@@ -256,15 +284,15 @@ describe("an invalid closed entry is flagged and ignored", () => {
     const ctx = sessionContext(root);
     await emit("session_start", { type: "session_start" }, ctx);
     await emit("session_shutdown", { type: "session_shutdown" }, ctx);
-    const warnings = ctx.notifications.filter((notice) => notice.message.includes("closed["));
+    const warnings = ctx.notifications.filter((notice) => notice.message.includes('in "closed"'));
     expect(warnings).toEqual([
       {
-        message: `zita: ${join(root, ".zita/zita.json")}: closed[1] "../x.md" is not a path or glob relative to the folder holding .zita/, or { "path": <that>, "skill": <a zita skill> }; ignored. /zita status lists the closed paths.`,
+        message: `zita: ${join(root, ".zita/zita.json")}: 1 flagged in "closed": an invalid entry is ignored, an unknown key or skill is dropped and its path stays closed. /zita status lists them.`,
         level: "warning",
       },
     ]);
     expect(((await emit("tool_call", call("read", { path: "docs/rules/backend.md" }), ctx)) as Result)?.block).toBe(true);
-    expect(closedList(join(root, ".zita"), ["docs/rules/backend.md", "../x.md"]).paths).toHaveLength(1);
+    expect(closedList(join(root, ".zita"), { closed: ["docs/rules/backend.md", "../x.md"] }).paths).toHaveLength(1);
   });
 });
 

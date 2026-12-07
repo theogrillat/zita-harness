@@ -1,8 +1,8 @@
 import { realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import { CONFIG_FILE } from "./config.ts";
+import { dirname, join, sep } from "node:path";
+import { CONFIG_FILE, type ZitaConfig } from "./config.ts";
 import { matchesGlob, validRelativeGlob } from "./globs.ts";
-import { pathsNamedBy, shownPath } from "./guard.ts";
+import { globsNamedBy, pathsNamedBy, shownPath } from "./guard.ts";
 import { findSkill } from "./skills.ts";
 
 /*
@@ -64,13 +64,11 @@ function readEntry(value: unknown, where: string, flags: ClosedFlag[]): ClosedPa
     return null;
   }
   const { path, skill, ...extra } = value as Record<string, unknown>;
-  const keys = Object.keys(extra);
-  if (keys.length > 0) {
-    flags.push({ where, problem: `has unknown key${keys.length === 1 ? "" : "s"} ${keys.join(", ")}; ignored` });
-    return null;
-  }
   const glob = readGlob(path, `${where}.path`, flags);
   if (glob === null) return null;
+  // A typo in a key never reopens the path: the key is ignored, the path stays closed.
+  const keys = Object.keys(extra);
+  if (keys.length > 0) flags.push({ where, problem: `has unknown key${keys.length === 1 ? "" : "s"} ${keys.join(", ")}, ignored; ${glob} stays closed` });
   if (skill === undefined) return { glob, replacedBy: null };
   const known = typeof skill === "string" ? findSkill(skill) : undefined;
   if (known === undefined) {
@@ -95,16 +93,9 @@ export function parseClosed(value: unknown): { paths: ClosedPath[]; flags: Close
   return { paths, flags };
 }
 
-/** The closed list of the repo whose `.zita/` is `zitaDir`, from its config's `closed` value. */
-export function closedList(zitaDir: string, closed: unknown): ClosedList {
-  return { base: dirname(zitaDir), file: join(zitaDir, CONFIG_FILE), ...parseClosed(closed) };
-}
-
-/** `path` relative to `base` as a POSIX path, or null when it is not under it. */
-function under(base: string, path: string): string | null {
-  const inside = relative(base, path);
-  if (inside === "" || inside.startsWith("..") || isAbsolute(inside)) return null;
-  return inside.split(sep).join("/");
+/** The closed list of the repo whose `.zita/` is `zitaDir`, from its config. */
+export function closedList(zitaDir: string, config: Pick<ZitaConfig, "closed">): ClosedList {
+  return { base: dirname(zitaDir), file: join(zitaDir, CONFIG_FILE), ...parseClosed(config.closed) };
 }
 
 function realOrSame(path: string): string {
@@ -115,23 +106,55 @@ function realOrSame(path: string): string {
   }
 }
 
-/** How a closed path is matched: as zita matches any glob, and without regard to case, as a case-insensitive disk opens it. */
-function matches(file: string, glob: string): boolean {
-  // `docs/rules/**` closes the folder itself too, so `ls docs/rules` is refused like what it holds.
-  const folder = glob.endsWith("/**") ? glob.slice(0, -3) : null;
-  const lower = file.toLowerCase();
-  return matchesGlob(lower, glob.toLowerCase()) || (folder !== null && matchesGlob(lower, folder.toLowerCase()));
+const posix = (path: string) => path.split(sep).join("/");
+
+/**
+ * The absolute globs a closed path is matched with, in lower case: from the
+ * folder holding `.zita/`, and from where its folder really is when that is
+ * a link. A glob ending in `/**` closes its folder too, so `ls docs/rules` is
+ * refused like what it holds.
+ */
+function absoluteGlobs(base: string, glob: string): string[] {
+  const wildcard = glob.search(/[*?{[]/);
+  const cut = wildcard === -1 ? glob.length : glob.lastIndexOf("/", wildcard) + 1;
+  const literal = join(base, glob.slice(0, cut));
+  const rest = glob.slice(cut);
+  const roots = [...new Set([literal, realOrSame(literal)])].map((root) => posix(root).replace(/\/$/, ""));
+  const forms = glob.endsWith("/**") ? [rest, rest.slice(0, -3)] : [rest];
+  return roots.flatMap((root) => forms.map((form) => (form === "" ? root : `${root}/${form}`).toLowerCase()));
 }
 
-/** The closed path a relative file falls under, itself or through one of its folders. */
-function closedPathOf(file: string, paths: readonly ClosedPath[]): ClosedPath | null {
-  const parts = file.split("/");
-  for (let length = parts.length; length > 0; length--) {
+/** A closed path, ready to match absolute paths against. */
+interface Matcher {
+  closed: ClosedPath;
+  globs: string[];
+}
+
+const matchersOf = (list: ClosedList): Matcher[] => list.paths.map((closed) => ({ closed, globs: absoluteGlobs(list.base, closed.glob) }));
+
+/**
+ * The closed path an absolute path falls under, itself or through one of its
+ * folders. Matched without regard to case, as a case-insensitive disk opens it.
+ */
+function closedPathOf(path: string, matchers: readonly Matcher[]): ClosedPath | null {
+  const parts = posix(path).toLowerCase().split("/");
+  for (let length = parts.length; length > 1; length--) {
     const candidate = parts.slice(0, length).join("/");
-    const found = paths.find((path) => matches(candidate, path.glob));
-    if (found !== undefined) return found;
+    const found = matchers.find((matcher) => matcher.globs.some((glob) => matchesGlob(candidate, glob)));
+    if (found !== undefined) return found.closed;
   }
   return null;
+}
+
+/**
+ * The closed path a glob the call names can reach: `docs/rules/*` reaches
+ * `docs/rules/backend.md`, and `docs/rules/b*.md` reaches `docs/rules/*.md`.
+ * Read without the disk, so it errs toward refusing.
+ */
+function closedPathReachedBy(glob: string, matchers: readonly Matcher[]): ClosedPath | null {
+  const lower = glob.toLowerCase();
+  const reaches = (closed: string) => matchesGlob(closed, lower) || matchesGlob(lower, closed);
+  return matchers.find((matcher) => matcher.globs.some(reaches))?.closed ?? null;
 }
 
 /** A tool call refused because it names a closed path. */
@@ -144,15 +167,14 @@ export interface ClosedRefusal {
 /** The first closed path a tool call names, in its arguments or its command words, if any. Through symlinks too. */
 export function closedRefusalForCall(input: unknown, cwd: string, list: ClosedList): ClosedRefusal | null {
   if (list.paths.length === 0) return null;
-  const bases = [...new Set([list.base, realOrSame(list.base)])];
+  const matchers = matchersOf(list);
   for (const path of pathsNamedBy(input, cwd)) {
-    for (const candidate of new Set([path, realOrSame(path)])) {
-      for (const base of bases) {
-        const file = under(base, candidate);
-        const closed = file === null ? null : closedPathOf(file, list.paths);
-        if (closed !== null) return { path, closed };
-      }
-    }
+    const closed = closedPathOf(path, matchers) ?? closedPathOf(realOrSame(path), matchers);
+    if (closed !== null) return { path, closed };
+  }
+  for (const glob of globsNamedBy(input, cwd)) {
+    const closed = closedPathReachedBy(glob, matchers);
+    if (closed !== null) return { path: glob, closed };
   }
   return null;
 }
@@ -192,8 +214,9 @@ function describeFlag(flag: ClosedFlag): string {
 
 /** The one warning at session start when an entry of `closed` is flagged, or null. For the developer only. */
 export function closedWarning(list: ClosedList): string | null {
-  if (list.flags.length === 0) return null;
-  return `zita: ${list.file}: ${list.flags.map(describeFlag).join("; ")}. /zita status lists the closed paths.`;
+  const count = list.flags.length;
+  if (count === 0) return null;
+  return `zita: ${list.file}: ${String(count)} flagged in "closed": an invalid entry is ignored, an unknown key or skill is dropped and its path stays closed. /zita status lists them.`;
 }
 
 /** What `/zita status` shows of the list: each closed path, how many of `files` it matches, and the flags. */
@@ -204,7 +227,8 @@ export function describeClosed(list: ClosedList, files: readonly string[]): { te
   let flagged = list.flags.length > 0;
   const lines = [`Closed to the agent in zita sessions, besides .zita/ (opened with it), from ${list.file}:`];
   for (const path of list.paths) {
-    const count = files.filter((file) => closedPathOf(file, [path]) !== null).length;
+    const matchers = [{ closed: path, globs: absoluteGlobs(list.base, path.glob) }];
+    const count = files.filter((file) => closedPathOf(join(list.base, file), matchers) !== null).length;
     const replaced =
       path.replacedBy === null ? "" : `, replaced by skill ${path.replacedBy.name}${path.replacedBy.personOnly ? " (only a person starts it)" : ""}`;
     if (count === 0) flagged = true;
