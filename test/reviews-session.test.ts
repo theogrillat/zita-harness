@@ -2,6 +2,8 @@ import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, symlinkSync }
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { basename, join } from "node:path";
+import type { ToolRendererResolver, ToolRenderers } from "@earendil-works/pi-coding-agent";
+import { Text } from "@earendil-works/pi-tui";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { zitaWith } from "../src/index.ts";
 import { coreText, REVIEWER_CORES, type ReviewerCore } from "../src/reviewer-cores.ts";
@@ -20,6 +22,8 @@ vi.mock("@typesafe-ai/sdk", async (importOriginal) => ({
 }));
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
+type EntryRenderer = (entry: never, options: never, theme: never) => { render: (width: number) => string[] } | undefined;
+const plainTheme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
 interface Tool {
   name: string;
   execute: (id: string, params: { findingId: string; decision: "accept" | "reject" | "dispute"; reason: string }) => Promise<{
@@ -113,6 +117,8 @@ function session(cwd: string, entries: unknown[] = [], reviewers: readonly Revie
   const sent: Message[] = [];
   const notifications: { message: string; level: string }[] = [];
   const renderers = new Map<string, Renderer>();
+  const entryRenderers = new Map<string, EntryRenderer>();
+  const toolRenderers: ToolRendererResolver[] = [];
   const api = {
     on: (name: string, handler: Handler) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
     registerCommand: (name: string, options: { handler: (args: string, ctx: unknown) => Promise<void> }) =>
@@ -123,6 +129,8 @@ function session(cwd: string, entries: unknown[] = [], reviewers: readonly Revie
     },
     registerShortcut: () => undefined,
     registerMessageRenderer: (customType: string, renderer: Renderer) => renderers.set(customType, renderer),
+    registerEntryRenderer: (customType: string, renderer: EntryRenderer) => entryRenderers.set(customType, renderer),
+    registerToolRenderer: (resolver: ToolRendererResolver) => toolRenderers.push(resolver),
     getActiveTools: () => activeTools,
     setActiveTools: (names: string[]) => {
       activeTools = names;
@@ -172,11 +180,31 @@ function session(cwd: string, entries: unknown[] = [], reviewers: readonly Revie
     notifications,
     entries,
     /** Draws a stored transcript entry the way pi's TUI does: by its customType's renderer. */
-    draw: (entry: Message) =>
+    draw: (entry: Message, expanded = true) =>
       renderers
         .get(entry.customType)
-        ?.(entry, { expanded: true, outputPad: 0 }, { fg: (_color: string, text: string) => text, bold: (text: string) => text })
+        ?.(entry, { expanded, outputPad: 0 }, plainTheme)
         ?.render(200),
+    /** What pi's TUI shows: the custom entries and the displayed custom messages, in order, each drawn by its renderer. */
+    transcript: (expanded = false) =>
+      (entries as { type: string; customType: string; display?: boolean }[]).flatMap((entry) => {
+        if (entry.type === "custom") {
+          const lines = entryRenderers.get(entry.customType)?.(entry as never, { expanded } as never, plainTheme as never)?.render(200);
+          return lines === undefined ? [] : [lines];
+        }
+        if (entry.type === "custom_message" && entry.display === true)
+          return [renderers.get(entry.customType)?.(entry, { expanded, outputPad: 0 }, plainTheme)?.render(200) ?? ["(pi's default)"]];
+        return [];
+      }),
+    /** How pi's TUI draws a tool's result, through the tool renderers zita registered. */
+    drawResult: (toolName: string, text: string, isError: boolean, expanded = false) => {
+      const resolve = (index: number): ToolRenderers | undefined =>
+        index < toolRenderers.length ? toolRenderers[index]!(toolName, () => resolve(index + 1)) : { renderResult: () => new Text("(the tool's own)", 0, 0) };
+      return resolve(0)!
+        .renderResult!({ content: [{ type: "text", text }], details: {} }, { expanded, isPartial: false }, plainTheme as never, { isError } as never)
+        .render(200)
+        .map((line) => line.trimEnd());
+    },
   };
 }
 
@@ -271,7 +299,8 @@ describe("reviewers from .zita/", () => {
     await pi.emit("session_shutdown", { type: "session_shutdown" });
   });
 
-  test("every decision is stored in the transcript as the same card, which survives a reload and a resume", async () => {
+  /** Starts a session in a repo with zita's `nulls` reviewer, writes a file it flags twice and waits for the findings. */
+  const twoFindings = async () => {
     const root = makeRepo();
     write(root, ".zita/zita.json", '{"version":1}');
     writeAllApplied(root);
@@ -279,7 +308,6 @@ describe("reviewers from .zita/", () => {
     const second = { line: 1, title: "Null assigned", quote: "null", evidence: "user starts as null." };
     const model = fakeModel(makeDir("zita-model-"), [finding, second]);
     process.argv[1] = model.script;
-
     const pi = session(root, [], [nulls]);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(root, "src/user.ts", "const user = null;\nconsole.log(user.name);\n");
@@ -287,36 +315,141 @@ describe("reviewers from .zita/", () => {
     await until(() => expect(pi.sent).toHaveLength(1));
     const ids = [...pi.sent[0]!.content.matchAll(/- ([0-9a-f]+) src\/user\.ts:(\d)/g)];
     const idAt = (line: number) => ids.find((match) => match[2] === String(line))![1]!;
+    return { root, pi, idAt, decide: pi.tools[0]! };
+  };
+  const decisions = (pi: ReturnType<typeof session>) => (pi.entries as Message[]).filter((entry) => entry.customType === "zita-decision");
 
-    const decide = pi.tools[0]!;
+  test("each finding reaches the developer as an open card when it reaches the agent, whose message is unchanged", async () => {
+    const { pi, idAt } = await twoFindings();
+
+    // The agent gets the findings and the instructions, hidden from the transcript, as before.
+    const [message] = pi.sent;
+    expect(message).toMatchObject({ customType: "zita-findings", display: false });
+    expect(message!.content.split("\n")).toEqual([
+      "Review findings:",
+      `- ${idAt(2)} src/user.ts:2 Null dereference`,
+      "  user.name — user is null when name is read.",
+      `- ${idAt(1)} src/user.ts:1 Null assigned`,
+      "  null — user starts as null.",
+      expect.stringMatching(/^Decide every finding with zita_decide\(findingId, decision, reason\) before using another tool\. .* Give a concrete reason for each decision\.$/),
+    ]);
+
+    // The developer sees one card per finding, waiting for the agent; it opens on the evidence.
+    expect(pi.transcript()).toEqual([
+      [" ○ Null dereference ▸", "   src/user.ts:2 · nulls · waiting for the agent"],
+      [" ○ Null assigned ▸", "   src/user.ts:1 · nulls · waiting for the agent"],
+    ]);
+    expect(pi.transcript(true)[0]).toEqual([
+      " ○ Null dereference ▾",
+      "   src/user.ts:2 · nulls · waiting for the agent",
+      "   user.name — user is null when name is read.",
+    ]);
+  });
+
+  test("a decision shows on its finding's own card; the decision is kept for the agent, not shown again, and survives a reload and a resume", async () => {
+    const { root, pi, idAt, decide } = await twoFindings();
     await decide.execute("call-1", { findingId: idAt(2), decision: "reject", reason: "user is never null here" });
+    expect(pi.transcript()).toEqual([
+      [" ✗ Null dereference ▸", "   src/user.ts:2 · nulls · rejected"],
+      [" ○ Null assigned ▸", "   src/user.ts:1 · nulls · waiting for the agent"],
+    ]);
     await decide.execute("call-2", { findingId: idAt(1), decision: "accept", reason: "the default should be a guest user" });
 
-    // Both decisions are in the transcript, as the same kind of entry.
-    const cards = () =>
-      (pi.entries as Message[]).filter((entry) => entry.customType !== "zita-findings" && "display" in entry);
-    expect(cards().map((card) => [card.customType, card.display, (card.details as { decision: string }).decision])).toEqual([
-      ["zita-decision", true, "reject"],
-      ["zita-decision", true, "accept"],
+    // The decision messages are in the session, for the agent, but hidden: the finding's card shows it.
+    expect(decisions(pi).map((card) => [card.display, (card.details as { decision: string }).decision])).toEqual([
+      [false, "reject"],
+      [false, "accept"],
     ]);
-    const [rejected, accepted] = cards().map((card) => pi.draw(card)!);
-    expect(rejected).toEqual([
-      "✗ Null dereference ▾",
-      "  src/user.ts:2 · nulls · rejected",
-      "  user.name — user is null when name is read.",
-      "  “user is never null here”",
+    expect(decisions(pi)[0]!.content).toContain("**Why rejected:** user is never null here");
+    const shown = pi.transcript(true);
+    expect(shown).toEqual([
+      [" ✗ Null dereference ▾", "   src/user.ts:2 · nulls · rejected", "   user.name — user is null when name is read.", "   “user is never null here”"],
+      [" ◆ Null assigned ▾", "   src/user.ts:1 · nulls · accepted", "   null — user starts as null.", "   “the default should be a guest user”"],
     ]);
-    expect(accepted![1]).toBe("  src/user.ts:1 · nulls · accepted");
-    expect(accepted![3]).toBe("  “the default should be a guest user”");
     await pi.emit("session_shutdown", { type: "session_shutdown" });
 
-    // A reload and a resume load zita afresh on the same session: the stored cards still draw.
+    // A reload and a resume load zita afresh on the same session: until it has read the session, a card says nothing of
+    // where its finding stands; then it shows the decision the session holds.
     for (const reason of ["reload", "resume"]) {
       const again = session(root, pi.entries, [nulls]);
+      expect(again.transcript().map((card) => card[1])).toEqual(["   src/user.ts:2 · nulls · …", "   src/user.ts:1 · nulls · …"]);
       await again.emit("session_start", { type: "session_start", reason });
-      expect(cards().map((card) => again.draw(card))).toEqual([rejected, accepted]);
+      expect(again.transcript(true)).toEqual(shown);
       await again.emit("session_shutdown", { type: "session_shutdown" });
     }
+  });
+
+  test("a finding sent to the agent again gets no second card", async () => {
+    const { root, pi } = await twoFindings();
+    await pi.emit("session_shutdown", { type: "session_shutdown" });
+
+    // After a reload, the findings still waiting are sent to the agent again when it settles.
+    const again = session(root, pi.entries, [nulls]);
+    await again.emit("session_start", { type: "session_start", reason: "reload" });
+    await again.emit("agent_settled", {});
+    expect(again.sent).toHaveLength(1);
+    expect(again.sent[0]!.content).toBe(pi.sent[0]!.content);
+    expect(again.transcript().map((card) => card[1])).toEqual([
+      "   src/user.ts:2 · nulls · waiting for the agent",
+      "   src/user.ts:1 · nulls · waiting for the agent",
+    ]);
+  });
+
+  test("a tool call refused while findings wait shows the developer one short line, and gives the agent the full text", async () => {
+    const { pi } = await twoFindings();
+    const refused = (await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })) as { block: boolean; reason: string };
+    expect(refused.block).toBe(true);
+    // The agent gets the short line, then everything it needs to decide, as it may be the first time it sees the findings.
+    expect(refused.reason).toBe(`zita is waiting for 2 findings to be decided.\n\n${pi.sent[0]!.content}`);
+
+    // pi draws the refusal, an error result, through zita: the short line, and the whole text on expand.
+    expect(pi.drawResult("read", refused.reason, true)).toEqual(["zita is waiting for 2 findings to be decided."]);
+    const expanded = pi.drawResult("read", refused.reason, true, true);
+    expect(expanded[0]).toBe("zita is waiting for 2 findings to be decided.");
+    expect(expanded.join(" ").replace(/\s+/g, " ")).toBe(refused.reason.replace(/\s+/g, " "));
+    // Any other result is drawn by the tool, as is a refusal older zita stored without the short line.
+    expect(pi.drawResult("read", refused.reason, false)).toEqual(["(the tool's own)"]);
+    expect(pi.drawResult("read", pi.sent[0]!.content, true)).toEqual(["(the tool's own)"]);
+
+    await pi.tools[0]!.execute("call-1", { findingId: /- ([0-9a-f]+)/.exec(pi.sent[0]!.content)![1]!, decision: "accept", reason: "fixing it" });
+    expect((await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })) as { reason: string }).toMatchObject({
+      reason: expect.stringMatching(/^zita is waiting for 1 finding to be decided\.\n\nReview findings:\n/) as unknown as string,
+    });
+  });
+
+  test("a card whose finding was cleared before it was decided says so; a decided one keeps its decision, after a reload too", async () => {
+    const { root, pi, idAt, decide } = await twoFindings();
+    await decide.execute("call-1", { findingId: idAt(2), decision: "reject", reason: "user is never null here" });
+    await pi.command("clear");
+    const shown = ["   src/user.ts:2 · nulls · rejected", "   src/user.ts:1 · nulls · cleared"];
+    expect(pi.transcript().map((card) => card[1])).toEqual(shown);
+    await pi.emit("session_shutdown", { type: "session_shutdown" });
+    const again = session(root, pi.entries, [nulls]);
+    await again.emit("session_start", { type: "session_start", reason: "reload" });
+    expect(again.transcript().map((card) => card[1])).toEqual(shown);
+  });
+
+  test("an older session's decision cards still show; a finding it sent with no card of its own gets its decision as a card", async () => {
+    const { root, pi, idAt } = await twoFindings();
+    await pi.emit("session_shutdown", { type: "session_shutdown" });
+    // The session as an older zita left it: the findings sent, no card of their own, and one decision shown as its card.
+    const old = (pi.entries as { type: string; customType?: string }[]).filter((entry) => entry.customType !== "zita-finding");
+    const details = { title: "Null dereference", file: "src/user.ts", line: 2, evidence: "user.name — user is null when name is read.", reason: "user is never null here", reviewer: "nulls" };
+    old.push(
+      { type: "custom", customType: "zita-review", data: { action: "decide", id: idAt(2), verdict: "reject", reason: "user is never null here" } } as never,
+      { type: "custom_message", customType: "zita-decision", display: true, content: "**Rejected review · Null dereference**", details: { ...details, decision: "reject" } } as never,
+      { type: "custom_message", customType: "zita-accepted", display: true, content: "**Accepted review**", details: { ...details, title: "Older card" } } as never,
+    );
+
+    const again = session(root, old, [nulls]);
+    await again.emit("session_start", { type: "session_start", reason: "resume" });
+    expect(again.transcript()).toEqual([
+      ["✗ Null dereference ▸", "  src/user.ts:2 · nulls · rejected"],
+      ["◆ Older card ▸", "  src/user.ts:2 · nulls · accepted"],
+    ]);
+    await again.tools[0]!.execute("call-1", { findingId: idAt(1), decision: "accept", reason: "the default should be a guest user" });
+    // No reviewer ran in this session, so the card has no reviewer's name, as before.
+    expect(again.transcript().at(-1)).toEqual(["◆ Null assigned ▸", "  src/user.ts:1 · accepted"]);
   });
 
   test("a reviewer whose IDs are all pending does not run on a matching write; one with an applied ID does", async () => {
@@ -676,6 +809,8 @@ describe("rules from .zita/rules/", () => {
 
     const card = (pi.entries as Message[]).find((entry) => entry.customType === "zita-decision")!;
     expect(pi.draw(card)![1]).toBe("  src/user.ts:2 · no-blind-casts · accepted");
+    // The developer sees it on the finding's own card.
+    expect(pi.transcript().map((shown) => shown[1])).toEqual(["   src/user.ts:2 · no-blind-casts · accepted"]);
   });
 
   test("a rule whose ID is not applied does not fire", async () => {
@@ -771,6 +906,7 @@ describe("lint from .zita/lint.json", () => {
     expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toBeUndefined();
     const card = (pi.entries as Message[]).find((entry) => entry.customType === "zita-decision")!;
     expect(pi.draw(card)![1]).toBe("  src/user.ts:2 · noConsole · accepted");
+    expect(pi.transcript().map((shown) => shown[1])).toEqual(["   src/user.ts:2 · noConsole · accepted"]);
 
     await pi.command("status");
     const status = pi.notifications.at(-1)!.message;
@@ -890,6 +1026,7 @@ describe("ruff lint from .zita/lint.json", () => {
     expect((await pi.tools[0]!.execute("call-1", { findingId: id, decision: "accept", reason: "add a timeout" })).details.saved).toBe(true);
     const card = (pi.entries as Message[]).find((entry) => entry.customType === "zita-decision")!;
     expect(pi.draw(card)![1]).toBe("  src/load.py:5 · S113 · accepted");
+    expect(pi.transcript().map((shown) => shown[1])).toEqual(["   src/load.py:5 · S113 · accepted"]);
 
     await pi.command("status");
     expect(pi.notifications.at(-1)!.message.split("\n").find((line) => line.startsWith("PRD-1 "))).toMatch(/lint S113 \(blocks\)$/);
@@ -953,8 +1090,9 @@ describe("blocking checks: fix or dispute", () => {
   test("a blocking finding cannot be rejected; a dispute needs a reason, shows as a card, releases the hold and leaves the finding open", async () => {
     const root = repo();
     const { pi, id, decide, read } = await castFinding(root);
-    // The agent is told the finding blocks.
+    // The agent is told the finding blocks, and so is the developer, on its card.
     expect(pi.sent[0]!.content).toContain("Blocking: fix it and accept it, or dispute it.");
+    expect(pi.transcript()).toEqual([[" ○ DAT-6 No blind casts ▸", "   src/user.ts:1 · no-blind-casts · blocking · waiting for the agent"]]);
 
     // A rejection is refused, says why, and the hold stays.
     const rejected = await decide.execute("call-1", { findingId: id, decision: "reject", reason: "casts are fine here" });
@@ -1368,6 +1506,7 @@ describe("type errors on each edit", () => {
     expect((await decide.execute("c2", { findingId: id, decision: "accept", reason: "the years are a number" })).details.saved).toBe(true);
     const card = (pi.entries as Message[]).find((entry) => entry.customType === "zita-decision")!;
     expect(pi.draw(card)![1]).toBe("  scripts/report.ts:3 · type check · accepted");
+    expect(pi.transcript().map((shown) => shown[1])).toEqual(["   scripts/report.ts:3 · type check · accepted"]);
 
     write(root, "scripts/report.ts", 'import { age } from "../src/age";\n\nexport const years: number = age(1990);\n');
     await edit(pi, "scripts/report.ts");
