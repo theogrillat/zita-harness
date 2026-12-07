@@ -171,7 +171,13 @@ describe("zita check with a baseline", () => {
 
     const result = zita(root, "check", "commit");
 
-    expect(result.stderr).toBe("");
+    // The run on the base commit says on stderr what it checks, why, and each step, as `zita baseline` does.
+    const base = git(root, "merge-base", "HEAD", "main").stdout.trim().slice(0, 7);
+    expect(result.stderr.trim().split("\n")).toEqual([
+      `zita check: first check of base ${base}, may take minutes`,
+      "zita check: started the rules",
+      expect.stringMatching(/^zita check: finished the rules in [\d.]+ s: 2 findings$/),
+    ]);
     expect(result.code).toBe(0);
     expect(result.stdout).toContain("zita: drift, never blocking (1 finding). They reached the default branch after the baseline was recorded. Fix one, or record it with `zita baseline --add <id> --reason <text>`:");
     expect(result.stdout).toMatch(new RegExp(`${CAST("other as Item", 2).replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\[[0-9a-f]{8}\\]`));
@@ -193,6 +199,7 @@ describe("zita check with a baseline", () => {
     // The next gate reads what was kept: the same answer.
     const again = zita(root, "check", "commit");
     expect(again.code).toBe(0);
+    expect(again.stderr).toBe("");
     expect(again.stdout).toContain("zita: drift, never blocking (1 finding).");
 
     // A person records the drift by its ID: it is old from then on.

@@ -9,7 +9,7 @@
  * rule or lint rule mapped to one of those IDs still reads whole files, so its
  * findings are recorded.
  */
-import { codeCheckIds, loadCodeChecks, runCodeChecks, typesNotRun, type CodeChecks } from "./turn-end/code-checks.ts";
+import { codeCheckIds, codeCheckPhases, loadCodeChecks, runCodeChecks, typesNotRun, type CodeChecks } from "./turn-end/code-checks.ts";
 import { TYPE_CHECK } from "./type-check.ts";
 import { withoutUnread, withoutUnreadFindings } from "./turn-end/check-change.ts";
 import type { CheckFinding } from "./turn-end/findings.ts";
@@ -28,7 +28,7 @@ import { loadRules } from "./rules.ts";
 import { readStack } from "./stack.ts";
 import { readThresholds } from "./thresholds.ts";
 import type { Definitions } from "./baseline.ts";
-import { SILENT, type Progress } from "./progress.ts";
+import { PHASES, SILENT, type Phase, type Progress } from "./progress.ts";
 
 /**
  * zita's checks that only look at the change, or only at what is staged:
@@ -83,17 +83,43 @@ export interface BaselinePlace {
   stateDir: string;
 }
 
+/** What a run over the whole repo reads in `.zita/` first: the definitions, the applied IDs among `ids`, and the rules, lint and type check they apply. */
+async function readRun(zitaDir: string, ids: ReadonlySet<string>): Promise<{ definitions: Definitions; applied: Set<string>; code: CodeChecks }> {
+  const [manifest, definitions] = await Promise.all([readManifest(zitaDir), readDefinitions(zitaDir)]);
+  const applied = new Set([...manifest.applied].filter((id) => ids.has(id)));
+  return { definitions, applied, code: await loadCodeChecks(zitaDir, definitions.roles, applied, definitions.thresholds) };
+}
+
+/** The phases a run of `applied` goes through, in order. */
+function phasesOf(applied: ReadonlySet<string>, code: CodeChecks): Phase[] {
+  if (applied.size === 0) return [];
+  return [
+    ...(RECORDED_CHECKS.some((check) => applied.has(check.id)) ? [PHASES.checks] : []),
+    ...(CODE_SCANS.some((scan) => applied.has(scan.id)) ? [PHASES.scans] : []),
+    ...codeCheckPhases(code),
+  ];
+}
+
+/**
+ * The phases `runBaselineChecks` will go through for `ids`, read from
+ * `zitaDir` before it runs, so that a run can say how many steps it has.
+ */
+export async function baselinePhases(zitaDir: string, ids: ReadonlySet<string>): Promise<Phase[]> {
+  const { applied, code } = await readRun(zitaDir, ids);
+  return phasesOf(applied, code);
+}
+
 /**
  * Runs, over the whole repo, every check whose ID is `applied` and in `ids`,
  * and that a baseline records. Every finding is kept: no cap per file.
  * `progress` is told of each step: each check, each of the repo's commands,
- * the code scans, the rules and lint, and each type check.
+ * the code scans, the rules and lint, and each type check; and of each
+ * phase as it begins, as `baselinePhases` lists them.
  */
 export async function runBaselineChecks({ gitRoot, zitaDir, stateDir }: BaselinePlace, ids: ReadonlySet<string>, progress: Progress = SILENT): Promise<BaselineRun> {
-  const [manifest, definitions] = await Promise.all([readManifest(zitaDir), readDefinitions(zitaDir)]);
+  const { definitions, applied, code } = await readRun(zitaDir, ids);
   const { roles, settings, thresholds } = definitions;
-  const applied = new Set([...manifest.applied].filter((id) => ids.has(id)));
-  const code = await loadCodeChecks(zitaDir, roles, applied, thresholds);
+  const phases = phasesOf(applied, code);
   const recordable = new Set(recordableIds(applied, code));
   const notRecorded: NotRecorded[] = [...applied]
     .filter((id) => !recordable.has(id))
@@ -107,9 +133,11 @@ export async function runBaselineChecks({ gitRoot, zitaDir, stateDir }: Baseline
   // The stack says which projects the checks that parse the code read, and in which language.
   const read = withStack(settings, stack, roles);
   const where = { base: roles.base, gitRoot, roles, applied, stack, stage: "push" as const, stateDir, settings: read, thresholds, progress };
+  if (phases.includes(PHASES.checks)) progress.phase?.(PHASES.checks);
   const tools = await withToolbox(where, (toolbox) => runChecks(repo, toolbox, RECORDED_CHECKS));
   const runScans = () => runCodeScans(repo, roles, applied, read, failedFinding, undefined, thresholds);
-  const scans = CODE_SCANS.some((scan) => applied.has(scan.id))
+  if (phases.includes(PHASES.scans)) progress.phase?.(PHASES.scans);
+  const scans = phases.includes(PHASES.scans)
     ? await progress.step("the code scans", async () => runScans(), (ran) => ran.findings.length)
     : runScans();
   const own = await runCodeChecks(repo, roles, code, undefined, Number.POSITIVE_INFINITY, progress);

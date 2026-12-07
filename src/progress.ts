@@ -19,7 +19,27 @@ export type ProgressEvent =
 export interface Progress {
   /** Runs `work` as the step `name`. `findings` counts what it found. A failure is said, and goes on to the caller. */
   step<T>(name: string, work: () => Promise<T>, findings?: (result: T) => number): Promise<T>;
+  /**
+   * Says that the run moves on to the phase `name`, one of `PHASES`: a group
+   * of steps that is known before the run starts, so it can be counted. Only
+   * the run on the base commit listens; `zita baseline` says each step alone.
+   */
+  phase?(name: Phase): void;
 }
+
+/**
+ * The phases of a run over the whole repo, in the order they run. The copy is
+ * the run on the base commit's own; the others are what a baseline runs.
+ */
+export const PHASES = {
+  copy: "the copy of the base commit",
+  checks: "the git and tool checks",
+  scans: "the code scans",
+  rules: "the rules",
+  lint: "lint",
+  types: "the type check",
+} as const;
+export type Phase = (typeof PHASES)[keyof typeof PHASES];
 
 /** A run that says nothing: every gate's, and a baseline asked to be quiet. */
 export const SILENT: Progress = { step: (_name, work) => work() };
