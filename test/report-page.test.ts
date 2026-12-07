@@ -42,12 +42,14 @@ const made = (log: object = {}): ReportData => (syntheticReport as (z: object, o
 
 let browser: Browser;
 const dir = makeDir("zita-page-");
-/** Writes a page for `data` and opens it at `hash`. */
-async function page(data: ReportData, hash = "", name = "page"): Promise<Opened> {
+/** Writes a page for `data` and opens it at `hash`, at a laptop's size unless `size` says otherwise. */
+async function page(data: ReportData, hash = "", name = "page", size: { width: number; height: number } = { width: 1440, height: 800 }): Promise<Opened> {
   const file = join(dir, `${name}.html`);
   writeFileSync(file, renderReport(data));
-  return open(browser, file, { hash });
+  return open(browser, file, { hash, ...size });
 }
+/** The address key of `data`'s branch with the latest run, as the branches list names it. */
+const latestBranch = (data: ReportData) => `${data.here!} ${data.repos[0]!.runs.at(-1)!.branch ?? ""}`;
 
 beforeAll(async () => {
   browser = (await openChrome()) as Browser;
@@ -96,15 +98,14 @@ describe("the report's page in a browser", () => {
     const { page: detail } = await page(small, "view=checks&check=DAT-6", "detail");
     expect(await detail.$$eval("table[data-alt]", (all) => all.map((table) => table.getAttribute("data-alt")))).toEqual(["Entries in the baseline per commit", expect.stringMatching(/^Findings shown and decisions per (day|week)$/)]);
     await detail.close();
-    const branch = small.repos[0]!.runs.at(-1)!.branch;
-    const { page: timeline } = await page(small, `view=branches&branchpick=${encodeURIComponent(`${small.here!} ${branch ?? ""}`)}`, "timeline");
+    const { page: timeline } = await page(small, `view=branches&branchpick=${encodeURIComponent(latestBranch(small))}`, "timeline");
     expect(await timeline.$$eval("table[data-alt='Runs on this branch'] tbody tr", (rows) => rows.length)).toBeGreaterThan(0);
     await timeline.close();
   });
 
   test("each frame is one of the eight line styles, by its job", async () => {
     const styles = new Set(BORDERS.map((border) => `${border.kind} ${border.level}`));
-    for (const hash of ["", "zone=CTX&stage=push", "view=checks&check=DAT-6", "view=branches"]) {
+    for (const hash of ["", "zone=CTX&stage=push", "view=checks&check=DAT-6", "view=branches", "zone=TST&full=distance", "view=checks&check=DAT-6&full=detail"]) {
       const { page: opened } = await page(small, hash, "frames");
       const frames = await opened.$$eval("[data-frame]", (all) => all.map((node) => node.getAttribute("data-frame") ?? ""));
       expect(frames.length).toBeGreaterThan(0);
@@ -114,9 +115,13 @@ describe("the report's page in a browser", () => {
   });
 
   test("prints the four views one after another", async () => {
-    const { page: opened } = await page(small, "", "print");
+    // Full screen is left out of print: every view is laid out whole.
+    const { page: opened } = await page(small, "full=calibration", "print");
     await opened.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
     expect(await opened.$$eval(".print-view .print-title", (all) => all.map((title) => title.textContent))).toEqual(["overview", "checks", "branches", "repos"]);
+    expect(await opened.$$eval(".print-view:first-child .p", (all) => all.map((panel) => panel.getAttribute("data-key")))).toEqual(["panel:distance", "panel:calibration", "panel:debt", "panel:drift"]);
+    // Its charts are drawn at the height they need, not at the screen's grid.
+    expect(await opened.$$eval(".print-view:first-child svg.chart", (all) => all.map((svg) => svg.getAttribute("viewBox")?.split(" ")[3]))).toEqual(["200", "236", "320", "170"]);
     await opened.close();
   });
 
@@ -177,6 +182,151 @@ describe("the report's page in a browser", () => {
     await opened.close();
   });
 
+  /** Each panel of the view showing, against the grid it sits in: the grid lines its edges meet, or what they miss. Reads the grid's tracks from the browser, not from the page's code. */
+  const cells = (opened: Page) =>
+    opened.evaluate(() => {
+      const near = (value: number, lines: number[]) => lines.findIndex((line) => Math.abs(line - value) <= 1);
+      return [...document.querySelectorAll<HTMLElement>("main .p")].map((panel) => {
+        const grid = panel.parentElement!;
+        const style = getComputedStyle(grid);
+        const box = grid.getBoundingClientRect();
+        const own = panel.getBoundingClientRect();
+        const tracks = (sizes: string, start: number, gap: number) => {
+          const starts: number[] = [], ends: number[] = [];
+          let at = start;
+          for (const size of sizes.split(" ").map(Number.parseFloat)) { starts.push(at); ends.push(at + size); at += size + gap; }
+          return { starts, ends };
+        };
+        const cols = tracks(style.gridTemplateColumns, box.left, Number.parseFloat(style.columnGap));
+        const rows = tracks(style.gridTemplateRows, box.top, Number.parseFloat(style.rowGap));
+        return { key: panel.getAttribute("data-key") ?? "", grid: style.display, cols: cols.starts.length, area: [near(own.left, cols.starts), near(own.right, cols.ends), near(own.top, rows.starts), near(own.bottom, rows.ends)], height: own.height, bottom: own.bottom };
+      });
+    });
+  /** The views and picks the grid is checked in. */
+  const gridViews = ["", "zone=TST", "view=checks", "view=checks&check=DAT-6", "view=branches", `view=branches&branchpick=${encodeURIComponent(latestBranch(small))}`, "view=repos"];
+
+  test("in every view, at the laptop, the wide and the one-column size, each panel fills its grid cell and leaves no cell empty", async () => {
+    for (const [width, height] of [[1440, 800], [2560, 1300], [1000, 800]] as const) {
+      for (const hash of gridViews) {
+        const { page: opened } = await page(small, hash, "grid", { width, height });
+        const panels = await cells(opened);
+        expect(panels.length).toBeGreaterThan(0);
+        for (const panel of panels) {
+          // Its four edges each meet a grid line: it fills its cell, and the panels of a row share its top and bottom.
+          expect([width, hash, panel.key, panel.grid, panel.area.some((line) => line < 0)]).toEqual([width, hash, panel.key, "grid", false]);
+        }
+        // Every column of every row holds a panel: no hole beside one.
+        const covered = new Set(panels.flatMap((panel) => Array.from({ length: panel.area[3]! - panel.area[2]! + 1 }, (_, r) => Array.from({ length: panel.area[1]! - panel.area[0]! + 1 }, (_, c) => `${String(panel.area[2]! + r)}:${String(panel.area[0]! + c)}`)).flat()));
+        const rows = Math.max(...panels.map((panel) => panel.area[3]!)) + 1;
+        expect([width, hash, covered.size]).toEqual([width, hash, rows * panels[0]!.cols]);
+        await opened.close();
+      }
+    }
+  });
+
+  test("Overview's top row fits a laptop's screen whole, and a long list scrolls inside its panel with its header row in view", async () => {
+    const { page: opened } = await page(small, "", "fold");
+    const keys = await opened.evaluate(() => document.querySelector("footer.keys")!.getBoundingClientRect().top);
+    for (const key of ["distance", "calibration"]) expect(await opened.evaluate((k) => document.querySelector(`[data-key="panel:${k}"]`)!.getBoundingClientRect().bottom, key)).toBeLessThanOrEqual(keys);
+    await opened.evaluate(() => { location.hash = "view=checks"; });
+    await opened.waitForSelector('[data-key="panel:checks"]');
+    const list = await opened.evaluate(() => {
+      const panel = document.querySelector('[data-key="panel:checks"]')!;
+      const head = panel.querySelector("thead th")!;
+      const scroller = head.closest(".list")!;
+      const before = scroller.scrollHeight > scroller.clientHeight;
+      scroller.scrollTop = 400;
+      const top = scroller.getBoundingClientRect().top;
+      return { scrolls: before, scrolled: scroller.scrollTop, headAt: Math.round(head.getBoundingClientRect().top - top), panelBottom: panel.getBoundingClientRect().bottom, keys: document.querySelector("footer.keys")!.getBoundingClientRect().top };
+    });
+    expect(list).toEqual({ scrolls: true, scrolled: 400, headAt: 0, panelBottom: expect.any(Number), keys: expect.any(Number) });
+    expect(list.panelBottom).toBeLessThanOrEqual(list.keys);
+    await opened.close();
+  });
+
+  test("a panel goes full screen and back by its control and by f, Esc leaves it first, and the address keeps it", async () => {
+    for (const [width, height] of [[1440, 800], [2560, 1300]] as const) {
+      const { page: opened } = await page(small, "zone=TST", "full", { width, height });
+      const hash = () => opened.evaluate(() => location.hash);
+      const shown = () => opened.$$eval("main .p", (all) => all.map((panel) => panel.getAttribute("data-key")));
+      const plot = (key: string) => opened.evaluate((k) => { const box = document.querySelector(`[data-key="panel:${k}"] svg.chart`)!.getBoundingClientRect(); return box.width * box.height; }, key);
+      const inCell = await plot("calibration");
+      // The control in the frame's top edge.
+      const control = '[data-key="full:calibration"]';
+      expect(await opened.getAttribute(control, "aria-pressed")).toBe("false");
+      expect(await opened.textContent(control)).toBe(" f full ");
+      await opened.click(control);
+      await expect.poll(hash).toBe("#zone=TST&full=calibration");
+      await expect.poll(shown).toEqual(["panel:calibration"]);
+      expect(await opened.getAttribute(control, "aria-pressed")).toBe("true");
+      expect(await opened.textContent(control)).toBe(" f grid ");
+      // It fills the page under the header, above the key line; the views, the filters and the key line stay.
+      const room = await opened.evaluate(() => ({ panel: document.querySelector('[data-key="panel:calibration"]')!.getBoundingClientRect(), header: document.querySelector("header.top")!.getBoundingClientRect(), keys: document.querySelector("footer.keys")!.getBoundingClientRect() }));
+      expect(room.panel.top).toBeGreaterThan(room.header.bottom);
+      expect(room.keys.top - room.panel.bottom).toBeLessThan(40);
+      expect(room.keys.top - room.panel.bottom).toBeGreaterThan(0);
+      expect(await opened.textContent("footer.keys")).toContain("f full screen");
+      // Its chart lays itself out again for the room: a larger plot area.
+      expect(await plot("calibration")).toBeGreaterThan(inCell * 1.5);
+      // A refresh keeps it; a filter keeps working in it.
+      await opened.reload();
+      await opened.waitForSelector('[data-key="panel:calibration"]');
+      await expect.poll(shown).toEqual(["panel:calibration"]);
+      await opened.selectOption('select[name="stage"]', "turn-end");
+      await expect.poll(hash).toBe("#zone=TST&stage=turn-end&full=calibration");
+      await expect.poll(shown).toEqual(["panel:calibration"]);
+      // Back undoes the filter, then full screen.
+      await opened.goBack();
+      await expect.poll(hash).toBe("#zone=TST&full=calibration");
+      await opened.goBack();
+      await expect.poll(hash).toBe("#zone=TST");
+      await expect.poll(shown).toEqual(["panel:distance", "panel:calibration", "panel:debt", "panel:drift"]);
+      // By the key: f shows the focused panel full screen, and puts it back.
+      await opened.focus('[data-key="panel:distance"]');
+      await opened.keyboard.press("f");
+      await expect.poll(hash).toBe("#zone=TST&full=distance");
+      await opened.waitForSelector('[data-key="full:distance"][aria-pressed="true"]');
+      await opened.keyboard.press("f");
+      await expect.poll(hash).toBe("#zone=TST");
+      await expect.poll(shown).toEqual(["panel:distance", "panel:calibration", "panel:debt", "panel:drift"]);
+      // Esc leaves full screen first, then clears the filters as before.
+      await opened.focus('[data-key="panel:debt"]');
+      await opened.keyboard.press("f");
+      await expect.poll(hash).toBe("#zone=TST&full=debt");
+      await opened.waitForSelector('[data-key="full:debt"][aria-pressed="true"]');
+      await opened.keyboard.press("Escape");
+      await expect.poll(hash).toBe("#zone=TST");
+      await expect.poll(shown).toEqual(["panel:distance", "panel:calibration", "panel:debt", "panel:drift"]);
+      await opened.keyboard.press("Escape");
+      await expect.poll(hash).toBe("");
+      // A click that moves to another view does so, and leaves full screen.
+      await opened.evaluate(() => { location.hash = "full=calibration"; });
+      await opened.waitForSelector('[data-key="full:calibration"][aria-pressed="true"]');
+      await opened.click('[data-key^="cal:"]');
+      await expect.poll(hash).toMatch(/^#view=checks&check=[^&]+$/);
+      // A link opens a detail panel full screen; changing view leaves it.
+      await opened.evaluate(() => { location.hash = "view=checks&check=DAT-6&full=detail"; });
+      await opened.waitForSelector('[data-key="full:detail"][aria-pressed="true"]');
+      await expect.poll(shown).toEqual(["panel:detail"]);
+      await opened.keyboard.press("3");
+      await expect.poll(hash).toBe("#view=branches&check=DAT-6");
+      // A table panel full screen: its list takes the room.
+      await opened.evaluate(() => { location.hash = "view=checks&full=checks"; });
+      await opened.waitForSelector('[data-key="full:checks"][aria-pressed="true"]');
+      const list = await opened.evaluate(() => { const scroller = document.querySelector('[data-key="panel:checks"] .list')!; return scroller.clientHeight; });
+      expect(list).toBeGreaterThan(height * 0.6);
+      // A pick in it that opens a detail leaves full screen, so the detail shows beside its list.
+      await opened.click('[data-key="panel:checks"] [data-key^="check:"]');
+      await expect.poll(hash).toMatch(/^#view=checks&check=[^&]+$/);
+      await expect.poll(shown).toEqual(["panel:checks", "panel:detail"]);
+      // A link to a panel the view does not hold opens the grid, and the address drops it.
+      await opened.evaluate(() => { location.hash = "view=branches&full=detail"; });
+      await expect.poll(hash).toBe("#view=branches");
+      await expect.poll(shown).toEqual(["panel:branches"]);
+      await opened.close();
+    }
+  });
+
   test("text from the data is shown as text, never as markup", async () => {
     const data = made({ days: 2, runsPerDay: 3 });
     const repo = data.repos[0]!;
@@ -199,7 +349,7 @@ describe("the report's page in a browser", () => {
     expect(firstDraw).toBeLessThan(1500);
     // Each change of the address, the first time: no warm-up.
     const times: [string, number][] = [];
-    for (const hash of ["zone=TST", "view=checks", "view=checks&check=DAT-6", "view=branches", ""]) times.push([hash, await redraw(opened, hash)]);
+    for (const hash of ["zone=TST", "view=checks", "view=checks&check=DAT-6", "view=checks&check=DAT-6&full=detail", "view=branches", "", "full=distance", "full=calibration", ""]) times.push([hash, await redraw(opened, hash)]);
     expect(times.filter(([, ms]) => ms >= 100)).toEqual([]);
     await opened.close();
   });

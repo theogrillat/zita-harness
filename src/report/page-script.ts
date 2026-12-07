@@ -6,7 +6,7 @@
  * nodes, `setAttribute`).
  *
  * It needs, written in above it: DATA_ID, VERSION, NO_CHECK, STAGES, ENOUGH,
- * OFTEN, LARGE_BYTES; the counting and chart functions; and `frame`
+ * OFTEN, LARGE_BYTES, ROOM_MIN; the counting and chart functions; and `frame`
  * (`design.ts`).
  */
 export const PAGE_SCRIPT = String.raw`
@@ -51,7 +51,7 @@ function branchLabel(branch) { return branch === null || branch === notKnown() ?
 function where(line) { return line.file ? line.file + (line.line ? ":" + line.line : "") : ""; }
 
 /* ---------- the address: the view, the filters and the picks ---------- */
-var KEYS = ["view", "repo", "from", "to", "zone", "stage", "branch", "developer", "check", "sort", "dir", "all", "measure", "path", "branchpick"];
+var KEYS = ["view", "repo", "from", "to", "zone", "stage", "branch", "developer", "check", "sort", "dir", "all", "measure", "path", "branchpick", "full"];
 var FILTER_KEYS = ["repo", "from", "to", "zone", "stage", "branch", "developer"];
 function readState() {
   var params = new URLSearchParams(location.hash.slice(1));
@@ -59,11 +59,17 @@ function readState() {
   KEYS.forEach(function (key) { state[key] = params.has(key) ? params.get(key) : null; });
   return state;
 }
-function go(patch) {
-  var state = Object.assign(readState(), patch);
+function addressOf(state) {
   var params = new URLSearchParams();
   KEYS.forEach(function (key) { if (state[key] !== null && state[key] !== undefined && state[key] !== "") params.set(key, state[key]); });
-  location.hash = params.toString();
+  return params.toString();
+}
+/* Changes the address. Moving to another view, or picking what opens a detail beside its list, leaves full screen. */
+function go(patch) {
+  var now = readState();
+  var state = Object.assign({}, now, patch);
+  if ((state.view || null) !== (now.view || null) || patch.check || patch.branchpick) state.full = null;
+  location.hash = addressOf(state);
 }
 /* The repo filter starts on the repo the report was made in; "*" is every repo. */
 function filterOf(state) {
@@ -81,13 +87,16 @@ function filterLabel(state, key) {
 function filtersSet(state) { return FILTER_KEYS.filter(function (k) { return state[k] !== null; }).map(function (k) { return k + " " + filterLabel(state, k); }); }
 
 /* ---------- panels, items and small marks ---------- */
-/* A panel: framed by its job (kind, level), its title set into the top edge, reachable by tab. */
+/* A panel: framed by its job (kind, level), its title set into the top edge, reachable by tab. Beside its title, the control that shows it full screen and puts it back; a panel alone on its page (opts.alone) has none. */
 function panel(opts) {
   var kids = Array.prototype.slice.call(arguments, 1);
   var two = opts.kind.indexOf("double") === 0;
+  var full = readState().full === opts.key;
+  var control = opts.alone ? null : h("button", { type: "button", class: "full-toggle", "data-key": "full:" + opts.key, "aria-pressed": String(full), "aria-label": full ? "put " + opts.title + " back" : "show " + opts.title + " full screen", onclick: function () { go({ full: full ? null : opts.key }); } },
+    " ", h("span", { class: "ac", text: "f" }), full ? " grid " : " full ");
   return h("section", { class: "p" + (two ? " two" : "") + (opts.kind === "single solid" ? " s" : ""), tabindex: "0", role: "region", "aria-label": opts.title, "data-key": "panel:" + opts.key, "data-frame": opts.kind + " " + opts.level },
     frame(opts.kind, opts.level),
-    h("span", { class: "t" }, h("b", { text: opts.title }), opts.question ? "  " + opts.question : null, opts.note ? h("span", { class: "ac", text: "  " + opts.note }) : null),
+    h("span", { class: "t" }, h("b", { text: opts.title }), control, opts.question ? h("span", { class: "q", text: (control ? " " : "  ") + opts.question }) : null, opts.note ? h("span", { class: "q ac", text: "  " + opts.note }) : null),
     kids);
 }
 /* A panel's frame by its job: narrowed by a filter (double dotted, full), at rest (single solid, low), or empty (double dotted, low). */
@@ -138,10 +147,20 @@ function altTable(caption, heads, rows) {
   return h("table", { class: "sr", "data-alt": caption }, h("caption", { text: caption }), h("thead", null, h("tr", null, heads.map(function (x) { return h("th", { text: x }); }))),
     h("tbody", null, rows.map(function (r) { return h("tr", null, r.map(function (x) { return h("td", { text: String(x) }); })); })));
 }
-/* A chart drawn at its box's width once the box is on the page, so its text stays at the page's size. */
+/* A chart drawn at its box's size once the box is on the page, so its text stays at the page's size: more room gives more plot area, not bigger letters. height: what it is drawn at with no room to spare; min: what it may shrink to when it grows with its panel (none: it keeps its height). */
 var PENDING = [];
-function sized(draw) { var box = h("div", { class: "sized" }); PENDING.push([box, draw]); return box; }
-function drawSized() { while (PENDING.length) { var next = PENDING.shift(); next[0].replaceChildren(next[1](Math.max(240, Math.floor(next[0].clientWidth)))); } }
+function sized(draw, height, min) {
+  var box = h("div", { class: "sized" + (min === undefined ? "" : " grow"), style: min === undefined ? "height:" + height + "px" : "flex-basis:" + height + "px;min-height:" + min + "px" });
+  PENDING.push([box, draw, height]);
+  return box;
+}
+/* Draws the charts waiting for their box, at its height, or at the height they need (natural: for print, which sets the grid aside); one whose box left the page (a panel not shown in full screen) is not drawn. */
+function drawSized(natural) {
+  while (PENDING.length) {
+    var next = PENDING.shift();
+    if (next[0].isConnected) next[0].replaceChildren(next[1](Math.max(240, Math.floor(next[0].clientWidth)), natural ? next[2] : Math.floor(next[0].clientHeight)));
+  }
+}
 function tick(time, t0, t1) { return t1 - t0 < 2 * 86400000 ? timeLabel(time) : dayLabel(time); }
 
 /* ---------- the header ---------- */
@@ -245,7 +264,7 @@ function distancePanel(state, filter) {
   var isNarrowed = narrowed(state, ["zone", "from", "to"]);
   return panel(Object.assign(base, frameFor(isNarrowed)), headline,
     h("p", { class: "cap", text: "Each entry is something already wrong that the baseline holds. A check measured for the first time raises the line; that is not a regression." + (DATA.repos.length > 1 && filter.repo === null ? " " + hereName + " only: the baseline is read from the repo the report was made in." : "") }),
-    valid.length <= 1 ? onePoint(valid[0]) : sized(function (W) { return distanceChart(d, W); }),
+    valid.length <= 1 ? onePoint(valid[0]) : sized(function (W, H) { return distanceChart(d, W, H); }, 200, 140),
     altTable("Baseline entries per commit", ["commit", "date", "entries", "measured for the first time", "recorded again", "fixed", "added by hand"], valid.map(function (p) { return [p.commit.slice(0, 8), p.date, p.entries, p.first.entries, p.again.delta, p.removed, p.added]; })),
     table, leftOut);
 }
@@ -253,8 +272,8 @@ function onePoint(point) {
   return h("div", { class: "empty short" }, h("b", { text: "One point so far: " + (point ? fmt(point.entries) + " entries on " + timeLabel(point.date) : "none in this period") + "." }), h("span", { class: "mu", text: "The line starts with the next commit that changes .zita/baseline.json." }));
 }
 /* The stepped line of entries left, with a mark for each commit and labels on the biggest neutral jumps. */
-function distanceChart(d, W) {
-  var H = 200, L = 52, R = 74, T = 26, B = 24;
+function distanceChart(d, W, H) {
+  var L = 52, R = 74, T = 26, B = 24;
   var pts = d.points;
   var valid = pts.filter(function (p) { return p.state === "valid"; });
   var t0 = Date.parse(pts[0].date), t1 = Math.max(Date.parse(pts[pts.length - 1].date), t0 + 3600000);
@@ -338,7 +357,7 @@ function calibrationPanel(state, filter, rows) {
   var base = { key: "calibration", title: "calibration", question: "which checks are noisy or wrong?", note: note || null };
   var anyLine = DATA.repos.some(function (r) { return (filter.repo === null || r.key === filter.repo) && r.runs.length + r.decisions.length > 0; });
   if (!anyLine)
-    return panel(Object.assign(base, { kind: "double dotted", level: "low" }), h("div", { class: "stack" }, h("div", { class: "ghost", "aria-hidden": "true" }, sized(function (W) { return scatterChart(null, W); })),
+    return panel(Object.assign(base, { kind: "double dotted", level: "low" }), h("div", { class: "stack grow" }, h("div", { class: "ghost", "aria-hidden": "true" }, sized(function (W, H) { return scatterChart(null, W, H); }, 236, 160)),
       h("div", { class: "over" }, h("div", null, h("b", { text: "No run logged in " + (filter.repo === null ? "any repo" : repoName(filter.repo)) + " yet." }), h("span", { class: "mu", text: "Once zita runs at turn end, commit and push there," }), h("span", { class: "mu", text: "the checks that fire often and are often overruled show up here." })))));
   var chart = calibrationOf(rows, ENOUGH, OFTEN);
   var isNarrowed = narrowed(state, ["repo", "zone", "stage", "branch", "developer", "from", "to"]);
@@ -352,12 +371,12 @@ function calibrationPanel(state, filter, rows) {
     })));
   return panel(Object.assign(base, frameFor(isNarrowed)),
     h("p", { class: "cap" }, "Top right: ", term("shown"), " at least as often as most checks, and ", term("overruled"), " 3 times in 10 or more. Size: how many decisions."),
-    sized(function (W) { return scatterChart(chart, W); }),
+    sized(function (W, H) { return scatterChart(chart, W, H); }, 236, 160),
     altTable("Checks by times shown and share overruled", ["check", "shown", "decided", "overruled", "to calibrate"], chart.dots.map(function (d) { return [d.check, d.shown, d.decided, pct(d.share), d.corner ? "yes" : "no"]; })),
     list, h("p", { class: "mu note", text: "□ hollow: fewer than " + ENOUGH + " decisions, not called out.  " + plural(chart.undecided, "check") + " with findings not decided yet." }));
 }
-function scatterChart(chart, W) {
-  var H = 236, L = 40, R = 12, T = 18, B = 30;
+function scatterChart(chart, W, H) {
+  var L = 40, R = 12, T = 18, B = 30;
   var maxShown = chart ? Math.max.apply(null, [10].concat(chart.dots.map(function (d) { return d.shown; }))) : 100;
   var top = Math.max(10, Math.pow(10, Math.ceil(Math.log10(maxShown))));
   function x(n) { return L + (Math.log10(Math.max(1, n)) / Math.log10(top)) * (W - L - R); }
@@ -419,10 +438,9 @@ function debtPanel(state, filter) {
         node.kids.length > 14 ? h("caption", { class: "mu more", text: (node.kids.length - 14) + " more, " + fmt(node.kids.slice(14).reduce(function (a, k) { return a + k.entries; }, 0)) + " entries" }) : null);
   return panel(Object.assign(base, frameFor(Boolean(state.check || filter.zone))),
     h("p", { class: "cap", text: "The latest baseline, grouped by path. Area is entries. Enter or a click opens a folder; Esc goes back up." }), crumbs,
-    h("div", { class: "debt" }, node.file ? h("p", { class: "mu", text: "A file: its entries per check are listed beside." }) : sized(function (W) { return treemap(node, W); }), list));
+    h("div", { class: "debt grow" }, node.file ? h("p", { class: "mu", text: "A file: its entries per check are listed beside." }) : sized(function (W, H) { return treemap(node, W, H); }, 320, 320), list));
 }
-function treemap(node, W) {
-  var H = 320;
+function treemap(node, W, H) {
   var svg = s("svg", { class: "chart", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": "Treemap of " + (node.path || "all files") + ": " + node.kids.slice(0, 3).map(function (k) { return (k.name || "(no file)") + " " + fmt(k.entries); }).join(", ") });
   function label(g, r, k, sub) {
     var max = Math.floor((r.w - 14) / 7);
@@ -469,13 +487,13 @@ function driftPanel(state, filter) {
     return panel(Object.assign(base, emptyFrame(isNarrowed)), emptyState("Nothing new and no drift in " + plural(dr.runs.length, "run") + (isNarrowed ? " under these filters." : "."), (isNarrowed ? "Filters: " + filtersSet(state).join(", ") + ". Esc clears them. " : "") + "Their old findings, all held by the baseline: " + fmt(dr.runs.reduce(function (a, r) { return a + r.old; }, 0)) + "."), runs);
   var chart = dr.runs.length === 1
     ? h("div", { class: "empty short" }, h("b", { text: "One run so far: new " + dr.runs[0].new + ", drift " + dr.runs[0].drift + ", old " + fmt(dr.runs[0].old) + "." }), h("span", { class: "mu", text: "The bars start with the next run that reads the baseline." }))
-    : sized(function (W) { return driftChart(dr, W); });
+    : sized(function (W, H) { return driftChart(dr, W, H); }, 170, 120);
   return panel(Object.assign(base, frameFor(isNarrowed)),
     h("p", { class: "cap" }, "Per " + dr.unit + ", the latest run of each branch. ", term("drift", "Drift"), " reached the default branch without zita stopping it; ", term("new"), " is what the gates flagged on a change, drawn solid; drift is drawn as an outline. ", term("old", "Old"), " findings are only counted: hover a bar."),
     chart, altTable("New and drift per " + dr.unit + ", the latest run of each branch", [dr.unit, "branches", "new", "drift", "old"], dr.bins.map(function (b) { return [b.start.slice(0, 10), b.branches, b.new, b.drift, b.old]; })), runs);
 }
-function driftChart(dr, W) {
-  var H = 170, L = 40, R = 10, T = 26, B = 24;
+function driftChart(dr, W, H) {
+  var L = 40, R = 10, T = 26, B = 24;
   var bins = dr.bins;
   var top = niceTop(Math.max.apply(null, [1].concat(bins.map(function (b) { return Math.max(b.new, b.drift); }))));
   var bw = (W - L - R) / bins.length;
@@ -553,10 +571,10 @@ function checksView(state, filter, rows) {
   var legend = h("p", { class: "mu note" }, "decisions: ", h("span", { class: "dec" }, h("span", { class: "a", text: "█" }), " accepted  ", h("span", { class: "u", text: "▆" }), " upheld  ", h("span", { class: "r", text: "▓" }), " rejected  ", h("span", { class: "w", text: "▒" }), " waived  ", h("span", { class: "o", text: "░" }), " disputed, open"), "     blue trend cells: measured for the first time or again");
   var isNarrowed = narrowed(state, ["zone", "stage", "branch", "developer", "from", "to"]) || measure !== null;
   var base = { key: "checks", title: "checks", question: "how does each check behave?", note: filter.zone ? "zone " + filter.zone : null };
-  return h("div", { class: "grid-split" },
+  return h("div", { class: "view v-split" },
     list.length === 0
       ? panel(Object.assign(base, emptyFrame(isNarrowed)), switcher, emptyState("No check to show " + (isNarrowed ? "under these filters." : "yet."), isNarrowed ? "Filters: " + filtersSet(state).concat(measure ? ["only " + showing] : []).join(", ") + ". Esc clears them." : "A check shows here once it fires or the baseline holds it."))
-      : panel(Object.assign(base, frameFor(isNarrowed)), switcher, h("div", { class: "scroll" }, table), legend),
+      : panel(Object.assign(base, frameFor(isNarrowed)), switcher, h("div", { class: "list" }, table), legend),
     state.check ? checkDetail(state, filter) : null);
 }
 function checkDetail(state, filter) {
@@ -570,10 +588,10 @@ function checkDetail(state, filter) {
   var settled = latest(story.settlements, 8).map(function (x, i) { return item(settlementItem(x), "settled:" + i); });
   return panel({ key: "detail", title: (id || NO_CHECK) + " " + (c ? c.name : ""), question: c ? "zone " + c.zone + " · " + c.skill + " · " + (c.status || "no status") + (c.measure ? " · " + c.measure : "") : "", kind: "double solid", level: "full" },
     c ? h("p", { class: "cap", text: c.protects }) : null,
-    sized(function (W) { return storyChart(story, W); }),
+    story.axis || (story.distance && story.distance.points.some(function (p) { return p.state === "valid"; })) ? sized(function (W) { return storyChart(story, W); }, STORY_HEIGHT) : h("p", { class: "mu", text: "Nothing over time for this check yet." }),
     altTable("Entries in the baseline per commit", ["commit", "date", "entries"], story.distance ? story.distance.points.filter(function (p) { return p.state === "valid"; }).map(function (p) { return [p.commit.slice(0, 8), p.date, p.entries]; }) : []),
     altTable("Findings shown and decisions per " + (story.axis ? story.axis.unit : "day"), ["from", "findings shown", "accepted", "rejected", "disputed"], story.axis ? story.axis.bins.map(function (b, i) { return [b.start.slice(0, 10), story.shown[i], story.decided[i].accept, story.decided[i].reject, story.decided[i].dispute]; }) : []),
-    h("div", { class: "cols" },
+    h("div", { class: "cols list" },
       h("div", { class: "items" }, h("b", { text: "latest findings" + total(story.findings, 12) }), findings.length ? findings : h("p", { class: "mu", text: "No finding logged under these filters." })),
       h("div", { class: "items" }, h("b", { text: "decisions" + total(story.decisions, 12) }), decisions.length ? decisions : h("p", { class: "mu", text: "No decision under these filters." }),
         h("b", { text: "settled disputes" + total(story.settlements, 8) }), settled.length ? settled : h("p", { class: "mu", text: filter.stage ? "Settlements have no stage: pick all stages to see them." : "No dispute settled under these filters." }))));
@@ -586,15 +604,15 @@ function settlementItem(x) {
   return h("div", { class: "item" }, h("div", { class: "head" }, h("span", { class: "pill " + x.state, text: x.state }), h("span", { text: timeLabel(x.time) }), x.settledBy ? h("span", { text: "by the " + x.settledBy }) : null, x.file ? h("span", { text: x.file }) : null),
     x.title ? h("p", { class: "mu", text: x.title }) : null, x.reason ? h("p", { class: "reason", text: "“" + x.reason + "”" }) : null);
 }
-/* Three bands on one time axis: entries in the baseline, findings shown and decisions per bin. */
+/* Three bands on one time axis: entries in the baseline, findings shown and decisions per bin. Its bands keep their height: more room widens them. */
+var STORY_BAND = 64, STORY_HEIGHT = STORY_BAND * 3 + 26;
 function storyChart(story, W) {
   var valid = story.distance ? story.distance.points.filter(function (p) { return p.state === "valid"; }) : [];
   var ends = (story.axis ? [story.axis.bins[0].start, story.axis.bins[story.axis.bins.length - 1].end] : []).concat(valid.map(function (p) { return p.date; })).sort();
-  if (ends.length === 0) return h("p", { class: "mu", text: "Nothing over time for this check yet." });
   var t0 = Date.parse(ends[0]), t1 = Math.max(Date.parse(ends[ends.length - 1]), t0 + 86400000);
-  var L = 76, R = 74, band = 64;
+  var L = 76, R = 74, band = STORY_BAND;
   function x(time) { return L + ((Date.parse(time) - t0) / (t1 - t0)) * (W - L - R); }
-  var svg = s("svg", { class: "chart", viewBox: "0 0 " + W + " " + (band * 3 + 26), role: "img", "aria-label": "Over time: entries in the baseline, " + fmt(story.findings.length) + " findings shown and " + fmt(story.decisions.length) + " decisions per " + (story.axis ? story.axis.unit : "day") + "." });
+  var svg = s("svg", { class: "chart", viewBox: "0 0 " + W + " " + STORY_HEIGHT, role: "img", "aria-label": "Over time: entries in the baseline, " + fmt(story.findings.length) + " findings shown and " + fmt(story.decisions.length) + " decisions per " + (story.axis ? story.axis.unit : "day") + "." });
   function lane(i, label) { var top = i * band + 8; svg.appendChild(s("text", { class: "t-ink", x: 0, y: top + 14 }, label)); svg.appendChild(s("line", { class: "axis", x1: L, x2: W - R, y1: top + band - 12.5, y2: top + band - 12.5 })); return top; }
   var top = lane(0, "entries");
   if (valid.length > 0) {
@@ -647,7 +665,7 @@ function outcomeOf(outcome) { return OUTCOME[outcome] || ["·", "mu", outcome ||
 function branchesView(state, filter) {
   var list = branchesOf(DATA, filter);
   var isNarrowed = narrowed(state, ["repo", "zone", "stage", "developer", "from", "to"]);
-  if (list.length === 0) return panel(Object.assign({ key: "branches", title: "branches", question: "what happened on each branch?" }, emptyFrame(isNarrowed)), emptyState(isNarrowed ? "No branch under these filters." : "No run logged yet.", isNarrowed ? "Filters: " + filtersSet(state).join(", ") + ". Esc clears them." : "Each branch zita runs on shows here, with what fired and what the agent decided."));
+  if (list.length === 0) return h("div", { class: "view v-split" }, panel(Object.assign({ key: "branches", title: "branches", question: "what happened on each branch?" }, emptyFrame(isNarrowed)), emptyState(isNarrowed ? "No branch under these filters." : "No run logged yet.", isNarrowed ? "Filters: " + filtersSet(state).join(", ") + ". Esc clears them." : "Each branch zita runs on shows here, with what fired and what the agent decided.")));
   var picked = state.branchpick ? list.find(function (b) { return b.key === state.branchpick; }) : null;
   var table = h("table", { "aria-label": "Branches" },
     h("thead", null, h("tr", null, ["  branch", "developer", "days", "runs", "latest", "new", "drift", "decisions"].map(function (x, i) { return h("th", { class: i === 3 || i === 5 || i === 6 ? "n" : "", text: x }); }))),
@@ -664,9 +682,9 @@ function branchesView(state, filter) {
         h("td", null, decisionBar(b, 10)));
       return item(tr, "branch:" + b.key, { branchpick: on ? null : b.key }, branchLabel(b.branch) + "\n" + plural(b.runs, "run") + ", " + timeLabel(b.first) + " – " + timeLabel(b.last) + "\n" + decisionWords(b));
     })));
-  return h("div", { class: "grid-split" },
+  return h("div", { class: "view v-split" },
     panel(Object.assign({ key: "branches", title: "branches", question: "what happened on each branch?" }, frameFor(isNarrowed)),
-      h("p", { class: "cap", text: "Most recent first. Pick a branch to read it run by run. Lines that name no branch are grouped last." }), h("div", { class: "scroll" }, table),
+      h("p", { class: "cap", text: "Most recent first. Pick a branch to read it run by run. Lines that name no branch are grouped last." }), h("div", { class: "list" }, table),
       list.length > 60 ? h("p", { class: "mu", text: (list.length - 60) + " older branches: narrow the period to see them." }) : null),
     picked ? timelinePanel(picked, filter) : null);
 }
@@ -686,15 +704,17 @@ function timelinePanel(b, filter) {
       st.decisions.map(decisionItem), st.settlements.map(settlementItem)), "run:" + i);
   });
   return panel({ key: "timeline", title: branchLabel(b.branch), question: who(b.developer) + " · " + plural(tl.steps.length, "run"), kind: "double solid", level: "full" },
-    tl.steps.length > 0 ? sized(function (W) { return stripChart(tl, b, W); }) : null,
+    tl.steps.length > 0 ? sized(function (W) { return stripChart(tl, b, W); }, STRIP_HEIGHT) : null,
     altTable("Runs on this branch", ["time", "stage", "outcome", "appeared", "went away", "unchanged"], tl.steps.map(function (st) { return [st.run.time, st.run.stage, outcomeOf(st.run.outcome)[2], st.appeared.length, st.gone.length, st.unchanged.length]; })),
     h("p", { class: "mu", text: "● clean  ▲ sent back  ■ left standing  ◆ recorded  ✕ blocked     + appeared  − went away  = unchanged" }),
-    tl.before.length ? h("div", { class: "items" }, h("b", { text: "decided before the first run" }), tl.before.map(decisionItem)) : null,
-    h("div", { class: "items" }, steps));
+    h("div", { class: "list" },
+      tl.before.length ? h("div", { class: "items" }, h("b", { text: "decided before the first run" }), tl.before.map(decisionItem)) : null,
+      h("div", { class: "items" }, steps)));
 }
-/* The branch's runs across time, by outcome: a click goes to the run. */
+/* The branch's runs across time, by outcome: a click goes to the run. It keeps its height: more room widens it. */
+var STRIP_HEIGHT = 34;
 function stripChart(tl, b, W) {
-  var H = 34;
+  var H = STRIP_HEIGHT;
   var t0 = Date.parse(b.first), t1 = Math.max(Date.parse(b.last), t0 + 3600000);
   var svg = s("svg", { class: "chart", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": plural(tl.steps.length, "run") + " on this branch, from " + timeLabel(b.first) + " to " + timeLabel(b.last) + "." });
   svg.appendChild(s("line", { class: "grid", x1: 8, x2: W - 8, y1: 14, y2: 14 }));
@@ -751,27 +771,27 @@ function reposView(state, filter) {
     ["baseline", DATA.baseline.state === "history" ? DATA.baseline.file + ", " + plural(DATA.baseline.points.length, "commit") + " that changed it" : DATA.baseline.reason],
     ["statuses", DATA.setup.state === "read" ? "read from .zita/ in " + (DATA.here ? HERE_NAME : "this repo") : DATA.setup.reason],
     ["data", "version " + DATA.version + ", " + fmt(TEXT.length / 1000) + " kB, read from this page's own data block; nothing is loaded from anywhere"]];
-  return h("div", { class: "grid-split" },
+  return h("div", { class: "view v-split" },
     panel({ key: "repos", title: "repos", question: "whose logs are on this machine?", kind: DATA.repos.length ? "single solid" : "double dotted", level: "low" },
       DATA.repos.length === 0 ? emptyState("zita has no findings log on this machine yet.", "Logs appear once zita runs in pi in a repo with a .zita/ folder.")
-        : h("div", { class: "scroll" }, h("table", { "aria-label": "Repos" }, h("thead", null, h("tr", null, ["  repo", "remote", "checkouts", "runs", "shown", "decided", "overruled", "first", "last", "unread lines"].map(function (x, i) { return h("th", { class: [2, 3, 4, 5, 6, 9].indexOf(i) >= 0 ? "n" : "", text: x }); }))), h("tbody", null, rows))),
+        : h("div", { class: "list" }, h("table", { "aria-label": "Repos" }, h("thead", null, h("tr", null, ["  repo", "remote", "checkouts", "runs", "shown", "decided", "overruled", "first", "last", "unread lines"].map(function (x, i) { return h("th", { class: [2, 3, 4, 5, 6, 9].indexOf(i) >= 0 ? "n" : "", text: x }); }))), h("tbody", null, rows))),
       h("div", { class: "facts" }, facts.map(function (f) { return [h("span", { class: "fa", text: f[0] }), h("span", { class: "mu", text: f[1] })]; }))),
-    panel({ key: "read", title: "how to read this", question: "the words on this page", kind: "single solid", level: "low" }, terms()));
+    panel({ key: "read", title: "how to read this", question: "the words on this page", kind: "single solid", level: "low" }, h("div", { class: "list" }, terms())));
 }
 
 /* ---------- the page ---------- */
 function viewOf(view, state, filter, rows) {
   return view === "checks" ? checksView(state, filter, rows) : view === "branches" ? branchesView(state, filter) : view === "repos" ? reposView(state, filter)
-    : [h("div", { class: "grid-over" }, distancePanel(state, filter), calibrationPanel(state, filter, rows)), h("div", { class: "grid-below" }, debtPanel(state, filter), driftPanel(state, filter))];
+    : h("div", { class: "view v-over" }, distancePanel(state, filter), calibrationPanel(state, filter, rows), debtPanel(state, filter), driftPanel(state, filter));
 }
 /* No log and no baseline: one screen that says what will appear, and how to start. */
 function nothingYet() {
-  return panel({ key: "nothing", title: "zita report", question: "nothing to show yet", kind: "double dotted", level: "low" },
+  return h("div", { class: "view" }, panel({ key: "nothing", title: "zita report", question: "nothing to show yet", kind: "double dotted", level: "low", alone: true },
     h("div", { class: "empty tall-empty" },
       h("b", { text: "zita has no findings log on this machine, and this repo has no baseline yet." }),
       h("span", { class: "mu", text: "This page shows how far a repo is from zita's target, and which checks are noisy or wrong." }),
       h("span", { class: "mu", text: "To start: in a repo with zita set up, run zita baseline (or /zita baseline in pi) and commit .zita/baseline.json;" }),
-      h("span", { class: "mu", text: "then work with zita in pi: each turn end, commit and push it runs at is logged here. Make the report again from that repo." })));
+      h("span", { class: "mu", text: "then work with zita in pi: each turn end, commit and push it runs at is logged here. Make the report again from that repo." }))));
 }
 /* For print: the four views, one after another. */
 function printAll() {
@@ -782,7 +802,7 @@ function printAll() {
   var main = document.getElementById("main");
   if (!main) return;
   main.replaceChildren.apply(main, ["overview", "checks", "branches", "repos"].map(function (view) { return h("div", { class: "print-view" }, h("h2", { class: "print-title", text: view }), viewOf(view, Object.assign({}, state, { view: view }), filter, rows)); }));
-  drawSized();
+  drawSized(true);
 }
 var tipBox = h("div", { class: "tip", role: "tooltip", id: "tip" });
 function showTip(target, event) {
@@ -801,12 +821,20 @@ document.addEventListener("focusin", function (e) { var t = e.target.closest && 
 var help = null;
 function openHelp() {
   if (help && help.open) return;
-  help = h("dialog", { "aria-label": "How to read this" }, panel({ key: "help", title: "how to read this", question: "esc closes", kind: "double solid", level: "low" }, terms()));
+  help = h("dialog", { "aria-label": "How to read this" }, panel({ key: "help", title: "how to read this", question: "esc closes", kind: "double solid", level: "low", alone: true }, terms()));
   document.body.appendChild(help);
   help.addEventListener("close", function () { help.remove(); });
   help.showModal();
 }
-var KEYLINE = [["1-4", "view"], ["/", "filter"], ["tab", "panel"], ["j k", "move"], ["⏎", "open"], ["esc", "back"], ["?", "how to read this"]];
+var KEYLINE = [["1-4", "view"], ["/", "filter"], ["tab", "panel"], ["j k", "move"], ["⏎", "open"], ["f", "full screen"], ["esc", "back"], ["?", "how to read this"]];
+/* The panel the address shows full screen, if the view has it and it can go full screen: alone in its own view. Otherwise the view as it is. */
+function fullOf(body, key) {
+  if (key === null) return { body: body, key: null };
+  var shown = h("div", null, body).querySelector('[data-key="full:' + CSS.escape(key) + '"]');
+  return shown ? { body: h("div", { class: "view v-full" }, shown.closest(".p")), key: key } : { body: body, key: null };
+}
+/* The panel shown full screen at the last draw: a handle, so the page can scroll back to it when it returns to the grid. */
+var lastFull = null;
 function render() {
   var state = readState();
   var focused = document.activeElement && document.activeElement.getAttribute("data-key");
@@ -815,10 +843,19 @@ function render() {
   var rows = checkRows(DATA, filter);
   var view = state.view || "overview";
   PENDING.length = 0;
-  var body = DATA.repos.length === 0 && DATA.baseline.state !== "history" && view !== "repos" ? nothingYet() : viewOf(view, state, filter, rows);
-  root.replaceChildren(h("div", { class: "page" }, header(state), h("main", { id: "main" }, body), h("footer", { class: "keys" }, KEYLINE.map(function (k) { return h("span", null, h("b", { text: k[0] }), " " + k[1]); }))), tipBox);
+  var shown = fullOf(DATA.repos.length === 0 && DATA.baseline.state !== "history" && view !== "repos" ? nothingYet() : viewOf(view, state, filter, rows), state.full);
+  /* A full screen whose panel is not on the view (a filter left the branch out, an old link) leaves the address, so Esc and Back do not spend a step on it. */
+  if (state.full !== null && shown.key === null) history.replaceState(null, "", "#" + addressOf(Object.assign({}, state, { full: null })));
+  var top = header(state), main = h("main", { id: "main" }, shown.body), keys = h("footer", { class: "keys" }, KEYLINE.filter(function (k) { return k[0] !== "f" || main.querySelector(".full-toggle") !== null; }).map(function (k) { return h("span", null, h("b", { text: k[0] }), " " + k[1]); }));
+  root.replaceChildren(h("div", { class: "page" }, top, main, keys), tipBox);
+  /* The room under the header and above the key line: a view fills it at least, a panel is never taller. */
+  var pad = getComputedStyle(main);
+  main.style.setProperty("--room", Math.max(ROOM_MIN, Math.floor(window.innerHeight - top.offsetHeight - keys.offsetHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom))) + "px");
   drawSized();
   if (focused) { var again = root.querySelector('[data-key="' + CSS.escape(focused) + '"]'); if (again) again.focus({ preventScroll: true }); }
+  if (shown.key !== null) window.scrollTo(0, 0);
+  else if (lastFull !== null) { var back = root.querySelector('[data-key="panel:' + CSS.escape(lastFull) + '"]'); if (back) back.scrollIntoView({ block: "nearest" }); }
+  lastFull = shown.key;
 }
 document.addEventListener("keydown", function (e) {
   var target = e.target;
@@ -831,6 +868,14 @@ document.addEventListener("keydown", function (e) {
   if (e.key === "?") { openHelp(); e.preventDefault(); return; }
   if (e.key === "Escape") {
     go(backFrom(state));
+    e.preventDefault();
+    return;
+  }
+  if (e.key === "f") {
+    /* The focused panel, else the one full screen, else the view's first. */
+    var own = target && target.closest && target.closest("main .p");
+    var control = (own && own.querySelector(":scope > .t > .full-toggle")) || document.querySelector('main .full-toggle[aria-pressed="true"]') || document.querySelector("main .full-toggle");
+    if (control) control.click();
     e.preventDefault();
     return;
   }
@@ -849,9 +894,10 @@ document.addEventListener("keydown", function (e) {
   }
   if (e.key === "Enter" && at >= 0) { items[at].dispatchEvent(new MouseEvent("click", { bubbles: true })); e.preventDefault(); }
 });
-/* What Esc undoes, in the view showing: its deepest pick first, then the filters. */
+/* What Esc undoes, in the view showing: full screen first, then its deepest pick, then the filters. */
 function backFrom(state) {
   var view = state.view || "overview";
+  if (state.full) return { full: null };
   var filters = { repo: null, from: null, to: null, zone: null, stage: null, branch: null, developer: null };
   if (view === "overview" && state.path) return { path: debtParent(state) };
   if ((view === "overview" || view === "checks") && state.check) return { check: null };
@@ -868,7 +914,7 @@ function debtParent(state) {
 }
 var resizing = null;
 if (DATA.version !== VERSION) {
-  document.getElementById("app").replaceChildren(h("main", null, panel({ key: "version", title: "zita report", kind: "double dotted", level: "low" }, emptyState("This page reads version " + VERSION + " of the report's data; the data is version " + DATA.version + ".", "Make the report again with the zita that wrote this data."))));
+  document.getElementById("app").replaceChildren(h("main", null, panel({ key: "version", title: "zita report", kind: "double dotted", level: "low", alone: true }, emptyState("This page reads version " + VERSION + " of the report's data; the data is version " + DATA.version + ".", "Make the report again with the zita that wrote this data."))));
 } else {
   window.addEventListener("hashchange", render);
   window.addEventListener("beforeprint", printAll);
