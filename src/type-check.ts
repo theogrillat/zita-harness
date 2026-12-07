@@ -11,7 +11,7 @@
  * first edit in it and kept for the session, so a later check only rereads
  * what changed. A file that no named config includes is skipped.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, relative, resolve, sep } from "node:path";
@@ -150,6 +150,14 @@ interface Project {
   service: TS.LanguageService;
   /** The text of the file being checked, as the edit left it. */
   overlay: Map<string, { text: string; version: string }>;
+  /**
+   * While `checkProject` reads every file of the project, the files on disk
+   * are taken as they were when it started: TypeScript asks whether the
+   * program is up to date once, not once per file, which reads the version of
+   * every file of the project for each file. The version is null otherwise:
+   * each check asks. The language service's host reads it.
+   */
+  frozen: { version: string | null };
 }
 
 /** The type errors the project's program reports in `file`, whose text is `source`. */
@@ -193,6 +201,8 @@ export class TypeCheck {
   private readonly members = new Map<string, ReadonlySet<string>>();
   /** The compiler package each config is read with, by config: the one named for its project, or for the project that references it; null for zita's own. */
   private readonly compilers = new Map<string, string | null>();
+  /** The configs read fresh during the current `projectsOfEach`; null outside it. */
+  private readFresh: Set<string> | null = null;
 
   private readonly base: string;
   private readonly roles: RoleMap;
@@ -281,6 +291,21 @@ export class TypeCheck {
     return candidates.filter((config) => !relative(dirname(config), file).startsWith(`..${sep}`));
   }
 
+  /**
+   * The configs of the projects holding any of `files` (absolute), as
+   * `projectsOf` gives them, without duplicates. Each config is read fresh at
+   * most once for the whole list: read again for each file a config does not
+   * include, a change of thousands of files reads it thousands of times.
+   */
+  projectsOfEach(files: readonly string[]): string[] {
+    this.readFresh = new Set();
+    try {
+      return [...new Set(files.flatMap((file) => this.projectsOf(file)))];
+    } finally {
+      this.readFresh = null;
+    }
+  }
+
   /** How many files `config` includes; `null` when it cannot be read. */
   filesIn(config: string): number | null {
     return this.parse(resolve(config), false)?.fileNames.length ?? null;
@@ -320,11 +345,17 @@ export class TypeCheck {
     // Read again: a file added since the last check joins the program.
     this.parse(resolve(config), true);
     const started = performance.now();
-    const files = project.current.parsed.fileNames
-      .map((name) => resolve(name))
-      .filter((file) => isTypeScriptFile(file) && this.inside(file))
-      .map((file) => ({ file, errors: errorsIn(project, file, project.loaded.ts.sys.readFile(file) ?? "") }))
-      .filter(({ errors }) => errors.length > 0);
+    project.frozen.version = `check:${randomUUID()}`;
+    let files: { file: string; errors: TypeError[] }[];
+    try {
+      files = project.current.parsed.fileNames
+        .map((name) => resolve(name))
+        .filter((file) => isTypeScriptFile(file) && this.inside(file))
+        .map((file) => ({ file, errors: errorsIn(project, file, project.loaded.ts.sys.readFile(file) ?? "") }))
+        .filter(({ errors }) => errors.length > 0);
+    } finally {
+      project.frozen.version = null;
+    }
     project.info.checks += 1;
     project.info.lastCheckMs = performance.now() - started;
     return { project: { ...project.info }, files };
@@ -356,12 +387,18 @@ export class TypeCheck {
     return parsed;
   }
 
-  /** Whether `config`, read fresh once when it does not, includes `file`. */
+  /**
+   * Whether `config`, read fresh once when it does not, includes `file`.
+   * Inside `projectsOfEach`, a config already read fresh there is not read
+   * again: the files do not move while it runs.
+   */
   private includes(config: string, file: string): boolean {
     const target = resolve(file);
     if (this.parse(config, false) === null) return false;
     if (this.members.get(config)!.has(target)) return true;
+    if (this.readFresh?.has(config) === true) return false;
     this.parse(config, true);
+    this.readFresh?.add(config);
     return this.members.get(config)!.has(target);
   }
 
@@ -405,8 +442,11 @@ export class TypeCheck {
     const overlay = new Map<string, { text: string; version: string }>();
     /** The config as last read: a new file it includes joins the program. */
     const current = { parsed };
+    const frozen: Project["frozen"] = { version: null };
     // `useSourceOfProjectReferenceRedirect` is a host method TypeScript reads but does not publish.
     const host: TS.LanguageServiceHost & { useSourceOfProjectReferenceRedirect(): boolean } = {
+      // Empty, TypeScript reads each file's version to tell whether the program is up to date.
+      getProjectVersion: () => frozen.version ?? "",
       getCompilationSettings: () => current.parsed.options,
       getScriptFileNames: () => current.parsed.fileNames,
       getProjectReferences: () => current.parsed.projectReferences,
@@ -436,6 +476,7 @@ export class TypeCheck {
       current,
       service,
       overlay,
+      frozen,
     };
     project.info.loadMs = performance.now() - started;
     this.projects.set(config, project);
