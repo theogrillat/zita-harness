@@ -206,7 +206,12 @@ export function baseRunner(setup: BaseRunSetup): BaseRunner {
     // Nothing kept for a check on this commit: a first run. Else what was kept was found with other definitions.
     const why = missing.some((check) => cache.checks[check] === undefined) ? "first" : "changed";
     const steps = reportProgress((event) => tell({ kind: "step", event }));
-    const progress: Progress = { step: steps.step.bind(steps), phase: (phase) => tell({ kind: "phase", phase }) };
+    const progress: Progress = {
+      step: steps.step.bind(steps),
+      phase: (phase) => tell({ kind: "phase", phase }),
+      // The copy reads its own installed programs: what runs there is what it says, not what the working tree foretold.
+      plan: (phases) => tell({ kind: "planned", phases: [PHASES.copy, ...phases] }),
+    };
     let run: Awaited<ReturnType<typeof runBaselineChecks>>;
     try {
       tell({ kind: "begun", commit, why, phases: [PHASES.copy, ...(await baselinePhases(setup.zitaDir, new Set(missing)))] });

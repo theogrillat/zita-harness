@@ -10,8 +10,10 @@ export type BaseRunWhy = "first" | "changed";
 
 /** One thing the run on the base commit says. Plain data, so it can cross a thread or a process. */
 export type BaseRunEvent =
-  /** The run begins: the base commit, why, and its phases in order. */
+  /** The run begins: the base commit, why, and its phases in order, as the working tree's `.zita/` foretells them. */
   | { kind: "begun"; commit: string; why: BaseRunWhy; phases: Phase[] }
+  /** The phases in order, as the copy of the base commit says they run: they replace the ones foretold. */
+  | { kind: "planned"; phases: Phase[] }
   /** The run moves on to one of its phases. */
   | { kind: "phase"; phase: Phase }
   /** A step inside the phase, as `zita baseline` says it. */
@@ -47,55 +49,74 @@ function cut(text: string, length: number): string {
   return text.length <= length ? text : `${text.slice(0, Math.max(0, length - 1))}…`;
 }
 
+/** What the status line becomes after an event: a line shown, the line cleared, or nothing new. */
+export type StatusChange = { kind: "show"; line: string } | { kind: "clear" } | { kind: "same" };
+
+/** What the status line follows of a run that has begun. */
+interface Shown {
+  commit: string;
+  why: BaseRunWhy;
+  phases: Phase[];
+  /** The phase running, or null before the first. */
+  phase: Phase | null;
+  /** The steps of the phase still running, in the order they started. */
+  running: string[];
+  /** The line shown now, or null when none is: a line that would not change is not given again. */
+  line: string | null;
+}
+
+/** The line for `run`, or null before its first phase. */
+function lineOf(run: Shown): string | null {
+  if (run.phase === null) return null;
+  const number = run.phases.indexOf(run.phase) + 1;
+  const head = `zita: ${describeBaseRun(run.commit, run.why)} · step ${String(number)}/${String(run.phases.length)}: `;
+  return head + cut(run.running.at(-1) ?? run.phase, MAX_STATUS_LENGTH - head.length);
+}
+
 /**
- * Follows one run's events and gives, for each, what the status line becomes:
- * a line to show, null to clear it, undefined to leave it as it is. The line
- * says what the run checks and why, the phase's number among them all, and
- * the latest step still running in it, else the phase itself: `zita: first check of base abc1234,
- * may take minutes · step 3/5: the code scans`.
+ * Follows one run's events and gives, for each, what the status line
+ * becomes. The line says what the run checks and why, the phase's number
+ * among them all, and the latest step still running in it, else the phase
+ * itself: `zita: first check of base abc1234, may take minutes · step 3/5:
+ * the code scans`.
  */
-export function baseRunStatus(): (event: BaseRunEvent) => string | null | undefined {
-  let begun: Extract<BaseRunEvent, { kind: "begun" }> | null = null;
-  let phase: Phase | null = null;
-  // The steps of the phase still running, in the order they started.
-  let running: string[] = [];
-  // The line shown now: a line that would not change is not given again.
-  let shown: string | undefined;
-  const changed = (next: string | undefined) => {
-    if (next === shown) return undefined;
-    shown = next;
-    return next;
-  };
-  const line = (): string | undefined => {
-    if (begun === null || phase === null) return undefined;
-    const number = begun.phases.indexOf(phase) + 1;
-    const head = `zita: ${describeBaseRun(begun.commit, begun.why)} · step ${String(number)}/${String(begun.phases.length)}: `;
-    return head + cut(running.at(-1) ?? phase, MAX_STATUS_LENGTH - head.length);
+export function baseRunStatus(): (event: BaseRunEvent) => StatusChange {
+  let run: Shown | null = null;
+  const same: StatusChange = { kind: "same" };
+  const shown = (current: Shown): StatusChange => {
+    const line = lineOf(current);
+    if (line === null || line === current.line) return same;
+    current.line = line;
+    return { kind: "show", line };
   };
   return (event) => {
+    if (event.kind === "begun") {
+      run = { commit: event.commit, why: event.why, phases: [...event.phases], phase: null, running: [], line: null };
+      return same;
+    }
+    if (run === null) return same;
     switch (event.kind) {
-      case "begun":
-        begun = { ...event, phases: [...event.phases] };
-        return undefined;
+      case "planned":
+        run.phases = [...event.phases];
+        // A phase running now that the plan leaves out is still counted.
+        if (run.phase !== null && !run.phases.includes(run.phase)) run.phases.push(run.phase);
+        return shown(run);
       case "phase":
         // A phase the run did not list is counted after the others, never dropped.
-        if (begun !== null && !begun.phases.includes(event.phase)) begun.phases.push(event.phase);
-        phase = event.phase;
-        running = [];
-        return changed(line());
+        if (!run.phases.includes(event.phase)) run.phases.push(event.phase);
+        run.phase = event.phase;
+        run.running = [];
+        return shown(run);
       case "step": {
         const { step, kind } = event.event;
-        if (kind === "running") return undefined;
-        running = kind === "started" ? [...running, step] : running.filter((name) => name !== step);
-        return changed(line());
+        if (kind === "running") return same;
+        run.running = kind === "started" ? [...run.running, step] : run.running.filter((name) => name !== step);
+        return shown(run);
       }
       case "ended": {
-        const wasShown = shown !== undefined;
-        begun = null;
-        phase = null;
-        running = [];
-        shown = undefined;
-        return wasShown ? null : undefined;
+        const wasShown = run.line !== null;
+        run = null;
+        return wasShown ? { kind: "clear" } : same;
       }
     }
   };

@@ -139,8 +139,9 @@ const BASE_RUN_STATUS = "zita-base-run";
 function baseRunShown(ctx: ExtensionContext): (event: BaseRunEvent) => void {
   const status = baseRunStatus();
   return (event) => {
-    const line = status(event);
-    if (line !== undefined && ctx.hasUI) ctx.ui.setStatus(BASE_RUN_STATUS, line ?? undefined);
+    const change = status(event);
+    if (change.kind === "same" || !ctx.hasUI) return;
+    ctx.ui.setStatus(BASE_RUN_STATUS, change.kind === "show" ? change.line : undefined);
   };
 }
 
