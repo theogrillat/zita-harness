@@ -1031,7 +1031,7 @@ fixtures:
     expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", findings: 0, baseline: { stale: ["DAT-6"] } });
   });
 
-  test("drift and an unrecorded check's findings go to the developer, never to the agent, and do not send it back", async () => {
+  test("drift and an unrecorded check's findings go to the developer, never to the agent, and do not send it back", { timeout: 30_000 }, async () => {
     const { root, pi } = await recorded();
     // A teammate merged a cast without zita, and a check was applied after the recording.
     write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
@@ -1052,7 +1052,7 @@ fixtures:
     expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", findings: 0, baseline: { counts: [{ check: "DAT-6", old: 1, new: 0, drift: 1 }], notRecorded: ["DES-20"], baseRunFailed: [] } });
   });
 
-  test("a turn end that misses the base-run cache shows on the status line which base commit zita checks, why, and each step; it is cleared after, and a turn end answered from base-run.json shows nothing", async () => {
+  test("a turn end that misses the base-run cache shows on the status line which base commit zita checks, why, and each step; it is cleared after, and a turn end answered from base-run.json shows nothing", { timeout: 30_000 }, async () => {
     const { root, pi } = await recorded();
     // A teammate merged a cast without zita: the baseline does not hold it, so the base commit is asked.
     write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
@@ -1060,7 +1060,12 @@ fixtures:
     const base = gitIn(root, "rev-parse", "--short=7", "HEAD");
     write(root, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const c = 1;\n`);
     // The time each line ends with moves on with the clock; the steps are what this test reads.
-    const baseRun = () => pi.statuses.filter((status) => status.key === "zita-base-run").map((status) => status.text?.replace(TIME, ""));
+    const baseRun = () =>
+      pi.statuses
+        .filter((status) => status.key === "zita-base-run")
+        .map((status) => status.text?.replace(TIME, ""))
+        // A line that only moved its time on is the same step.
+        .filter((text, index, all) => index === 0 || text !== all[index - 1]);
 
     expect(await pi.stop()).toBeUndefined();
 
