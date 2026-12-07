@@ -1,8 +1,11 @@
+import { execFileSync } from "node:child_process";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test } from "vitest";
 import { LintEngine, loadLint, matchingLint } from "../src/lint.ts";
 import { readRoleMap } from "../src/roles.ts";
-import { allApplied, makeRepo, write } from "./helpers.ts";
+import { allApplied, makeDir, makeRepo, write } from "./helpers.ts";
 
 const PIGEN_ZITA = fileURLToPath(new URL("./fixtures/pigen/.zita", import.meta.url));
 
@@ -107,4 +110,51 @@ describe("the lint engine", () => {
       await engine.dispose();
     }
   });
+
+  test("for one run, lists the repo's files once, however many files it lints, and finds the same", async () => {
+    const root = makeRepo();
+    write(root, ".zita/lint.json", JSON.stringify({ rules: { noImportCycles: { check: "ARC-2" }, noExplicitAny: { check: "ARC-7" } } }));
+    const set = await loadLint(`${root}/.zita`);
+    const sources: Record<string, string> = {
+      "src/a.ts": 'import { b } from "./b.ts";\nexport const a = () => b();\n',
+      "src/b.ts": 'import { a } from "./a.ts";\nexport const b = (x: any) => a();\n',
+      "src/c.ts": "export const c = (x: any) => x;\n",
+      "src/d.ts": "export const d = 1;\n",
+    };
+    for (const [path, source] of Object.entries(sources)) write(root, path, source);
+    const lintAll = async (engine: LintEngine) => {
+      try {
+        const found: string[] = [];
+        for (const [path, source] of Object.entries(sources))
+          for (const diagnostic of await engine.lint(`${root}/${path}`, source)) found.push(`${path}:${String(diagnostic.line)} ${diagnostic.rule}`);
+        return found;
+      } finally {
+        await engine.dispose();
+      }
+    };
+    const listed = countingGit();
+    const each = await lintAll(new LintEngine(root, set.rules));
+    const eachLists = listed();
+    const run = await lintAll(new LintEngine(root, set.rules, null, null, "once"));
+    expect(run).toEqual(each);
+    expect(run).toEqual(["src/a.ts:1 suspicious/noImportCycles", "src/b.ts:1 suspicious/noImportCycles", "src/b.ts:2 suspicious/noExplicitAny", "src/c.ts:1 suspicious/noExplicitAny"]);
+    expect(eachLists).toBe(4);
+    expect(listed() - eachLists).toBe(1);
+  });
 });
+
+/** Puts a `git` first on PATH that counts the file listings it is asked for, then runs the real one. Returns the count so far. */
+function countingGit(): () => number {
+  const real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  const dir = makeDir("zita-git-");
+  const log = join(dir, "calls");
+  writeFileSync(log, "");
+  write(dir, "bin/git", `#!/bin/sh\ncase " $* " in *" ls-files "*) echo >> "${log}" ;; esac\nexec "${real}" "$@"\n`);
+  chmodSync(join(dir, "bin/git"), 0o755);
+  const path = process.env["PATH"];
+  process.env["PATH"] = `${join(dir, "bin")}:${path ?? ""}`;
+  onTestFinished(() => {
+    process.env["PATH"] = path;
+  });
+  return () => readFileSync(log, "utf8").length;
+}

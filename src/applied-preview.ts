@@ -129,7 +129,7 @@ export async function flagLint(rules: readonly LintRule[], roles: RoleMap, files
   const all = new Set(rules.map((rule) => rule.check.id));
   const linted = files.map((file) => ({ file, rules: matchingLint(file, rules, roles, all) })).filter((entry) => entry.rules.length > 0);
   if (linted.length > 0) {
-    const engine = new LintEngine(roles.base, rules, ruff);
+    const engine = new LintEngine(roles.base, rules, ruff, null, "once");
     try {
       for (const { file, rules: running } of linted) {
         const source = await readSource(roles.base, file);

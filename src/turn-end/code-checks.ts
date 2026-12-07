@@ -172,7 +172,7 @@ async function lintFindings(repo: Repo, roles: RoleMap, { lint: rules, ruff, thr
     .map((file) => ({ ...file, rules: matchingLint(file.path, rules, roles, applied) }))
     .filter((file) => file.rules.length > 0);
   if (files.length === 0) return [];
-  const engine = new LintEngine(roles.base, rules, ruff, thresholds);
+  const engine = new LintEngine(roles.base, rules, ruff, thresholds, "once");
   try {
     const found: CheckFinding[] = [];
     for (const file of files) {
