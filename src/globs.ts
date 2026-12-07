@@ -53,7 +53,11 @@ export function normalizeRelative(file: string): string | null {
   return normalized === "." || normalized === ".." || normalized.startsWith("../") ? null : normalized;
 }
 
-/** How many compiled globs `compiled` keeps; the oldest goes first past it. A repo's lists hold far fewer. */
+/**
+ * How many compiled globs `compiled` keeps; the oldest goes first past it.
+ * A repo's lists hold far fewer, but the closed-path guard also matches the
+ * globs the agent's tool calls name, which have no end over a session.
+ */
 const COMPILED_LIMIT = 1000;
 
 /**
