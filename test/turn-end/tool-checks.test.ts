@@ -197,6 +197,49 @@ describe("the repo's test commands", () => {
     ]);
   });
 
+  test("{changedAbsolute} gives the same changed files as absolute paths, for a runner rooted in another folder than the project's", async () => {
+    const root = stackRepo();
+    const repo = fakeRepo({ base: { [CLOCK]: "a" }, head: { [CLOCK]: "b", "apps/web/README.md": "x", [PY]: "x" } });
+    const related = ["bin/vitest", "related", "--run", "--root", "..", "{changedAbsolute}", "--reporter=junit", "--junit={junit}"];
+    const tools = fakeTools({
+      roles: pigenMap(),
+      base: root,
+      stack: stackOf({ web: { command: ["bin/vitest", "run", "--junit={junit}"], related } }),
+      applied: ["BLD-2"],
+      exec: (call) => void write(reportsOf(call.args), "junit.xml", junit([["common/a.test.ts", "a"]])),
+    });
+
+    expect((await runChecks(repo, tools, checksOf("BLD-2"))).ran).toEqual(["BLD-2"]);
+    const [call] = tools.calls;
+    // The command still runs from the project's root; only the files' paths differ.
+    expect(call).toMatchObject({ cwd: join(root, "apps/web/src") });
+    expect(call!.args).toEqual(["related", "--run", "--root", "..", join(root, CLOCK), "--reporter=junit", `--junit=${reportsOf(call!.args)}/junit.xml`]);
+
+    // With no changed file under its root, it runs nothing, as with {changed}.
+    const none = fakeTools({ roles: pigenMap(), base: root, stack: stackOf({ web: { command: ["bin/vitest", "run", "--junit={junit}"], related } }), applied: ["BLD-2"] });
+    await runChecks(fakeRepo({ head: { [PY]: "x" } }), none, checksOf("BLD-2"));
+    expect(none.calls).toEqual([]);
+  });
+
+  test("related takes {changed} or {changedAbsolute}, each a whole argument; the full suite, a program and shuffle take neither", () => {
+    const flagsOf = (tests: object) => parseStack(JSON.stringify({ version: 1, projects: { web: { tests } } }), pigenMap()).flags;
+    const command = ["bin/vitest", "run", "--junit={junit}"];
+    expect(flagsOf({ command, related: ["bin/vitest", "related", "{changedAbsolute}", "--junit={junit}"] })).toEqual([]);
+    expect(flagsOf({ command, related: ["bin/vitest", "related", "{changed}", "--junit={junit}"] })).toEqual([]);
+    expect(flagsOf({ command, related: ["bin/vitest", "related", "--junit={junit}"] })).toEqual([
+      "projects.web.tests: related: related must take the changed files, {changed} or {changedAbsolute}",
+    ]);
+    expect(flagsOf({ command, related: ["bin/vitest", "--files={changedAbsolute}", "--junit={junit}"] })).toEqual([
+      "projects.web.tests: related: {changedAbsolute} must be a whole argument: it stands for several files; related: related must take the changed files, {changed} or {changedAbsolute}",
+    ]);
+    expect(flagsOf({ command, related: ["bin/vitest", "{changed}", "{changedAbsolute}", "--junit={junit}"] })).toEqual([
+      "projects.web.tests: related: related takes {changed} or {changedAbsolute}, not both: each stands for the same files",
+    ]);
+    expect(flagsOf({ command: [...command, "{changedAbsolute}"] })).toEqual(["projects.web.tests: command: the full suite takes no {changedAbsolute}: put that in related"]);
+    expect(flagsOf({ command: ["{changedAbsolute}", "--junit={junit}"] })).toEqual([expect.stringContaining("the program, the first item, takes no placeholder")]);
+    expect(flagsOf({ command, shuffle: ["{changedAbsolute}"] })).toEqual(["projects.web.tests: shuffle: the shuffle arguments take no placeholder"]);
+  });
+
   test("a project with no related tests runs nothing at turn end, and its full suite at push; both read JUnit and LCOV back to the repo's paths", async () => {
     const root = stackRepo();
     const repo = fakeRepo({ base: { [PY]: "def tick():\n    return 1\n" }, head: { [PY]: "def tick():\n    return 1\n\n\ndef tock():\n    return 2\n", [PY_TEST]: "x" } });
@@ -315,6 +358,28 @@ describe("the repo's test commands", () => {
     expect(shuffled.args).toEqual(Array.from({ length: 3 }, () => ["-p", "randomly"]));
     const { shuffle: _shuffle, ...unshuffled } = PYTEST;
     expect((await run(unshuffled)).args).toEqual(Array.from({ length: 3 }, () => []));
+  });
+
+  test("TST-21's reruns on a copy of the tree give {changedAbsolute} as paths in the copy", async () => {
+    const root = stackRepo();
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    write(root, ".gitignore", "bin/\n");
+    const tools = fakeTools({
+      roles: pigenMap(),
+      base: root,
+      gitRoot: root,
+      stage: "push",
+      stack: stackOf({ web: { command: ["bin/vitest", "run", "--junit={junit}"], related: ["bin/vitest", "related", "{changedAbsolute}", "--junit={junit}"] } }),
+      applied: ["TST-21"],
+      exec: (call) => void write(reportsOf(call.args), "junit.xml", junit([["common/a.test.ts", "a"]])),
+    });
+    await runChecks(fakeRepo({ head: { [CLOCK]: "x" } }), tools, checksOf("TST-21"));
+
+    expect(tools.calls).toHaveLength(3);
+    for (const call of tools.calls) {
+      expect(call.cwd.startsWith(root)).toBe(false);
+      expect(call.args[1]).toBe(join(call.cwd, "common/clock.ts"));
+    }
   });
 });
 
