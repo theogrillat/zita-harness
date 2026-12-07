@@ -15,17 +15,19 @@
  * there once per base commit and definition. A check that could not run is
  * not kept: the next gate tries again.
  */
-import { spawnSync } from "node:child_process";
+import { fork, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { devNull } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { entryKey } from "../baseline.ts";
 import { baselinePhases, runBaselineChecks, type BaselinePlace } from "../baseline-run.ts";
 import { PHASES, reportProgress, type Progress } from "../progress.ts";
 import type { BaseRunEvent } from "./base-run-progress.ts";
+import { lockBaseRun } from "./base-run-lock.ts";
 import { installedIn, linkInstalled } from "../gates/scratch-tree.ts";
 import { readRoleMap } from "../roles.ts";
 import { readStack } from "../stack.ts";
@@ -175,11 +177,96 @@ export interface BaseRunSetup extends BaselinePlace {
   tell?: ((event: BaseRunEvent) => void) | undefined;
 }
 
+/** What one check found on the copy of the base commit, or why it did not run there. */
+export type CopyAnswer = [check: string, answer: AtBase];
+
+/**
+ * Runs `checks` on a copy of `commit`, telling `tell` of each phase and step,
+ * and gives each check's answer: what it found there, or why it did not run.
+ * This is the part that takes long: it runs in a process of its own
+ * (`base-run-child.ts`), never in pi's.
+ */
+export async function runOnCopy(place: BaselinePlace, commit: string, checks: readonly string[], tell: (event: BaseRunEvent) => void): Promise<CopyAnswer[]> {
+  const steps = reportProgress((event) => tell({ kind: "step", event }));
+  const progress: Progress = {
+    step: steps.step.bind(steps),
+    phase: (phase) => tell({ kind: "phase", phase }),
+    // The copy reads its own installed programs: what runs there is what it says, not what the working tree foretold.
+    plan: (phases) => tell({ kind: "planned", phases: [PHASES.copy, ...phases] }),
+  };
+  try {
+    const run = await withBaseTree(place, commit, (copy) => runBaselineChecks(copy, new Set(checks), progress));
+    return checks.map((check): CopyAnswer => {
+      const found = run.recorded.get(check);
+      if (found !== undefined) return [check, { kind: "ran", findings: baseFindings(found) }];
+      return [check, { kind: "failed", reason: run.notRecorded.find((off) => off.check === check)?.reason ?? "it did not run there" }];
+    });
+  } finally {
+    steps.stop();
+  }
+}
+
+/** What the process that runs on the copy is asked. */
+export interface CopyRequest {
+  place: BaselinePlace;
+  commit: string;
+  checks: string[];
+}
+
+/** What it says back: each event as it comes, then its answers, or why it could not give them. */
+export type CopyMessage = { kind: "event"; event: BaseRunEvent } | { kind: "answers"; answers: CopyAnswer[] } | { kind: "error"; message: string };
+
+/** Where the process's code is: next to this file, as TypeScript under the tests and as JavaScript once built. */
+function childUrl(): URL {
+  return new URL(import.meta.url.endsWith(".ts") ? "./base-run-child.ts" : "./base-run-child.js", import.meta.url);
+}
+
+/** How much of what the process wrote on stderr is kept, to say why it stopped. */
+const STDERR_KEPT = 2000;
+
+/**
+ * Runs `runOnCopy` in a child process, so pi's main thread stays free: pi
+ * redraws, takes input, and shows each event as it comes. A process that
+ * stops before it answers, or crashes, is an error with what it said.
+ */
+function inChild(request: CopyRequest, tell: (event: BaseRunEvent) => void): Promise<CopyAnswer[]> {
+  return new Promise((resolve, reject) => {
+    // No flags of the parent: pi's, or a test runner's, are not the child's.
+    const child = fork(fileURLToPath(childUrl()), [], { execArgv: [], stdio: ["ignore", "ignore", "pipe", "ipc"], serialization: "advanced" });
+    let stderr = "";
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+      stderr = (stderr + chunk).slice(-STDERR_KEPT);
+    });
+    let answered: CopyAnswer[] | null = null;
+    let failure: string | null = null;
+    child.on("message", (message: CopyMessage) => {
+      if (message.kind === "event") tell(message.event);
+      else if (message.kind === "answers") answered = message.answers;
+      else failure = message.message;
+    });
+    child.on("error", (error) => {
+      failure ??= error.message;
+    });
+    child.on("close", (code, signal) => {
+      if (answered !== null) return resolve(answered);
+      const said = stderr.trim();
+      reject(new Error(failure ?? `the run stopped before it answered (${signal === null ? `exit code ${String(code)}` : `signal ${signal}`})${said === "" ? "" : `: ${said}`}`));
+    });
+    child.send(request);
+  });
+}
+
 /**
  * The run on the base commit for one checkout. A check kept for this commit
  * and fingerprint is answered from the file; the others run together on one
- * copy of the commit. A copy that cannot be made, or a check that does not
- * run there, is a failure with its reason, never a clean answer.
+ * copy of the commit, in a process of their own. A copy that cannot be made,
+ * a check that does not run there, or a process that crashes, is a failure
+ * with its reason, never a clean answer.
+ *
+ * One gate at a time runs on a checkout's base commit: a gate that needs the
+ * run while another holds its lock waits for it, says so, and reads what it
+ * kept. A lock whose holder is gone is taken over.
  */
 export function baseRunner(setup: BaseRunSetup): BaseRunner {
   return async (checks) => {
@@ -194,51 +281,58 @@ export function baseRunner(setup: BaseRunSetup): BaseRunner {
     } catch (error) {
       return fail(checks, `the base commit could not be read (${error instanceof Error ? error.message : String(error)})`);
     }
-    const cache = await readCache(setup.stateDir, commit);
-    const missing: string[] = [];
-    for (const check of checks) {
-      const kept = cache.checks[check];
-      if (kept !== undefined && kept.fingerprint === setup.fingerprint(check)) answers.set(check, { kind: "ran", findings: kept.findings });
-      else missing.push(check);
-    }
-    if (missing.length === 0) return answers;
-    const tell = setup.tell ?? (() => undefined);
-    // Nothing kept for a check on this commit: a first run. Else what was kept was found with other definitions.
-    const why = missing.some((check) => cache.checks[check] === undefined) ? "first" : "changed";
-    const steps = reportProgress((event) => tell({ kind: "step", event }));
-    const progress: Progress = {
-      step: steps.step.bind(steps),
-      phase: (phase) => tell({ kind: "phase", phase }),
-      // The copy reads its own installed programs: what runs there is what it says, not what the working tree foretold.
-      plan: (phases) => tell({ kind: "planned", phases: [PHASES.copy, ...phases] }),
-    };
-    let run: Awaited<ReturnType<typeof runBaselineChecks>>;
-    try {
-      tell({ kind: "begun", commit, why, phases: [PHASES.copy, ...(await baselinePhases(setup.zitaDir, new Set(missing)))] });
-      tell({ kind: "phase", phase: PHASES.copy });
-      run = await withBaseTree(setup, commit, (copy) => runBaselineChecks(copy, new Set(missing), progress));
-    } catch (error) {
-      return fail(missing, `the copy of the base commit could not be checked (${error instanceof Error ? error.message : String(error)})`);
-    } finally {
-      steps.stop();
-      tell({ kind: "ended" });
-    }
-    const ran: Cache["checks"] = {};
-    for (const check of missing) {
-      const found = run.recorded.get(check);
-      if (found === undefined) {
-        answers.set(check, { kind: "failed", reason: run.notRecorded.find((off) => off.check === check)?.reason ?? "it did not run there" });
-        continue;
+    /** The checks not answered from the file, and what the file holds. */
+    const unanswered = async () => {
+      const cache = await readCache(setup.stateDir, commit);
+      const missing: string[] = [];
+      for (const check of checks) {
+        const kept = cache.checks[check];
+        if (kept !== undefined && kept.fingerprint === setup.fingerprint(check)) answers.set(check, { kind: "ran", findings: kept.findings });
+        else missing.push(check);
       }
-      const findings = baseFindings(found);
-      ran[check] = { fingerprint: setup.fingerprint(check), findings };
-      answers.set(check, { kind: "ran", findings });
+      return { cache, missing };
+    };
+    if ((await unanswered()).missing.length === 0) return answers;
+    const tell = setup.tell ?? (() => undefined);
+    let lock: Awaited<ReturnType<typeof lockBaseRun>>;
+    try {
+      await mkdir(setup.stateDir, { recursive: true });
+      lock = await lockBaseRun(setup.stateDir, commit, () => tell({ kind: "waiting", commit }));
+    } catch (error) {
+      tell({ kind: "ended" });
+      return fail(checks.filter((check) => !answers.has(check)), `the run on the base commit could not be locked (${error instanceof Error ? error.message : String(error)})`);
     }
-    // Read again: another gate of this checkout may have written since.
-    if (Object.keys(ran).length > 0) {
-      const latest = await readCache(setup.stateDir, commit);
-      await writeCache(setup.stateDir, { ...latest, checks: { ...latest.checks, ...ran } });
+    try {
+      if (lock.waited) tell({ kind: "ended" });
+      // Read again: the gate that held the lock may have run what this one needs.
+      const { cache, missing } = await unanswered();
+      if (missing.length === 0) return answers;
+      // Nothing kept for a check on this commit: a first run. Else what was kept was found with other definitions.
+      const why = missing.some((check) => cache.checks[check] === undefined) ? "first" : "changed";
+      let ran: CopyAnswer[];
+      try {
+        tell({ kind: "begun", commit, why, phases: [PHASES.copy, ...(await baselinePhases(setup.zitaDir, new Set(missing)))] });
+        tell({ kind: "phase", phase: PHASES.copy });
+        const { gitRoot, zitaDir, stateDir } = setup;
+        ran = await inChild({ place: { gitRoot, zitaDir, stateDir }, commit, checks: missing }, tell);
+      } catch (error) {
+        return fail(missing, `the copy of the base commit could not be checked (${error instanceof Error ? error.message : String(error)})`);
+      } finally {
+        tell({ kind: "ended" });
+      }
+      const kept: Cache["checks"] = {};
+      for (const [check, answer] of ran) {
+        answers.set(check, answer);
+        if (answer.kind === "ran") kept[check] = { fingerprint: setup.fingerprint(check), findings: [...answer.findings] };
+      }
+      // Read again: another gate of this checkout, on another base commit's lock, may have written since.
+      if (Object.keys(kept).length > 0) {
+        const latest = await readCache(setup.stateDir, commit);
+        await writeCache(setup.stateDir, { ...latest, checks: { ...latest.checks, ...kept } });
+      }
+      return answers;
+    } finally {
+      await lock.release();
     }
-    return answers;
   };
 }
