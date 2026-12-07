@@ -9,6 +9,7 @@ export function waitingLine(count: number): string {
   return `zita is waiting for ${String(count)} finding${count === 1 ? "" : "s"} to be decided.`;
 }
 
+/** Every line `waitingLine` gives, and nothing else: change them together. */
 const WAITING = /^zita is waiting for \d+ findings? to be decided\.$/;
 
 /** Why a tool call is refused while findings wait: the short line, then everything the agent needs to decide. */
@@ -29,7 +30,7 @@ function waitingText(
 }
 
 /** Thrown to hand a result back to pi's own drawing: pi draws a result renderer that throws as plain text. */
-class NotZita extends Error {}
+class UsePiDrawing extends Error {}
 
 /**
  * Draws a tool call zita refused while findings wait as the refusal's first
@@ -59,7 +60,7 @@ export const showWaitingRefusals: ToolRendererResolver = (_toolName, next) => {
       }
       if (base.renderResult !== undefined)
         return base.renderResult(result, options, theme, context);
-      throw new NotZita();
+      throw new UsePiDrawing();
     },
   };
   return renderers;
