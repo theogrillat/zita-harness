@@ -69,6 +69,29 @@ export function keyOf(symbol: MorphSymbol | undefined): string | undefined {
   return declaration === undefined ? undefined : `${declaration.getSourceFile().getFilePath()}:${String(declaration.getStart())}`;
 }
 
+/**
+ * The identifiers under each node asked about, by text: built once per node,
+ * as scans ask about the same function for each of its names. Keyed by the
+ * node, so it goes with its program, and each turn end loads a new one.
+ */
+const namesUnder = new WeakMap<Node, Map<string, Node[]>>();
+
+/** Every identifier written as `text` under `scope`, `scope` itself included. */
+export function namesWithin(scope: Node, text: string): readonly Node[] {
+  let byText = namesUnder.get(scope);
+  if (byText === undefined) {
+    byText = new Map();
+    const identifiers = Node.isIdentifier(scope) ? [scope] : scope.getDescendantsOfKind(SyntaxKind.Identifier);
+    for (const identifier of identifiers) {
+      const named = byText.get(identifier.getText());
+      if (named === undefined) byText.set(identifier.getText(), [identifier]);
+      else named.push(identifier);
+    }
+    namesUnder.set(scope, byText);
+  }
+  return byText.get(text) ?? [];
+}
+
 /** The symbol a name stands for, followed through an import to what it imports. */
 function symbolOf(name: Node): MorphSymbol | undefined {
   const symbol = name.getSymbol();
@@ -117,9 +140,14 @@ export function codeOf(files: readonly SourceFile[], base: string, layout: Layou
     same: sameSymbol,
     usesOf(declaredName) {
       const declared = symbolOf(declaredName);
+      // A parameter is named only inside its function: no need to look at the rest of the code.
+      const parameter = declaredName.getParent();
+      const candidates = Node.isParameterDeclaration(parameter)
+        ? namesWithin(parameter.getParentOrThrow(), declaredName.getText())
+        : namesWritten(declaredName.getText());
       return declared === undefined
         ? []
-        : namesWritten(declaredName.getText()).filter(
+        : candidates.filter(
             (name) =>
               name !== declaredName &&
               !Node.isImportSpecifier(name.getParent()) &&

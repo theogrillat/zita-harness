@@ -1,4 +1,7 @@
+import { realpathSync, statSync } from "node:fs";
+import { resolve } from "node:path";
 import { z } from "zod";
+import { isIgnoreFile, scanWithMemory } from "./prd-17-memory.ts";
 import { flaggedCode, named, subjectKey, type Found, type TurnEndCheck } from "../findings.ts";
 import { readReport } from "../report.ts";
 import { inScanScope } from "../toolbox.ts";
@@ -46,10 +49,41 @@ export function securityFindings(report: SecurityReport, read: (path: string) =>
   }));
 }
 
+/** Whether `path` sits in one of `roots`, outside `.zita/`, which the scan leaves out. */
+function reached(path: string, roots: readonly string[]): boolean {
+  if (path === ".zita" || path.startsWith(".zita/")) return false;
+  return roots.some((root) => root === "." || path === root || path.startsWith(`${root}/`));
+}
+
+/** A folder as the disk names it, links followed; as given when it cannot be read. */
+function realFolder(folder: string): string {
+  try {
+    return realpathSync(folder);
+  } catch {
+    return resolve(folder);
+  }
+}
+
+/** A file as it stands on disk: an opengrep or rule pack that changes is a new memory. */
+function stampOf(file: string): string {
+  try {
+    const stat = statSync(file);
+    return `${String(stat.mtimeMs)}:${String(stat.size)}`;
+  } catch {
+    return "unread";
+  }
+}
+
 /**
  * opengrep with the rule pack the machine holds, over each project's root
  * (the folder holding `.zita/` while no project is mapped). Both must be on
- * the machine: zita ships neither, the pack because of its licence.
+ * the machine: zita ships neither, the pack because of its licence. A scan of
+ * a large tree takes tens of seconds, so a turn end rescans only the files
+ * that changed since the last one (`prd-17-memory.ts`). It does so only when
+ * `.zita/` sits at the git root: opengrep may anchor an `--include` path at
+ * the git root rather than at the folder it runs in, and then a path from a
+ * deeper folder would match nothing and the changed files' matches would be
+ * lost without a word.
  */
 export const securityCheck: TurnEndCheck = {
   id: "PRD-17",
@@ -62,12 +96,17 @@ export const securityCheck: TurnEndCheck = {
     const [opengrep, rules] = [await OPENGREP.locate(tools.env), await OPENGREP_RULES.locate(tools.env)];
     if (opengrep === null || rules === null) throw new Error("opengrep or its rule pack is gone");
     const roots = tools.roles.projects.length === 0 ? ["."] : tools.roles.projects.map((project) => project.root);
-    const run = await tools.exec(
-      opengrep,
-      ["scan", "--config", rules, "--json", "--quiet", "--disable-version-check", "--exclude=.zita", ...roots],
-      tools.base,
-    );
-    if (run.error !== undefined) throw new Error(`opengrep did not start: ${run.error}`);
-    return inScanScope(securityFindings(readSecurity(run.stdout.trim() === "" ? run.stderr : run.stdout), (path) => repo.read(path)), repo);
+    const scan = async (include: readonly string[] | null) => {
+      const patterns = (include ?? []).map((pattern) => `--include=${pattern}`);
+      const run = await tools.exec(opengrep, ["scan", "--config", rules, "--json", "--quiet", "--disable-version-check", "--exclude=.zita", ...patterns, ...roots], tools.base);
+      if (run.error !== undefined) throw new Error(`opengrep did not start: ${run.error}`);
+      return readSecurity(run.stdout.trim() === "" ? run.stderr : run.stdout).results;
+    };
+    // An ignore file outside the roots (the repo's own `.semgrepignore`) still decides what opengrep scans.
+    const watched = repo.files.filter((path) => reached(path, roots) || isIgnoreFile(path));
+    const key = JSON.stringify([opengrep, stampOf(opengrep), rules, stampOf(rules), tools.base, roots]);
+    const results =
+      realFolder(tools.base) === realFolder(tools.gitRoot) ? await scanWithMemory(key, watched, (path) => repo.read(path), scan) : await scan(null);
+    return inScanScope(securityFindings({ results }, (path) => repo.read(path)), repo);
   },
 };

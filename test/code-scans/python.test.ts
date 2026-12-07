@@ -12,6 +12,7 @@ import { measured } from "../../src/turn-end/findings.ts";
 import type { Code, CodeScan } from "../../src/code-scans/code.ts";
 import { loadCode } from "../../src/code-scans/code.ts";
 import { pythonProjects } from "../../src/code-scans/python.ts";
+import { readPython } from "../../src/code-scans/read-python.ts";
 import { CODE_SCANS, runCodeScans } from "../../src/code-scans/run.ts";
 import { tooComplexToTestScan } from "../../src/code-scans/scans/tst-11-too-complex-to-test.ts";
 import { smallTestsScan } from "../../src/code-scans/scans/tst-13-small-tests.ts";
@@ -55,6 +56,17 @@ const python = (files: Files): Code => fakeCode(files, PYTHON, API);
 function run(scan: CodeScan, files: Files, base: Files = {}) {
   return scan.run(python(files), fakeRepo({ base, head: files }), DEFAULT_THRESHOLDS).map((found) => ({ check: scan.id, ...found }));
 }
+
+describe("the Python reader's memory", () => {
+  test("reads a file once while its text stays the same, and again once it changes", () => {
+    const idioms = PYTHON.python?.idioms;
+    if (idioms === undefined) throw new Error("the fixture stack names no Python idioms");
+    const first = readPython("api/app/memo.py", "def one():\n    return 1\n", idioms);
+    expect(readPython("api/app/memo.py", "def one():\n    return 1\n", idioms)).toBe(first);
+    const changed = readPython("api/app/memo.py", "def one():\n    return 1\n\ndef two():\n    return 2\n", idioms);
+    expect(changed.functions.map((fn) => fn.name)).toEqual(["one", "two"]);
+  });
+});
 
 describe("what the Python reader reads, through the scans", () => {
   const FILE = "api/app/pick.py";
