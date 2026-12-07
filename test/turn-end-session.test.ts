@@ -864,6 +864,30 @@ fixtures:
     expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", findings: 0, baseline: { counts: [{ check: "DAT-6", old: 1, new: 0, drift: 1 }], notRecorded: ["DES-20"], baseRunFailed: [] } });
   });
 
+  test("a turn end that misses the base-run cache shows on the status line which base commit zita checks, why, and each step; it is cleared after, and a turn end answered from base-run.json shows nothing", async () => {
+    const { root, pi } = await recorded();
+    // A teammate merged a cast without zita: the baseline does not hold it, so the base commit is asked.
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
+    commitAll(root);
+    const base = gitIn(root, "rev-parse", "--short=7", "HEAD");
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const c = 1;\n`);
+    const baseRun = () => pi.statuses.filter((status) => status.key === "zita-base-run").map((status) => status.text);
+
+    expect(await pi.stop()).toBeUndefined();
+
+    const why = `zita: first check of base ${base}, may take minutes`;
+    expect(baseRun()).toEqual([`${why} · step 1/2: the copy of the base commit`, `${why} · step 2/2: the rules`, undefined]);
+    // Status line only: no notice per step.
+    expect(pi.notifications.filter((notice) => notice.message.includes("step "))).toEqual([]);
+    expect(pi.notifications.at(-1)!.message).toContain("zita: drift, never blocking (1 finding).");
+
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const c = 2;\n`);
+    expect(await pi.stop()).toBeUndefined();
+
+    expect(baseRun()).toHaveLength(3);
+    expect(pi.notifications.at(-1)!.message).toContain("zita: drift, never blocking (1 finding).");
+  });
+
   test("with no baseline every finding counts as new, and the developer is told so beside what blocks", async () => {
     const { root, pi } = await recorded();
     gitIn(root, "rm", "-q", ".zita/baseline.json");
