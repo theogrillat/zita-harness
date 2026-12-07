@@ -151,12 +151,20 @@ p { margin: 0; }
 .row { display: flex; align-items: center; gap: 2ch; white-space: pre; min-width: 0; }
 .row .right { margin-left: auto; }
 
-/* Panels: the frame is a drawn shape (frame()), the title is set into its top edge. */
-.p { position: relative; border-radius: var(--r-panel); padding: 18px 20px 14px; min-width: 0; }
+/* Panels: the frame is a drawn shape (frame()), the title is set into its top edge. A panel fills its grid cell and is never taller than the room under the header (--room): a chart or an empty state grows into the room left (.grow), a list shrinks and scrolls inside, its header row in view (.list). */
+.p { position: relative; border-radius: var(--r-panel); padding: 18px 20px 14px; min-width: 0; display: flex; flex-direction: column; max-height: var(--room, none); }
+.p > * { flex: none; }
+.p > .grow, .p > .empty { flex: 1 1 auto; }
+.p > .list { flex: 0 1 auto; min-height: calc(2 * var(--row)); overflow: auto; }
+.list thead th { position: sticky; top: 0; z-index: 1; background: var(--bg); }
 .p.two { padding: 24px 26px 20px; }
 .p > .t { position: absolute; z-index: 1; top: -10px; left: 14px; padding: 0 7px; background: var(--bg); color: var(--muted); white-space: pre; max-width: calc(100% - 28px); overflow: hidden; text-overflow: ellipsis; }
 .p > .t b { color: var(--ink); }
 .p:focus-within > .t b::before { content: "▸ "; color: var(--accent); }
+/* The full-screen control, set into the top edge after the title: its key in the accent colour, then what it does. */
+.p > .t .fz { background: none; border: 0; padding: 0; margin: 0; color: var(--muted); white-space: pre; cursor: pointer; }
+.p > .t .fz:hover { color: var(--ink); }
+.p > .t .fz:focus-visible { outline: 1px dotted var(--accent); outline-offset: 0; }
 .frame { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .frame rect { fill: none; stroke: var(--edge); stroke-width: 1; }
 .frame.lo rect { stroke-opacity: var(--low); }
