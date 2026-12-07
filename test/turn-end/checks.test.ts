@@ -535,6 +535,29 @@ describe("TST-6 don't weaken the suite", () => {
     expect(weakenedSuiteCheck.run(deletedAlone, pigen())).toMatchObject([{ blocking: true, file: test }]);
   });
 
+  test("a test in a tests folder covers the file one folder up: deleted with it, it is accepted; deleted alone, flagged", () => {
+    const code = "apps/server/src/features/health/routes.ts";
+    const other = "apps/server/src/features/health/store.ts";
+    const test = "apps/server/src/features/health/__tests__/routes.test.ts";
+    // The feature stays: only the file the test covers is gone.
+    const deletedWithItsCode = fakeRepo({ base: { [code]: "a", [other]: "b", [test]: "expect(1).toBe(1);" }, head: { [other]: "b" } });
+    const deletedAlone = fakeRepo({ base: { [code]: "a", [other]: "b", [test]: "expect(1).toBe(1);" }, head: { [code]: "a", [other]: "b" } });
+
+    expect(weakenedSuiteCheck.run(deletedWithItsCode, pigen())).toEqual([]);
+    expect(weakenedSuiteCheck.run(deletedAlone, pigen())).toMatchObject([{ blocking: true, file: test }]);
+  });
+
+  test("accepts a test that loses assertions when the code it covers lost lines too", () => {
+    const code = "apps/server/src/common/clock.ts";
+    const test = "apps/server/src/common/clock.test.ts";
+    const repo = fakeRepo({
+      base: { [code]: "export const now = 1;\nexport const then = 2;", [test]: "expect(now).toBe(1);\nexpect(then).toBe(2);" },
+      head: { [code]: "export const now = 1;", [test]: "expect(now).toBe(1);" },
+    });
+
+    expect(weakenedSuiteCheck.run(repo, pigen())).toEqual([]);
+  });
+
   test("flags a test that loses more assertions than it gains", () => {
     const repo = fakeRepo({
       base: { [TEST]: "expect(a).toBe(1);\nexpect(b).toBe(2);" },

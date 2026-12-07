@@ -58,6 +58,7 @@ const Attribution = z.object({
   decision: Decision,
   reason: z.enum([
     "judged",
+    "line_unchanged",
     "evidence_unavailable",
     "no_origin",
     "response_invalid",

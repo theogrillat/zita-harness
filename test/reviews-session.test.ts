@@ -281,7 +281,7 @@ describe("reviewers from .zita/", () => {
     const id = /- ([0-9a-f]+) src\/user\.ts:2/.exec(message!.content)![1]!;
 
     // Every other tool call is refused until the finding is decided.
-    const blocked = await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } });
+    const blocked = await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } });
     expect(blocked).toMatchObject({ block: true });
     expect((blocked as { reason: string }).reason).toContain(id);
     expect(await pi.emit("tool_call", { toolName: "bash", input: { command: "ls" } })).toMatchObject({ block: true });
@@ -291,7 +291,7 @@ describe("reviewers from .zita/", () => {
     const verdict = await decide.execute("call-1", { findingId: id, decision: "reject", reason: "user is never null here" });
     expect(verdict.details.saved).toBe(true);
 
-    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toBeUndefined();
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })).toBeUndefined();
 
     // Session data lives in zita's folder for this repo, not in the repo.
     expect(readdirSync(join(repoHome(root), "logs")).length).toBeGreaterThan(0);
@@ -331,7 +331,7 @@ describe("reviewers from .zita/", () => {
       "  user.name — user is null when name is read.",
       `- ${idAt(1)} src/user.ts:1 Null assigned`,
       "  null — user starts as null.",
-      expect.stringMatching(/^Decide every finding with zita_decide\(findingId, decision, reason\) before using another tool\. .* Give a concrete reason for each decision\.$/),
+      expect.stringMatching(/^Decide every finding with zita_decide\(findingId, decision, reason\) before using another tool; .* Give a concrete reason for each decision\.$/),
     ]);
 
     // The developer sees one card per finding, waiting for the agent; it opens on the evidence.
@@ -395,12 +395,23 @@ describe("reviewers from .zita/", () => {
     ]);
   });
 
-  test("a tool call refused while findings wait shows the developer one short line, and gives the agent the full text", async () => {
-    const { pi } = await twoFindings();
-    const refused = (await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })) as { block: boolean; reason: string };
+  test("a tool call refused while findings wait shows the developer one short line; the agent gets the full text once, then only which findings wait, and may still read the code", async () => {
+    const { pi, idAt } = await twoFindings();
+    const refused = (await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })) as { block: boolean; reason: string };
     expect(refused.block).toBe(true);
-    // The agent gets the short line, then everything it needs to decide, as it may be the first time it sees the findings.
-    expect(refused.reason).toBe(`zita is waiting for 2 findings to be decided.\n\n${pi.sent[0]!.content}`);
+    // The agent was given both findings in full by the message that woke it: the refusal only says which ones wait.
+    expect(refused.reason.split("\n").slice(0, 5)).toEqual([
+      "zita is waiting for 2 findings to be decided.",
+      "",
+      "Review findings:",
+      `- ${idAt(2)} src/user.ts:2 Null dereference`,
+      `- ${idAt(1)} src/user.ts:1 Null assigned`,
+    ]);
+    expect(refused.reason).not.toContain("user is null when name is read");
+    // Reading and searching is how a finding gets decided: those calls run. A shell command could change anything, so it waits.
+    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toBeUndefined();
+    expect(await pi.emit("tool_call", { toolName: "ffgrep", input: { pattern: "user" } })).toBeUndefined();
+    expect(await pi.emit("tool_call", { toolName: "bash", input: { command: "cat src/user.ts" } })).toMatchObject({ block: true });
 
     // pi draws the refusal, an error result, through zita: the short line, and the whole text on expand.
     expect(pi.drawResult("read", refused.reason, true)).toEqual(["zita is waiting for 2 findings to be decided."]);
@@ -412,9 +423,36 @@ describe("reviewers from .zita/", () => {
     expect(pi.drawResult("read", pi.sent[0]!.content, true)).toEqual(["(the tool's own)"]);
 
     await pi.tools[0]!.execute("call-1", { findingId: /- ([0-9a-f]+)/.exec(pi.sent[0]!.content)![1]!, decision: "accept", reason: "fixing it" });
-    expect((await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })) as { reason: string }).toMatchObject({
+    expect((await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })) as { reason: string }).toMatchObject({
       reason: expect.stringMatching(/^zita is waiting for 1 finding to be decided\.\n\nReview findings:\n/) as unknown as string,
     });
+  });
+
+  test("several findings are decided in one call, and the agent's context holds each finding once and is not rewritten by a decision", async () => {
+    const { pi, idAt, decide } = await twoFindings();
+    const findings = { role: "custom", timestamp: 1, ...pi.sent[0]! };
+    // The same findings sent a second time, as a message that waited for the next turn.
+    const again = { ...findings, timestamp: 2 };
+    const before = (await pi.emit("context", { messages: [findings, again] })) as { messages: Message[] };
+    expect(before.messages).toEqual([findings]);
+
+    const many = decide.execute as unknown as (id: string, params: unknown) => Promise<{ content: { text: string }[]; details: { saved: boolean } }>;
+    const result = await many("call-1", {
+      decisions: [
+        { findingId: idAt(1), decision: "accept", reason: "the default should be a guest user" },
+        { findingId: idAt(2), decision: "reject", reason: "user is never null here" },
+      ],
+    });
+    expect(result.details.saved).toBe(true);
+    expect(result.content[0]!.text).toBe(`Recorded accept for ${idAt(1)}.\nRecorded reject for ${idAt(2)}.`);
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })).toBeUndefined();
+
+    // What the agent was sent stays as it was sent: rewriting it would make the provider read the whole conversation anew.
+    // The cards of its own decisions are the developer's: the agent has the call it made.
+    const cards = decisions(pi).map((card) => ({ role: "custom", timestamp: 3, ...card }));
+    expect(cards).toHaveLength(2);
+    const after = (await pi.emit("context", { messages: [findings, again, ...cards] })) as { messages: Message[] };
+    expect(after.messages).toEqual([findings]);
   });
 
   test("a card whose finding was cleared before it was decided says so; a decided one keeps its decision, after a reload too", async () => {
@@ -617,7 +655,7 @@ describe("reviewers from .zita/", () => {
     expect(pi.tools).toEqual([]);
     expect(model.calls()).toEqual([]);
     expect(pi.sent).toEqual([]);
-    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toBeUndefined();
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })).toBeUndefined();
   });
 
   test.each([
@@ -637,7 +675,7 @@ describe("reviewers from .zita/", () => {
     expect(pi.notifications[0]!.message).toContain(problem);
 
     await pi.emit("tool_result", { toolName: "write", input: { path: "x.ts" }, isError: false });
-    await pi.emit("tool_call", { toolName: "read", input: { path: "x.ts" } });
+    await pi.emit("tool_call", { toolName: "edit", input: { path: "x.ts" } });
     expect(pi.notifications).toHaveLength(1);
   });
 
@@ -802,15 +840,29 @@ describe("rules from .zita/rules/", () => {
     const id = /- ([0-9a-f]+) src\/user\.ts:2/.exec(message!.content)![1]!;
 
     // The same gate as a reviewer's finding: every other tool call waits for a decision.
-    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toMatchObject({ block: true });
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })).toMatchObject({ block: true });
     const verdict = await pi.tools[0]!.execute("call-1", { findingId: id, decision: "accept", reason: "parse it with the schema" });
     expect(verdict.details.saved).toBe(true);
-    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toBeUndefined();
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })).toBeUndefined();
 
     const card = (pi.entries as Message[]).find((entry) => entry.customType === "zita-decision")!;
     expect(pi.draw(card)![1]).toBe("  src/user.ts:2 · no-blind-casts · accepted");
     // The developer sees it on the finding's own card.
     expect(pi.transcript().map((shown) => shown[1])).toEqual(["   src/user.ts:2 · no-blind-casts · accepted"]);
+  });
+
+  test("a rule's finding on a line the task did not change is not put to the agent; one on a line it added is", async () => {
+    const root = repoWithRules(castRule);
+    // Already wrong when the task starts.
+    write(root, "src/user.ts", "export const user = input as User;\n");
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+
+    write(root, "src/user.ts", "export const user = input as User;\nexport const admin = other as Admin;\n");
+    await pi.emit("tool_result", { toolName: "edit", input: { path: "src/user.ts" }, isError: false });
+
+    await until(() => expect(pi.sent).toHaveLength(1));
+    expect(findingLines(pi.sent[0]!)).toEqual([expect.stringMatching(/^- [0-9a-f]+ src\/user\.ts:2 DAT-6 No blind casts$/)]);
   });
 
   test("a rule whose ID is not applied does not fire", async () => {
@@ -821,7 +873,7 @@ describe("rules from .zita/rules/", () => {
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
     await new Promise((done) => setTimeout(done, 600));
     expect(pi.sent).toEqual([]);
-    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toBeUndefined();
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })).toBeUndefined();
   });
 
   test("a rule with no ID or an unknown ID is refused at load and reported; the others still run", async () => {
@@ -900,10 +952,10 @@ describe("lint from .zita/lint.json", () => {
     const id = /- ([0-9a-f]+) src\/user\.ts:2/.exec(message!.content)![1]!;
 
     // The same gate as every other finding: the next tool call waits for a decision, and a blocking one cannot be rejected.
-    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toMatchObject({ block: true });
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })).toMatchObject({ block: true });
     expect((await pi.tools[0]!.execute("call-1", { findingId: id, decision: "reject", reason: "logs are fine" })).details.saved).toBe(false);
     expect((await pi.tools[0]!.execute("call-2", { findingId: id, decision: "accept", reason: "use the logger" })).details.saved).toBe(true);
-    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toBeUndefined();
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })).toBeUndefined();
     const card = (pi.entries as Message[]).find((entry) => entry.customType === "zita-decision")!;
     expect(pi.draw(card)![1]).toBe("  src/user.ts:2 · noConsole · accepted");
     expect(pi.transcript().map((shown) => shown[1])).toEqual(["   src/user.ts:2 · noConsole · accepted"]);
@@ -922,7 +974,7 @@ describe("lint from .zita/lint.json", () => {
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
     await new Promise((done) => setTimeout(done, 1500));
     expect(pi.sent).toEqual([]);
-    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })).toBeUndefined();
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })).toBeUndefined();
     await pi.command("status");
     expect(pi.notifications.at(-1)!.message.split("\n").find((line) => line.startsWith("PRD-14 "))).toMatch(/off$/);
   });
@@ -1022,7 +1074,7 @@ describe("ruff lint from .zita/lint.json", () => {
       "requests.get — Probable use of `requests` call without timeout (lint rule S113; the outside-services skill teaches the fix)",
     );
     const id = /- ([0-9a-f]+) src\/load\.py:5/.exec(message!.content)![1]!;
-    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/load.py" } })).toMatchObject({ block: true });
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/load.py" } })).toMatchObject({ block: true });
     expect((await pi.tools[0]!.execute("call-1", { findingId: id, decision: "accept", reason: "add a timeout" })).details.saved).toBe(true);
     const card = (pi.entries as Message[]).find((entry) => entry.customType === "zita-decision")!;
     expect(pi.draw(card)![1]).toBe("  src/load.py:5 · S113 · accepted");
@@ -1083,7 +1135,7 @@ describe("blocking checks: fix or dispute", () => {
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
     await until(() => expect(pi.sent).toHaveLength(1));
     const id = /- ([0-9a-f]+) src\/user\.ts:1/.exec(pi.sent[0]!.content)![1]!;
-    return { pi, id, decide: pi.tools[0]!, read: () => pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } }) };
+    return { pi, id, decide: pi.tools[0]!, read: () => pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } }) };
   };
   const cards = (pi: ReturnType<typeof session>) => (pi.entries as Message[]).filter((entry) => entry.customType === "zita-decision");
 
@@ -1330,7 +1382,7 @@ describe("the per-edit checks run again at turn end", () => {
     await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
     let held: { reason?: string } | undefined;
     const read = async () => {
-      held = (await pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } })) as typeof held;
+      held = (await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })) as typeof held;
     };
     await until(() => expect(held?.reason).toContain("src/user.ts:2 DAT-6"), read);
     expect(held?.reason).not.toContain("src/user.ts:1 DAT-6");
@@ -1480,6 +1532,24 @@ describe("type errors on each edit", () => {
     return pi.notifications.at(-1)!.message;
   };
 
+  test("in the middle of a turn a type error does not hold the agent: its next edit may be the one that fixes it; it is put to the agent when it stops with the error still there", async () => {
+    const root = typedRepo();
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    pi.ctx.isIdle = () => false;
+
+    write(root, "scripts/report.ts", 'import { age } from "../src/age";\n\nexport const years: string = age(1990);\n');
+    await edit(pi, "scripts/report.ts");
+    await settle();
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/age.ts" } })).toBeUndefined();
+    expect(pi.sent).toEqual([]);
+
+    pi.ctx.isIdle = () => true;
+    await pi.emit("agent_settled", {});
+    expect(pi.sent).toHaveLength(1);
+    expect(pi.sent[0]!.content).toMatch(/scripts\/report\.ts:3 BLD-1 No type errors/);
+  });
+
   test("an edit that introduces a type error gives a blocking BLD-1 finding for that file; the edit that fixes it gives none", async () => {
     const root = typedRepo();
     const pi = session(root);
@@ -1500,7 +1570,7 @@ describe("type errors on each edit", () => {
     const id = /- ([0-9a-f]+) scripts\/report\.ts:3/.exec(message)![1]!;
 
     // Held like any finding; it blocks, so it cannot be rejected.
-    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/age.ts" } })).toMatchObject({ block: true });
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/age.ts" } })).toMatchObject({ block: true });
     const decide = pi.tools[0]!;
     expect((await decide.execute("c1", { findingId: id, decision: "reject", reason: "it is fine" })).details.saved).toBe(false);
     expect((await decide.execute("c2", { findingId: id, decision: "accept", reason: "the years are a number" })).details.saved).toBe(true);
@@ -1512,7 +1582,7 @@ describe("type errors on each edit", () => {
     await edit(pi, "scripts/report.ts");
     await settle();
     expect(pi.sent.filter((sent) => sent.customType === "zita-findings")).toHaveLength(1);
-    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/age.ts" } })).toBeUndefined();
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/age.ts" } })).toBeUndefined();
   });
 
   test("only errors in the edited file are reported", async () => {
@@ -1696,7 +1766,7 @@ describe("zones on and off", () => {
     await pi.command("zones");
     return pi.notifications.at(-1)!.message;
   };
-  const read = (pi: ReturnType<typeof session>) => pi.emit("tool_call", { toolName: "read", input: { path: "src/user.ts" } });
+  const read = (pi: ReturnType<typeof session>) => pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } });
 
   test("a zone turned off stops its rule, lint, type and reviewer findings on the next edit; turned back on, they return", async () => {
     const model = fakeModel(makeDir("zita-model-"), [

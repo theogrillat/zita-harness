@@ -329,6 +329,26 @@ describe("a copy of the base commit", () => {
     });
   });
 
+  test.each(["", "app"])("holds the files a tool made that no commit holds, when no check reads them: a generated file the code imports (.zita/ in '%s')", async (inside) => {
+    const place = repo(inside);
+    write(place.base, ".gitignore", "src/api/schema.ts\nsrc/secrets.ts\n");
+    git(place.gitRoot, "add", "-A");
+    git(place.gitRoot, "commit", "-qm", "ignore");
+    write(place.base, ".zita/roles.json", JSON.stringify({ projects: [], unread: ["src/api/schema.ts", "src/orders.ts"] }));
+    write(place.base, "src/api/schema.ts", "export interface Order {}\n");
+    // Ignored, and read by the checks: not a made file, it stays out.
+    write(place.base, "src/secrets.ts", "export const key = 1;\n");
+    write(place.base, "src/orders.ts", "changed since\n");
+
+    await withBaseTree(place, git(place.gitRoot, "rev-parse", "HEAD"), (copy) => {
+      expect(readFileSync(join(copy.gitRoot, inside, "src/api/schema.ts"), "utf8")).toBe("export interface Order {}\n");
+      expect(existsSync(join(copy.gitRoot, inside, "src/secrets.ts"))).toBe(false);
+      // A file the commit holds stays as the commit has it.
+      expect(readFileSync(join(copy.gitRoot, inside, "src/orders.ts"), "utf8")).toBe("export const a = input as Order;\n");
+      return Promise.resolve();
+    });
+  });
+
   test("with no installed folder listed, none is linked: nothing is found by its name", async () => {
     const place = repo();
     write(place.base, "package.json", '{"name":"app"}');
