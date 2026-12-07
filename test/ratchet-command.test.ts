@@ -3,12 +3,13 @@
  * the change made. The built zita runs on temporary git repos; the run on the
  * base commit is the real one, on a copy of that commit.
  */
-import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { repoHome } from "../src/home.ts";
+import { processStart } from "../src/zone-records.ts";
 import { BASE_RUN_FILE } from "../src/turn-end/base-run.ts";
 import { FINDINGS_LOG } from "../src/turn-end/log.ts";
 import { makeDir, write, writeRoles } from "./helpers.ts";
@@ -206,6 +207,33 @@ describe("zita check with a baseline", () => {
     const id = /\[([0-9a-f]{8})\]/.exec(result.stdout)![1]!;
     expect(zita(root, "baseline", "--add", id, "--reason", "merged before zita").code).toBe(0);
     expect(zita(root, "check", "commit")).toMatchObject({ code: 0, stdout: "" });
+  });
+
+  test("while a live process holds the lock of that run, the command waits, says so on stderr, and runs it once the lock is free", async () => {
+    const root = recordedRepo();
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
+    commitAll(root, "a teammate's cast");
+    git(root, "checkout", "-q", "-b", "work");
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const c = 1;\n`);
+    const commit = git(root, "merge-base", "HEAD", "main").stdout.trim();
+    const stateDir = repoHome(root, env);
+    // This test's own process holds it, as another session would.
+    const lock = write(stateDir, `base-run.${commit}.lock`, JSON.stringify({ pid: process.pid, started: processStart(process.pid), token: "another session" }));
+
+    const child = spawn(process.execPath, [CLI, "check", "commit"], { cwd: root, env });
+    let stderr = "";
+    let stdout = "";
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+    const exited = new Promise<number | null>((done) => child.on("close", done));
+    await vi.waitFor(() => expect(stderr).toContain(`zita check: waiting for another session's base run of base ${commit.slice(0, 7)}\n`), { timeout: 30_000, interval: 50 });
+    expect(stderr).not.toContain("first check of base");
+    rmSync(lock);
+
+    expect(await exited).toBe(0);
+    expect(stderr.split("\n")[1]).toBe(`zita check: first check of base ${commit.slice(0, 7)}, may take minutes`);
+    expect(stdout).toContain("zita: drift, never blocking (1 finding).");
+    expect(existsSync(lock)).toBe(false);
   });
 
   test.each(["the main checkout", "a linked worktree"])("through the commit hook of %s, where git sets its own variables: drift is found on the copy, and the commit goes through with its index as staged", (where) => {

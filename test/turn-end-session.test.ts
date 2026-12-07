@@ -2,8 +2,8 @@
  * Session seam: the turn-end checks driven through pi's events against a
  * temporary git repo with a `.zita/`.
  */
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import zita from "../src/index.ts";
@@ -739,6 +739,194 @@ describe("checks when a turn ends", () => {
   });
 });
 
+/** How a base-run status line ends: the time its step has run. */
+const TIME = / · (\d+ min( \d+ s)?|\d+ s)$/;
+
+describe("the run on the base commit at turn end, outside pi's main thread", () => {
+  /**
+   * A stand-in for mypy, as a type command: it reports `x: int = "..."` lines.
+   * On the copy of the base commit it first logs its parent process (the run's
+   * own) and waits until the test lets it go, so a test can look at pi while
+   * the run is inside a step.
+   */
+  const GATED = write(
+    makeDir("gated-mypy-"),
+    "mypy.mjs",
+    `import { appendFileSync, existsSync, readFileSync } from "node:fs";
+const [log, release, ...args] = process.argv.slice(2);
+const report = () => {
+  let errors = 0;
+  for (const file of args.filter((arg) => arg.endsWith(".py")))
+    readFileSync(file, "utf8").split("\\n").forEach((text, index) => {
+      if (!/: int = "/.test(text)) return;
+      errors += 1;
+      console.log(JSON.stringify({ file, line: index + 1, column: 0, message: "Incompatible types in assignment", hint: null, code: "assignment", severity: "error" }));
+    });
+  process.exit(errors > 0 ? 1 : 0);
+};
+if (!process.cwd().includes("base-tree-")) report();
+else {
+  appendFileSync(log, String(process.ppid) + "\\n");
+  const wait = setInterval(() => {
+    if (!existsSync(release)) return;
+    clearInterval(wait);
+    report();
+  }, 20);
+}
+`,
+  );
+  const CLOCK = "def tick() -> int:\n    return 1\n";
+  const BROKEN = 'def tick() -> int:\n    return 1\n\n\nlimit: int = "ten"\n';
+  const baseLines = (pi: ReturnType<typeof session>) => pi.statuses.filter((status) => status.key === "zita-base-run").map((status) => status.text);
+
+  /**
+   * A Python repo where only BLD-1 is applied, its type command the gated
+   * stand-in, a baseline recorded with none, then a teammate's type error
+   * merged without zita and a change to that file in the working tree: the
+   * turn end asks the base commit whether the error was there.
+   */
+  async function driftRepo() {
+    const gate = makeDir("gate-");
+    const runs = join(gate, "runs.log");
+    const release = join(gate, "release");
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "BLD-1": { status: "applied" } } }));
+    writeRoles(root, [{ name: "api", root: "api", roles: { domain: { include: ["app/**/*.py"] } } }]);
+    const command = [process.execPath, GATED, runs, release, "-O", "json", "{files}"];
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { api: { language: "python", types: { checker: "mypy", command } } } }));
+    write(root, "api/app/clock.py", CLOCK);
+    commitAll(root);
+    const recorder = session(root);
+    await recorder.emit("session_start", { type: "session_start", reason: "startup" });
+    await recorder.command("baseline");
+    commitAll(root);
+    write(root, "api/app/clock.py", BROKEN);
+    commitAll(root);
+    write(root, "api/app/clock.py", `${BROKEN}\n\ndef tock() -> int:\n    return 2\n`);
+    const started = async () => {
+      const pi = session(root);
+      await pi.emit("session_start", { type: "session_start", reason: "startup" });
+      return pi;
+    };
+    /** The run's processes that reached the type command on the copy, one line each. */
+    const reached = () => (existsSync(runs) ? readFileSync(runs, "utf8").trim().split("\n").filter((line) => line !== "") : []);
+    return { root, started, reached, release: () => write(gate, "release", ""), base: gitIn(root, "rev-parse", "--short=7", "HEAD") };
+  }
+
+  test("pi stays free while a step runs: the status line's time moves on inside the step, and a command still answers", { timeout: 60_000 }, async () => {
+    const repo = await driftRepo();
+    const pi = await repo.started();
+
+    const stopped = pi.stop();
+    await vi.waitFor(() => expect(repo.reached()).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    // The run is not in pi's process: the step was started by a process of its own.
+    expect(Number(repo.reached()[0])).not.toBe(process.pid);
+
+    // Inside the step, the line changes as time passes: pi's own clock, not the run's next step.
+    const why = `zita: first check of base ${repo.base}, may take minutes`;
+    await vi.waitFor(() => expect(baseLines(pi)).toContain(`${why} · step 2/2: the type command of api · 1 s`), { timeout: 5000, interval: 50 });
+    expect(baseLines(pi)).toContain(`${why} · step 2/2: the type command of api · 0 s`);
+    // The developer can still run a command, and it answers before the run ends.
+    const told = pi.notifications.length;
+    await pi.command("zones");
+    expect(pi.notifications.length).toBeGreaterThan(told);
+    expect(repo.reached()).toHaveLength(1);
+
+    repo.release();
+    expect(await stopped).toBeUndefined();
+    expect(pi.notifications.at(-1)!.message).toContain("zita: drift, never blocking (1 finding).");
+    expect(baseLines(pi).at(-1)).toBeUndefined();
+  });
+
+  test("two sessions that need the same run run it once: the second waits, says so, and uses what the first kept", { timeout: 60_000 }, async () => {
+    const repo = await driftRepo();
+    const first = await repo.started();
+    const second = await repo.started();
+
+    const firstStopped = first.stop();
+    await vi.waitFor(() => expect(repo.reached()).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    const secondStopped = second.stop();
+    await vi.waitFor(() => expect(baseLines(second)).toContain(`zita: waiting for another session's base run of base ${repo.base} · 0 s`), { timeout: 10_000, interval: 50 });
+    await vi.waitFor(() => expect(baseLines(second)).toContain(`zita: waiting for another session's base run of base ${repo.base} · 1 s`), { timeout: 5000, interval: 50 });
+
+    repo.release();
+    expect(await firstStopped).toBeUndefined();
+    expect(await secondStopped).toBeUndefined();
+
+    expect(repo.reached()).toHaveLength(1);
+    for (const pi of [first, second]) {
+      expect(pi.notifications.at(-1)!.message).toContain("zita: drift, never blocking (1 finding).");
+      expect(baseLines(pi).at(-1)).toBeUndefined();
+    }
+    // The second never ran it: it only waited.
+    expect(baseLines(second).filter((line) => line?.includes("first check of base"))).toEqual([]);
+  });
+
+  test("a session that waited runs what is still missing itself, when the run it waited for did not answer", { timeout: 60_000 }, async () => {
+    const repo = await driftRepo();
+    const first = await repo.started();
+    const second = await repo.started();
+
+    const firstStopped = first.stop();
+    await vi.waitFor(() => expect(repo.reached()).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    const secondStopped = second.stop();
+    await vi.waitFor(() => expect(baseLines(second).some((line) => line?.startsWith("zita: waiting for another session's base run"))).toBe(true), { timeout: 10_000, interval: 50 });
+    process.kill(Number(repo.reached()[0]), "SIGKILL");
+    expect((await firstStopped)?.continue).toBe(true);
+
+    // The second takes the lock, finds nothing kept, and runs it.
+    await vi.waitFor(() => expect(repo.reached()).toHaveLength(2), { timeout: 30_000, interval: 50 });
+    repo.release();
+    expect(await secondStopped).toBeUndefined();
+
+    expect(second.notifications.at(-1)!.message).toContain("zita: drift, never blocking (1 finding).");
+    expect(baseLines(second).some((line) => line?.startsWith(`zita: first check of base ${repo.base}`))).toBe(true);
+    expect(baseLines(second).at(-1)).toBeUndefined();
+  });
+
+  test("a lock left by a process that is gone, or by another process with the same ID, does not hold the next turn end", { timeout: 60_000 }, async () => {
+    const repo = await driftRepo();
+    repo.release();
+    const stateDir = repoHome(repo.root);
+    const commit = gitIn(repo.root, "rev-parse", "HEAD");
+    const lock = join(stateDir, `base-run.${commit}.lock`);
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid!;
+    const pi = await repo.started();
+
+    for (const owner of [{ pid: gone, started: "Mon Jan  1 00:00:00 2024", token: "gone" }, { pid: process.pid, started: "Mon Jan  1 00:00:00 2024", token: "reused" }]) {
+      rmSync(join(stateDir, "base-run.json"), { force: true });
+      write(stateDir, `base-run.${commit}.lock`, JSON.stringify(owner));
+
+      expect(await pi.stop()).toBeUndefined();
+
+      expect(pi.notifications.at(-1)!.message).toContain("zita: drift, never blocking (1 finding).");
+      expect(baseLines(pi).filter((line) => line?.startsWith("zita: waiting"))).toEqual([]);
+      expect(existsSync(lock)).toBe(false);
+    }
+    expect(repo.reached()).toHaveLength(2);
+  });
+
+  test("a run that crashes counts as not run on the base commit, never as clean: what the baseline does not hold is new", { timeout: 60_000 }, async () => {
+    const repo = await driftRepo();
+    const pi = await repo.started();
+
+    const stopped = pi.stop();
+    await vi.waitFor(() => expect(repo.reached()).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    process.kill(Number(repo.reached()[0]), "SIGKILL");
+    const result = await stopped;
+    repo.release();
+
+    expect(result?.continue).toBe(true);
+    expect(pi.notifications.map((notice) => notice.message).join("\n")).toContain("could not run on the base commit");
+    expect(runs(repo.root).at(-1)).toMatchObject({ outcome: "sent-back", baseline: { baseRunFailed: [{ check: "BLD-1", reason: expect.stringContaining("signal SIGKILL") }] } });
+    expect(baseLines(pi).at(-1)).toBeUndefined();
+    // Nothing was kept, and the lock is free: the next turn end runs it again.
+    expect(existsSync(join(repoHome(repo.root), "base-run.json"))).toBe(false);
+    expect(readdirSync(repoHome(repo.root)).filter((name) => name.endsWith(".lock"))).toEqual([]);
+  });
+});
+
 describe("with a baseline, at turn end", () => {
   const castRule = (matcher = "kind: as_expression") => `id: no-blind-casts
 check: DAT-6
@@ -843,7 +1031,7 @@ fixtures:
     expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", findings: 0, baseline: { stale: ["DAT-6"] } });
   });
 
-  test("drift and an unrecorded check's findings go to the developer, never to the agent, and do not send it back", async () => {
+  test("drift and an unrecorded check's findings go to the developer, never to the agent, and do not send it back", { timeout: 30_000 }, async () => {
     const { root, pi } = await recorded();
     // A teammate merged a cast without zita, and a check was applied after the recording.
     write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
@@ -864,14 +1052,20 @@ fixtures:
     expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", findings: 0, baseline: { counts: [{ check: "DAT-6", old: 1, new: 0, drift: 1 }], notRecorded: ["DES-20"], baseRunFailed: [] } });
   });
 
-  test("a turn end that misses the base-run cache shows on the status line which base commit zita checks, why, and each step; it is cleared after, and a turn end answered from base-run.json shows nothing", async () => {
+  test("a turn end that misses the base-run cache shows on the status line which base commit zita checks, why, and each step; it is cleared after, and a turn end answered from base-run.json shows nothing", { timeout: 30_000 }, async () => {
     const { root, pi } = await recorded();
     // A teammate merged a cast without zita: the baseline does not hold it, so the base commit is asked.
     write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
     commitAll(root);
     const base = gitIn(root, "rev-parse", "--short=7", "HEAD");
     write(root, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const c = 1;\n`);
-    const baseRun = () => pi.statuses.filter((status) => status.key === "zita-base-run").map((status) => status.text);
+    // The time each line ends with moves on with the clock; the steps are what this test reads.
+    const baseRun = () =>
+      pi.statuses
+        .filter((status) => status.key === "zita-base-run")
+        .map((status) => status.text?.replace(TIME, ""))
+        // A line that only moved its time on is the same step.
+        .filter((text, index, all) => index === 0 || text !== all[index - 1]);
 
     expect(await pi.stop()).toBeUndefined();
 
