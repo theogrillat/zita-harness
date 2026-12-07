@@ -843,20 +843,49 @@ describe("PRD-17 security findings", () => {
     ]);
   });
 
-  test("runs the machine's opengrep with the machine's rule pack over each project, and is off when either is missing", async () => {
-    const lens = makeDir("zita-lens-");
-    chmodSync(write(lens, "bin/opengrep", "#!/bin/sh\n"), 0o755);
+  test("runs the opengrep on PATH with the rule pack in zita's folder over each project, and is off when either is missing", async () => {
+    const bin = makeDir("zita-bin-");
+    chmodSync(write(bin, "opengrep", "#!/bin/sh\n"), 0o755);
+    const home = makeDir("zita-home-");
     const repo = fakeRepo({ head: { "a.ts": "x" } });
+    const security = (env: NodeJS.ProcessEnv) => runChecks(repo, fakeTools({ roles: pigenMap(), applied: ["PRD-17"], env }), checksOf("PRD-17"));
 
-    const noPack = await runChecks(repo, fakeTools({ roles: pigenMap(), applied: ["PRD-17"], env: { PATH: "", PI_LENS_HOME: lens } }), checksOf("PRD-17"));
-    expect(noPack.unavailable).toEqual([{ check: "PRD-17", reason: expect.stringMatching(/^opengrep rule pack is not on this machine\. Install: set ZITA_OPENGREP_RULES/) }]);
+    const noPack = await security({ PATH: bin, ZITA_HOME: home });
+    const packFile = join(home, "rules", "opengrep.yaml");
+    expect(noPack.unavailable).toEqual([
+      {
+        check: "PRD-17",
+        reason: `opengrep rule pack is not on this machine. Install: curl -fsSL --create-dirs -H 'Accept-Encoding: identity' -o '${packFile}' https://semgrep.dev/c/p/default (the Semgrep registry's default pack, under the Semgrep Rules License), or set ZITA_OPENGREP_RULES to a rule file`,
+      },
+    ]);
 
-    const pack = write(makeDir("zita-pack-"), "rules.yaml", "rules: []\n");
-    const tools = fakeTools({ roles: pigenMap(), applied: ["PRD-17"], env: { PATH: "", PI_LENS_HOME: lens, ZITA_OPENGREP_RULES: pack }, exec: () => ({ stdout: '{"results":[]}' }) });
+    write(home, "rules/opengrep.yaml", "rules: []\n");
+    const noOpengrep = await security({ PATH: "", ZITA_HOME: home });
+    expect(noOpengrep.unavailable).toEqual([
+      { check: "PRD-17", reason: "opengrep is not on this machine. Install: put opengrep on PATH (https://github.com/opengrep/opengrep#installation)" },
+    ]);
+
+    const tools = fakeTools({ roles: pigenMap(), applied: ["PRD-17"], env: { PATH: bin, ZITA_HOME: home }, exec: () => ({ stdout: '{"results":[]}' }) });
     const run = await runChecks(repo, tools, checksOf("PRD-17"));
     expect(run).toMatchObject({ ran: ["PRD-17"], findings: [] });
-    expect(tools.calls[0]!.file).toBe(join(lens, "bin/opengrep"));
-    expect(tools.calls[0]!.args).toEqual(["scan", "--config", pack, "--json", "--quiet", "--disable-version-check", "--exclude=.zita", "apps/server/src", "apps/web/src", "packages"]);
+    expect(tools.calls[0]!.file).toBe(join(bin, "opengrep"));
+    expect(tools.calls[0]!.args).toEqual(["scan", "--config", packFile, "--json", "--quiet", "--disable-version-check", "--exclude=.zita", "apps/server/src", "apps/web/src", "packages"]);
+  });
+
+  test("takes the rule pack ZITA_OPENGREP_RULES names over the one in zita's folder, and never falls back from it", async () => {
+    const bin = makeDir("zita-bin-");
+    chmodSync(write(bin, "opengrep", "#!/bin/sh\n"), 0o755);
+    const home = makeDir("zita-home-");
+    write(home, "rules/opengrep.yaml", "rules: []\n");
+    const pack = write(makeDir("zita-pack-"), "rules.yaml", "rules: []\n");
+    const repo = fakeRepo({ head: { "a.ts": "x" } });
+
+    const tools = fakeTools({ roles: pigenMap(), applied: ["PRD-17"], env: { PATH: bin, ZITA_HOME: home, ZITA_OPENGREP_RULES: pack }, exec: () => ({ stdout: '{"results":[]}' }) });
+    await runChecks(repo, tools, checksOf("PRD-17"));
+    expect(tools.calls[0]!.args.slice(0, 3)).toEqual(["scan", "--config", pack]);
+
+    const gone = await runChecks(repo, fakeTools({ roles: pigenMap(), applied: ["PRD-17"], env: { PATH: bin, ZITA_HOME: home, ZITA_OPENGREP_RULES: join(home, "gone.yaml") } }), checksOf("PRD-17"));
+    expect(gone.unavailable).toEqual([{ check: "PRD-17", reason: expect.stringMatching(/^opengrep rule pack is not on this machine\./) }]);
   });
 });
 
