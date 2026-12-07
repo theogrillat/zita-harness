@@ -163,12 +163,17 @@ export const OPENGREP_RULES: MachineTool = {
   name: "opengrep rule pack",
   why: "the security rules opengrep runs (PRD-17); its licence keeps it out of zita",
   install: (env) =>
-    `curl -fsSL --create-dirs -H 'Accept-Encoding: identity' -o '${defaultOpengrepRules(env)}' ${OPENGREP_RULES_URL} (the Semgrep registry's default pack, under the Semgrep Rules License), or set ${OPENGREP_RULES_VARIABLE} to a rule file`,
+    `curl -fsSL --create-dirs -H 'Accept-Encoding: identity' -o ${shellQuoted(defaultOpengrepRules(env))} ${OPENGREP_RULES_URL} (the Semgrep registry's default pack, under the Semgrep Rules License), or set ${OPENGREP_RULES_VARIABLE} to a rule file`,
   locate: async (env) => {
     const file = env[OPENGREP_RULES_VARIABLE] || defaultOpengrepRules(env);
     return (await isReadable(file)) ? resolve(file) : null;
   },
 };
+
+/** `text` in single quotes, for a command the developer pastes into a shell. */
+function shellQuoted(text: string): string {
+  return `'${text.replaceAll("'", `'\\''`)}'`;
+}
 
 /** The tools the machine must have. */
 export const MACHINE_TOOLS: readonly MachineTool[] = [GITLEAKS, OPENGREP, OPENGREP_RULES];

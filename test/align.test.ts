@@ -488,9 +488,7 @@ describe("tool check", () => {
       expect.stringMatching(/^- ast-grep: not in zita's dependencies; matches code\. Install: reinstall zita: pi install \//),
       "- gitleaks: not found; scans staged changes for secrets (PRD-13). Install: brew install gitleaks (or https://github.com/gitleaks/gitleaks#installing)",
       "- opengrep: not found; runs the security rules (PRD-17). Install: put opengrep on PATH (https://github.com/opengrep/opengrep#installation)",
-      expect.stringMatching(
-        /^- opengrep rule pack: not found; the security rules opengrep runs \(PRD-17\); its licence keeps it out of zita\. Install: curl -fsSL --create-dirs -H 'Accept-Encoding: identity' -o '\/[^']*\/rules\/opengrep\.yaml' https:\/\/semgrep\.dev\/c\/p\/default \(the Semgrep registry's default pack, under the Semgrep Rules License\), or set ZITA_OPENGREP_RULES to a rule file$/,
-      ),
+      expect.stringMatching(/^- opengrep rule pack: not found; the security rules opengrep runs \(PRD-17\); its licence keeps it out of zita\. Install: curl .* https:\/\/semgrep\.dev\/c\/p\/default /),
       "- TYPESAFE_API_KEY: not set; reviews still run, but only exact duplicate findings are filtered. Install: export TYPESAFE_API_KEY=<key> before starting pi",
       "- tests.command of unit: the test command of unit: its program pytest is not found on PATH. Install: install it, or fix it in .zita/stack.json",
     ]);

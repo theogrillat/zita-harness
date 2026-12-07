@@ -26,7 +26,7 @@ The security check (`PRD-17`) needs two things zita does not ship; without them 
     -o ~/.pi/agent/zita/rules/opengrep.yaml https://semgrep.dev/c/p/default
   ```
 
-  Or set `ZITA_OPENGREP_RULES` to any rule file. `/zita align-harness` checks both and gives the exact line for your machine.
+  With `ZITA_HOME` or `PI_CODING_AGENT_DIR` set, change the path to match. Or set `ZITA_OPENGREP_RULES` to any rule file. `/zita align-harness` checks both and gives the exact line for your machine.
 
 zita replaces pi-pair-programmer: its reviewers now run from zita. Uninstall pi-pair-programmer when you install zita. If both are loaded they do not collide (different tool, entries and commands), but every edit is reviewed twice, by two sets of reviewers, and both claim the `alt+r` shortcut (pi keeps the last one loaded).
 
