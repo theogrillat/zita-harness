@@ -265,14 +265,38 @@ function matchOf(node: SgNode, lines: readonly string[]): RuleMatch {
 
 /** Every place `rule` matches in `source`, read as `file`, in line order. Empty when the rule does not read that file. */
 export function findMatches(rule: Rule, file: string, source: string): RuleMatch[] {
-  const grammar = grammarFor(rule.language, file);
-  if (grammar === null) return [];
+  return matchesIn([rule], file, source).get(rule) ?? [];
+}
+
+/**
+ * Every place each of `rules` matches in `source`, read as `file`, in line
+ * order, by rule in the order given; a rule that does not read that file is
+ * left out. The file is parsed once per grammar, whatever the number of rules.
+ */
+export function matchesIn(rules: readonly Rule[], file: string, source: string): Map<Rule, RuleMatch[]> {
   const lines = source.split("\n");
-  return parse(grammar, source)
-    .root()
-    .findAll(rule.matcher)
-    .map((node) => matchOf(node, lines))
-    .filter((match, index, all) => all.findIndex((other) => other.line === match.line && other.quote === match.quote) === index);
+  const trees = new Map<Grammar, SgNode>();
+  const found = new Map<Rule, RuleMatch[]>();
+  for (const rule of rules) {
+    const grammar = grammarFor(rule.language, file);
+    if (grammar === null) continue;
+    let root = trees.get(grammar);
+    if (root === undefined) {
+      root = parse(grammar, source).root();
+      trees.set(grammar, root);
+    }
+    // Two nodes on one line with the same text are one match.
+    const seen = new Set<string>();
+    const matches = root.findAll(rule.matcher).flatMap((node) => {
+      const match = matchOf(node, lines);
+      const key = `${String(match.line)}:${match.quote}`;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [match];
+    });
+    found.set(rule, matches);
+  }
+  return found;
 }
 
 /** What a rule's finding says: its check ID and name, then the rule's message and the skill that teaches the fix. */
