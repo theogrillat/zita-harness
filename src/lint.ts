@@ -18,7 +18,7 @@ import { z } from "zod";
 import { ruleGroup, type EnabledRule, type LintDiagnostic, type LintGroup } from "./biome.ts";
 import { findCheck, isCheckId, type CheckDefinition } from "./checks.ts";
 import { normalizeRelative } from "./globs.ts";
-import type { LintReply, LintRequest, LintWorkerData } from "./lint-worker.ts";
+import type { DiskReads, LintReply, LintRequest, LintWorkerData } from "./lint-worker.ts";
 import { isRole, placeOf, readRoleMap, unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 import { projectsIn, readStack, type LanguageScope } from "./stack.ts";
 import type { Thresholds } from "./thresholds.ts";
@@ -352,10 +352,13 @@ export class LintEngine {
   private readonly python: { ruff: Ruff; codes: string[]; settings: RuffSetting[] } | null;
   /** The repo's thresholds, whose `lint-command-seconds-max` limits each run of its linter; null for no limit, as per edit. */
   private readonly thresholds: Thresholds | null;
+  private readonly reads: DiskReads;
 
-  constructor(root: string, rules: readonly LintRule[], ruff: Ruff | null = null, thresholds: Thresholds | null = null) {
+  /** `reads` is `once` for an engine that serves one run at a gate, and disposed after it. */
+  constructor(root: string, rules: readonly LintRule[], ruff: Ruff | null = null, thresholds: Thresholds | null = null, reads: DiskReads = "before each lint") {
     this.root = root;
     this.thresholds = thresholds;
+    this.reads = reads;
     this.biome = rules.filter((rule) => rule.linter === "biome");
     const ruffRules = rules.filter((rule) => rule.linter === "ruff");
     // The reader refuses a setting two rules give different values, so each key is passed once.
@@ -369,6 +372,7 @@ export class LintEngine {
     const data: LintWorkerData = {
       root: this.root,
       rules: this.biome.map((rule): EnabledRule => ({ group: rule.group, name: rule.name, options: rule.options })),
+      reads: this.reads,
     };
     const worker = new Worker(workerUrl(), { workerData: data });
     worker.unref();

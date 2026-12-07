@@ -4,8 +4,9 @@
  *
  * It reads the repo's source files (TypeScript and JavaScript, `package.json`
  * and `tsconfig` files, nothing else) into Biome's in-memory file system once,
- * then, before each lint, takes in the files that changed on disk since. The
- * repo's own lint configuration is never among them.
+ * then, before each lint, takes in the files that changed on disk since,
+ * unless it serves one run at a gate, which reads the files once. The repo's
+ * own lint configuration is never among them.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
@@ -18,7 +19,17 @@ export interface LintWorkerData {
   /** The real path of the folder holding `.zita/`: the project's root. */
   root: string;
   rules: readonly EnabledRule[];
+  /** When it looks at the files on disk: before each lint (per edit), or once, for one run at a gate. */
+  reads: DiskReads;
 }
+
+/**
+ * When a lint engine looks at the repo's files on disk. Per edit, before each
+ * lint, as the agent changes them. A gate's run lints a change that does not
+ * move while it runs: it lists and reads them once. Listing them again for
+ * each file is a `git ls-files` per file, which on a whole repo costs minutes.
+ */
+export type DiskReads = "before each lint" | "once";
 
 /** A request: lint `path` (absolute) as `source`. */
 export interface LintRequest {
@@ -68,7 +79,7 @@ function read(path: string): Buffer | null {
   }
 }
 
-const { root, rules } = workerData as LintWorkerData;
+const { root, rules, reads } = workerData as LintWorkerData;
 const seen = new Map<string, string>();
 
 function* initial(): Generator<[string, Uint8Array]> {
@@ -109,7 +120,7 @@ parentPort?.on("message", (request: LintRequest) => {
   let reply: LintReply;
   try {
     if (project === undefined) project = new BiomeProject(root, rules, initial());
-    else resync(project);
+    else if (reads === "before each lint") resync(project);
     reply = { id: request.id, diagnostics: project.lint(request.path, Buffer.from(request.source, "utf8")) };
   } catch (error) {
     reply = { id: request.id, error: error instanceof Error ? error.message : String(error) };

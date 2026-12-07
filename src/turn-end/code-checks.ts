@@ -15,11 +15,11 @@
  */
 import { basename, join, posix, relative } from "node:path";
 import { flaggedCode, named, type CheckFinding, type CodeSource } from "./findings.ts";
-import type { Repo } from "./repo.ts";
+import { addedLinesIn, type Repo } from "./repo.ts";
 import { CHECK_FAILED, type CheckRun } from "./run.ts";
 import { blocks } from "../blocking.ts";
 import { lintKey, LintEngine, lintOff, lintRoleNotMapped, loadLint, matchingLint, ruffOf, type LintRule, type Ruff } from "../lint.ts";
-import { findMatches, loadRules, matchingRules, MAX_RULE_FINDINGS, ruleRoleNotMapped, type Rule } from "../rules.ts";
+import { loadRules, matchesIn, matchingRules, MAX_RULE_FINDINGS, ruleRoleNotMapped, type Rule } from "../rules.ts";
 import type { RoleMap } from "../roles.ts";
 import { typeScriptOff } from "../code-scans/stack.ts";
 import { isLockfile, manifestsOf, readStack, STACK_FILE, typedProjects, type Stack, type TypedProject } from "../stack.ts";
@@ -114,11 +114,10 @@ async function commandFindings(repo: Repo, roles: RoleMap, command: Extract<Loca
   if (files === null) return [];
   ran.add(TYPE_CHECK.id);
   const where = `${command.command.checker}, ${command.project.name}`;
-  const added = (path: string) => new Set(repo.addedLines.filter((line) => line.path === path).map((line) => line.line));
   return files.flatMap(({ file, errors }) => {
     // An error about the whole file has no line: it counts as on no changed line, and its finding names the file alone.
     const hits = errors.map((error) => ({ error, line: error.line ?? 0, quote: error.quote }));
-    return changedFirst(hits, added(file), limit).map(({ error, ...hit }): CheckFinding => {
+    return changedFirst(hits, addedLinesIn(repo, file), limit).map(({ error, ...hit }): CheckFinding => {
       const message = `${TYPE_CHECK.name}: ${error.message.replaceAll("\n", " ")}${error.code === null ? "" : ` [${error.code}]`} (${where})`;
       const { line: _line, ...unplaced } = finding("types", TYPE_CHECK.id, "type check", file, hit, message, FIX);
       return error.line === null ? unplaced : { ...unplaced, line: error.line };
@@ -151,17 +150,16 @@ function touchedFiles(repo: Repo): { path: string; source: string; added: Readon
     if (file.kind === "deleted") return [];
     const source = repo.read(file.path);
     if (source === null) return [];
-    const added = new Set(repo.addedLines.filter((line) => line.path === file.path).map((line) => line.line));
-    return [{ path: file.path, source, added }];
+    return [{ path: file.path, source, added: addedLinesIn(repo, file.path) }];
   });
 }
 
 function ruleFindings(repo: Repo, roles: RoleMap, rules: readonly Rule[], ran: Set<string>, limit: number): CheckFinding[] {
   const applied = new Set(rules.map((rule) => rule.check.id));
   return touchedFiles(repo).flatMap(({ path, source, added }) =>
-    matchingRules(path, rules, roles, applied).flatMap((rule) => {
+    [...matchesIn(matchingRules(path, rules, roles, applied), path, source)].flatMap(([rule, matches]) => {
       ran.add(rule.check.id);
-      return changedFirst(findMatches(rule, path, source), added, limit).map((hit) =>
+      return changedFirst(matches, added, limit).map((hit) =>
         finding("rule", rule.check.id, rule.id, path, hit, `${rule.check.name}: ${rule.message} (rule ${rule.id}: \`${hit.quote}\`)`, rule.check.skill),
       );
     }),
@@ -174,7 +172,7 @@ async function lintFindings(repo: Repo, roles: RoleMap, { lint: rules, ruff, thr
     .map((file) => ({ ...file, rules: matchingLint(file.path, rules, roles, applied) }))
     .filter((file) => file.rules.length > 0);
   if (files.length === 0) return [];
-  const engine = new LintEngine(roles.base, rules, ruff, thresholds);
+  const engine = new LintEngine(roles.base, rules, ruff, thresholds, "once");
   try {
     const found: CheckFinding[] = [];
     for (const file of files) {
@@ -235,7 +233,7 @@ function projectsToCheck(repo: Repo, roles: RoleMap, types: TypeCheck, stack: St
   const all = types.withReferences(types.named);
   const shared = sharedPackages(repo, stack, roles);
   const changed = repo.changedFiles.map((file) => file.path);
-  const own = new Set(changed.flatMap((path) => types.projectsOf(join(base, path))));
+  const own = new Set(types.projectsOfEach(changed.map((path) => join(base, path))));
   // A config the stack names, or one they reference, counts as a compiler config whatever its name.
   const configs = new Set(all);
   const everything =
@@ -258,11 +256,10 @@ function configFindings(repo: Repo, base: string, types: TypeCheck, config: stri
   const result = types.checkProject(config);
   if (result === null) return [];
   ran.add(TYPE_CHECK.id);
-  const added = (path: string) => new Set(repo.addedLines.filter((line) => line.path === path).map((line) => line.line));
   const where = `TypeScript ${result.project.typescript.version}, ${relative(base, config) || config}`;
   return result.files.flatMap(({ file, errors }) => {
     const path = relative(base, file);
-    return changedFirst(errors, added(path), limit).map((error) =>
+    return changedFirst(errors, addedLinesIn(repo, path), limit).map((error) =>
       finding("types", TYPE_CHECK.id, "type check", path, error, `${TYPE_CHECK.name}: ${error.code} ${error.message.replaceAll("\n", " ")} (${where})`, FIX),
     );
   });

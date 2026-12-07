@@ -180,7 +180,17 @@ export function baselineWarning(read: BaselineRead): string | null {
 
 /** The entry of `section` with the same identity as `entry`, or undefined. */
 export function entryOf(section: BaselineSection, entry: Pick<BaselineEntry, "file" | "subjectHash">): BaselineEntry | undefined {
-  return section.entries.find((known) => entryKey(known) === entryKey(entry));
+  const key = entryKey(entry);
+  return section.entries.find((known) => entryKey(known) === key);
+}
+
+/**
+ * A section's entries by identity (`entryKey`), for a caller that looks up
+ * many: one lookup per finding through `entryOf` goes through every entry,
+ * which on a whole repo's findings is quadratic.
+ */
+export function entriesByKey(section: BaselineSection): Map<string, BaselineEntry> {
+  return new Map(section.entries.map((entry) => [entryKey(entry), entry]));
 }
 
 /**
@@ -195,11 +205,12 @@ export function bothSidesHave(ours: Baseline, theirs: Baseline, current: Readonl
     const other = theirs.checks[check];
     if (other === undefined) continue;
     const meta = other.fingerprint === current.get(check) && mine.fingerprint !== current.get(check) ? other : mine;
+    const theirEntries = entriesByKey(other);
     checks[check] = {
       commit: meta.commit,
       fingerprint: meta.fingerprint,
       entries: mine.entries.flatMap((entry) => {
-        const match = entryOf(other, entry);
+        const match = theirEntries.get(entryKey(entry));
         if (match === undefined) return [];
         const reason = entry.reason ?? match.reason;
         return [{ ...entry, count: Math.min(entry.count, match.count), ...(reason === undefined ? {} : { reason }) }];
