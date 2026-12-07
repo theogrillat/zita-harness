@@ -17,6 +17,7 @@ import {
   bothSidesHave,
   compareCheckIds,
   compareText,
+  entriesByKey,
   entryKey,
   entryOf,
   fileLabel,
@@ -100,13 +101,14 @@ function shownText(finding: CheckFinding): string {
 /** A check's entries from its findings: one per identity, counted. A reason given before stays on its entry. */
 function entriesOf(findings: readonly CheckFinding[], before: BaselineSection | undefined): BaselineEntry[] {
   const entries = new Map<string, BaselineEntry>();
+  const recorded = before === undefined ? new Map<string, BaselineEntry>() : entriesByKey(before);
   for (const finding of findings) {
     const { file, subjectHash } = identityOf(finding);
     const key = entryKey({ file, subjectHash });
     const known = entries.get(key);
     if (known !== undefined) known.count += 1;
     else {
-      const reason = before === undefined ? undefined : entryOf(before, { file, subjectHash })?.reason;
+      const reason = recorded.get(key)?.reason;
       entries.set(key, { file, subjectHash, count: 1, ...(reason === undefined ? {} : { reason }), text: shownText(finding) });
     }
   }
@@ -217,9 +219,9 @@ async function recordOne(place: Place, check: string): Promise<Result> {
 
 /** A recorded check's entries, each at most at the count found today. Never a new entry or a higher count. */
 function shrunk(section: BaselineSection, today: readonly CheckFinding[]): BaselineSection {
-  const found = { ...section, entries: entriesOf(today, undefined) };
+  const found = entriesByKey({ ...section, entries: entriesOf(today, undefined) });
   const entries = section.entries.flatMap((entry) => {
-    const count = Math.min(entry.count, entryOf(found, entry)?.count ?? 0);
+    const count = Math.min(entry.count, found.get(entryKey(entry))?.count ?? 0);
     return count === 0 ? [] : [{ ...entry, count }];
   });
   return { ...section, entries };

@@ -13,7 +13,7 @@
  * - `all code`: the whole code is judged, whatever the change.
  */
 import type { Node, SourceFile } from "ts-morph";
-import type { Repo } from "../turn-end/repo.ts";
+import { addedLinesIn, type Repo } from "../turn-end/repo.ts";
 import type { Code } from "./code.ts";
 
 export type Scope = "changed files" | "added lines" | "all code";
@@ -56,9 +56,9 @@ export interface InScope {
 export function scopeOf(id: CodeScanId, code: Code, repo: Repo): InScope {
   const scope: Scope = SCOPES[id];
   const changed = new Set(repo.changedFiles.map((file) => file.path));
-  const added = new Set(repo.addedLines.map((line) => `${line.path}:${String(line.line)}`));
   const judgesPath = (path: string) => scope !== "changed files" || changed.has(path);
-  const reportsAt = (path: string, line: number) => scope !== "added lines" || added.has(`${path}:${String(line)}`);
+  // The added lines, grouped by file once per change and shared by every scan.
+  const reportsAt = (path: string, line: number) => scope !== "added lines" || addedLinesIn(repo, path).has(line);
   return {
     judges: (file) => judgesPath(code.pathOf(file)),
     reports: (node) => reportsAt(code.pathOf(node), node.getStartLineNumber()),
