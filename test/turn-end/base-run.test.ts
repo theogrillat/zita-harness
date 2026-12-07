@@ -6,9 +6,9 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { BASE_RUN_FILE, baseRunner, withBaseTree } from "../../src/turn-end/base-run.ts";
-import { baseRunStatus, describeBaseRunEvent, MAX_STATUS_LENGTH, type BaseRunEvent } from "../../src/turn-end/base-run-progress.ts";
+import { baseRunStatus, describeBaseRunEvent, showBaseRun, MAX_STATUS_LENGTH, type BaseRunEvent } from "../../src/turn-end/base-run-progress.ts";
 import { flaggedCode, subjectKey } from "../../src/turn-end/findings.ts";
 import { makeDir, write, writeRoles } from "../helpers.ts";
 
@@ -173,9 +173,9 @@ describe("what the run on the base commit shows while it runs", () => {
   /** A run whose events are read as pi's status line reads them: the lines it shows, and null where it is cleared. */
   function shown(place: ReturnType<typeof repo>, fingerprint = "f1", commit = place.commit) {
     const lines: (string | null)[] = [];
-    const status = baseRunStatus();
+    const status = baseRunStatus(() => 0);
     const tell = (event: BaseRunEvent) => {
-      const change = status(event);
+      const change = status.apply(event);
       if (change.kind !== "same") lines.push(change.kind === "show" ? change.line : null);
     };
     return { lines, run: baseRunner({ ...place, commit: () => commit, fingerprint: () => fingerprint, tell }) };
@@ -190,11 +190,11 @@ describe("what the run on the base commit shows while it runs", () => {
 
     const why = `zita: first check of base ${place.commit.slice(0, 7)}, may take minutes`;
     expect(first.lines).toEqual([
-      `${why} · step 1/3: the copy of the base commit`,
-      `${why} · step 2/3: the git and tool checks`,
-      `${why} · step 2/3: DES-20 Names that say what it does`,
-      `${why} · step 2/3: the git and tool checks`,
-      `${why} · step 3/3: the rules`,
+      `${why} · step 1/3: the copy of the base commit · 0 s`,
+      `${why} · step 2/3: the git and tool checks · 0 s`,
+      `${why} · step 2/3: DES-20 Names that say what it does · 0 s`,
+      `${why} · step 2/3: the git and tool checks · 0 s`,
+      `${why} · step 3/3: the rules · 0 s`,
       null,
     ]);
 
@@ -210,7 +210,7 @@ describe("what the run on the base commit shows while it runs", () => {
 
     await changed.run(["DAT-6"]);
 
-    expect(changed.lines[0]).toBe(`zita: checks changed, rechecking base ${place.commit.slice(0, 7)}, may take minutes · step 1/2: the copy of the base commit`);
+    expect(changed.lines[0]).toBe(`zita: checks changed, rechecking base ${place.commit.slice(0, 7)}, may take minutes · step 1/2: the copy of the base commit · 0 s`);
     expect(changed.lines.at(-1)).toBeNull();
   });
 
@@ -220,41 +220,88 @@ describe("what the run on the base commit shows while it runs", () => {
 
     expect((await failed.run(["DAT-6"])).get("DAT-6")).toMatchObject({ kind: "failed" });
 
-    expect(failed.lines).toEqual(["zita: first check of base 0000000, may take minutes · step 1/2: the copy of the base commit", null]);
+    expect(failed.lines).toEqual(["zita: first check of base 0000000, may take minutes · step 1/2: the copy of the base commit · 0 s", null]);
   });
 
   test("a long step's name is cut so the line stays short; the step's number is never cut", () => {
-    const status = baseRunStatus();
-    status({ kind: "begun", commit: "abcdef0123", why: "first", phases: ["the copy of the base commit", "the git and tool checks"] });
-    status({ kind: "phase", phase: "the git and tool checks" });
+    const status = baseRunStatus(() => 0);
+    status.apply({ kind: "begun", commit: "abcdef0123", why: "first", phases: ["the copy of the base commit", "the git and tool checks"] });
+    status.apply({ kind: "phase", phase: "the git and tool checks" });
 
-    const change = status({ kind: "step", event: { kind: "started", step: `the test command of ${"a".repeat(80)}` } });
+    const change = status.apply({ kind: "step", event: { kind: "started", step: `the test command of ${"a".repeat(80)}` } });
 
     const line = change.kind === "show" ? change.line : "";
     expect(line).toHaveLength(MAX_STATUS_LENGTH);
-    expect(line).toMatch(/^zita: first check of base abcdef0, may take minutes · step 2\/2: the test command of a+…$/);
+    expect(line).toMatch(/^zita: first check of base abcdef0, may take minutes · step 2\/2: the test command of a+… · 0 s$/);
     // A step still running past a minute leaves the line as it is.
-    expect(status({ kind: "step", event: { kind: "running", step: `the test command of ${"a".repeat(80)}`, ms: 60_000 } })).toEqual({ kind: "same" });
+    expect(status.apply({ kind: "step", event: { kind: "running", step: `the test command of ${"a".repeat(80)}`, ms: 60_000 } })).toEqual({ kind: "same" });
   });
 
   test("outside pi, each event is a line as `zita baseline` prints it, the once-a-minute line included; a phase or the end prints nothing", () => {
     expect(describeBaseRunEvent("zita check", { kind: "begun", commit: "abcdef0123", why: "changed", phases: [] })).toBe("zita check: checks changed, rechecking base abcdef0, may take minutes");
     expect(describeBaseRunEvent("zita check", { kind: "step", event: { kind: "running", step: "the rules", ms: 125_000 } })).toBe("zita check: still running the rules, 2 min");
+    expect(describeBaseRunEvent("zita check", { kind: "waiting", commit: "abcdef0123" })).toBe("zita check: waiting for another session's base run of base abcdef0");
     expect(describeBaseRunEvent("zita check", { kind: "phase", phase: "the rules" })).toBeNull();
     expect(describeBaseRunEvent("zita check", { kind: "ended" })).toBeNull();
   });
 
-  test("the copy's own plan replaces the one foretold from the working tree: a type command whose program the copy lacks is not counted", () => {
-    const status = baseRunStatus();
-    status({ kind: "begun", commit: "abcdef0123", why: "first", phases: ["the copy of the base commit", "the rules", "the type check"] });
-    expect(status({ kind: "phase", phase: "the copy of the base commit" })).toEqual({ kind: "show", line: "zita: first check of base abcdef0, may take minutes · step 1/3: the copy of the base commit" });
+  test("on a fake clock, the time moves on once a second while a step runs or the session waits, the step's name is cut before it, and the clock stops with the run", async () => {
+    vi.useFakeTimers();
+    try {
+      const lines: (string | undefined)[] = [];
+      const tell = showBaseRun((line) => lines.push(line));
+      const why = "zita: first check of base abcdef0, may take minutes";
 
-    expect(status({ kind: "planned", phases: ["the copy of the base commit", "the rules"] })).toEqual({
+      tell({ kind: "waiting", commit: "abcdef0123" });
+      await vi.advanceTimersByTimeAsync(2000);
+      tell({ kind: "ended" });
+      tell({ kind: "begun", commit: "abcdef0123", why: "first", phases: ["the copy of the base commit", "the code scans"] });
+      tell({ kind: "phase", phase: "the code scans" });
+      await vi.advanceTimersByTimeAsync(61_000);
+      tell({ kind: "step", event: { kind: "started", step: "the code scans" } });
+      await vi.advanceTimersByTimeAsync(1000);
+      tell({ kind: "ended" });
+      const count = lines.length;
+      await vi.advanceTimersByTimeAsync(5000);
+
+      expect(lines.slice(0, 4)).toEqual([
+        "zita: waiting for another session's base run of base abcdef0 · 0 s",
+        "zita: waiting for another session's base run of base abcdef0 · 1 s",
+        "zita: waiting for another session's base run of base abcdef0 · 2 s",
+        undefined,
+      ]);
+      expect(lines.slice(4, 6)).toEqual([`${why} · step 2/2: the code scans · 0 s`, `${why} · step 2/2: the code scans · 1 s`]);
+      expect(lines.slice(-4)).toEqual([`${why} · step 2/2: the code scans · 1 min 1 s`, `${why} · step 2/2: the code scans · 0 s`, `${why} · step 2/2: the code scans · 1 s`, undefined]);
+      // The clock stopped with the run: nothing moves on after.
+      expect(lines).toHaveLength(count);
+
+      // A long name is cut, never the time.
+      let at = 0;
+      const long = baseRunStatus(() => at);
+      long.apply({ kind: "begun", commit: "abcdef0123", why: "first", phases: ["the copy of the base commit"] });
+      long.apply({ kind: "phase", phase: "the copy of the base commit" });
+      long.apply({ kind: "step", event: { kind: "started", step: `the test command of ${"a".repeat(80)}` } });
+      at = 3_723_000;
+      const change = long.tick();
+      const line = change.kind === "show" ? change.line : "";
+      expect(line).toHaveLength(MAX_STATUS_LENGTH);
+      expect(line).toMatch(/· step 1\/1: the test command of a+… · 62 min 3 s$/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("the copy's own plan replaces the one foretold from the working tree: a type command whose program the copy lacks is not counted", () => {
+    const status = baseRunStatus(() => 0);
+    status.apply({ kind: "begun", commit: "abcdef0123", why: "first", phases: ["the copy of the base commit", "the rules", "the type check"] });
+    expect(status.apply({ kind: "phase", phase: "the copy of the base commit" })).toEqual({ kind: "show", line: "zita: first check of base abcdef0, may take minutes · step 1/3: the copy of the base commit · 0 s" });
+
+    expect(status.apply({ kind: "planned", phases: ["the copy of the base commit", "the rules"] })).toEqual({
       kind: "show",
-      line: "zita: first check of base abcdef0, may take minutes · step 1/2: the copy of the base commit",
+      line: "zita: first check of base abcdef0, may take minutes · step 1/2: the copy of the base commit · 0 s",
     });
-    expect(status({ kind: "phase", phase: "the rules" })).toEqual({ kind: "show", line: "zita: first check of base abcdef0, may take minutes · step 2/2: the rules" });
-    expect(status({ kind: "ended" })).toEqual({ kind: "clear" });
+    expect(status.apply({ kind: "phase", phase: "the rules" })).toEqual({ kind: "show", line: "zita: first check of base abcdef0, may take minutes · step 2/2: the rules · 0 s" });
+    expect(status.apply({ kind: "ended" })).toEqual({ kind: "clear" });
   });
 });
 
