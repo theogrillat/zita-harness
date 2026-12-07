@@ -6,9 +6,12 @@ import {
 } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
 import {
+  cardFindingId,
   cardLines,
+  findingCardRenderer,
   renderDecision,
   renderLegacyAccepted,
+  type CardState,
 } from "../../src/reviews/finding-card.js";
 
 const theme = {
@@ -170,6 +173,20 @@ describe("finding card", () => {
     expect(render({ details: legacy }, false)).toBeUndefined();
   });
 
+  it("draws the judge's verdicts with the same card", () => {
+    expect(
+      render({ details: { ...details, decision: "judge-waived" } }, false, 200)?.[1],
+    ).toBe(`   <dim>${details.file}:91 · <success>waived by the judge`);
+    expect(
+      render({ details: { ...details, decision: "judge-upheld" } }, true, 200),
+    ).toEqual([
+      " <error>⚑ *Imperative loop used to construct collection<dim> ▾",
+      `   <dim>${details.file}:91 · <error>upheld by the judge`,
+      `   <muted>${details.evidence}`,
+      `   <dim>“${details.reason}”`,
+    ]);
+  });
+
   it("falls back to Pi's default rendering for older or malformed messages", () => {
     expect(render({}, false)).toBeUndefined();
     expect(
@@ -181,5 +198,104 @@ describe("finding card", () => {
       theme as unknown as Args[2],
     );
     expect(() => component?.invalidate()).not.toThrow();
+  });
+});
+
+describe("a per-edit finding's card", () => {
+  const data = {
+    findingId: "f1",
+    title: details.title,
+    file: details.file,
+    line: 91,
+    evidence: details.evidence,
+    blocking: false,
+    reviewer: "entropy",
+  };
+  const entry = (stored: unknown = data) => ({
+    type: "custom",
+    customType: "zita-finding",
+    id: "e1",
+    parentId: null,
+    timestamp: "",
+    data: stored,
+  });
+  type EntryArgs = Parameters<ReturnType<typeof findingCardRenderer>>;
+  /** Draws the card of `stored` while its finding is in `state`. */
+  const draw = (
+    state: CardState,
+    expanded: boolean,
+    stored: unknown = data,
+  ): readonly string[] | undefined =>
+    findingCardRenderer(() => state)(
+      entry(stored) as EntryArgs[0],
+      { expanded, ...hints },
+      theme as unknown as EntryArgs[2],
+    )?.render(200);
+  const place = `   <dim>${details.file}:91 · entropy · `;
+  const title = "*Imperative loop used to construct collection";
+
+  it("is open while the finding waits for the agent, and says so when it blocks", () => {
+    expect(draw({ kind: "open" }, false)).toEqual([
+      ` <accent>○ ${title}<dim> ▸`,
+      `${place}<accent>waiting for the agent`,
+    ]);
+    expect(draw({ kind: "open" }, true, { ...data, blocking: true })).toEqual([
+      ` <accent>○ ${title}<dim> ▾`,
+      `${place}<accent>blocking · waiting for the agent`,
+      `   <muted>${details.evidence}`,
+    ]);
+  });
+
+  it.each([
+    ["accept", "<warning>◆", "<warning>accepted"],
+    ["reject", "<muted>✗", "<muted>rejected"],
+    ["dispute", "<error>⚑", "<error>disputed"],
+    ["judge-waived", "<success>✓", "<success>waived by the judge"],
+    ["judge-upheld", "<error>⚑", "<error>upheld by the judge"],
+  ])("shows a %s decision like the decision card, with its reason when open", (decision, icon, label) => {
+    const state = { kind: "decided" as const, decision, reason: details.reason };
+    expect(draw(state, false)).toEqual([
+      ` ${icon} ${title}<dim> ▸`,
+      `${place}${label}`,
+    ]);
+    expect(draw(state, true)).toEqual([
+      ` ${icon} ${title}<dim> ▾`,
+      `${place}${label}`,
+      `   <muted>${details.evidence}`,
+      `   <dim>“${details.reason}”`,
+    ]);
+  });
+
+  it("says when its finding was cleared, and says nothing of it before the session is read", () => {
+    expect(draw({ kind: "cleared" }, false)?.[1]).toBe(`${place}<dim>cleared`);
+    expect(draw({ kind: "unknown" }, true)).toEqual([
+      ` <dim>○ ${title}<dim> ▾`,
+      `${place}<dim>…`,
+      `   <muted>${details.evidence}`,
+    ]);
+  });
+
+  it("changes after it is shown, as its finding is decided", () => {
+    let state: CardState = { kind: "open" };
+    const card = findingCardRenderer(() => state)(
+      entry() as EntryArgs[0],
+      { expanded: false, ...hints },
+      plain as unknown as EntryArgs[2],
+    );
+    expect(card?.render(200)[1]).toContain("waiting for the agent");
+    state = { kind: "decided", decision: "reject", reason: "fine here" };
+    expect(card?.render(200)).toEqual([
+      " ✗ Imperative loop used to construct collection ▸",
+      `   ${details.file}:91 · entropy · rejected`,
+    ]);
+    card?.handleMouse?.({ type: "click", button: "left" } as TuiMouseEvent);
+    expect(card?.render(200).at(-1)).toBe("   “fine here”");
+  });
+
+  it("knows its finding from what the session stores, and draws nothing for a malformed entry", () => {
+    expect(cardFindingId(entry())).toBe("f1");
+    expect(cardFindingId({ ...entry(), customType: "zita-review" })).toBeNull();
+    expect(cardFindingId(entry({ ...data, findingId: "" }))).toBeNull();
+    expect(draw({ kind: "open" }, false, { ...data, line: "91" })).toBeUndefined();
   });
 });

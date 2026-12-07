@@ -15,13 +15,21 @@ import {
   type TaskBaseline,
 } from "./change-evidence.js";
 import {
+  cardFindingId,
   DECISION_MESSAGE,
   decisionLook,
+  FINDING_CARD,
+  findingCardRenderer,
   LEGACY_ACCEPTED_MESSAGE,
   renderDecision,
   renderLegacyAccepted,
   type CardDetails,
+  type CardState,
+  type Decided,
+  decisionsIn,
+  type FindingCardData,
 } from "./finding-card.js";
+import { showWaitingRefusals, waitingReason } from "./blocked-call.js";
 import { FindingAdmission, findingId } from "./finding-admission.js";
 import { createPairLogger, type PairLogger } from "./logger.js";
 import type { ModelCallObserver } from "./model-usage.js";
@@ -474,7 +482,16 @@ export default function pairProgrammer(
   let activeContext: ExtensionContext | undefined;
   const cancelJobs = new Map<AbortController, () => void>();
   let store = new ReviewStore(appendReviewEntry);
+  /**
+   * The decisions the session's decision messages hold, by finding: what the
+   * findings' cards show. Read from the session's entries at its start, and
+   * added to with each decision message zita sends. Absent from a session
+   * change until then: a card says nothing of where its finding stands.
+   */
+  let cardDecisions: Map<string, Decided> | undefined;
   let admission = new FindingAdmission(store);
+  // OMP may not expose entry renderers: there, a per-edit finding has no card of its own, and its decision shows as a card.
+  const findingCards = typeof pi.registerEntryRenderer === "function";
   let reviewers: readonly ReviewerConfig[] = [];
   /** The rules loaded at session start whose roles are mapped; `applied` says which IDs may run. */
   let rules: readonly Rule[] = [];
@@ -666,6 +683,7 @@ export default function pairProgrammer(
     wakePending = false;
     presented.clear();
     if (reasonCode === "session_change" || reasonCode === "shutdown") {
+      cardDecisions = undefined;
       types?.dispose();
       types = undefined;
     }
@@ -760,11 +778,48 @@ export default function pairProgrammer(
       },
       options,
     );
+    // A finding sent again keeps the card it got the first time.
+    const firstTime = batch.filter((finding) => store.lookup(finding.id)?.status === "queued");
     const ids = batch.map((finding) => finding.id);
     markDelivered(ids, waking === undefined ? "passive" : "ready");
-    if (waking === undefined) return;
-    wakePending = true;
-    for (const id of ids) presented.add(id);
+    if (waking !== undefined) {
+      wakePending = true;
+      for (const id of ids) presented.add(id);
+    }
+    for (const finding of firstTime) showCard(finding);
+  }
+
+  /** Shows the developer a card for a per-edit finding that has reached the agent. */
+  function showCard(finding: Finding): void {
+    if (!findingCards) return;
+    pi.appendEntry(FINDING_CARD, {
+      findingId: finding.id,
+      title: finding.title,
+      file: finding.file,
+      line: finding.line,
+      evidence: finding.evidence,
+      blocking: finding.blocking === true,
+      ...optionalReviewer(reviewerNames.get(finding.reviewer)),
+    } satisfies FindingCardData);
+  }
+
+  /**
+   * Where a finding stands: its decision from the session's decision
+   * messages, which a clear does not remove; else waiting while the store
+   * holds it undecided; else cleared.
+   */
+  function cardState(id: string): CardState {
+    if (cardDecisions === undefined) return { kind: "unknown" };
+    const decided = cardDecisions.get(id);
+    if (decided !== undefined) return { kind: "decided", ...decided };
+    return store.lookup(id)?.status === "awaiting" ? { kind: "open" } : { kind: "cleared" };
+  }
+
+  /** Whether a finding has its own card in the session: then its decision is not shown again. */
+  function hasCard(id: string): boolean {
+    if (!findingCards) return false;
+    const entries = activeContext?.sessionManager.getBranch() ?? [];
+    return entries.some((entry) => cardFindingId(entry) === id);
   }
 
   /** The bookkeeping of every delivery: the store, the status line and the log. */
@@ -1342,6 +1397,7 @@ export default function pairProgrammer(
         }),
     );
     store = new ReviewStore(appendReviewEntry, ctx.sessionManager.getBranch());
+    cardDecisions = decisionsIn(ctx.sessionManager.getBranch());
     admission = new FindingAdmission(store);
     showState(ctx);
     watchResets(ctx);
@@ -1535,7 +1591,8 @@ export default function pairProgrammer(
     const outstanding = holding();
     if (outstanding.length === 0) return;
     for (const finding of outstanding) presented.add(finding.id);
-    return { block: true, reason: describe(outstanding) };
+    // The developer sees the first line; the agent gets it all, as it may be the first time it sees them.
+    return { block: true, reason: waitingReason(outstanding.length, describe(outstanding)) };
   });
 
   pi.registerTool({
@@ -1618,17 +1675,19 @@ export default function pairProgrammer(
           decision: params.decision,
           reason: params.reason,
           ...optionalReviewer(reviewerNames.get(finding.reviewer)),
+          findingId: finding.id,
         } satisfies CardDetails;
-        // Every decision reaches the transcript as the same card.
+        // Every decision reaches the transcript as the same card: the finding's own, when it has one, which now shows it.
         pi.sendMessage(
           {
             customType: DECISION_MESSAGE,
             content: decidedReview(finding, params.decision, params.reason),
-            display: true,
+            display: !hasCard(finding.id),
             details,
           },
           { triggerTurn: false },
         );
+        cardDecisions?.set(finding.id, { decision: params.decision, reason: params.reason });
       }
       return Promise.all([disputed, logged]).then(() => ({
         content: [
@@ -1702,6 +1761,9 @@ export default function pairProgrammer(
     pi.registerMessageRenderer(DECISION_MESSAGE, renderDecision);
     pi.registerMessageRenderer(LEGACY_ACCEPTED_MESSAGE, renderLegacyAccepted);
   }
+  if (findingCards) pi.registerEntryRenderer(FINDING_CARD, findingCardRenderer(cardState));
+  // OMP may not expose tool renderers: there, a refusal shows whole, its first line the short one.
+  if (typeof pi.registerToolRenderer === "function") pi.registerToolRenderer(showWaitingRefusals);
 
   pi.registerCommand("feed", {
     description: "Toggle the live review sidebar (a feed view on OMP)",
