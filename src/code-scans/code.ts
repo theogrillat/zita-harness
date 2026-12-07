@@ -69,11 +69,15 @@ export function keyOf(symbol: MorphSymbol | undefined): string | undefined {
   return declaration === undefined ? undefined : `${declaration.getSourceFile().getFilePath()}:${String(declaration.getStart())}`;
 }
 
-/** The identifiers under each node asked about, by text: built once per node, as scans ask about the same function for each of its names. */
+/**
+ * The identifiers under each node asked about, by text: built once per node,
+ * as scans ask about the same function for each of its names. Keyed by the
+ * node, so it goes with its program, and each turn end loads a new one.
+ */
 const namesUnder = new WeakMap<Node, Map<string, Node[]>>();
 
 /** Every identifier written as `text` under `scope`, `scope` itself included. */
-export function namesWithin(scope: Node, text: string): Node[] {
+export function namesWithin(scope: Node, text: string): readonly Node[] {
   let byText = namesUnder.get(scope);
   if (byText === undefined) {
     byText = new Map();

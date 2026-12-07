@@ -201,17 +201,19 @@ function testsOf(root: SgNode, assertionStarts: readonly number[], prefixes: rea
 /**
  * The models read in this process, by path and idioms: one turn end reads
  * every judged Python file, and the next one finds most of them unchanged.
- * One entry per path and idioms, replaced when the text changes.
+ * One entry per path and idioms, kept with its text and replaced when the
+ * text changes, so it never answers for another text; it lasts for the
+ * process, one per path the repo has held.
  */
-const read = new Map<string, { source: string; model: ModelFile }>();
+const models = new Map<string, { source: string; model: ModelFile }>();
 
 /** The model of one Python file, read with the repo's idioms. `path` is relative to the role map's base. */
 export function readPython(path: string, source: string, idioms: PythonIdioms): ModelFile {
   const key = JSON.stringify([path, idioms]);
-  const known = read.get(key);
+  const known = models.get(key);
   if (known?.source === source) return known.model;
   const model = parseModel(path, source, idioms);
-  read.set(key, { source, model });
+  models.set(key, { source, model });
   return model;
 }
 

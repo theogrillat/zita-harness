@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { includePattern, MOST_INCLUDED, scanWithMemory, type Match } from "../../src/turn-end/checks/prd-17-memory.ts";
+import { includePattern, MEMORIES_LIMIT, MOST_INCLUDED, scanWithMemory, type Match } from "../../src/turn-end/checks/prd-17-memory.ts";
 
 interface Hit extends Match {
   rule: string;
@@ -106,6 +106,24 @@ describe("PRD-17's memory of opengrep's matches", () => {
     opengrep.fail(false);
     expect(await opengrep.run(key)).toEqual([{ path: "a.ts", rule: "bad" }]);
     expect(opengrep.calls).toEqual([null, ["/a.ts"], ["/a.ts"]]);
+  });
+
+  test("keeps a few trees, dropping the one used longest ago", async () => {
+    const tree = new Map([["a.ts", "bad"]]);
+    const opengrep = fakeScan(tree);
+    const kept = freshKey();
+    await opengrep.run(kept);
+    const others = Array.from({ length: MEMORIES_LIMIT }, freshKey);
+    for (const [index, key] of others.entries()) {
+      await opengrep.run(key);
+      // Used again before the limit is reached: it stays.
+      if (index === MEMORIES_LIMIT - 3) await opengrep.run(kept);
+    }
+    const [dropped] = others;
+    opengrep.calls.length = 0;
+    await opengrep.run(kept);
+    await opengrep.run(dropped!);
+    expect(opengrep.calls).toEqual([null]);
   });
 
   test("anchors a path and escapes its glob characters", () => {

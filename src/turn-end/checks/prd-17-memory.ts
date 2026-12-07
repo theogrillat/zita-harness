@@ -24,6 +24,24 @@ export const MOST_INCLUDED = 200;
  */
 const IGNORE_FILES = new Set([".gitignore", ".semgrepignore"]);
 
+/** Whether a change to `path` can change which files opengrep scans. */
+export function isIgnoreFile(path: string): boolean {
+  return IGNORE_FILES.has(path.split("/").at(-1) ?? "");
+}
+
+/**
+ * How many trees the memory keeps; the one used longest ago goes first past
+ * it. A session scans its checkout again and again, but each run on the base
+ * commit scans a new copy under a new key, which is never asked for again.
+ */
+export const MEMORIES_LIMIT = 4;
+
+/**
+ * The last run's matches per key: the opengrep program and rule pack as they
+ * stand, the folder it runs in, and its roots. A key that changes starts with
+ * a whole scan, and a file's entry is replaced whenever its text hash
+ * changes, so a stale entry only costs a rescan, never an old match.
+ */
 const memories = new Map<string, Memory<Match>>();
 
 const hashOf = (text: string): string => createHash("sha1").update(text).digest("hex");
@@ -70,12 +88,17 @@ export async function scanWithMemory<M extends Match>(
   const known = memories.get(key) as Memory<M> | undefined;
   const changed = [...hashes].filter(([path, hash]) => known?.hashes.get(path) !== hash).map(([path]) => path);
   const gone = known === undefined ? [] : [...known.hashes.keys()].filter((path) => !hashes.has(path));
-  const whole = known === undefined || changed.length > MOST_INCLUDED || [...changed, ...gone].some((path) => IGNORE_FILES.has(path.split("/").at(-1) ?? ""));
+  const whole = known === undefined || changed.length > MOST_INCLUDED || [...changed, ...gone].some(isIgnoreFile);
 
   const matches = whole ? new Map<string, M[]>() : known.matches;
   if (whole) remember(matches, [], await scan(null));
   else if (changed.length > 0) remember(matches, changed, await scan(changed.map(includePattern)));
   for (const path of gone) matches.delete(path);
+  memories.delete(key);
+  if (memories.size >= MEMORIES_LIMIT) {
+    const oldest = memories.keys().next();
+    if (oldest.done !== true) memories.delete(oldest.value);
+  }
   memories.set(key, { hashes, matches } as Memory<Match>);
   return [...matches.keys()].toSorted().flatMap((path) => matches.get(path) ?? []);
 }
