@@ -35,6 +35,11 @@ export function describeBaseRun(commit: string, why: BaseRunWhy): string {
   return why === "first" ? `first check of base ${base}, may take minutes` : `checks changed, rechecking base ${base}, may take minutes`;
 }
 
+/** That a gate waits for another one's run on `commit`. */
+function describeWaiting(commit: string): string {
+  return `waiting for another session's base run of base ${commit.slice(0, SHORT_COMMIT)}`;
+}
+
 /**
  * A run's events as lines, as `zita baseline` prints its own on stderr: what
  * the run checks and why when it begins, or that it waits for another
@@ -43,7 +48,7 @@ export function describeBaseRun(commit: string, why: BaseRunWhy): string {
 export function describeBaseRunEvent(prefix: string, event: BaseRunEvent): string | null {
   if (event.kind === "begun") return `${prefix}: ${describeBaseRun(event.commit, event.why)}`;
   if (event.kind === "step") return `${prefix}: ${describeProgress(event.event)}`;
-  if (event.kind === "waiting") return `${prefix}: waiting for another session's base run of base ${event.commit.slice(0, SHORT_COMMIT)}`;
+  if (event.kind === "waiting") return `${prefix}: ${describeWaiting(event.commit)}`;
   return null;
 }
 
@@ -79,7 +84,7 @@ type Followed =
 /** The line for `followed` at `at`, or null before the run's first phase. */
 function lineOf(followed: Followed, at: number): string | null {
   if (followed.kind === "waiting")
-    return `zita: waiting for another session's base run of base ${followed.commit.slice(0, SHORT_COMMIT)} · ${elapsed(at - followed.since)}`;
+    return `zita: ${describeWaiting(followed.commit)} · ${elapsed(at - followed.since)}`;
   if (followed.phase === null) return null;
   const number = followed.phases.indexOf(followed.phase) + 1;
   const head = `zita: ${describeBaseRun(followed.commit, followed.why)} · step ${String(number)}/${String(followed.phases.length)}: `;

@@ -138,7 +138,12 @@ const BASE_RUN_STATUS = "zita-base-run";
 /** Shows a run on the base commit on pi's status line, step by step with the time it has run, and clears it when the run is over. */
 function baseRunShown(ctx: ExtensionContext): (event: BaseRunEvent) => void {
   return showBaseRun((line) => {
-    if (ctx.hasUI) ctx.ui.setStatus(BASE_RUN_STATUS, line);
+    if (!ctx.hasUI) return;
+    try {
+      ctx.ui.setStatus(BASE_RUN_STATUS, line);
+    } catch {
+      // pi now takes input during the run: a session replaced or reloaded meanwhile has no status line left to show it on.
+    }
   });
 }
 

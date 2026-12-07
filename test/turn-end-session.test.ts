@@ -820,6 +820,8 @@ else {
 
     const stopped = pi.stop();
     await vi.waitFor(() => expect(repo.reached()).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    // The run is not in pi's process: the step was started by a process of its own.
+    expect(Number(repo.reached()[0])).not.toBe(process.pid);
 
     // Inside the step, the line changes as time passes: pi's own clock, not the run's next step.
     const why = `zita: first check of base ${repo.base}, may take minutes`;
@@ -861,6 +863,28 @@ else {
     expect(baseLines(second).filter((line) => line?.includes("first check of base"))).toEqual([]);
   });
 
+  test("a session that waited runs what is still missing itself, when the run it waited for did not answer", { timeout: 60_000 }, async () => {
+    const repo = await driftRepo();
+    const first = await repo.started();
+    const second = await repo.started();
+
+    const firstStopped = first.stop();
+    await vi.waitFor(() => expect(repo.reached()).toHaveLength(1), { timeout: 30_000, interval: 50 });
+    const secondStopped = second.stop();
+    await vi.waitFor(() => expect(baseLines(second).some((line) => line?.startsWith("zita: waiting for another session's base run"))).toBe(true), { timeout: 10_000, interval: 50 });
+    process.kill(Number(repo.reached()[0]), "SIGKILL");
+    expect((await firstStopped)?.continue).toBe(true);
+
+    // The second takes the lock, finds nothing kept, and runs it.
+    await vi.waitFor(() => expect(repo.reached()).toHaveLength(2), { timeout: 30_000, interval: 50 });
+    repo.release();
+    expect(await secondStopped).toBeUndefined();
+
+    expect(second.notifications.at(-1)!.message).toContain("zita: drift, never blocking (1 finding).");
+    expect(baseLines(second).some((line) => line?.startsWith(`zita: first check of base ${repo.base}`))).toBe(true);
+    expect(baseLines(second).at(-1)).toBeUndefined();
+  });
+
   test("a lock left by a process that is gone, or by another process with the same ID, does not hold the next turn end", { timeout: 60_000 }, async () => {
     const repo = await driftRepo();
     repo.release();
@@ -870,7 +894,7 @@ else {
     const gone = spawnSync(process.execPath, ["-e", ""]).pid!;
     const pi = await repo.started();
 
-    for (const owner of [{ pid: gone, started: "Mon Jan  1 00:00:00 2024" }, { pid: process.pid, started: "Mon Jan  1 00:00:00 2024" }]) {
+    for (const owner of [{ pid: gone, started: "Mon Jan  1 00:00:00 2024", token: "gone" }, { pid: process.pid, started: "Mon Jan  1 00:00:00 2024", token: "reused" }]) {
       rmSync(join(stateDir, "base-run.json"), { force: true });
       write(stateDir, `base-run.${commit}.lock`, JSON.stringify(owner));
 

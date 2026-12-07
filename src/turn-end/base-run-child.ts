@@ -2,7 +2,9 @@
  * The process the run on the base commit runs in, started by `baseRunner`
  * so that pi's main thread stays free. It is asked once (`CopyRequest`),
  * says each event as it comes, then its answers, and ends. It ends too when
- * the process that started it goes: nothing waits for it any more.
+ * the process that started it goes: nothing waits for its answers any more.
+ * Ended so, it leaves its copy of the base commit for the next run to remove
+ * once a day old, and a tool command it was running runs on to its end.
  */
 import { runOnCopy, type CopyMessage, type CopyRequest } from "./base-run.ts";
 
