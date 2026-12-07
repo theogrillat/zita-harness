@@ -17,6 +17,7 @@ import { readManifest } from "./manifest.ts";
 import { liveSessions } from "./zone-records.ts";
 import { describeZonesOff, effectiveZones } from "./zones.ts";
 import { describeStatus, resolveStatus } from "./status.ts";
+import { describeBaseRunEvent, type BaseRunEvent } from "./turn-end/base-run-progress.ts";
 import { checkChange } from "./turn-end/check-change.ts";
 import { showFinding, type CheckFinding } from "./turn-end/findings.ts";
 import { logRun } from "./turn-end/log.ts";
@@ -60,7 +61,12 @@ export async function checkStage(stage: HookStage, dir: string, { out, err }: Ou
   const zoneSessions = await liveSessions(stateDir);
   const zonesOff = describeZonesOff(effectiveZones((await readManifest(status.zitaDir)).zonesOff, zoneSessions));
   if (zonesOff.length > 0) out([`zita: ${plural(zonesOff.length, "zone")} off at this ${stage}; their checks do not run:`, ...zonesOff].join("\n"));
-  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir, zoneSessions });
+  // A run on a copy of the base commit says what it does on stderr, as `zita baseline` does.
+  const tellBaseRun = (event: BaseRunEvent) => {
+    const line = describeBaseRunEvent("zita check", event);
+    if (line !== null) err(line);
+  };
+  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir, zoneSessions, tellBaseRun });
   if (checked === null) return 0;
   const { run, size } = checked;
   const provenance = await logProvenance(status.gitRoot, stateDir);

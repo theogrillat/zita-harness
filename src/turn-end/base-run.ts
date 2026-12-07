@@ -23,7 +23,9 @@ import { devNull } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { entryKey } from "../baseline.ts";
-import { runBaselineChecks, type BaselinePlace } from "../baseline-run.ts";
+import { baselinePhases, runBaselineChecks, type BaselinePlace } from "../baseline-run.ts";
+import { PHASES, reportProgress, type Progress } from "../progress.ts";
+import type { BaseRunEvent } from "./base-run-progress.ts";
 import { installedIn, linkInstalled } from "../gates/scratch-tree.ts";
 import { readRoleMap } from "../roles.ts";
 import { readStack } from "../stack.ts";
@@ -169,6 +171,8 @@ export interface BaseRunSetup extends BaselinePlace {
   /** The base commit, read when a check is first asked for. */
   commit(): string;
   fingerprint(check: string): string;
+  /** Told what the run on the base commit does, while it runs. Not told anything when every check is answered from the file. */
+  tell?: ((event: BaseRunEvent) => void) | undefined;
 }
 
 /**
@@ -198,11 +202,26 @@ export function baseRunner(setup: BaseRunSetup): BaseRunner {
       else missing.push(check);
     }
     if (missing.length === 0) return answers;
+    const tell = setup.tell ?? (() => undefined);
+    // Nothing kept for a check on this commit: a first run. Else what was kept was found with other definitions.
+    const why = missing.some((check) => cache.checks[check] === undefined) ? "first" : "changed";
+    const steps = reportProgress((event) => tell({ kind: "step", event }));
+    const progress: Progress = {
+      step: steps.step.bind(steps),
+      phase: (phase) => tell({ kind: "phase", phase }),
+      // The copy reads its own installed programs: what runs there is what it says, not what the working tree foretold.
+      plan: (phases) => tell({ kind: "planned", phases: [PHASES.copy, ...phases] }),
+    };
     let run: Awaited<ReturnType<typeof runBaselineChecks>>;
     try {
-      run = await withBaseTree(setup, commit, (copy) => runBaselineChecks(copy, new Set(missing)));
+      tell({ kind: "begun", commit, why, phases: [PHASES.copy, ...(await baselinePhases(setup.zitaDir, new Set(missing)))] });
+      tell({ kind: "phase", phase: PHASES.copy });
+      run = await withBaseTree(setup, commit, (copy) => runBaselineChecks(copy, new Set(missing), progress));
     } catch (error) {
       return fail(missing, `the copy of the base commit could not be checked (${error instanceof Error ? error.message : String(error)})`);
+    } finally {
+      steps.stop();
+      tell({ kind: "ended" });
     }
     const ran: Cache["checks"] = {};
     for (const check of missing) {

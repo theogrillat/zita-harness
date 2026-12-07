@@ -8,6 +8,7 @@ import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { BASE_RUN_FILE, baseRunner, withBaseTree } from "../../src/turn-end/base-run.ts";
+import { baseRunStatus, describeBaseRunEvent, MAX_STATUS_LENGTH, type BaseRunEvent } from "../../src/turn-end/base-run-progress.ts";
 import { flaggedCode, subjectKey } from "../../src/turn-end/findings.ts";
 import { makeDir, write, writeRoles } from "../helpers.ts";
 
@@ -165,6 +166,95 @@ describe("the run on the base commit", () => {
     expect((await missing(["DAT-6"])).get("DAT-6")).toEqual({ kind: "failed", reason: expect.stringContaining("the copy of the base commit could not be checked (git read-tree failed") });
     // Nothing is left behind, and nothing is kept.
     expect(readdirSync(place.stateDir)).toEqual([]);
+  });
+});
+
+describe("what the run on the base commit shows while it runs", () => {
+  /** A run whose events are read as pi's status line reads them: the lines it shows, and null where it is cleared. */
+  function shown(place: ReturnType<typeof repo>, fingerprint = "f1", commit = place.commit) {
+    const lines: (string | null)[] = [];
+    const status = baseRunStatus();
+    const tell = (event: BaseRunEvent) => {
+      const change = status(event);
+      if (change.kind !== "same") lines.push(change.kind === "show" ? change.line : null);
+    };
+    return { lines, run: baseRunner({ ...place, commit: () => commit, fingerprint: () => fingerprint, tell }) };
+  }
+
+  test("each phase with its number, the step running in it, then a clear line; nothing when every check is answered from the file", async () => {
+    const place = repo();
+    write(place.base, ".zita/checks.json", JSON.stringify({ checks: { "DAT-6": { status: "applied" }, "DES-20": { status: "applied" } } }));
+    const first = shown(place);
+
+    await first.run(["DAT-6", "DES-20"]);
+
+    const why = `zita: first check of base ${place.commit.slice(0, 7)}, may take minutes`;
+    expect(first.lines).toEqual([
+      `${why} · step 1/3: the copy of the base commit`,
+      `${why} · step 2/3: the git and tool checks`,
+      `${why} · step 2/3: DES-20 Names that say what it does`,
+      `${why} · step 2/3: the git and tool checks`,
+      `${why} · step 3/3: the rules`,
+      null,
+    ]);
+
+    const again = shown(place);
+    await again.run(["DAT-6", "DES-20"]);
+    expect(again.lines).toEqual([]);
+  });
+
+  test("says when the checks' definitions changed since the base commit was checked", async () => {
+    const place = repo();
+    await shown(place, "f1").run(["DAT-6"]);
+    const changed = shown(place, "f2");
+
+    await changed.run(["DAT-6"]);
+
+    expect(changed.lines[0]).toBe(`zita: checks changed, rechecking base ${place.commit.slice(0, 7)}, may take minutes · step 1/2: the copy of the base commit`);
+    expect(changed.lines.at(-1)).toBeNull();
+  });
+
+  test("is cleared when the run fails", async () => {
+    const place = repo();
+    const failed = shown(place, "f1", "0".repeat(40));
+
+    expect((await failed.run(["DAT-6"])).get("DAT-6")).toMatchObject({ kind: "failed" });
+
+    expect(failed.lines).toEqual(["zita: first check of base 0000000, may take minutes · step 1/2: the copy of the base commit", null]);
+  });
+
+  test("a long step's name is cut so the line stays short; the step's number is never cut", () => {
+    const status = baseRunStatus();
+    status({ kind: "begun", commit: "abcdef0123", why: "first", phases: ["the copy of the base commit", "the git and tool checks"] });
+    status({ kind: "phase", phase: "the git and tool checks" });
+
+    const change = status({ kind: "step", event: { kind: "started", step: `the test command of ${"a".repeat(80)}` } });
+
+    const line = change.kind === "show" ? change.line : "";
+    expect(line).toHaveLength(MAX_STATUS_LENGTH);
+    expect(line).toMatch(/^zita: first check of base abcdef0, may take minutes · step 2\/2: the test command of a+…$/);
+    // A step still running past a minute leaves the line as it is.
+    expect(status({ kind: "step", event: { kind: "running", step: `the test command of ${"a".repeat(80)}`, ms: 60_000 } })).toEqual({ kind: "same" });
+  });
+
+  test("outside pi, each event is a line as `zita baseline` prints it, the once-a-minute line included; a phase or the end prints nothing", () => {
+    expect(describeBaseRunEvent("zita check", { kind: "begun", commit: "abcdef0123", why: "changed", phases: [] })).toBe("zita check: checks changed, rechecking base abcdef0, may take minutes");
+    expect(describeBaseRunEvent("zita check", { kind: "step", event: { kind: "running", step: "the rules", ms: 125_000 } })).toBe("zita check: still running the rules, 2 min");
+    expect(describeBaseRunEvent("zita check", { kind: "phase", phase: "the rules" })).toBeNull();
+    expect(describeBaseRunEvent("zita check", { kind: "ended" })).toBeNull();
+  });
+
+  test("the copy's own plan replaces the one foretold from the working tree: a type command whose program the copy lacks is not counted", () => {
+    const status = baseRunStatus();
+    status({ kind: "begun", commit: "abcdef0123", why: "first", phases: ["the copy of the base commit", "the rules", "the type check"] });
+    expect(status({ kind: "phase", phase: "the copy of the base commit" })).toEqual({ kind: "show", line: "zita: first check of base abcdef0, may take minutes · step 1/3: the copy of the base commit" });
+
+    expect(status({ kind: "planned", phases: ["the copy of the base commit", "the rules"] })).toEqual({
+      kind: "show",
+      line: "zita: first check of base abcdef0, may take minutes · step 1/2: the copy of the base commit",
+    });
+    expect(status({ kind: "phase", phase: "the rules" })).toEqual({ kind: "show", line: "zita: first check of base abcdef0, may take minutes · step 2/2: the rules" });
+    expect(status({ kind: "ended" })).toEqual({ kind: "clear" });
   });
 });
 
