@@ -157,9 +157,13 @@ describe("a Python project's tests, with the repo's own test command", () => {
     expect(stderr).toContain("BLD-2 · test failed: test_ticks. assert 2 == 1 (tests/test_clock.py) → quality-check › Fixing, not passing");
     expect(stderr).toContain("TST-8 · 1 new statements are not run by any test (lines 6). Add the case that reaches them, or delete them (app/clock.py)");
     expect(code).toBe(1);
-    // TST-21 reran the full suite on a copy, and found no test that both passed and failed.
-    expect(loggedRuns(root).at(-1)).toMatchObject({ stage: "push", outcome: "blocked", unavailable: [], ran: expect.arrayContaining(["BLD-2", "TST-8", "TST-19", "TST-21"]) });
-    expect(stderr).not.toContain("TST-21");
+    // TST-21 never reruns a full suite: with no related tests, it is off.
+    expect(loggedRuns(root).at(-1)).toMatchObject({
+      stage: "push",
+      outcome: "blocked",
+      unavailable: [{ check: "TST-21", reason: expect.stringContaining("not set in .zita/stack.json: projects.app.tests.related") }],
+      ran: expect.arrayContaining(["BLD-2", "TST-8", "TST-19"]),
+    });
   });
 
   test.skipIf(!PYTEST)("the turn end and the commit run no test", async () => {

@@ -1,10 +1,13 @@
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { describeEvidence, gatherEvidence } from "../src/check-evidence.ts";
 import { CHECKS } from "../src/checks.ts";
 import { zitaWith } from "../src/index.ts";
 import type { ReviewerCore } from "../src/reviewer-cores.ts";
-import type { Role } from "../src/roles.ts";
+import { readRoleMap, type Role } from "../src/roles.ts";
+import { readStack } from "../src/stack.ts";
+import { narrowedChecks, partlyChecks, unavailableChecks } from "../src/turn-end/run.ts";
 import { loadExtension, makeContext, makeDir, makeRepo, write, writeAllApplied, writeRoles, writeZitaHooks } from "./helpers.ts";
 
 beforeEach(() => {
@@ -274,9 +277,10 @@ describe("/zita status", () => {
     expect(row(unset, "CTX-1").at(-1)).toBe("turn-end check (off: not set in .zita/stack.json: files.lockfiles)");
     expect(row(unset, "PRD-18").at(-1)).toBe("turn-end check (off: not set in .zita/stack.json: projects.app.manifests)");
     expect(row(unset, "SIM-1").at(-1)).toBe("turn-end check (off: not set in .zita/stack.json: projects.app.manifests)");
-    expect(row(unset, "TST-21").at(-1)).toBe("push check (off: not set in .zita/stack.json: projects.app.installed)");
+    // TST-21 never reruns a full suite: with no related tests, it is off before its installed folders are asked.
+    expect(row(unset, "TST-21").at(-1)).toBe("push check (off: not set in .zita/stack.json: projects.app.tests.related)");
     expect(unset).toContain("- CTX-1: not set in .zita/stack.json: files.lockfiles (run the stack stage of /zita align-harness)");
-    expect(unset).toContain("- TST-21: not set in .zita/stack.json: projects.app.installed (run the stack stage of /zita align-harness)");
+    expect(unset).toContain("- TST-21: not set in .zita/stack.json: projects.app.tests.related (run the stack stage of /zita align-harness)");
     expect(unset).toContain("- app: language python; types not set; tests bin/pytest --junitxml={junit} (the full suite, at push only); manifests not set; installed not set");
     expect(unset).toContain("- files.lockfiles: not set");
 
@@ -286,7 +290,6 @@ describe("/zita status", () => {
     const set = (await status(root)).message;
 
     for (const id of ["CTX-1", "PRD-18"]) expect(row(set, id).at(-1), id).not.toContain("off");
-    // With its folders listed, TST-21 still needs the tests a change affects: it never reruns a full suite.
     expect(row(set, "TST-21").at(-1)).toBe("push check (off: not set in .zita/stack.json: projects.app.tests.related)");
     expect(set).toContain("; manifests pyproject.toml (pep621); installed .venv");
     expect(set).toContain("- files.lockfiles: uv.lock");
@@ -306,7 +309,16 @@ describe("/zita status", () => {
 
     const { message } = await status(root);
 
-    expect(row(message, "TST-21").at(-1)).toBe("push check (blocking set per finding; off in api: it needs projects.api.tests.related)");
+    expect(row(message, "TST-21").at(-1)).toBe("push check (blocking set per finding; off in api: not set in .zita/stack.json: projects.api.tests.related)");
+
+    // The evidence says it runs, in part.
+    const roleMap = await readRoleMap(join(root, ".zita"));
+    const stack = await readStack(join(root, ".zita"), roleMap);
+    const where = { base: roleMap.base, gitRoot: root, roles: roleMap, stack, applied: new Set(["TST-21"]), env: process.env, packageRoot: root };
+    const evidence = gatherEvidence({ roles: roleMap, reviewers: null, rules: null, lint: null, stack, unavailable: await unavailableChecks(where), narrowed: await narrowedChecks(where), offIn: await partlyChecks(where) });
+    expect(describeEvidence(evidence.find((entry) => entry.check.id === "TST-21")!)).toBe(
+      "push check (can run); the push check is off in api: not set in .zita/stack.json: projects.api.tests.related",
+    );
   });
 
   test("without checks.json every ID has no status and is flagged", async () => {

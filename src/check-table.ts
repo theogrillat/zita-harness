@@ -68,6 +68,7 @@ function enforcement(
   unavailable: ReadonlyMap<string, Off>,
   zones: readonly ZoneView[],
   narrowed: ReadonlyMap<string, StagesHere>,
+  offIn: ReadonlyMap<string, string>,
   stack: Stack,
   languages: Languages,
   typeCommands: readonly ShownTypeCommand[] | undefined,
@@ -115,7 +116,7 @@ function enforcement(
         stages?.length === 1 ? `${stages[0]!} check` : "turn-end check",
         offReason(roles, turnEnd.roles, unavailable.get(id)?.tag ?? null),
         manifest.overrides.get(id),
-        here === undefined ? "" : `; ${here.reason}`,
+        `${here === undefined ? "" : `; ${here.reason}`}${offIn.has(id) ? `; ${offIn.get(id)!}` : ""}`,
       ),
     );
   }
@@ -186,6 +187,7 @@ function describeTypes(types: TypeCheckState, root: string): string[] {
  * the agent disputed in this session, still open; `unavailable` the applied
  * checks that cannot run here, such as for a missing tool, with the reason;
  * `narrowed` the applied checks this repo keeps to fewer stages, with why;
+ * `offIn` the applied checks off in some of its projects, with where and why;
  * `stack` the repo's `.zita/stack.json`, listed with its flags: it says which
  * projects are read as TypeScript or Python;
  * `thresholds` the repo's threshold overrides, each shown beside zita's default;
@@ -205,6 +207,7 @@ export function describeChecks(
   thresholds: ThresholdSet | null = null,
   zones: readonly ZoneView[] = [],
   narrowed: ReadonlyMap<string, StagesHere> = new Map(),
+  offIn: ReadonlyMap<string, string> = new Map(),
 ): CheckReport {
   const languages = languagesOf(stack, roles);
   const lines: string[] = [];
@@ -220,7 +223,7 @@ export function describeChecks(
     row.status ?? "NO STATUS",
     blockingCell(row.blocking),
     row.reason ?? NONE,
-    enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable, zones, narrowed, stack, languages, types?.commands),
+    enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable, zones, narrowed, offIn, stack, languages, types?.commands),
   ]);
   lines.push(...table([["ID", "Check", "Status", "Blocks", "Reason", "Enforced by"], ...rows]));
   lines.push(

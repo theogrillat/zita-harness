@@ -206,6 +206,7 @@ function merge(first: CheckRun, ...others: CheckRun[]): CheckRun {
       ran: [...new Set([...merged.ran, ...other.ran])],
       roleNotMapped: [...merged.roleNotMapped, ...other.roleNotMapped],
       unavailable: [...merged.unavailable, ...other.unavailable],
+      ...(merged.partly === undefined && other.partly === undefined ? {} : { partly: [...(merged.partly ?? []), ...(other.partly ?? [])] }),
       findings: [...merged.findings, ...other.findings],
       ...combinedSkipped("notTypeScript", merged, other),
       ...combinedSkipped("notReadInPython", merged, other),
