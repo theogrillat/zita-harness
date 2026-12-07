@@ -6,7 +6,7 @@
  * nodes, `setAttribute`).
  *
  * It needs, written in above it: DATA_ID, VERSION, NO_CHECK, STAGES, ENOUGH,
- * OFTEN, LARGE_BYTES; the counting and chart functions; and `frame`
+ * OFTEN, LARGE_BYTES, ROOM_MIN; the counting and chart functions; and `frame`
  * (`design.ts`).
  */
 export const PAGE_SCRIPT = String.raw`
@@ -59,14 +59,17 @@ function readState() {
   KEYS.forEach(function (key) { state[key] = params.has(key) ? params.get(key) : null; });
   return state;
 }
-/* Changes the address. Moving to another view leaves full screen. */
+function addressOf(state) {
+  var params = new URLSearchParams();
+  KEYS.forEach(function (key) { if (state[key] !== null && state[key] !== undefined && state[key] !== "") params.set(key, state[key]); });
+  return params.toString();
+}
+/* Changes the address. Moving to another view, or picking what opens a detail beside its list, leaves full screen. */
 function go(patch) {
   var now = readState();
   var state = Object.assign({}, now, patch);
-  if ((state.view || null) !== (now.view || null)) state.full = null;
-  var params = new URLSearchParams();
-  KEYS.forEach(function (key) { if (state[key] !== null && state[key] !== undefined && state[key] !== "") params.set(key, state[key]); });
-  location.hash = params.toString();
+  if ((state.view || null) !== (now.view || null) || patch.check || patch.branchpick) state.full = null;
+  location.hash = addressOf(state);
 }
 /* The repo filter starts on the repo the report was made in; "*" is every repo. */
 function filterOf(state) {
@@ -89,11 +92,11 @@ function panel(opts) {
   var kids = Array.prototype.slice.call(arguments, 1);
   var two = opts.kind.indexOf("double") === 0;
   var full = readState().full === opts.key;
-  var control = opts.alone ? null : h("button", { type: "button", class: "fz", "data-key": "full:" + opts.key, "aria-pressed": String(full), "aria-label": full ? "put " + opts.title + " back" : "show " + opts.title + " full screen", onclick: function () { go({ full: full ? null : opts.key }); } },
+  var control = opts.alone ? null : h("button", { type: "button", class: "full-toggle", "data-key": "full:" + opts.key, "aria-pressed": String(full), "aria-label": full ? "put " + opts.title + " back" : "show " + opts.title + " full screen", onclick: function () { go({ full: full ? null : opts.key }); } },
     " ", h("span", { class: "ac", text: "f" }), full ? " grid " : " full ");
   return h("section", { class: "p" + (two ? " two" : "") + (opts.kind === "single solid" ? " s" : ""), tabindex: "0", role: "region", "aria-label": opts.title, "data-key": "panel:" + opts.key, "data-frame": opts.kind + " " + opts.level },
     frame(opts.kind, opts.level),
-    h("span", { class: "t" }, h("b", { text: opts.title }), control, opts.question ? (control ? " " : "  ") + opts.question : null, opts.note ? h("span", { class: "ac", text: "  " + opts.note }) : null),
+    h("span", { class: "t" }, h("b", { text: opts.title }), control, opts.question ? h("span", { class: "q", text: (control ? " " : "  ") + opts.question }) : null, opts.note ? h("span", { class: "q ac", text: "  " + opts.note }) : null),
     kids);
 }
 /* A panel's frame by its job: narrowed by a filter (double dotted, full), at rest (single solid, low), or empty (double dotted, low). */
@@ -148,14 +151,14 @@ function altTable(caption, heads, rows) {
 var PENDING = [];
 function sized(draw, height, min) {
   var box = h("div", { class: "sized" + (min === undefined ? "" : " grow"), style: min === undefined ? "height:" + height + "px" : "flex-basis:" + height + "px;min-height:" + min + "px" });
-  PENDING.push([box, draw]);
+  PENDING.push([box, draw, height]);
   return box;
 }
-/* Draws the charts waiting for their box; one whose box left the page (a panel not shown in full screen) is not drawn. */
-function drawSized() {
+/* Draws the charts waiting for their box, at its height, or at the height they need (natural: for print, which sets the grid aside); one whose box left the page (a panel not shown in full screen) is not drawn. */
+function drawSized(natural) {
   while (PENDING.length) {
     var next = PENDING.shift();
-    if (next[0].isConnected) next[0].replaceChildren(next[1](Math.max(240, Math.floor(next[0].clientWidth)), Math.floor(next[0].clientHeight)));
+    if (next[0].isConnected) next[0].replaceChildren(next[1](Math.max(240, Math.floor(next[0].clientWidth)), natural ? next[2] : Math.floor(next[0].clientHeight)));
   }
 }
 function tick(time, t0, t1) { return t1 - t0 < 2 * 86400000 ? timeLabel(time) : dayLabel(time); }
@@ -701,16 +704,17 @@ function timelinePanel(b, filter) {
       st.decisions.map(decisionItem), st.settlements.map(settlementItem)), "run:" + i);
   });
   return panel({ key: "timeline", title: branchLabel(b.branch), question: who(b.developer) + " · " + plural(tl.steps.length, "run"), kind: "double solid", level: "full" },
-    tl.steps.length > 0 ? sized(function (W) { return stripChart(tl, b, W); }, 34) : null,
+    tl.steps.length > 0 ? sized(function (W) { return stripChart(tl, b, W); }, STRIP_HEIGHT) : null,
     altTable("Runs on this branch", ["time", "stage", "outcome", "appeared", "went away", "unchanged"], tl.steps.map(function (st) { return [st.run.time, st.run.stage, outcomeOf(st.run.outcome)[2], st.appeared.length, st.gone.length, st.unchanged.length]; })),
     h("p", { class: "mu", text: "● clean  ▲ sent back  ■ left standing  ◆ recorded  ✕ blocked     + appeared  − went away  = unchanged" }),
     h("div", { class: "list" },
       tl.before.length ? h("div", { class: "items" }, h("b", { text: "decided before the first run" }), tl.before.map(decisionItem)) : null,
       h("div", { class: "items" }, steps)));
 }
-/* The branch's runs across time, by outcome: a click goes to the run. */
+/* The branch's runs across time, by outcome: a click goes to the run. It keeps its height: more room widens it. */
+var STRIP_HEIGHT = 34;
 function stripChart(tl, b, W) {
-  var H = 34;
+  var H = STRIP_HEIGHT;
   var t0 = Date.parse(b.first), t1 = Math.max(Date.parse(b.last), t0 + 3600000);
   var svg = s("svg", { class: "chart", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": plural(tl.steps.length, "run") + " on this branch, from " + timeLabel(b.first) + " to " + timeLabel(b.last) + "." });
   svg.appendChild(s("line", { class: "grid", x1: 8, x2: W - 8, y1: 14, y2: 14 }));
@@ -798,7 +802,7 @@ function printAll() {
   var main = document.getElementById("main");
   if (!main) return;
   main.replaceChildren.apply(main, ["overview", "checks", "branches", "repos"].map(function (view) { return h("div", { class: "print-view" }, h("h2", { class: "print-title", text: view }), viewOf(view, Object.assign({}, state, { view: view }), filter, rows)); }));
-  drawSized();
+  drawSized(true);
 }
 var tipBox = h("div", { class: "tip", role: "tooltip", id: "tip" });
 function showTip(target, event) {
@@ -840,11 +844,13 @@ function render() {
   var view = state.view || "overview";
   PENDING.length = 0;
   var shown = fullOf(DATA.repos.length === 0 && DATA.baseline.state !== "history" && view !== "repos" ? nothingYet() : viewOf(view, state, filter, rows), state.full);
-  var top = header(state), main = h("main", { id: "main" }, shown.body), keys = h("footer", { class: "keys" }, KEYLINE.filter(function (k) { return k[0] !== "f" || main.querySelector(".fz") !== null; }).map(function (k) { return h("span", null, h("b", { text: k[0] }), " " + k[1]); }));
+  /* A full screen whose panel is not on the view (a filter left the branch out, an old link) leaves the address, so Esc and Back do not spend a step on it. */
+  if (state.full !== null && shown.key === null) history.replaceState(null, "", "#" + addressOf(Object.assign({}, state, { full: null })));
+  var top = header(state), main = h("main", { id: "main" }, shown.body), keys = h("footer", { class: "keys" }, KEYLINE.filter(function (k) { return k[0] !== "f" || main.querySelector(".full-toggle") !== null; }).map(function (k) { return h("span", null, h("b", { text: k[0] }), " " + k[1]); }));
   root.replaceChildren(h("div", { class: "page" }, top, main, keys), tipBox);
   /* The room under the header and above the key line: a view fills it at least, a panel is never taller. */
   var pad = getComputedStyle(main);
-  main.style.setProperty("--room", Math.max(320, Math.floor(window.innerHeight - top.offsetHeight - keys.offsetHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom))) + "px");
+  main.style.setProperty("--room", Math.max(ROOM_MIN, Math.floor(window.innerHeight - top.offsetHeight - keys.offsetHeight - parseFloat(pad.paddingTop) - parseFloat(pad.paddingBottom))) + "px");
   drawSized();
   if (focused) { var again = root.querySelector('[data-key="' + CSS.escape(focused) + '"]'); if (again) again.focus({ preventScroll: true }); }
   if (shown.key !== null) window.scrollTo(0, 0);
@@ -868,7 +874,7 @@ document.addEventListener("keydown", function (e) {
   if (e.key === "f") {
     /* The focused panel, else the one full screen, else the view's first. */
     var own = target && target.closest && target.closest("main .p");
-    var control = (own && own.querySelector(":scope > .t > .fz")) || document.querySelector('main .fz[aria-pressed="true"]') || document.querySelector("main .fz");
+    var control = (own && own.querySelector(":scope > .t > .full-toggle")) || document.querySelector('main .full-toggle[aria-pressed="true"]') || document.querySelector("main .full-toggle");
     if (control) control.click();
     e.preventDefault();
     return;

@@ -35,7 +35,7 @@ function dataBlock(data: ReportData): string {
 export function renderReport(data: ReportData): string {
   const carried = [...REPORT_COUNTING, ...REPORT_CHARTS, ...DESIGN_SCRIPT].map((fn) => fn.toString()).join("\n\n");
   // What the page's code shares with zita's: written in from their one owner.
-  const constants = Object.entries({ DATA_ID: DATA_BLOCK_ID, VERSION: REPORT_VERSION, NO_CHECK, STAGES: ["edit", ...STAGES], ENOUGH: ENOUGH_DECISIONS, OFTEN: OVERRULED_ENOUGH, LARGE_BYTES: LARGE_DATA_BYTES })
+  const constants = Object.entries({ DATA_ID: DATA_BLOCK_ID, VERSION: REPORT_VERSION, NO_CHECK, STAGES: ["edit", ...STAGES], ENOUGH: ENOUGH_DECISIONS, OFTEN: OVERRULED_ENOUGH, LARGE_BYTES: LARGE_DATA_BYTES, ROOM_MIN: SIZES.roomMin })
     .map(([name, value]) => `var ${name} = ${JSON.stringify(value)};`)
     .join("\n");
   return [
@@ -184,6 +184,7 @@ dl.terms dd { margin: 0; color: var(--muted); max-width: 80ch; }
   .view { min-height: 0; align-items: start; align-content: start; }
   .p { max-height: none; }
   .p > .list { overflow: visible; }
-  .p > .t .fz { display: none; }
+  .p > .t .full-toggle { display: none; }
+  .sized > svg.chart { position: static; height: auto; }
 }
 `;

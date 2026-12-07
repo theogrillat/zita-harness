@@ -120,6 +120,8 @@ describe("the report's page in a browser", () => {
     await opened.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
     expect(await opened.$$eval(".print-view .print-title", (all) => all.map((title) => title.textContent))).toEqual(["overview", "checks", "branches", "repos"]);
     expect(await opened.$$eval(".print-view:first-child .p", (all) => all.map((panel) => panel.getAttribute("data-key")))).toEqual(["panel:distance", "panel:calibration", "panel:debt", "panel:drift"]);
+    // Its charts are drawn at the height they need, not at the screen's grid.
+    expect(await opened.$$eval(".print-view:first-child svg.chart", (all) => all.map((svg) => svg.getAttribute("viewBox")?.split(" ")[3]))).toEqual(["200", "236", "320", "170"]);
     await opened.close();
   });
 
@@ -313,6 +315,14 @@ describe("the report's page in a browser", () => {
       await opened.waitForSelector('[data-key="full:checks"][aria-pressed="true"]');
       const list = await opened.evaluate(() => { const scroller = document.querySelector('[data-key="panel:checks"] .list')!; return scroller.clientHeight; });
       expect(list).toBeGreaterThan(height * 0.6);
+      // A pick in it that opens a detail leaves full screen, so the detail shows beside its list.
+      await opened.click('[data-key="panel:checks"] [data-key^="check:"]');
+      await expect.poll(hash).toMatch(/^#view=checks&check=[^&]+$/);
+      await expect.poll(shown).toEqual(["panel:checks", "panel:detail"]);
+      // A link to a panel the view does not hold opens the grid, and the address drops it.
+      await opened.evaluate(() => { location.hash = "view=branches&full=detail"; });
+      await expect.poll(hash).toBe("#view=branches");
+      await expect.poll(shown).toEqual(["panel:branches"]);
       await opened.close();
     }
   });
