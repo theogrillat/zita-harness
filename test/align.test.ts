@@ -415,13 +415,10 @@ describe("onboarding.md", () => {
 describe("tool check", () => {
   const AST_GREP = { name: "ast-grep", package: "@ast-grep/cli", bin: "sg", why: "matches code" };
 
-  /** A pi-lens folder, with opengrep and its rule pack or empty. */
-  function lensHome(withTools: boolean): string {
-    const dir = makeDir("zita-lens-");
-    if (withTools) {
-      chmodSync(write(dir, "bin/opengrep", "#!/bin/sh\n"), 0o755);
-      write(dir, "rules/opengrep-registry.yaml", "rules: []\n");
-    }
+  /** A zita folder, with the security rule pack in its default place or empty. */
+  function zitaHomeWith(pack: boolean): string {
+    const dir = makeDir("zita-home-");
+    if (pack) write(dir, "rules/opengrep.yaml", "rules: []\n");
     return dir;
   }
 
@@ -452,11 +449,11 @@ describe("tool check", () => {
     const bundled = makeDir("zita-package-");
     write(bundled, "node_modules/@ast-grep/cli/package.json", JSON.stringify({ bin: { sg: "sg.js" } }));
     write(bundled, "node_modules/@ast-grep/cli/sg.js", "");
-    const env = { TYPESAFE_API_KEY: "k", PI_LENS_HOME: lensHome(true) };
+    const env = { TYPESAFE_API_KEY: "k", ZITA_HOME: zitaHomeWith(true) };
     const checks = await checkTools(
       testsOf(root, "bin/test"),
       machine({
-        path: [binDir(["git", "pi", "gitleaks"])],
+        path: [binDir(["git", "pi", "gitleaks", "opengrep"])],
         env,
         packageRoot: bundled,
         bundled: [AST_GREP],
@@ -480,7 +477,7 @@ describe("tool check", () => {
     const root = makeRepo();
     const checks = await checkTools(
       testsOf(root, "pytest"),
-      machine({ path: [makeDir("zita-empty-")], nodeVersion: "22.3.0", bundled: [AST_GREP], env: { PI_LENS_HOME: lensHome(false) } }),
+      machine({ path: [makeDir("zita-empty-")], nodeVersion: "22.3.0", bundled: [AST_GREP], env: { ZITA_HOME: zitaHomeWith(false) } }),
     );
     const text = describeTools(checks);
     expect(text.split("\n\n")[0]!.split("\n")).toEqual([
@@ -490,8 +487,10 @@ describe("tool check", () => {
       "- pi: not on PATH. Install: npm install -g @earendil-works/pi-coding-agent",
       expect.stringMatching(/^- ast-grep: not in zita's dependencies; matches code\. Install: reinstall zita: pi install \//),
       "- gitleaks: not found; scans staged changes for secrets (PRD-13). Install: brew install gitleaks (or https://github.com/gitleaks/gitleaks#installing)",
-      expect.stringMatching(/^- opengrep: not found; runs the security rules \(PRD-17\)\. Install: put opengrep on PATH/),
-      expect.stringMatching(/^- opengrep rule pack: not found; the security rules opengrep runs \(PRD-17\); its licence keeps it out of zita\. Install: set ZITA_OPENGREP_RULES/),
+      "- opengrep: not found; runs the security rules (PRD-17). Install: put opengrep on PATH (https://github.com/opengrep/opengrep#installation)",
+      expect.stringMatching(
+        /^- opengrep rule pack: not found; the security rules opengrep runs \(PRD-17\); its licence keeps it out of zita\. Install: curl -fsSL --create-dirs -H 'Accept-Encoding: identity' -o '\/[^']*\/rules\/opengrep\.yaml' https:\/\/semgrep\.dev\/c\/p\/default \(the Semgrep registry's default pack, under the Semgrep Rules License\), or set ZITA_OPENGREP_RULES to a rule file$/,
+      ),
       "- TYPESAFE_API_KEY: not set; reviews still run, but only exact duplicate findings are filtered. Install: export TYPESAFE_API_KEY=<key> before starting pi",
       "- tests.command of unit: the test command of unit: its program pytest is not found on PATH. Install: install it, or fix it in .zita/stack.json",
     ]);

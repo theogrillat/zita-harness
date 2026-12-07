@@ -14,7 +14,6 @@
 .claude/settings.json
 .dependency-cruiser.cjs
 .gitignore
-.pi-lens.json
 .pi/off-limits.json
 .yamllint.yml
 AGENTS.md
