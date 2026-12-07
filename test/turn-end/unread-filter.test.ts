@@ -24,8 +24,7 @@ vi.mock("minimatch", async (importOriginal) => {
       return super.match(file, partial);
     }
   }
-  const minimatch = (file: string, pattern: string, options?: import("minimatch").MinimatchOptions) => new Counted(pattern, options).match(file);
-  return { ...original, Minimatch: Counted, minimatch };
+  return { ...original, Minimatch: Counted };
 });
 
 const mapWith = (unread: readonly string[]) => roleMap("/repo", [], undefined, null, unread);
@@ -65,6 +64,7 @@ describe("withoutUnread", () => {
   });
 
   test("compiles each pattern once, however many paths it is matched against", () => {
+    // The compiled globs live for the whole process: these patterns are used by no other test here.
     const patterns = ["once-a/**", "**/once-b/**", "**/*.once-c.ts"];
     counts.compiled.length = 0;
     withoutUnread(wholeRepo(200, 2), mapWith(patterns));
