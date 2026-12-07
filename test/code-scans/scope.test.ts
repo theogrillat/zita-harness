@@ -40,7 +40,9 @@ describe("a scan's scope", () => {
       return `${id} ${String(scope.reportsAt("src/f3/file3.ts", 86))} ${String(scope.reportsAt("src/f3/file3.ts", 87))}`;
     });
     const elapsed = performance.now() - started;
-    expect(asked).toEqual(ids.map((id) => `${id} true ${String(SCOPES[id] !== "added lines")}`));
+    // Line 86 was added and line 87 was not: only the scans that report on added lines leave 87 out.
+    const addedOnly = new Set(["DES-12", "SIM-3"]);
+    expect(asked).toEqual(ids.map((id) => `${id} true ${addedOnly.has(id) ? "false" : "true"}`));
     expect(elapsed).toBeLessThan(1000);
   });
 });

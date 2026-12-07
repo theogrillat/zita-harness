@@ -7,7 +7,7 @@
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import type * as TS from "typescript";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { loadRules, type Rule } from "../../src/rules.ts";
 import { emptyStack } from "../../src/stack.ts";
 import { DEFAULT_THRESHOLDS } from "../../src/thresholds.ts";
@@ -155,6 +155,7 @@ describe("the type check at a gate", () => {
   test("reports each project's errors, and reads each file's version and each config a bounded number of times, however many files the change holds (TypeScript's own reads are not counted)", async () => {
     const ts = createRequire(import.meta.url)("typescript") as typeof TS;
     const configs = vi.spyOn(ts.sys, "readFile");
+    onTestFinished(() => configs.mockRestore());
     const { root, repo, roles, checks } = project(60);
     stats.paths.length = 0;
     const run = await runCodeChecks(repo, roles, checks);
@@ -164,9 +165,10 @@ describe("the type check at a gate", () => {
     ]);
     const perFile = new Map<string, number>();
     for (const path of stats.paths) if (path.startsWith(root)) perFile.set(path, (perFile.get(path) ?? 0) + 1);
+    expect(perFile.size).toBeGreaterThan(60);
     expect(Math.max(...perFile.values())).toBeLessThanOrEqual(4);
     const configReads = configs.mock.calls.filter(([path]) => path.startsWith(root) && path.endsWith(".json")).length;
+    expect(configReads).toBeGreaterThan(0);
     expect(configReads).toBeLessThanOrEqual(8);
-    configs.mockRestore();
   });
 });
