@@ -35,7 +35,7 @@ function dataBlock(data: ReportData): string {
 export function renderReport(data: ReportData): string {
   const carried = [...REPORT_COUNTING, ...REPORT_CHARTS, ...DESIGN_SCRIPT].map((fn) => fn.toString()).join("\n\n");
   // What the page's code shares with zita's: written in from their one owner.
-  const constants = Object.entries({ DATA_ID: DATA_BLOCK_ID, VERSION: REPORT_VERSION, NO_CHECK, STAGES: ["edit", ...STAGES], ENOUGH: ENOUGH_DECISIONS, OFTEN: OVERRULED_ENOUGH, LARGE_BYTES: LARGE_DATA_BYTES })
+  const constants = Object.entries({ DATA_ID: DATA_BLOCK_ID, VERSION: REPORT_VERSION, NO_CHECK, STAGES: ["edit", ...STAGES], ENOUGH: ENOUGH_DECISIONS, OFTEN: OVERRULED_ENOUGH, LARGE_BYTES: LARGE_DATA_BYTES, ROOM_MIN: SIZES.roomMin })
     .map(([name, value]) => `var ${name} = ${JSON.stringify(value)};`)
     .join("\n");
   return [
@@ -72,18 +72,21 @@ header.top { position: sticky; top: 0; z-index: 5; background: var(--bg); paddin
 .field select { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
 .field .frame .fo { rx: var(--r-field); }
 .field:focus-within .frame rect { stroke-opacity: 1; }
-main { flex: 1; padding: 14px 20px 18px; display: grid; gap: 22px; align-content: start; }
+main { flex: 1; padding: 14px 20px 18px; }
 footer.keys { position: sticky; bottom: 0; z-index: 5; }
 .cap { color: var(--muted); max-width: 100ch; }
 .note { margin-top: 6px; }
-.grid-over { display: grid; gap: 22px 18px; grid-template-columns: minmax(0, 2fr) minmax(360px, 1fr); align-items: start; }
-.grid-below, .grid-split { display: grid; gap: 22px 18px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+/* A view is one grid that fills at least the room under the header; its rows share what is left, and each panel stretches to its cell. */
+.view { display: grid; gap: 22px 18px; grid-template-columns: minmax(0, 1fr); min-height: var(--room, 0); }
+.v-over { grid-template-columns: minmax(0, 2fr) minmax(360px, 1fr); grid-template-areas: "distance calibration" "debt debt" "drift drift"; }
+.v-over > [data-key="panel:distance"] { grid-area: distance; } .v-over > [data-key="panel:calibration"] { grid-area: calibration; }
+.v-over > [data-key="panel:debt"] { grid-area: debt; } .v-over > [data-key="panel:drift"] { grid-area: drift; }
+.v-split > .p:only-child { grid-column: 1 / -1; }
 @media (min-width: ${String(SIZES.wide)}px) {
-  .grid-over { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
-  .grid-below { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
-  .grid-split { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+  .v-over { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); grid-template-areas: "distance calibration" "debt drift"; }
+  .v-split { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
 }
-@media (max-width: ${String(SIZES.narrow)}px) { .grid-over { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: ${String(SIZES.narrow)}px) { .v-over { grid-template-columns: minmax(0, 1fr); grid-template-areas: "distance" "calibration" "debt" "drift"; } }
 .headline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 3ch; white-space: pre; margin-bottom: 6px; }
 .headline .num { font-weight: 700; font-size: var(--headline); line-height: 1.05; letter-spacing: -0.01em; }
 th button { all: unset; cursor: pointer; }
@@ -100,7 +103,8 @@ tr.on > td:last-child, tr.pick:focus > td:last-child { border-radius: 0 5px 5px 
 .tall { max-height: 260px; overflow-y: auto; margin-top: 6px; }
 caption.more { caption-side: bottom; text-align: left; padding-top: 4px; }
 .crumbs { gap: 1ch; margin-bottom: 8px; }
-.debt { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 3ch; align-items: start; }
+.debt { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 3ch; }
+.debt > :not(.sized) { align-self: start; }
 @media (max-width: ${String(SIZES.narrow)}px) { .debt { grid-template-columns: minmax(0, 1fr); } }
 .blk { color: var(--bar); }
 .blk .rest { color: var(--faint); }
@@ -112,8 +116,9 @@ caption.more { caption-side: bottom; text-align: left; padding-top: 4px; }
 .blk .nj { color: var(--accent); }
 .blk.warm { color: var(--worse); }
 .dec .a { color: var(--bar); } .dec .u { color: var(--ink); } .dec .r { color: var(--worse); } .dec .w { color: var(--worse); opacity: var(--dimmed); } .dec .o { color: var(--accent); }
-.sized { min-width: 0; }
+.sized { min-width: 0; position: relative; }
 svg.chart { display: block; width: 100%; height: auto; overflow: visible; }
+.sized > svg.chart { position: absolute; inset: 0; height: 100%; }
 svg text { font: var(--chart-text) var(--mono); fill: var(--muted); }
 svg .halo { paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
 svg .t-ink { fill: var(--ink); } svg .t-b { fill: var(--ink); font-weight: 700; } svg .t-fa { fill: var(--faint); } svg .t-mu { fill: var(--muted); }
@@ -158,7 +163,9 @@ details > summary::-webkit-details-marker { display: none; }
 .empty.short { min-height: 110px; }
 .empty .mu { max-width: 64ch; margin: 0 auto; }
 .ghost { opacity: var(--ghost); }
-.stack { position: relative; }
+.stack { position: relative; display: flex; flex-direction: column; }
+.stack > .ghost { flex: 1 1 auto; display: flex; flex-direction: column; }
+.stack > .ghost > .sized { flex: 1 1 auto; }
 .stack > .over { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
 .stack > .over > div { background: var(--bg); padding: 8px 14px; display: grid; gap: 2px; }
 .facts { margin-top: 14px; display: grid; grid-template-columns: max-content 1fr; gap: 2px 3ch; }
@@ -174,5 +181,10 @@ dl.terms dd { margin: 0; color: var(--muted); max-width: 80ch; }
   .print-view { break-before: page; display: grid; gap: 22px; }
   .print-view:first-child { break-before: auto; }
   .print-title { display: block; margin: 0; font-size: var(--text); color: var(--muted); }
+  .view { min-height: 0; align-items: start; align-content: start; }
+  .p { max-height: none; }
+  .p > .list { overflow: visible; }
+  .p > .t .full-toggle { display: none; }
+  .sized > svg.chart { position: static; height: auto; }
 }
 `;
