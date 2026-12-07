@@ -334,6 +334,17 @@ async function pinGit(root: string, signal: AbortSignal): Promise<PinnedGit> {
     ),
   ))
     dirty.add(file);
+  const { files, excluded } = await headFiles(root, toplevel, tree, signal);
+  return { head: { toplevel, files, tree }, dirty, excluded };
+}
+
+/** The files of a pinned tree, and those of it no baseline reads (links, submodules). */
+async function headFiles(
+  root: string,
+  toplevel: string,
+  tree: string,
+  signal: AbortSignal,
+): Promise<{ files: Map<string, HeadFile>; excluded: string[] }> {
   const files = new Map<string, HeadFile>();
   const excluded: string[] = [];
   for (const entry of nulSeparated(
@@ -349,7 +360,7 @@ async function pinGit(root: string, signal: AbortSignal): Promise<PinnedGit> {
     }
     files.set(file, { oid, size: Number(size) });
   }
-  return { head: { toplevel, files, tree }, dirty, excluded };
+  return { files, excluded };
 }
 
 async function captureFile(
@@ -403,6 +414,8 @@ export class TaskBaseline {
   private readonly overlay: ReadonlyMap<string, OverlayEntry>;
   private readonly excluded: ReadonlySet<string>;
   private readonly storage: string;
+  /** Kept for a session: its copies outlive this process, for the session to be resumed with them. */
+  private kept = false;
 
   constructor(options: {
     root: string;
@@ -442,6 +455,42 @@ export class TaskBaseline {
     } catch {
       return;
     }
+  }
+
+  /**
+   * Keeps this baseline for `session`: what it pins is written beside its
+   * copies, so that pi resumed on that session, after a restart or a reload,
+   * still knows what the task started from. Never throws: a baseline that
+   * could not be kept is removed with the process, as before.
+   */
+  async keepFor(session: string): Promise<void> {
+    const manifest: BaselineManifest = {
+      version: 1,
+      session,
+      root: this.root,
+      requestedRoot: this.requestedRoot,
+      head:
+        this.head === undefined
+          ? null
+          : { toplevel: this.head.toplevel, tree: this.head.tree },
+      overlay: [...this.overlay],
+      excluded: [...this.excluded],
+    };
+    try {
+      await writeFile(
+        path.join(this.storage, BASELINE_MANIFEST),
+        JSON.stringify(manifest),
+        { mode: 0o600 },
+      );
+      this.kept = true;
+    } catch {
+      this.kept = false;
+    }
+  }
+
+  /** Lets go of the baseline when its session ends here: removed, unless it is kept for the session to resume. */
+  async release(): Promise<void> {
+    if (!this.kept) await this.dispose();
   }
 
   unattributable(file: string): boolean {
@@ -639,6 +688,104 @@ async function copyOverlay(
 
 const BASELINE_PREFIX = "zita-baseline-";
 const BASELINE_PATTERN = /^zita-baseline-(\d+)-/u;
+/** What a kept baseline pins, written beside its copies. */
+const BASELINE_MANIFEST = "baseline.json";
+/** How long a kept baseline waits for its session to be resumed. */
+const KEPT_MS = 14 * 24 * 60 * 60 * 1000;
+const OverlayEntrySchema = z.union([
+  z.object({ kind: z.literal("copy"), name: z.string() }),
+  z.object({ kind: z.enum(["absent", "excluded", "unknown"]) }),
+]);
+const BaselineManifestSchema = z.object({
+  version: z.literal(1),
+  session: z.string(),
+  root: z.string(),
+  requestedRoot: z.string(),
+  head: z.object({ toplevel: z.string(), tree: z.string() }).nullable(),
+  overlay: z.array(z.tuple([z.string(), OverlayEntrySchema])),
+  excluded: z.array(z.string()),
+});
+type BaselineManifest = z.infer<typeof BaselineManifestSchema>;
+
+async function readManifest(
+  storage: string,
+): Promise<BaselineManifest | undefined> {
+  try {
+    const parsed = BaselineManifestSchema.safeParse(
+      JSON.parse(await readFile(path.join(storage, BASELINE_MANIFEST), "utf8")),
+    );
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a folder holds a baseline kept for a session that may still be resumed. */
+async function stillKept(storage: string): Promise<boolean> {
+  try {
+    const { mtimeMs } = await lstat(path.join(storage, BASELINE_MANIFEST));
+    return Date.now() - mtimeMs < KEPT_MS;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The baseline kept for `session` under `storageRoot`, as it was captured
+ * when the task started; undefined when none was kept, or its pinned commit
+ * can no longer be read. Never throws.
+ */
+export async function restoreBaseline(
+  storageRoot: string,
+  session: string,
+  signal?: AbortSignal,
+): Promise<TaskBaseline | undefined> {
+  const deadline = AbortSignal.timeout(CAPTURE_TIMEOUT_MS);
+  const restoreSignal =
+    signal === undefined ? deadline : AbortSignal.any([signal, deadline]);
+  let names: string[];
+  try {
+    names = await readdir(storageRoot);
+  } catch {
+    return undefined;
+  }
+  for (const name of names) {
+    if (!BASELINE_PATTERN.test(name)) continue;
+    const storage = path.join(storageRoot, name);
+    const manifest = await readManifest(storage);
+    if (manifest?.session !== session) continue;
+    try {
+      const head =
+        manifest.head === null
+          ? undefined
+          : {
+              ...manifest.head,
+              files: (
+                await headFiles(
+                  manifest.root,
+                  manifest.head.toplevel,
+                  manifest.head.tree,
+                  restoreSignal,
+                )
+              ).files,
+            };
+      const baseline = new TaskBaseline({
+        root: manifest.root,
+        requestedRoot: manifest.requestedRoot,
+        head,
+        overlay: new Map(manifest.overlay),
+        excluded: new Set(manifest.excluded),
+        storage,
+      });
+      // Written again: the time it waits for runs from the last session that used it.
+      await baseline.keepFor(session);
+      return baseline;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
 
 function processGone(pid: number): boolean {
   try {
@@ -650,9 +797,8 @@ function processGone(pid: number): boolean {
 }
 
 /**
- * Removes task-start copies under `storageRoot` whose pi process has exited.
- * A session's copies are removed when it ends, but pi may exit before that
- * removal finishes. Never throws.
+ * Removes task-start copies under `storageRoot` whose pi process has exited,
+ * unless they are kept for a session that may still be resumed. Never throws.
  */
 export async function pruneBaselines(storageRoot: string): Promise<void> {
   let names: string[];
@@ -664,6 +810,7 @@ export async function pruneBaselines(storageRoot: string): Promise<void> {
   for (const name of names) {
     const pid = BASELINE_PATTERN.exec(name)?.[1];
     if (pid === undefined || !processGone(Number(pid))) continue;
+    if (await stillKept(path.join(storageRoot, name))) continue;
     try {
       await rm(path.join(storageRoot, name), { recursive: true, force: true });
     } catch {

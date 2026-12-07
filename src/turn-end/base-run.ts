@@ -20,7 +20,7 @@ import { randomUUID } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { devNull } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { entryKey } from "../baseline.ts";
@@ -132,12 +132,44 @@ async function removeLeftBehind(stateDir: string, now = Date.now()): Promise<voi
   }
 }
 
+/** No copy takes more made files than this: a glob that names a whole folder of them is not followed. */
+const MAX_MADE_FILES = 2000;
+
+/**
+ * Gives the copy at `root` the files of the working tree that a tool made and
+ * no commit holds: those git ignores among the files `.zita/roles.json` says
+ * no check reads (generated types, say). The code of the base commit imports
+ * them as today's does: without them a type that comes from one does not
+ * resolve there, and a check that reads types finds something else on the
+ * base commit than on the same code here. A file the commit holds is left as
+ * the commit has it.
+ */
+async function copyMade(gitRoot: string, root: string, inside: string, unread: readonly string[]): Promise<void> {
+  if (unread.length === 0) return;
+  const specs = unread.map((glob) => `:(glob)${inside === "" ? glob : `${inside.split(sep).join("/")}/${glob}`}`);
+  let listed: string[];
+  try {
+    listed = git(gitRoot, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...specs]).split("\0").filter((path) => path !== "");
+  } catch {
+    return; // a glob git cannot read as a pathspec: the copy is as it was before
+  }
+  for (const path of listed.slice(0, MAX_MADE_FILES)) {
+    try {
+      await mkdir(dirname(join(root, path)), { recursive: true });
+      await cp(join(gitRoot, path), join(root, path), { force: false, errorOnExist: false });
+    } catch {
+      // Gone since it was listed: the copy goes without it.
+    }
+  }
+}
+
 /**
  * Runs `use` on a copy of `commit`: a git repo of its own in zita's folder
  * for the checkout, holding that commit's files, the `.zita/` of the working
  * tree in place of the commit's, and links to the folders that `.zita/` says
  * packages are installed in (`projects.<p>.installed`), as the push gates'
- * copy has them. It reads the objects of the repo at `gitRoot` and writes nothing
+ * copy has them, and the made files of the working tree no commit holds
+ * (`copyMade`). It reads the objects of the repo at `gitRoot` and writes nothing
  * there. The copy is removed after, whatever `use` did.
  */
 export async function withBaseTree<T>({ gitRoot, zitaDir, stateDir }: BaselinePlace, commit: string, use: (copy: BaselinePlace) => Promise<T>): Promise<T> {
@@ -148,19 +180,20 @@ export async function withBaseTree<T>({ gitRoot, zitaDir, stateDir }: BaselinePl
     // Read from the checkout first, as the process sees it.
     const format = git(gitRoot, ["rev-parse", "--show-object-format"]).trim();
     const objects = resolve(gitRoot, git(gitRoot, ["rev-parse", "--git-path", "objects"]).trim());
+    const roles = await readRoleMap(zitaDir);
+    const inside = relative(realpathSync(gitRoot), realpathSync(dirname(zitaDir)));
     return await untied(gitRoot, async () => {
       git(root, ["init", "-q", `--object-format=${format}`], NO_MACHINE_CONFIG);
       // The copy borrows the repo's objects: nothing is fetched or copied.
       await writeFile(join(root, ".git", "objects", "info", "alternates"), `${objects}\n`);
       git(root, ["read-tree", commit], NO_MACHINE_CONFIG);
       git(root, ["checkout-index", "-a", "-u", "-q"], NO_MACHINE_CONFIG);
-      const inside = relative(realpathSync(gitRoot), realpathSync(dirname(zitaDir)));
       const copyZita = join(root, inside, ".zita");
       await rm(copyZita, { recursive: true, force: true });
       await mkdir(dirname(copyZita), { recursive: true });
       await cp(zitaDir, copyZita, { recursive: true });
-      const roles = await readRoleMap(zitaDir);
       await linkInstalled(gitRoot, root, installedIn(gitRoot, dirname(zitaDir), await readStack(zitaDir, roles), roles));
+      await copyMade(gitRoot, root, inside, roles.unread);
       return await use({ gitRoot: root, zitaDir: copyZita, stateDir });
     });
   } finally {

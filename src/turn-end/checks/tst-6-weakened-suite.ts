@@ -26,12 +26,28 @@ function stemOf(path: string): string {
   return name.split(".")[0] ?? name;
 }
 
-/** The files a test sits next to and covers: `clock.test.ts` covers `clock.ts` or `clock.tsx` beside it. */
+/** A folder that only holds tests: the code they cover sits one folder up. */
+const TESTS_FOLDER = /(?:^|\/)(?:__tests__|tests?|specs?)\/$/;
+
+/**
+ * The files a test sits next to and covers: `clock.test.ts` covers `clock.ts`
+ * or `clock.tsx` beside it, and `__tests__/clock.test.ts` the one a folder up.
+ */
 function codeNextTo(layout: Layout, testPath: string, files: readonly string[]): string[] {
   const name = testPath.slice(testPath.lastIndexOf("/") + 1);
   const stem = stemOf(name.replace(TEST_MARKER, ""));
   const folder = folderOf(testPath);
-  return files.filter((path) => path !== testPath && folderOf(path) === folder && stemOf(path) === stem && !layout.plays(path, "test"));
+  const folders = TESTS_FOLDER.test(folder) ? [folder, folder.replace(/[^/]+\/$/, "")] : [folder];
+  return files.filter((path) => path !== testPath && folders.includes(folderOf(path)) && stemOf(path) === stem && !layout.plays(path, "test"));
+}
+
+/** Whether the change left less of the code a test covers: a file of it deleted, or more of its lines removed than added. */
+function coveredCodeShrank(repo: Repo, layout: Layout, testPath: string): boolean {
+  const covered = codeNextTo(layout, testPath, repo.filesAtBase);
+  if (covered.length === 0) return false;
+  const files = new Set(repo.files);
+  const lines = (all: readonly DiffLine[]) => all.filter((line) => covered.includes(line.path)).length;
+  return covered.some((path) => !files.has(path)) || lines(repo.removedLines) > lines(repo.addedLines);
 }
 
 /**
@@ -58,9 +74,13 @@ function deletedTests(repo: Repo, layout: Layout): Found[] {
     }));
 }
 
+/**
+ * Tests that lost more assertions than they gained, unless the code they
+ * cover lost some too: what was removed from the code has nothing left to assert.
+ */
 function removedAssertions(repo: Repo, layout: Layout): Found[] {
   return repo.changedFiles
-    .filter((file) => file.kind === "modified" && layout.plays(file.path, "test"))
+    .filter((file) => file.kind === "modified" && layout.plays(file.path, "test") && !coveredCodeShrank(repo, layout, file.path))
     .map((file) => ({
       path: file.path,
       lost: countAssertions(repo.removedLines, file.path) - countAssertions(repo.addedLines, file.path),
