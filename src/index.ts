@@ -12,6 +12,7 @@ import { CONFIG_FILE, readConfig } from "./config.ts";
 import { DISPUTE_BRIEF, disputeJudgeModel } from "./judged/dispute-judge.ts";
 import { ONBOARDING_FILE } from "./onboarding.ts";
 import { refusalForCall, refusalMessage } from "./guard.ts";
+import { CLOSED_SECTION, closedList, closedNotice, closedRefusalForCall, closedRefusalMessage, closedWarning, describeClosed } from "./closed-paths.ts";
 import { hookSkipForCall, hookSkipMessage } from "./hook-guard.ts";
 import { describeHooks, hooksWarning, readHooks } from "./hooks.ts";
 import { manifestWarning, readManifest } from "./manifest.ts";
@@ -54,13 +55,13 @@ const SUBCOMMANDS = ["status", "zones", "zone", "unlock", "lock", ALIGN_SKILL, "
 const ZONE_USAGE = `Usage: /zita zone on <ZONE> | off <ZONE> | reset. Zones: ${ZONES.map((zone) => zone.id).join(", ")}.`;
 
 export const OPENED_MESSAGE = [
-  ".zita/ is open to the agent for this session.",
+  ".zita/ is open to the agent for this session, with any path its zita.json closes.",
   "Use this session for the alignment only. Start a new session for product work: an agent that has read the checks writes code for them.",
   "/zita lock closes it again.",
 ].join("\n");
 
 export const CLOSED_MESSAGE = [
-  ".zita/ is closed to the agent again.",
+  ".zita/ is closed to the agent again, with any path its zita.json closes.",
   "If the agent read it in this session, start a new session for product work.",
 ].join("\n");
 
@@ -154,8 +155,14 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
   });
 
   pi.on("tool_call", async (event, ctx) => {
-    const refusal = open.has(sessionOf(ctx)) ? null : refusalForCall(event.input, ctx.cwd);
-    if (refusal !== null) return { block: true, reason: refusalMessage(refusal, ctx.cwd) };
+    // The paths the repo closes open and close with `.zita/`.
+    if (!open.has(sessionOf(ctx))) {
+      const refusal = refusalForCall(event.input, ctx.cwd);
+      if (refusal !== null) return { block: true, reason: refusalMessage(refusal, ctx.cwd) };
+      const status = await resolveStatus(ctx.cwd);
+      const closed = status.state === "active" ? closedRefusalForCall(event.input, ctx.cwd, closedList(status.zitaDir, status.config.closed)) : null;
+      if (closed !== null) return { block: true, reason: closedRefusalMessage(closed, ctx.cwd) };
+    }
     // Opening `.zita/` for an alignment opens nothing else: the hooks stay closed.
     const skip = await hookSkipForCall(event.input, ctx.cwd);
     if (skip !== null) return { block: true, reason: hookSkipMessage(skip, ctx.cwd) };
@@ -176,6 +183,21 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
     await zones.startIn(repoHome(status.gitRoot), (await readManifest(status.zitaDir)).zonesOff);
     // zita's folder for the repo is first used here: it names the repo it belongs to. A failed write never stops the session.
     await nameRepo(status.gitRoot, repoHome(status.gitRoot)).catch(() => undefined);
+  });
+
+  // The agent is told which paths the repo closes, in its system prompt, while they are closed.
+  pi.on("before_agent_start", async (event, ctx) => {
+    const status = await resolveStatus(ctx.cwd);
+    const notice =
+      status.state === "active" && !open.has(sessionOf(ctx)) ? closedNotice(closedList(status.zitaDir, status.config.closed)) : null;
+    const sections = (event.systemPromptOptions as Partial<typeof event.systemPromptOptions> | undefined)?.sections;
+    if (sections !== undefined) {
+      if (notice === null) delete sections[CLOSED_SECTION];
+      else sections[CLOSED_SECTION] = notice;
+      return undefined;
+    }
+    // A host without prompt sections: the notice goes at the end of the prompt.
+    return notice === null ? undefined : { systemPrompt: `${event.systemPrompt}\n\n${notice}` };
   });
 
   // While `.zita/` is open, the counts in onboarding.md follow what the agent writes there.
@@ -310,8 +332,10 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
     const recordable = recordableIds(manifest.applied, await loadCodeChecks(status.zitaDir, roles, manifest.applied, definitions.thresholds));
     const baselineLines = describeBaseline(baseline, (check) => fingerprintOf(check, definitions), recordable);
     const hooks = describeHooks(await readHooks(ctx.cwd), CLI_FILE);
-    const flagged = report.flagged || hooks.flagged || baselineWarning(baseline) !== null;
-    say(ctx, `${report.text}\n\n${baselineLines.join("\n")}\n\n${hooks.text}`, flagged ? "warning" : "info");
+    const list = closedList(status.zitaDir, status.config.closed);
+    const closed = describeClosed(list, await listRepoFiles(list.base));
+    const flagged = report.flagged || hooks.flagged || closed.flagged || baselineWarning(baseline) !== null;
+    say(ctx, `${report.text}\n\n${baselineLines.join("\n")}\n\n${closed.text}\n\n${hooks.text}`, flagged ? "warning" : "info");
   };
 
   /** The active status and the repo's zone default as `.zita/checks.json` holds it now; null, after saying why zita is off. */
@@ -595,6 +619,8 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[], zones: Se
       if (hooks !== null) say(ctx, hooks, "warning");
       const stack = stackWarning(await readStack(status.zitaDir, await readRoleMap(status.zitaDir)));
       if (stack !== null) say(ctx, stack, "warning");
+      const closed = closedWarning(closedList(status.zitaDir, status.config.closed));
+      if (closed !== null) say(ctx, closed, "warning");
     }
     const on = status.state === "active";
     if (on) enableTool();
