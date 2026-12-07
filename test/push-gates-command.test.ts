@@ -228,7 +228,8 @@ describe("TST-21 reruns only the tests chosen for the change, at push", () => {
     const root = makeDir();
     git(root, "init", "-q");
     write(root, ".zita/zita.json", '{"version":1}');
-    write(root, ".zita/checks.json", JSON.stringify({ checks: { "BLD-2": { status: "applied" }, "TST-21": { status: "applied" } } }));
+    // TST-21 blocks by override: being off in a project still never blocks.
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "BLD-2": { status: "applied" }, "TST-21": { status: "applied", blocking: true } } }));
     const roles = { core: { include: ["src/**"] }, test: { include: ["tests/**"] } };
     writeRoles(root, [
       { name: "web", root: "web", roles },
@@ -247,7 +248,7 @@ describe("TST-21 reruns only the tests chosen for the change, at push", () => {
     return root;
   }
 
-  test("the reruns call only the related command of the project that has one; the other's full suite runs once, and the push says TST-21 is off there", () => {
+  test("the reruns call only the related command of the project that has one; the other's full suite runs once, and the push says TST-21 is off there without blocking", () => {
     const root = twoProjects();
     const ran = join(makeDir("zita-ran-"), "ran.txt");
 
@@ -257,6 +258,7 @@ describe("TST-21 reruns only the tests chosen for the change, at push", () => {
     const calls = readFileSync(ran, "utf8").trim().split("\n").toSorted();
     // BLD-2 runs each project once; TST-21 reruns web's related tests three times, and nothing of api.
     expect(calls).toEqual(["api full", "web related", "web related", "web related", "web related"]);
-    expect(`${stdout}${stderr}`).toContain("TST-21 · off in api: it needs projects.api.tests.related: its full suite is not rerun");
+    expect(`${stdout}${stderr}`).toContain("zita: 1 check ran in part at this push:\n- TST-21: off in api: not set in .zita/stack.json: projects.api.tests.related");
+    expect(`${stdout}${stderr}`).not.toContain("TST-21 ·");
   });
 });

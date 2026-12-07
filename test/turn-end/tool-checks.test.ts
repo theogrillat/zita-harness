@@ -325,15 +325,20 @@ describe("the repo's test commands", () => {
     const root = stackRepo();
     const run = (stack: Stack) => runChecks(fakeRepo({ head: { [PY]: "x" } }), fakeTools({ roles: pigenMap(), base: root, stage: "push", stack, applied: ["TST-21"] }), checksOf("TST-21"));
 
-    expect(await run(stackWith({ server: PYTEST, web: PYTEST }, null))).toMatchObject({
+    const related = { ...PYTEST, related: PYTEST.command };
+    expect(await run(stackWith({ server: related, web: related }, null))).toMatchObject({
       ran: [],
       unavailable: [{ check: "TST-21", reason: "not set in .zita/stack.json: projects.server.installed, projects.web.installed (run the stack stage of /zita align-harness)" }],
     });
+    // Only the projects it reruns need their folders listed: web's full suite is never rerun.
+    expect((await run(stackWith({ server: related, web: PYTEST }, null))).unavailable).toEqual([
+      { check: "TST-21", reason: "not set in .zita/stack.json: projects.server.installed (run the stack stage of /zita align-harness)" },
+    ]);
     // An empty list says the project installs nothing: the gate runs, where a project names its related tests.
     expect((await run(stackWith({ server: PYTEST }, []))).unavailable).toEqual([
       { check: "TST-21", reason: "not set in .zita/stack.json: projects.server.tests.related (run the stack stage of /zita align-harness)" },
     ]);
-    expect((await run(stackWith({ server: { ...PYTEST, related: PYTEST.command } }, []))).unavailable).toEqual([]);
+    expect((await run(stackWith({ server: related }, []))).unavailable).toEqual([]);
   });
 
   test("TST-21 reruns each project's related tests, shuffled with its shuffle arguments, in the runner's order without them", async () => {
