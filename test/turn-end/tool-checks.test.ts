@@ -872,6 +872,17 @@ describe("PRD-17 security findings", () => {
     expect(tools.calls[0]!.args).toEqual(["scan", "--config", packFile, "--json", "--quiet", "--disable-version-check", "--exclude=.zita", "apps/server/src", "apps/web/src", "packages"]);
   });
 
+  test("gives a curl line that still runs when zita's folder has a quote in its path", async () => {
+    const bin = makeDir("zita-bin-");
+    chmodSync(write(bin, "opengrep", "#!/bin/sh\n"), 0o755);
+    const home = join(makeDir("zita-home-"), "o'brien");
+    const off = await runChecks(fakeRepo({ head: { "a.ts": "x" } }), fakeTools({ roles: pigenMap(), applied: ["PRD-17"], env: { PATH: bin, ZITA_HOME: home } }), checksOf("PRD-17"));
+    const reason = off.unavailable.find((each) => each.check === "PRD-17")?.reason ?? "";
+    expect(reason).toContain(`-o '${home.replace("o'brien", "o'\\''brien")}/rules/opengrep.yaml'`);
+    const quoted = /-o ('(?:[^']|'\\'')*')/.exec(reason)?.[1] ?? "";
+    expect(execFileSync("sh", ["-c", `printf %s ${quoted}`], { encoding: "utf8" })).toBe(join(home, "rules", "opengrep.yaml"));
+  });
+
   test("takes the rule pack ZITA_OPENGREP_RULES names over the one in zita's folder, and never falls back from it", async () => {
     const bin = makeDir("zita-bin-");
     chmodSync(write(bin, "opengrep", "#!/bin/sh\n"), 0o755);
