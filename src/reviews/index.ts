@@ -12,6 +12,7 @@ import {
   captureBaseline,
   lineChanges,
   pruneBaselines,
+  restoreBaseline,
   type TaskBaseline,
 } from "./change-evidence.js";
 import {
@@ -122,15 +123,46 @@ const WAKE_COALESCE_MS = 250;
 const ToolPathSchema = z.string();
 const ContinuingRunSchema = z.object({ willContinue: z.literal(true) });
 
+const DecisionChoice = Type.Union([
+  Type.Literal("accept"),
+  Type.Literal("reject"),
+  Type.Literal("dispute"),
+]);
+/** One decision, or several in `decisions`: many findings are then decided in one call, not one call each. */
 const DecisionParameters = Type.Object({
-  findingId: Type.String({ minLength: 1 }),
-  decision: Type.Union([
-    Type.Literal("accept"),
-    Type.Literal("reject"),
-    Type.Literal("dispute"),
-  ]),
-  reason: Type.String({ minLength: 1 }),
+  findingId: Type.Optional(Type.String({ minLength: 1 })),
+  decision: Type.Optional(DecisionChoice),
+  reason: Type.Optional(Type.String({ minLength: 1 })),
+  decisions: Type.Optional(
+    Type.Array(
+      Type.Object({
+        findingId: Type.String({ minLength: 1 }),
+        decision: DecisionChoice,
+        reason: Type.String({ minLength: 1 }),
+      }),
+      { minItems: 1 },
+    ),
+  ),
 });
+
+/**
+ * The tools that only look: while findings wait they still run, once the
+ * agent has been given the findings, so it can read the code a finding names
+ * before it decides. Every tool that can change something waits.
+ */
+const LOOKING_TOOLS: ReadonlySet<string> = new Set([
+  "read",
+  "grep",
+  "find",
+  "ls",
+  "ffgrep",
+  "fffind",
+  "lsp_diagnostics",
+  "lsp_hover",
+  "lsp_definition",
+  "lsp_references",
+  "lsp_symbols",
+]);
 
 /** What produces a job's findings: an LLM reviewer, one of the repo's rules, one of its mapped lint rules, or the type check. */
 type Checker =
@@ -306,6 +338,14 @@ function isFreshSession(
   );
 }
 
+/** Whether a call only looks at the repo. A `read` of an `xd://` device runs a tool on OMP: that is not looking. */
+function onlyLooks(toolName: string, input: Record<string, unknown>): boolean {
+  if (!LOOKING_TOOLS.has(toolName)) return false;
+  if (toolName !== "read") return true;
+  const target = input["path"];
+  return typeof target === "string" && !/^\s*xd:\/\//iu.test(target);
+}
+
 function decisionInteraction(
   toolName: string,
   input: Record<string, unknown>,
@@ -359,7 +399,23 @@ function describe(findings: readonly Finding[]): string {
       `- ${finding.id} ${findingPlace(finding.file, finding.line)} ${finding.title}\n  ${finding.evidence}${finding.blocking === true ? "\n  Blocking: fix it and accept it, or dispute it." : ""}`,
   );
   const guidance = findings.some((finding) => finding.reviewer === TURN_END_REVIEWER) ? `\n${TURN_END_GUIDANCE}` : "";
-  return `Review findings:\n${lines.join("\n")}${guidance}\nDecide every finding with zita_decide(findingId, decision, reason) before using another tool. A finding marked blocking cannot be rejected: accept it and fix it, or dispute it if you believe the check is wrong; a dispute stays open for a person to settle: you are not sent back with it again, and it stops the push until a person settles it. A finding whose dispute was upheld can only be fixed. Accept or reject every other finding. Give a concrete reason for each decision.`;
+  return `Review findings:\n${lines.join("\n")}${guidance}\nDecide every finding with zita_decide(findingId, decision, reason) before using another tool; decide several in one call with zita_decide(decisions: [{findingId, decision, reason}, ...]). Tools that only read or search still run. A finding marked blocking cannot be rejected: accept it and fix it, or dispute it if you believe the check is wrong; a dispute stays open for a person to settle: you are not sent back with it again, and it stops the push until a person settles it. A finding whose dispute was upheld can only be fixed. Accept or reject every other finding. Give a concrete reason for each decision.`;
+}
+
+const OwnDecisionSchema = z.object({
+  customType: z.literal(DECISION_MESSAGE),
+  details: z.object({ decision: z.enum(["accept", "reject", "dispute"]) }),
+});
+
+/** Whether a message is the card of a decision the agent made itself; a judge's verdict is not. */
+function ownDecision(message: unknown): boolean {
+  return OwnDecisionSchema.safeParse(message).success;
+}
+
+/** The findings still waiting, by ID, place and title only: for an agent that was already given each in full. */
+function remind(findings: readonly Finding[]): string {
+  const lines = findings.map((finding) => `- ${finding.id} ${findingPlace(finding.file, finding.line)} ${finding.title}`);
+  return `Review findings:\n${lines.join("\n")}\nYou were given each in full above. Decide them with zita_decide before using a tool that changes or runs anything; tools that only read or search still run.`;
 }
 
 function optionalReviewer(name: string | undefined): { reviewer?: string } {
@@ -588,6 +644,8 @@ export default function pairProgrammer(
   const reviewed = new Map<string, string>();
   const timers = new Map<string, NodeJS.Timeout>();
   const presented = new Set<string>();
+  /** What each findings message gives the agent, fixed the first time it is sent: null for one that gives nothing. */
+  const sentAs = new Map<string, { ids: readonly string[]; content: string | null }>();
   /**
    * What makes each finding from a rule, lint, the type check or a turn-end
    * check the same problem at a gate. A dispute of one of them is written to
@@ -682,6 +740,7 @@ export default function pairProgrammer(
     wakeTimer = undefined;
     wakePending = false;
     presented.clear();
+    sentAs.clear();
     if (reasonCode === "session_change" || reasonCode === "shutdown") {
       cardDecisions = undefined;
       types?.dispose();
@@ -752,13 +811,20 @@ export default function pairProgrammer(
       : editOrigin(checker, finding.title);
   }
 
-  function deliverable(): readonly Finding[] {
+  /**
+   * The findings ready to be put to the agent. In the middle of its turn, a
+   * type error waits: a change across several edits does not type-check
+   * between two of them, and the next edit of the file checks it again. It is
+   * put to the agent when it stops with the error still there.
+   */
+  function deliverable(midTurn = false): readonly Finding[] {
     checkReset?.();
+    const typeCheck = checkerKey({ kind: "types" });
     return !store.enabled || unresolved > 0 || holding().length > 0
       ? []
       : store
           .ready()
-          .filter((finding) => shown(finding) && !timers.has(finding.file))
+          .filter((finding) => shown(finding) && !timers.has(finding.file) && !(midTurn && finding.reviewer === typeCheck))
           .slice(0, MAX_DELIVERY);
   }
 
@@ -837,7 +903,7 @@ export default function pairProgrammer(
   }
 
   function deliver(): void {
-    const batch = deliverable();
+    const batch = deliverable(true);
     if (batch.length > 0) send(batch, undefined);
   }
 
@@ -1064,30 +1130,40 @@ export default function pairProgrammer(
       return "success";
     }
     const scope = { file: job.file, reviewer, revision: job.revision };
-    const judged = await Promise.all(
-      proposed.map(async (finding) => ({
+    // A rule or a lint rule flags the code of one line. On a line the task
+    // did not change, that code was there when the task started: no model is
+    // asked. A type error is not read this way: a change elsewhere makes one
+    // on an old line. Nor is a reviewer's finding, which reads the lines around.
+    const hunks =
+      (checker.kind === "rule" || checker.kind === "lint") && changes.status === "available" ? changes.hunks : null;
+    const untouched = (line: number): boolean =>
+      hunks?.every((hunk) => line < hunk.start || line >= hunk.start + hunk.added) === true;
+    const inheritedBy = async (finding: ProposedFinding): Promise<boolean> => {
+      if (untouched(finding.line)) {
+        onJudgment({
+          stage: "attribution",
+          decision: "drop",
+          reason: "line_unchanged",
+          line: finding.line,
+          title: finding.title,
+          quote: finding.quote,
+          evidenceStatus: "available",
+          evidenceReason: null,
+          findingId: findingId(scope, finding),
+        });
+        return true;
+      }
+      return isInherited({
         finding,
-        inherited: await isInherited({
-          finding,
-          evidence: await buildChangeEvidence(
-            baseline,
-            job.file,
-            job.source,
-            finding.line,
-            finding.quote,
-            signal,
-          ),
-          signal,
-          onModelCall,
-          onJudgment: (attribution) => {
-            onJudgment({
-              ...attribution,
-              findingId: findingId(scope, finding),
-            });
-          },
-        }),
-      })),
-    );
+        evidence: await buildChangeEvidence(baseline, job.file, job.source, finding.line, finding.quote, signal),
+        signal,
+        onModelCall,
+        onJudgment: (attribution) => {
+          onJudgment({ ...attribution, findingId: findingId(scope, finding) });
+        },
+      });
+    };
+    const judged = await Promise.all(proposed.map(async (finding) => ({ finding, inherited: await inheritedBy(finding) })));
     logger?.log("finding.filtered", {
       sessionId: job.stats.sessionId,
       jobId: job.id,
@@ -1327,7 +1403,8 @@ export default function pairProgrammer(
   function replaceBaseline(next: TaskBaseline | undefined): void {
     const previous = baseline;
     baseline = next;
-    void previous?.dispose();
+    // Kept for its session, it stays for a resume; else it goes with this process.
+    void previous?.release();
   }
 
   async function assessBaseline(
@@ -1345,11 +1422,25 @@ export default function pairProgrammer(
       if (event.reason === "fork" || header?.id !== baselineSession) {
         replaceBaseline(undefined);
         baselineSession = header?.id;
+        const storage =
+          stateDir === undefined
+            ? undefined
+            : path.join(stateDir, "baselines");
+        if (
+          event.reason !== "fork" &&
+          storage !== undefined &&
+          header?.id !== undefined &&
+          !isFreshSession(event.reason, header, manager.getEntries?.())
+        ) {
+          // A session resumed after a restart or a reload: what its task started from was kept.
+          const restored = await restoreBaseline(
+            storage,
+            header.id,
+            controller.signal,
+          );
+          if (session === generation) replaceBaseline(restored);
+        }
         if (isFreshSession(event.reason, header, manager.getEntries?.())) {
-          const storage =
-            stateDir === undefined
-              ? undefined
-              : path.join(stateDir, "baselines");
           if (storage !== undefined) await pruneBaselines(storage);
           const capture = await captureBaseline(
             root,
@@ -1358,8 +1449,9 @@ export default function pairProgrammer(
           );
           const captured =
             capture.status === "available" ? capture.baseline : undefined;
+          if (header?.id !== undefined) await captured?.keepFor(header.id);
           if (session === generation) replaceBaseline(captured);
-          else void captured?.dispose();
+          else void captured?.release();
         }
       }
     } catch {
@@ -1533,31 +1625,35 @@ export default function pairProgrammer(
 
   pi.on("context", (event) => {
     checkReset?.();
-    if (
-      event.messages.every(
-        (message) =>
-          message.role !== "custom" ||
-          message.customType !== FINDINGS_MESSAGE,
-      )
-    )
-      return;
+    const ours = (message: (typeof event.messages)[number]): boolean =>
+      message.role === "custom" && (message.customType === FINDINGS_MESSAGE || ownDecision(message));
+    if (!event.messages.some(ours)) return;
     const outstanding = store.enabled ? holding() : [];
+    /** The findings a message earlier in the context already gives the agent. */
+    const given = new Set<string>();
     return {
-      messages: event.messages.flatMap((message) => {
-        if (
-          message.role !== "custom" ||
-          message.customType !== FINDINGS_MESSAGE
-        )
-          return [message];
-        const relevant = outstanding.filter(
-          (finding) =>
-            typeof message.content === "string" &&
-            message.content.includes(finding.id),
-        );
-        for (const finding of relevant) presented.add(finding.id);
-        return relevant.length === 0
-          ? []
-          : [{ ...message, content: describe(relevant) }];
+      messages: event.messages.flatMap((message): typeof event.messages => {
+        if (message.role !== "custom") return [message];
+        // The agent made the decision in a tool call it still has: the card is for the developer.
+        if (ownDecision(message)) return [];
+        if (message.customType !== FINDINGS_MESSAGE) return [message];
+        const text = typeof message.content === "string" ? message.content : "";
+        const key = `${String(message.timestamp)}:${text}`;
+        // What a findings message gives the agent is fixed the first time the
+        // agent is sent it: the findings then waiting that no earlier message
+        // gives. It is never rewritten after, so the provider's prompt cache
+        // of the conversation before it stays valid.
+        let sent = sentAs.get(key);
+        if (sent === undefined) {
+          const relevant = outstanding.filter((finding) => text.includes(finding.id) && !given.has(finding.id));
+          sent = { ids: relevant.map((finding) => finding.id), content: relevant.length === 0 ? null : describe(relevant) };
+          sentAs.set(key, sent);
+        }
+        for (const id of sent.ids) {
+          given.add(id);
+          presented.add(id);
+        }
+        return sent.content === null ? [] : [{ ...message, content: sent.content }];
       }),
     };
   });
@@ -1590,18 +1686,21 @@ export default function pairProgrammer(
     deliver();
     const outstanding = holding();
     if (outstanding.length === 0) return;
+    const given = outstanding.every((finding) => presented.has(finding.id));
+    // Looking at the code is how a finding gets decided well.
+    if (given && onlyLooks(event.toolName, event.input)) return;
     for (const finding of outstanding) presented.add(finding.id);
-    // The developer sees the first line; the agent gets it all, as it may be the first time it sees them.
-    return { block: true, reason: waitingReason(outstanding.length, describe(outstanding)) };
+    // The developer sees the first line; the agent gets it all the first time it sees them, then only which ones wait.
+    return { block: true, reason: waitingReason(outstanding.length, given ? remind(outstanding) : describe(outstanding)) };
   });
 
   pi.registerTool({
     name: DECISION_TOOL,
     label: "Decide review finding",
     description:
-      "Decide one delivered review finding and explain why before coding continues. A blocking finding is accepted (you fix it) or disputed (you believe the check is wrong; it stays open for a person). Any other finding is accepted or rejected.",
+      "Decide delivered review findings and explain why before coding continues: one with findingId, decision and reason, or several at once with decisions. A blocking finding is accepted (you fix it) or disputed (you believe the check is wrong; it stays open for a person). Any other finding is accepted or rejected.",
     parameters: DecisionParameters,
-    async execute(_toolCallId, params) {
+    async execute(_toolCallId, input) {
       checkReset?.();
       if (!store.enabled) {
         return {
@@ -1609,99 +1708,109 @@ export default function pairProgrammer(
           details: { saved: false },
         };
       }
-      const finding = store.deliveredFinding(params.findingId);
-      const refusal =
-        finding === undefined
-          ? null
-          : refusedDecision(
-              finding.blocking === true,
-              params.decision,
-              await disputeState(params.findingId),
-            );
-      if (refusal !== null) {
-        logger?.log("finding.verdict", {
-          sessionId: accounting.stats.sessionId,
-          outcome: "refused",
-        });
+      const single =
+        input.findingId !== undefined && input.decision !== undefined && input.reason !== undefined
+          ? [{ findingId: input.findingId, decision: input.decision, reason: input.reason }]
+          : [];
+      const asked = [...single, ...(input.decisions ?? [])];
+      if (asked.length === 0) {
         return {
-          content: [
-            {
-              type: "text" as const,
-              text: `Refused ${params.decision} for ${params.findingId}. ${refusal}`,
-            },
-          ],
+          content: [{ type: "text" as const, text: "Give findingId, decision and reason, or decisions: a list of them." }],
           details: { saved: false },
         };
       }
-      const saved = store.decide(
-        params.findingId,
-        params.decision,
-        params.reason,
-      );
-      const key = disputeKeys.get(params.findingId);
-      const disputed =
-        saved && params.decision === "dispute" && finding !== undefined && key !== undefined && stateDir !== undefined
-          ? recordDispute(stateDir, { ...key, title: finding.title, reason: params.reason.trim() }).catch(() => undefined)
-          : Promise.resolve();
-      // Every decision goes to the findings log, for the summary of what the agent rejects and disputes.
-      // The folder as it is now: `stateDir` can change before the callback below runs.
-      const logDir = stateDir;
-      const logged =
-        saved && finding !== undefined && logDir !== undefined
-          ? logProvenance(setup.gitRoot(root), logDir)
-              .then((provenance) =>
-                logDecision(logDir, provenance, {
-                  ...decisionOrigin(finding),
-                  blocking: finding.blocking === true,
-                  decision: params.decision,
-                  reason: params.reason.trim(),
-                  title: finding.title,
-                  ...(finding.file === "" ? {} : { file: finding.file, line: finding.line }),
-                }),
-              )
-              .catch(() => undefined)
-          : Promise.resolve();
-      showState();
-      logger?.log("finding.verdict", {
-        sessionId: accounting.stats.sessionId,
-        outcome: saved ? params.decision : "invalid",
-      });
-      if (saved && finding !== undefined) {
-        const details = {
-          title: finding.title,
-          file: finding.file,
-          line: finding.line,
-          evidence: finding.evidence,
-          decision: params.decision,
-          reason: params.reason,
-          ...optionalReviewer(reviewerNames.get(finding.reviewer)),
-          findingId: finding.id,
-        } satisfies CardDetails;
-        // Every decision reaches the transcript as the same card: the finding's own, when it has one, which now shows it.
-        pi.sendMessage(
-          {
-            customType: DECISION_MESSAGE,
-            content: decidedReview(finding, params.decision, params.reason),
-            display: !hasCard(finding.id),
-            details,
-          },
-          { triggerTurn: false },
-        );
-        cardDecisions?.set(finding.id, { decision: params.decision, reason: params.reason });
-      }
-      return Promise.all([disputed, logged]).then(() => ({
-        content: [
-          {
-            type: "text" as const,
-            text: saved
-              ? `Recorded ${params.decision} for ${params.findingId}.`
-              : "Unknown, already decided, or invalid finding. Decide each delivered finding with a reason.",
-          },
-        ],
-        details: { saved },
-      }));
+      // One after the other: each reads the disputes the one before may have written.
+      const results: { saved: boolean; text: string }[] = [];
+      for (const each of asked) results.push(await decideOne(each));
+      return {
+        content: [{ type: "text" as const, text: results.map((result) => result.text).join("\n") }],
+        details: { saved: results.every((result) => result.saved) },
+      };
     },
   });
+
+  /** Records one decision of the agent on one delivered finding, and says what became of it. */
+  async function decideOne(params: { findingId: string; decision: "accept" | "reject" | "dispute"; reason: string }): Promise<{ saved: boolean; text: string }> {
+    const finding = store.deliveredFinding(params.findingId);
+    const refusal =
+      finding === undefined
+        ? null
+        : refusedDecision(
+            finding.blocking === true,
+            params.decision,
+            await disputeState(params.findingId),
+          );
+    if (refusal !== null) {
+      logger?.log("finding.verdict", {
+        sessionId: accounting.stats.sessionId,
+        outcome: "refused",
+      });
+      return { saved: false, text: `Refused ${params.decision} for ${params.findingId}. ${refusal}` };
+    }
+    const saved = store.decide(
+      params.findingId,
+      params.decision,
+      params.reason,
+    );
+    const key = disputeKeys.get(params.findingId);
+    const disputed =
+      saved && params.decision === "dispute" && finding !== undefined && key !== undefined && stateDir !== undefined
+        ? recordDispute(stateDir, { ...key, title: finding.title, reason: params.reason.trim() }).catch(() => undefined)
+        : Promise.resolve();
+    // Every decision goes to the findings log, for the summary of what the agent rejects and disputes.
+    // The folder as it is now: `stateDir` can change before the callback below runs.
+    const logDir = stateDir;
+    const logged =
+      saved && finding !== undefined && logDir !== undefined
+        ? logProvenance(setup.gitRoot(root), logDir)
+            .then((provenance) =>
+              logDecision(logDir, provenance, {
+                ...decisionOrigin(finding),
+                blocking: finding.blocking === true,
+                decision: params.decision,
+                reason: params.reason.trim(),
+                title: finding.title,
+                ...(finding.file === "" ? {} : { file: finding.file, line: finding.line }),
+              }),
+            )
+            .catch(() => undefined)
+        : Promise.resolve();
+    showState();
+    logger?.log("finding.verdict", {
+      sessionId: accounting.stats.sessionId,
+      outcome: saved ? params.decision : "invalid",
+    });
+    if (saved && finding !== undefined) {
+      const details = {
+        title: finding.title,
+        file: finding.file,
+        line: finding.line,
+        evidence: finding.evidence,
+        decision: params.decision,
+        reason: params.reason,
+        ...optionalReviewer(reviewerNames.get(finding.reviewer)),
+        findingId: finding.id,
+      } satisfies CardDetails;
+      // Every decision reaches the transcript as the same card: the finding's own, when it has one, which now shows it.
+      pi.sendMessage(
+        {
+          customType: DECISION_MESSAGE,
+          content: decidedReview(finding, params.decision, params.reason),
+          display: !hasCard(finding.id),
+          details,
+        },
+        { triggerTurn: false },
+      );
+      cardDecisions?.set(finding.id, { decision: params.decision, reason: params.reason });
+    }
+    await Promise.all([disputed, logged]);
+    return {
+      saved,
+      text: saved
+        ? `Recorded ${params.decision} for ${params.findingId}.`
+        : "Unknown, already decided, or invalid finding. Decide each delivered finding with a reason.",
+    };
+  }
 
   pi.registerCommand("toggle", {
     description: "Toggle background peer review on or off",
