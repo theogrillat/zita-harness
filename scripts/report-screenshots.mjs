@@ -57,6 +57,8 @@ const STATES = [
   ["branches", (data) => data, "view=branches"],
   ["branch-timeline", (data) => data, "view=branches"],
   ["repos", (data) => data, "view=repos"],
+  ["full-chart", (data) => data, "full=calibration"],
+  ["full-table", (data) => data, "view=checks&full=checks"],
   ["zone", (data) => data, "zone=TST"],
   ["debt-folder", (data) => data, ""],
   ["no-log", (data) => ({ ...data, repos: data.repos.map((repo) => ({ ...repo, runs: [], findings: [], decisions: [], settlements: [] })) }), ""],
@@ -98,7 +100,7 @@ try {
       }
       if (state === "overview" && size === "laptop") {
         numbers.push(["first draw", firstDraw]);
-        for (const [label, next] of [["zone filter", "zone=TST"], ["checks view", "view=checks"], ["check detail", "view=checks&check=DAT-6"], ["branches view", "view=branches"], ["back to overview", ""]]) numbers.push([label, Math.round(await redrawTime(page, next))]);
+        for (const [label, next] of [["zone filter", "zone=TST"], ["checks view", "view=checks"], ["check detail", "view=checks&check=DAT-6"], ["branches view", "view=branches"], ["back to overview", ""], ["full screen", "full=distance"], ["back to the grid", ""]]) numbers.push([label, Math.round(await redrawTime(page, next))]);
       }
       if (outside.length > 0 || errors.length > 0) throw new Error(`${state}: ${[...outside, ...errors].join(" | ")}`);
       await page.waitForTimeout(150);
