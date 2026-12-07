@@ -36,9 +36,36 @@ const CardDetails = z.object({
   decision: z.string().min(1),
   reason: z.string(),
   reviewer: z.string().optional(),
+  /** The decided finding, on a per-edit decision: what its own card reads. Absent in older sessions and on a judge's verdict. */
+  findingId: z.string().min(1).optional(),
 });
 export type CardDetails = z.infer<typeof CardDetails>;
 const LegacyDetails = CardDetails.omit({ decision: true });
+
+const StoredDecision = z.object({
+  type: z.literal("custom_message"),
+  customType: z.literal(DECISION_MESSAGE),
+  details: CardDetails.required({ findingId: true }),
+});
+
+/** A finding's decision, as a card shows it. */
+export interface Decided {
+  decision: string;
+  reason: string;
+}
+
+/** The decisions a session's entries hold, by finding: what the findings' cards show, whatever happened to the findings since. */
+export function decisionsIn(entries: readonly unknown[]): Map<string, Decided> {
+  const decided = new Map<string, Decided>();
+  for (const entry of entries) {
+    const parsed = StoredDecision.safeParse(entry);
+    if (parsed.success) {
+      const { findingId, decision, reason } = parsed.data.details;
+      decided.set(findingId, { decision, reason });
+    }
+  }
+  return decided;
+}
 
 const FindingCardData = z.object({
   findingId: z.string().min(1),
@@ -52,15 +79,15 @@ const FindingCardData = z.object({
 /** What a finding's card entry stores: the finding as it reached the agent. */
 export type FindingCardData = z.infer<typeof FindingCardData>;
 
+const StoredCard = z.object({
+  type: z.literal("custom"),
+  customType: z.literal(FINDING_CARD),
+  data: FindingCardData,
+});
+
 /** The finding ID a stored card entry is for; null for anything else. */
 export function cardFindingId(entry: unknown): string | null {
-  const parsed = z
-    .object({
-      type: z.literal("custom"),
-      customType: z.literal(FINDING_CARD),
-      data: FindingCardData,
-    })
-    .safeParse(entry);
+  const parsed = StoredCard.safeParse(entry);
   return parsed.success ? parsed.data.data.findingId : null;
 }
 
@@ -70,7 +97,7 @@ export function cardFindingId(entry: unknown): string | null {
  */
 export type CardState =
   | { kind: "open" }
-  | { kind: "decided"; decision: string; reason: string }
+  | ({ kind: "decided" } & Decided)
   | { kind: "cleared" }
   | { kind: "unknown" };
 

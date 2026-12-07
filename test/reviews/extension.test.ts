@@ -3362,6 +3362,7 @@ it("restores delivered decisions after session start and removes decided finding
     decision: "accept",
     reason: "Confirmed by caller",
     reviewer: "gpt-5",
+    findingId: expect.any(String),
   });
   expect(environment.renderers.get("zita-decision")).toBeTypeOf(
     "function",

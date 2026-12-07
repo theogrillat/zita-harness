@@ -25,6 +25,8 @@ import {
   renderLegacyAccepted,
   type CardDetails,
   type CardState,
+  type Decided,
+  decisionsIn,
   type FindingCardData,
 } from "./finding-card.js";
 import { showWaitingRefusals, waitingReason } from "./blocked-call.js";
@@ -481,11 +483,12 @@ export default function pairProgrammer(
   const cancelJobs = new Map<AbortController, () => void>();
   let store = new ReviewStore(appendReviewEntry);
   /**
-   * Whether `store` holds the current session's findings: false from a session
-   * change until the new session's are read from its entries. Until then a
-   * finding's card says nothing about where it stands.
+   * The decisions the session's decision messages hold, by finding: what the
+   * findings' cards show. Read from the session's entries at its start, and
+   * added to with each decision message zita sends. Absent from a session
+   * change until then: a card says nothing of where its finding stands.
    */
-  let storeRead = false;
+  let cardDecisions: Map<string, Decided> | undefined;
   let admission = new FindingAdmission(store);
   // OMP may not expose entry renderers: there, a per-edit finding has no card of its own, and its decision shows as a card.
   const findingCards = typeof pi.registerEntryRenderer === "function";
@@ -680,7 +683,7 @@ export default function pairProgrammer(
     wakePending = false;
     presented.clear();
     if (reasonCode === "session_change" || reasonCode === "shutdown") {
-      storeRead = false;
+      cardDecisions = undefined;
       types?.dispose();
       types = undefined;
     }
@@ -779,10 +782,11 @@ export default function pairProgrammer(
     const firstTime = batch.filter((finding) => store.lookup(finding.id)?.status === "queued");
     const ids = batch.map((finding) => finding.id);
     markDelivered(ids, waking === undefined ? "passive" : "ready");
+    if (waking !== undefined) {
+      wakePending = true;
+      for (const id of ids) presented.add(id);
+    }
     for (const finding of firstTime) showCard(finding);
-    if (waking === undefined) return;
-    wakePending = true;
-    for (const id of ids) presented.add(id);
   }
 
   /** Shows the developer a card for a per-edit finding that has reached the agent. */
@@ -799,25 +803,16 @@ export default function pairProgrammer(
     } satisfies FindingCardData);
   }
 
-  /** Where a finding stands, read from the session's findings. */
+  /**
+   * Where a finding stands: its decision from the session's decision
+   * messages, which a clear does not remove; else waiting while the store
+   * holds it undecided; else cleared.
+   */
   function cardState(id: string): CardState {
-    if (!storeRead) return { kind: "unknown" };
-    const view = store.lookup(id);
-    if (view === undefined) return { kind: "cleared" };
-    switch (view.status) {
-      case "awaiting":
-        return { kind: "open" };
-      case "accepted":
-        return { kind: "decided", decision: "accept", reason: view.reason ?? "" };
-      case "rejected":
-        return { kind: "decided", decision: "reject", reason: view.reason ?? "" };
-      case "disputed":
-        return { kind: "decided", decision: "dispute", reason: view.reason ?? "" };
-      // A card is shown once its finding is delivered, so neither stands for one; read as cleared.
-      case "queued":
-      case "discarded":
-        return { kind: "cleared" };
-    }
+    if (cardDecisions === undefined) return { kind: "unknown" };
+    const decided = cardDecisions.get(id);
+    if (decided !== undefined) return { kind: "decided", ...decided };
+    return store.lookup(id)?.status === "awaiting" ? { kind: "open" } : { kind: "cleared" };
   }
 
   /** Whether a finding has its own card in the session: then its decision is not shown again. */
@@ -1402,7 +1397,7 @@ export default function pairProgrammer(
         }),
     );
     store = new ReviewStore(appendReviewEntry, ctx.sessionManager.getBranch());
-    storeRead = true;
+    cardDecisions = decisionsIn(ctx.sessionManager.getBranch());
     admission = new FindingAdmission(store);
     showState(ctx);
     watchResets(ctx);
@@ -1680,6 +1675,7 @@ export default function pairProgrammer(
           decision: params.decision,
           reason: params.reason,
           ...optionalReviewer(reviewerNames.get(finding.reviewer)),
+          findingId: finding.id,
         } satisfies CardDetails;
         // Every decision reaches the transcript as the same card: the finding's own, when it has one, which now shows it.
         pi.sendMessage(
@@ -1691,6 +1687,7 @@ export default function pairProgrammer(
           },
           { triggerTurn: false },
         );
+        cardDecisions?.set(finding.id, { decision: params.decision, reason: params.reason });
       }
       return Promise.all([disputed, logged]).then(() => ({
         content: [

@@ -417,10 +417,16 @@ describe("reviewers from .zita/", () => {
     });
   });
 
-  test("a card whose finding was cleared says so", async () => {
-    const { pi } = await twoFindings();
+  test("a card whose finding was cleared before it was decided says so; a decided one keeps its decision, after a reload too", async () => {
+    const { root, pi, idAt, decide } = await twoFindings();
+    await decide.execute("call-1", { findingId: idAt(2), decision: "reject", reason: "user is never null here" });
     await pi.command("clear");
-    expect(pi.transcript().map((card) => card[1])).toEqual(["   src/user.ts:2 · nulls · cleared", "   src/user.ts:1 · nulls · cleared"]);
+    const shown = ["   src/user.ts:2 · nulls · rejected", "   src/user.ts:1 · nulls · cleared"];
+    expect(pi.transcript().map((card) => card[1])).toEqual(shown);
+    await pi.emit("session_shutdown", { type: "session_shutdown" });
+    const again = session(root, pi.entries, [nulls]);
+    await again.emit("session_start", { type: "session_start", reason: "reload" });
+    expect(again.transcript().map((card) => card[1])).toEqual(shown);
   });
 
   test("an older session's decision cards still show; a finding it sent with no card of its own gets its decision as a card", async () => {

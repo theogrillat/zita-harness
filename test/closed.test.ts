@@ -207,7 +207,8 @@ test("nothing the agent can call opens .zita/", async () => {
   const ctx = makeContext(root);
 
   // zita gives the agent no tool, and no event the agent can cause opens it.
-  expect(calls.some((name) => name.startsWith("registerTool"))).toBe(false);
+  // (A tool renderer only draws tool results.)
+  expect(calls.some((name) => name.startsWith("registerTool") && name !== "registerToolRenderer")).toBe(false);
   for (const attempt of [
     call("bash", { command: "pi /zita unlock" }),
     call("bash", { command: "echo /zita unlock" }),
