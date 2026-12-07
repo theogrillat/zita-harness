@@ -73,6 +73,9 @@ export async function checkStage(stage: HookStage, dir: string, { out, err }: Ou
   // A check that cannot run here is said, never silently skipped.
   if (run.unavailable.length > 0)
     out([`zita: ${plural(run.unavailable.length, "check")} did not run at this ${stage}:`, ...run.unavailable.map((off) => `- ${off.check}: ${off.reason}`)].join("\n"));
+  // Nor is a project a check skips: it ran elsewhere, and is off there.
+  const partly = run.partly ?? [];
+  if (partly.length > 0) out([`zita: ${plural(partly.length, "check")} ran in part at this ${stage}:`, ...partly.map((off) => `- ${off.check}: ${off.reason}`)].join("\n"));
   // What the baseline kept out of the run, each case with what a person can do about it.
   for (const block of describeSorted(run.baseline)) out(block);
   const blocking = run.findings.filter((finding) => finding.blocking);

@@ -39,7 +39,7 @@ import { piJudge } from "./judged/pi-judge.ts";
 import { hostOf } from "./reviews/host.ts";
 import { TYPE_CHECK, typedProblems, typeScriptFor } from "./type-check.ts";
 import { shownTypeCommands } from "./type-command.ts";
-import { narrowedChecks, unavailableChecks } from "./turn-end/run.ts";
+import { narrowedChecks, partlyChecks, unavailableChecks } from "./turn-end/run.ts";
 import { PACKAGE_ROOT } from "./tools.ts";
 import { readThresholds, thresholdsWarning } from "./thresholds.ts";
 import { readStack, stackWarning, typedProjects } from "./stack.ts";
@@ -325,6 +325,7 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       await readThresholds(status.zitaDir),
       zoneViews,
       await narrowedChecks(where),
+      await partlyChecks(where),
     );
     const baseline = await readBaseline(status.zitaDir);
     const definitions = await readDefinitions(status.zitaDir);

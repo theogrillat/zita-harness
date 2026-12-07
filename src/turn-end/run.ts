@@ -65,6 +65,8 @@ export interface CheckRun {
   notTypeScript?: { projects: string[]; checks: string[] };
   /** The Python projects (not TypeScript) skipped by the code scans and judged checks that do not read Python yet, and those IDs. */
   notReadInPython?: { projects: string[]; checks: string[] };
+  /** The IDs whose check ran in only some projects, with where it was off and why. */
+  partly?: { check: string; reason: string }[];
   findings: CheckFinding[];
   /** The judged checks' candidates left for a later run, by check and why: a judge that cannot answer, or the question limit. */
   unjudged?: Unjudged[];
@@ -107,6 +109,11 @@ async function unavailable(check: TurnEndCheck, where: Where): Promise<Off | nul
   }
 }
 
+/** Where a check runs only in part here, or null. Unsure: it runs everywhere, as far as anyone is told. */
+async function offIn(check: TurnEndCheck, where: Where): Promise<string | null> {
+  return check.offIn === undefined ? null : check.offIn(where).catch(() => null);
+}
+
 /** Whether a check is kept out of `stage` in this repo, though it runs there elsewhere. */
 async function keptOut(check: TurnEndCheck, where: Where, stage: Stage): Promise<boolean> {
   if (check.stagesHere === undefined) return false;
@@ -143,6 +150,8 @@ export async function runChecks(repo: Repo, tools: Toolbox, checks: readonly Tur
     }
     if (await keptOut(check, tools, tools.stage)) continue;
     result.ran.push(check.id);
+    const partly = await offIn(check, tools);
+    if (partly !== null) (result.partly ??= []).push({ check: check.id, reason: partly });
     running.push(guarded(check, repo, layout, tools));
   }
   for (const findings of await Promise.all(running)) result.findings.push(...findings);
@@ -158,6 +167,17 @@ export async function unavailableChecks(where: Where, checks: readonly TurnEndCh
     if (reason !== null) off.set(check.id, reason);
   }
   return off;
+}
+
+/** For `/zita status`: each applied check that runs in only some projects here, with where it is off and why. */
+export async function partlyChecks(where: Where, checks: readonly TurnEndCheck[] = TURN_END_CHECKS): Promise<Map<string, string>> {
+  const partly = new Map<string, string>();
+  for (const check of checks) {
+    if (!where.applied.has(check.id)) continue;
+    const reason = await offIn(check, where);
+    if (reason !== null) partly.set(check.id, reason);
+  }
+  return partly;
 }
 
 /** For `/zita status`: each applied check that runs at fewer stages in this repo, with those stages and why. */
