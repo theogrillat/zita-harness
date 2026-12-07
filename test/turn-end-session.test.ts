@@ -543,15 +543,15 @@ describe("checks when a turn ends", () => {
     expect(ids).toHaveLength(2);
     const idOf = (text: string) => /^- ([0-9a-f]{16}) (.*)$/m.exec(message!.content.split("\n").find((line) => line.includes(text))!)![1]!;
     const [sizeId, testId] = [idOf("CTX-1"), idOf("TST-9")];
-    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/clock.ts" } })).toMatchObject({ block: true });
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/clock.ts" } })).toMatchObject({ block: true });
     const decide = pi.tools[0]!;
     // The non-blocking finding is accepted or rejected; the blocking one is fixed or disputed, never rejected.
     expect((await decide.execute("c", { findingId: sizeId, decision: "dispute", reason: "small change" })).details.saved).toBe(false);
     expect((await decide.execute("c", { findingId: sizeId, decision: "reject", reason: "small change" })).details.saved).toBe(true);
     expect((await decide.execute("c", { findingId: testId, decision: "reject", reason: "tick is wired, not a rule" })).details.saved).toBe(false);
-    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/clock.ts" } })).toMatchObject({ block: true });
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/clock.ts" } })).toMatchObject({ block: true });
     expect((await decide.execute("c", { findingId: testId, decision: "dispute", reason: "tick is wired, not a rule" })).details.saved).toBe(true);
-    expect(await pi.emit("tool_call", { toolName: "read", input: { path: "src/clock.ts" } })).toBeUndefined();
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/clock.ts" } })).toBeUndefined();
     // Each decision is the same card as a per-edit finding's.
     const cards = pi.sent.filter((sent) => sent.customType === "zita-decision");
     expect(cards).toHaveLength(2);
@@ -897,6 +897,8 @@ else {
     for (const owner of [{ pid: gone, started: "Mon Jan  1 00:00:00 2024", token: "gone" }, { pid: process.pid, started: "Mon Jan  1 00:00:00 2024", token: "reused" }]) {
       rmSync(join(stateDir, "base-run.json"), { force: true });
       write(stateDir, `base-run.${commit}.lock`, JSON.stringify(owner));
+      // A turn that changed no file runs nothing again: each stop here follows a change.
+      write(repo.root, "notes.md", `${owner.token}\n`);
 
       expect(await pi.stop()).toBeUndefined();
 

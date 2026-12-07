@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { baseRunner } from "./base-run.ts";
 import type { BaseRunEvent } from "./base-run-progress.ts";
 import { changeSize } from "./checks/ctx-1-change-size.ts";
@@ -45,6 +46,15 @@ export interface CheckedChange {
   size: { files: number; lines: number };
   /** The change as one value; `unread` when git could not read it. */
   fingerprint: string;
+  /** What this run found, for the next run of the same stage to take over when nothing changed: see `StageContext.earlier`. */
+  found?: FoundBefore;
+}
+
+/** What a run found on one change with one set of checks, before the disputes were read. */
+export interface FoundBefore {
+  /** The whole change and the checks that ran, as one value. */
+  key: string;
+  run: CheckRun;
 }
 
 /** Reads the change. When git cannot, every applied check is a blocking finding that says it did not run. */
@@ -146,6 +156,12 @@ export interface StageContext {
   atBase?: BaseRunner | undefined;
   /** Told what a run on a copy of the base commit does, while it runs: shown to the developer. */
   tellBaseRun?: ((event: BaseRunEvent) => void) | undefined;
+  /**
+   * What the last run of this stage found. When the change and the checks are
+   * the same, no check runs again: its findings are taken over, and only the
+   * disputes, which the agent may have made since, are read anew.
+   */
+  earlier?: FoundBefore | undefined;
 }
 
 /**
@@ -259,6 +275,17 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   if (!("read" in whole)) return { run: whole, size: { files: 0, lines: 0 }, fingerprint: "unread" };
   if (whole.changedFiles.length === 0) return null;
   const change = withoutUnread(whole, roles);
+  const key = createHash("sha256").update(JSON.stringify([stage, fingerprintOf(whole), ids.toSorted()])).digest("hex");
+  if (context.earlier?.key === key) {
+    // A verdict a judge gave in the earlier run was put to the agent then.
+    const known = { ...context.earlier.run, findings: context.earlier.run.findings.map((finding) => (finding.judged === "new" ? { ...finding, judged: "known" as const } : finding)) };
+    return {
+      run: await withDisputes(stateDir, known, stage),
+      size: changeSize(change, await readStack(zitaDir, roles)),
+      fingerprint: fingerprintOf(change),
+      found: { key, run: known },
+    };
+  }
   const onlyUnread = change.changedFiles.length === 0;
   const readsUnread = checks.filter((check) => READS_UNREAD.has(check.id));
   if (onlyUnread && !readsUnread.some((check) => applied.has(check.id))) return null;
@@ -295,9 +322,11 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
     const sorted = await sortByBaseline(found, { baseline: held, fingerprint, repo: change, atBase });
     return { ...sorted, findings: capped(sorted.findings) };
   };
+  const undisputed = baseline.kind === "valid" ? await sort(baseline.baseline) : withoutBaseline(found, baseline);
   return {
-    run: await withDisputes(stateDir, baseline.kind === "valid" ? await sort(baseline.baseline) : withoutBaseline(found, baseline), stage),
+    run: await withDisputes(stateDir, undisputed, stage),
     size: changeSize(change, stack),
     fingerprint: fingerprintOf(change),
+    found: { key, run: undisputed },
   };
 }

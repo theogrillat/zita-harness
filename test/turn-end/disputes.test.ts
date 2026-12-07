@@ -37,6 +37,12 @@ describe("the disputes file", () => {
     expect((await readDisputes(dir)).map((dispute) => dispute.reason)).toEqual(["the caller parses it, see load.ts"]);
   });
 
+  test("disputes made at once are all kept", async () => {
+    const dir = makeDir("zita-disputes-");
+    await Promise.all(Array.from({ length: 20 }, (_, index) => recordDispute(dir, { ...cast, file: `src/user-${String(index)}.ts`, title: "t", reason: "r" })));
+    expect(await readDisputes(dir)).toHaveLength(20);
+  });
+
   test("the ID comes from the problem, not the line or the reason", async () => {
     const dir = await disputed();
     expect(disputeId((await readDisputes(dir))[0]!)).toBe(disputeId({ ...cast, subjectHash: subjectKey(flaggedCode("  input  as User ")) }));

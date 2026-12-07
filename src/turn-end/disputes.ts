@@ -128,6 +128,25 @@ async function writeDisputes(dir: string, disputes: readonly Dispute[]): Promise
   await rename(temporary, join(dir, DISPUTES_FILE));
 }
 
+/** The last change of each folder's file still under way: the next one waits for it. */
+const changing = new Map<string, Promise<unknown>>();
+
+/**
+ * Runs `change` once every earlier change of `dir`'s file is over. A change
+ * reads the file and writes it whole, so two at once would each write over
+ * the other: an agent that disputes many findings in one step makes them at once.
+ */
+function oneAtATime<Result>(dir: string, change: () => Promise<Result>): Promise<Result> {
+  const before = changing.get(dir) ?? Promise.resolve();
+  const result = before.then(change, change);
+  const settled = result.catch(() => undefined);
+  changing.set(dir, settled);
+  void settled.then(() => {
+    if (changing.get(dir) === settled) changing.delete(dir);
+  });
+  return result;
+}
+
 /** The dispute of the same problem as `key`, or undefined. The latest wins, should an older file hold two. */
 export function disputeOf(disputes: readonly Dispute[], key: Identity): Dispute | undefined {
   return disputes.findLast((dispute) => sameKey(dispute, key));
@@ -137,9 +156,11 @@ export function disputeOf(disputes: readonly Dispute[], key: Identity): Dispute 
  * Writes one dispute as the agent makes it: open, in place of any earlier
  * dispute of the same problem, so each problem has one.
  */
-export async function recordDispute(dir: string, dispute: Omit<Dispute, "time" | "state" | "settledBy" | "settledAt" | "settledReason">, time = new Date()): Promise<void> {
-  const others = (await readDisputes(dir)).filter((known) => !sameKey(known, dispute));
-  await writeDisputes(dir, [...others, { time: time.toISOString(), ...dispute, state: "open" }]);
+export function recordDispute(dir: string, dispute: Omit<Dispute, "time" | "state" | "settledBy" | "settledAt" | "settledReason">, time = new Date()): Promise<void> {
+  return oneAtATime(dir, async () => {
+    const others = (await readDisputes(dir)).filter((known) => !sameKey(known, dispute));
+    await writeDisputes(dir, [...others, { time: time.toISOString(), ...dispute, state: "open" }]);
+  });
 }
 
 /**
@@ -157,12 +178,22 @@ export type SettleProblem = { kind: "unknown"; id: string } | { kind: "no-reason
  * overwrites a person's settlement or a dispute the agent made again. The
  * settlement also goes to the findings log, from `provenance`.
  */
-export async function settleDispute(
+export function settleDispute(
   dir: string,
   id: string,
   settlement: { verdict: Verdict; by: Settler; reason: string; openSince?: string },
   provenance: Provenance,
   time = new Date(),
+): Promise<{ settled: Dispute } | { problem: SettleProblem }> {
+  return oneAtATime(dir, () => settleNow(dir, id, settlement, provenance, time));
+}
+
+async function settleNow(
+  dir: string,
+  id: string,
+  settlement: { verdict: Verdict; by: Settler; reason: string; openSince?: string },
+  provenance: Provenance,
+  time: Date,
 ): Promise<{ settled: Dispute } | { problem: SettleProblem }> {
   const reason = settlement.reason.trim();
   if (reason === "") return { problem: { kind: "no-reason" } };
@@ -231,7 +262,11 @@ export function withDispute(finding: CheckFinding, dispute: Dispute, stage: Stag
  * the disputes whose check ran here and found nothing like them. A check that
  * failed to run, or did not run, drops nothing.
  */
-export async function withDisputes(dir: string, run: CheckRun, stage: Stage): Promise<CheckRun> {
+export function withDisputes(dir: string, run: CheckRun, stage: Stage): Promise<CheckRun> {
+  return oneAtATime(dir, () => withDisputesNow(dir, run, stage));
+}
+
+async function withDisputesNow(dir: string, run: CheckRun, stage: Stage): Promise<CheckRun> {
   const disputes = await readDisputes(dir);
   if (disputes.length === 0) return run;
   const findings = run.findings.map((finding) => {

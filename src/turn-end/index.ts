@@ -21,7 +21,8 @@ import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { showBaseRun, type BaseRunEvent } from "./base-run-progress.ts";
-import { checkChange } from "./check-change.ts";
+import { checkChange, type FoundBefore } from "./check-change.ts";
+import { CHECK_FAILED } from "./run.ts";
 import { keyOf, putToAgent } from "./disputes.ts";
 import { describeDispute, formatFinding, showFinding, type CheckFinding } from "./findings.ts";
 import { logRun, type RunOutcome } from "./log.ts";
@@ -150,9 +151,12 @@ function baseRunShown(ctx: ExtensionContext): (event: BaseRunEvent) => void {
 export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: DecisionDesk): void {
   /** The last run of this session: one send-back per change. */
   let last: TurnEndRun | null = null;
+  /** What the last run found, taken over by a run on the same change: a turn that changed no file runs no check again. */
+  let lastFound: FoundBefore | undefined;
 
   pi.on("session_start", () => {
     last = null;
+    lastFound = undefined;
   });
 
   pi.on("agent_before_settle", async (event: AgentBeforeSettleEvent, ctx) => {
@@ -165,7 +169,11 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
       court: setup.court(ctx),
       zoneSessions: setup.zoneSessions(),
       tellBaseRun: baseRunShown(ctx),
+      earlier: lastFound,
     });
+    // A run with a check that failed, or a question the judge has yet to be asked, is run again whole.
+    const whole = checked?.run.findings.every((finding) => !finding.message.startsWith(CHECK_FAILED)) === true && (checked.run.unjudged ?? []).length === 0;
+    lastFound = whole ? checked.found : undefined;
     if (checked === null) return undefined;
     const { size, fingerprint } = checked;
     // Every line this run logs, its settlements included, comes from the same place.
