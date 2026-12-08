@@ -13,7 +13,8 @@ import { DISPUTE_BRIEF, disputeJudgeModel } from "./judged/dispute-judge.ts";
 import { ONBOARDING_FILE } from "./onboarding.ts";
 import { refusalForCall, refusalMessage } from "./guard.ts";
 import { CLOSED_SECTION, closedList, closedNotice, closedRefusalForCall, closedRefusalMessage, closedWarning, describeClosed } from "./closed-paths.ts";
-import { hookSkipForCall, hookSkipMessage } from "./hook-guard.ts";
+import { hookSkipForCall, hookSkipMessage, runsGitPush } from "./hook-guard.ts";
+import { checkBeforePush } from "./push-check.ts";
 import { describeHooks, hooksWarning, readHooks } from "./hooks.ts";
 import { manifestWarning, readManifest } from "./manifest.ts";
 import { loadReviewers } from "./reviews/reviewers.ts";
@@ -31,7 +32,7 @@ import reviews, { type ReviewHandle } from "./reviews/index.ts";
 import { loadLint, lintWarning } from "./lint.ts";
 import { loadRules, rulesWarning } from "./rules.ts";
 import { buildSkills, findShadows, readApplied, servedFile, SKILLS } from "./skills.ts";
-import turnEnd from "./turn-end/index.ts";
+import turnEnd, { baseRunShown } from "./turn-end/index.ts";
 import { loadCodeChecks } from "./turn-end/code-checks.ts";
 import { nameRepo } from "./turn-end/provenance.ts";
 import { fileJudgements } from "./judged/judgements.ts";
@@ -166,6 +167,11 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
     // Opening `.zita/` for an alignment opens nothing else: the hooks stay closed.
     const skip = await hookSkipForCall(event.input, ctx.cwd);
     if (skip !== null) return { block: true, reason: hookSkipMessage(skip, ctx.cwd) };
+    // The push checks run before git connects to the remote, which the hook would hold open while they ran.
+    if (event.toolName === "bash" && runsGitPush(event.input)) {
+      const refusal = await checkBeforePush(ctx, baseRunShown(ctx));
+      if (refusal !== null) return { block: true, reason: refusal };
+    }
   });
 
   /** This session's zones: the repo default and the developer's override, in memory only. */
