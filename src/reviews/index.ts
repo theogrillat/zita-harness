@@ -500,6 +500,12 @@ export interface DecisionDesk {
    * the ones awaiting a decision, or null when the reviews are toggled off.
    */
   admitTurnEnd(findings: readonly OutsideFinding[]): string | null;
+  /**
+   * Whether the agent already decided, in this session, a finding that is the
+   * same problem: per edit or at an earlier turn end, matched by what makes
+   * findings the same problem at a gate (source, check, file, subject).
+   */
+  decided(origin: DisputeKey): boolean;
 }
 
 export default function pairProgrammer(
@@ -1919,6 +1925,16 @@ export default function pairProgrammer(
       // The turn-end message presents them; a wake must not send them again.
       for (const finding of awaiting) presented.add(finding.id);
       return awaiting.length === 0 ? null : describe(awaiting);
+    },
+    decided(origin) {
+      checkReset?.();
+      for (const [id, key] of disputeKeys) {
+        const same = key.source === origin.source && key.check === origin.check && key.file === origin.file && key.subjectHash === origin.subjectHash;
+        if (!same) continue;
+        const status = store.lookup(id)?.status;
+        if (status === "accepted" || status === "rejected" || status === "disputed") return true;
+      }
+      return false;
     },
     disputes: () => {
       checkReset?.();

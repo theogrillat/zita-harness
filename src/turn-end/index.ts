@@ -4,10 +4,12 @@
  * Before the run settles, zita reads the change (the working tree against
  * where the branch left the repo's default branch), runs every turn-end check
  * whose ID is `applied`, and records the run in the findings log. A blocking
- * finding sends the agent back once, with every finding of the run to decide
- * through the reviewers' decision step. When it stops again having changed
- * nothing, and no blocking finding is new, the turn ends and the findings go
- * to the developer.
+ * finding, or a non-blocking one the agent has not decided in this session,
+ * sends the agent back once, with every finding of the run it has not decided
+ * yet, through the reviewers' decision step: a blocking one is fixed or
+ * disputed, a non-blocking one accepted or rejected. When it stops again
+ * having changed nothing, and nothing that sends it back is new, the turn ends
+ * and the findings go to the developer.
  *
  * Only what the change made is put to the agent: the baseline takes the old
  * findings out of the run, and the developer is shown, never the agent, the
@@ -84,6 +86,13 @@ function toDecision(change: string, finding: CheckFinding): OutsideFinding {
     by: finding.by,
   };
 }
+
+/**
+ * The checks whose findings never send the agent back on their own: the
+ * change's size is found on every change, so it is put to the agent only
+ * beside a finding that sends it back.
+ */
+const RIDES_ALONG: ReadonlySet<string> = new Set(["CTX-1"]);
 
 /** The findings held from the agent by their dispute, as the developer is shown them: the open ones wait for a person, the waived ones are notes. */
 function describeHeld(held: readonly CheckFinding[]): string {
@@ -202,10 +211,13 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
     const blocking = forAgent.filter((finding) => finding.blocking);
     // A verdict the judge gave in this run is put to the agent once, though it does not block.
     const judged = forAgent.filter((finding) => !finding.blocking && finding.judged === "new");
+    // A non-blocking finding is put to the agent until it decides it, per edit or at an earlier turn end: its decision stands.
+    const undecided = forAgent.filter((finding) => !finding.blocking && finding.judged === undefined && !desk.decided(keyOf(finding)));
     // A verdict given before was already put to the agent: its decision stands, so it is not asked again.
-    const toDecide = forAgent.filter((finding) => finding.blocking || finding.judged !== "known");
-    // What sends the agent back: the blocking findings and the new verdicts. A run that only repeats them changed nothing.
-    const sendsBack = [...blocking, ...judged];
+    const toDecide = forAgent.filter((finding) => blocking.includes(finding) || judged.includes(finding) || undecided.includes(finding));
+    const asked = undecided.filter((finding) => !RIDES_ALONG.has(finding.check));
+    // What sends the agent back: the blocking findings, the new verdicts and the undecided findings. A run that only repeats them changed nothing.
+    const sendsBack = [...blocking, ...judged, ...asked];
     const now: TurnEndRun = { change: fingerprint, sendsBack: sendsBack.map(askedAs) };
     const repeat = isRepeat(last, now);
     last = now;
@@ -219,6 +231,7 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
     const found = [
       ...(blocking.length > 0 ? [`${String(blocking.length)} blocking problems`] : []),
       ...(judged.length > 0 ? [`${String(judged.length)} judged findings`] : []),
+      ...(asked.length > 0 ? [`${String(asked.length)} non-blocking findings`] : []),
     ].join(" and ");
     if (repeat) {
       await record("left-standing");
