@@ -18,12 +18,13 @@ import { liveSessions } from "./zone-records.ts";
 import { describeZonesOff, effectiveZones } from "./zones.ts";
 import { describeStatus, resolveStatus } from "./status.ts";
 import { describeBaseRunEvent, type BaseRunEvent } from "./turn-end/base-run-progress.ts";
-import { checkChange } from "./turn-end/check-change.ts";
+import { describeWhen, readPushRun, writePushRun } from "./push-run.ts";
+import { checkChange, reusable } from "./turn-end/check-change.ts";
 import { showFinding, type CheckFinding } from "./turn-end/findings.ts";
 import { logRun } from "./turn-end/log.ts";
 import { logProvenance } from "./turn-end/provenance.ts";
 import { describeNoBaseline, describeSorted } from "./turn-end/ratchet.ts";
-import type { Stage } from "./turn-end/run.ts";
+import type { CheckRun, Stage } from "./turn-end/run.ts";
 
 /** The stages a git hook runs, by the hook that runs them. */
 export const HOOK_STAGES = { "pre-commit": "commit", "pre-push": "push" } as const satisfies Record<string, Stage>;
@@ -48,8 +49,21 @@ function howToFix(stage: HookStage): string[] {
   ];
 }
 
-/** Runs the checks of `stage` for the `.zita/` found from `dir`. Returns the exit code. */
-export async function checkStage(stage: HookStage, dir: string, { out, err }: Output): Promise<number> {
+/** Whether a push run may be kept for the next push: one that ran whole, and whose run on the base commit failed nowhere, so the next push does not keep that failure. */
+function keepable(run: CheckRun): boolean {
+  return reusable(run) && (run.baseline?.kind !== "sorted" || run.baseline.baseRunFailed.length === 0);
+}
+
+/**
+ * Runs the checks of `stage` for the `.zita/` found from `dir`. Returns the
+ * exit code. A run on a copy of the base commit tells `tellBaseRun` what it
+ * does; by default it is said on stderr.
+ *
+ * A push takes over the last push run of the checkout when the change, the
+ * checks, the repo's `.zita/` and zita's version are the same, whatever the
+ * base commit: it runs no check, says so, and reads only the disputes anew.
+ */
+export async function checkStage(stage: HookStage, dir: string, { out, err }: Output, tellBaseRun?: (event: BaseRunEvent) => void): Promise<number> {
   // The hook names the folder that held `.zita/` when it was installed; a checkout without it has nothing to check.
   if (!existsSync(dir)) return 0;
   const status = await resolveStatus(dir);
@@ -62,13 +76,18 @@ export async function checkStage(stage: HookStage, dir: string, { out, err }: Ou
   const zonesOff = describeZonesOff(effectiveZones((await readManifest(status.zitaDir)).zonesOff, zoneSessions));
   if (zonesOff.length > 0) out([`zita: ${plural(zonesOff.length, "zone")} off at this ${stage}; their checks do not run:`, ...zonesOff].join("\n"));
   // A run on a copy of the base commit says what it does on stderr, as `zita baseline` does.
-  const tellBaseRun = (event: BaseRunEvent) => {
+  const onStderr = (event: BaseRunEvent) => {
     const line = describeBaseRunEvent("zita check", event);
     if (line !== null) err(line);
   };
-  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir, zoneSessions, tellBaseRun });
+  const earlier = stage === "push" ? await readPushRun(stateDir) : null;
+  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir, zoneSessions, tellBaseRun: tellBaseRun ?? onStderr, earlier: earlier?.found });
   if (checked === null) return 0;
-  const { run, size } = checked;
+  const { run, size, found } = checked;
+  if (earlier !== null && found?.key === earlier.found.key) err(`zita: ${stage} checks reused from ${describeWhen(earlier.at)} (same change, checks unchanged)`);
+  else if (stage === "push" && found !== undefined && keepable(run))
+    // Not kept, the next push runs the checks again: a failed write never stops this one.
+    await writePushRun(stateDir, { at: new Date(), found }).catch(() => undefined);
   const provenance = await logProvenance(status.gitRoot, stateDir);
   // A check that cannot run here is said, never silently skipped.
   if (run.unavailable.length > 0)
