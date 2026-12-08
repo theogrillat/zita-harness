@@ -66,13 +66,21 @@ export const flakyTestsCheck: TurnEndCheck = {
   },
   async run(repo, layout, tools) {
     const { reran } = byRelated(tools);
-    return oneAtATime(tools, () =>
+    return oneAtATime(tools, "TST-21", () =>
       withScratchTree(tools, async (tree) => {
         const runs: TestCase[][] = [];
         for (let index = 1; index <= tools.thresholds["flaky-test-reruns"]; index += 1) {
           const cases: TestCase[] = [];
           for (const project of reran) {
-            const run = await runProject(project, tools, { base: tree.base, stage: "push", repo, layout, shuffle: true, coverage: false });
+            const run = await runProject(project, tools, {
+              base: tree.base,
+              stage: "push",
+              repo,
+              layout,
+              shuffle: true,
+              coverage: false,
+              step: `the test command of ${project.name}, TST-21 rerun ${String(index)}`,
+            });
             if (run !== null) cases.push(...run.cases);
           }
           runs.push(cases);

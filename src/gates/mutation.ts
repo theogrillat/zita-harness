@@ -175,7 +175,7 @@ async function plantBugs(tools: Toolbox, targets: readonly string[]): Promise<Mu
         fileLogLevel: "off",
       }),
     );
-    const run = await tools.exec(process.execPath, [stryker, "run", configFile], tree.base);
+    const run = await tools.progress.step(`stryker, on ${String(targets.length)} file${targets.length === 1 ? "" : "s"}`, () => tools.exec(process.execPath, [stryker, "run", configFile], tree.base));
     if (run.error !== undefined) throw new Error(`stryker did not start: ${run.error}`);
     try {
       return relativePaths(await readReportFile("stryker", reportFile, ReportSchema, run.stderr || run.stdout), tree.base);
@@ -200,7 +200,7 @@ function mutation(repo: Repo, tools: Toolbox): Promise<MutationRun | null> {
     const targets = mutationTargets(code, repo);
     if (targets.length === 0) return null;
     const paths = targets.map((file) => code.pathOf(file));
-    const report = await oneAtATime(tools, () => plantBugs(tools, paths));
+    const report = await oneAtATime(tools, "TST-7 and DES-1", () => plantBugs(tools, paths));
     return { code, targets, report };
   });
 }

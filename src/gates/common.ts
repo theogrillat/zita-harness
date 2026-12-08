@@ -27,11 +27,14 @@ const queues = new WeakMap<Toolbox, Promise<unknown>>();
 /**
  * Runs `job` once the slow gates queued before it on this run have ended.
  * Each one plants bugs or reruns the tests: side by side, they would slow
- * each other down, and a test that depends on time would flake.
+ * each other down, and a test that depends on time would flake. `name` is
+ * the job's step: it starts when the job's turn comes, so the time before is
+ * the time it waited.
  */
-export function oneAtATime<T>(tools: Toolbox, job: () => Promise<T>): Promise<T> {
+export function oneAtATime<T>(tools: Toolbox, name: string, job: () => Promise<T>): Promise<T> {
   const previous = queues.get(tools) ?? Promise.resolve();
-  const next = previous.then(job, job);
+  const turn = () => tools.progress.step(`${name}, its turn in the gate queue`, job);
+  const next = previous.then(turn, turn);
   queues.set(
     tools,
     next.catch(() => undefined),
@@ -49,7 +52,9 @@ export async function runVitestIn(tree: ScratchTree, tools: Toolbox, args: reado
   const vitest = await locateInRepo("vitest", tree.base, tree.root);
   if (vitest === null) throw new Error("the copy of the tree has no vitest");
   const resultsFile = join(tools.scratch, `${name}.junit.xml`);
-  const run = await tools.exec(vitest, [...args, "--passWithNoTests", "--reporter=junit", `--outputFile.junit=${resultsFile}`], tree.base);
+  const run = await tools.progress.step(`vitest, ${name}`, () =>
+    tools.exec(vitest, [...args, "--passWithNoTests", "--reporter=junit", `--outputFile.junit=${resultsFile}`], tree.base),
+  );
   return readJUnit("vitest", await readWritten(resultsFile, "vitest", "JUnit XML", run), files, tree.base);
 }
 

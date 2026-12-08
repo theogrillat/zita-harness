@@ -28,6 +28,7 @@ import { MAX_RULE_FINDINGS } from "../rules.ts";
 import { readThresholds } from "../thresholds.ts";
 import type { TypeCheck } from "../type-check.ts";
 import { effectiveZones, runnable, type ZoneSession } from "../zones.ts";
+import { SILENT, type Progress } from "../progress.ts";
 
 /**
  * How long the tools get to start their processes before the code scans take
@@ -171,6 +172,8 @@ export interface StageContext {
    * disputes, which the agent may have made since, are read anew.
    */
   earlier?: FoundBefore | undefined;
+  /** Told of each step while the checks run, with how long it took: `zita check <stage> --timings`. Silent by default. */
+  progress?: Progress | undefined;
 }
 
 /**
@@ -257,6 +260,7 @@ function merge(first: CheckRun, ...others: CheckRun[]): CheckRun {
  */
 export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage, context: StageContext): Promise<CheckedChange | null> {
   const { stateDir, types } = context;
+  const progress = context.progress ?? SILENT;
   const loadCode = once(context.loadCode ?? loadFromDisk);
   // The judged checks run at turn end only, and only with a judge.
   const court = stage === "turn-end" ? context.court : undefined;
@@ -280,7 +284,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   ];
   if (ids.length === 0) return null;
 
-  const whole = readChange(gitRoot, roles.base, ids);
+  const whole = await progress.step("reading the change", async () => readChange(gitRoot, roles.base, ids));
   if (!("read" in whole)) return { run: whole, size: { files: 0, lines: 0 }, fingerprint: "unread" };
   if (whole.changedFiles.length === 0) return null;
   const change = withoutUnread(whole, roles);
@@ -301,10 +305,12 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   if (onlyUnread && !readsUnread.some((check) => applied.has(check.id))) return null;
   const limits = thresholds.values;
   const stack = await readStack(zitaDir, roles);
-  const where = { base: roles.base, gitRoot, roles, applied, stack, stage, stateDir, settings, thresholds: limits };
+  const where = { base: roles.base, gitRoot, roles, applied, stack, stage, stateDir, settings, thresholds: limits, progress };
   // A change to unread files alone runs only the checks that still read them.
   const others = onlyUnread ? [] : checks.filter((check) => !READS_UNREAD.has(check.id));
-  const toolsRun = withToolbox(where, async (toolbox) => merge(await runChecks(change, toolbox, others), await runChecks(whole, toolbox, readsUnread)));
+  const toolsRun = progress.step("the git, tool and gate checks", () =>
+    withToolbox(where, async (toolbox) => merge(await runChecks(change, toolbox, others), await runChecks(whole, toolbox, readsUnread))),
+  );
   // The code scans, the judged checks and the code checks read no unread file:
   // a change to unread files alone gives them nothing to read.
   let run: CheckRun;
@@ -313,15 +319,16 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
     // The code scans keep this thread busy for seconds and need nothing the
     // tools find: the tools start their processes first, then both run at once.
     await Promise.race([toolsRun.then(noop, noop), delay(TOOLS_HEAD_START_MS)]);
-    const scans = runCodeScans(change, roles, applied, settings, failedFinding, loadCode, limits);
+    const scans = await progress.step("the code scans", async () => runCodeScans(change, roles, applied, settings, failedFinding, loadCode, limits));
     const tools = await toolsRun;
-    const judging = court === undefined ? [] : [await runJudgedChecks(change, roles, applied, settings, court, failedFinding, loadCode, limits)];
+    const judging =
+      court === undefined ? [] : [await progress.step("the judged checks", () => runJudgedChecks(change, roles, applied, settings, court, failedFinding, loadCode, limits))];
     run = merge(
       tools,
       { ran: scans.ran, roleNotMapped: scans.roleNotMapped, unavailable: [], findings: scans.findings, notTypeScript: scans.notTypeScript, ...(scans.notReadInPython === undefined ? {} : { notReadInPython: scans.notReadInPython }) },
       ...judging,
       // With a baseline every finding is read, and the limit per file applies to what the baseline leaves.
-      await runCodeChecks(change, roles, code, types, baseline.kind === "valid" ? Number.POSITIVE_INFINITY : MAX_RULE_FINDINGS),
+      await runCodeChecks(change, roles, code, types, baseline.kind === "valid" ? Number.POSITIVE_INFINITY : MAX_RULE_FINDINGS, progress),
     );
   }
   const found = withOverrides(withoutUnreadFindings(run, roles), manifest.overrides);
@@ -332,7 +339,8 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
     const sorted = await sortByBaseline(found, { baseline: held, fingerprint, repo: change, atBase });
     return { ...sorted, findings: capped(sorted.findings) };
   };
-  const undisputed = baseline.kind === "valid" ? await sort(baseline.baseline) : withoutBaseline(found, baseline);
+  const undisputed =
+    baseline.kind === "valid" ? await progress.step("sorting by the baseline, with the run on the base commit", () => sort(baseline.baseline)) : withoutBaseline(found, baseline);
   return {
     run: await withDisputes(stateDir, undisputed, stage),
     size: changeSize(change, stack),
