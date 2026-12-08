@@ -81,9 +81,11 @@ import type { TypedProject } from "../stack.ts";
 import { isCheckId } from "../checks.ts";
 import {
   disputeOf,
+  KeySchema,
   putToAgent,
   readDisputes,
   recordDispute,
+  sameKey,
   type DisputeKey,
   type DisputeState,
 } from "../turn-end/disputes.ts";
@@ -260,6 +262,21 @@ export function leadingCheck(title: string, covers: (id: string) => boolean): st
 
 /** Where a decided finding came from, as the findings log keeps it. */
 type DecisionOrigin = Pick<LoggedDecision, "stage" | "check" | "source" | "by">;
+
+/**
+ * The session entry that keeps what makes a finding the same problem at a
+ * gate, so a reload or a resume still knows which problems the agent decided.
+ */
+const FINDING_KEY_ENTRY = "zita-finding-key";
+const KeptKeySchema = z.object({
+  id: z.string(),
+  key: KeySchema,
+  /** Where the finding was raised: a turn-end one also keeps where it came from, for the findings log. */
+  stage: z.enum(["edit", "turn-end"]),
+  by: z.string().optional(),
+});
+type KeptKey = z.infer<typeof KeptKeySchema>;
+const KeptKeyEntrySchema = z.object({ type: z.literal("custom"), customType: z.literal(FINDING_KEY_ENTRY), data: KeptKeySchema });
 
 /**
  * A per-edit finding's origin from the checker that raised it. A reviewer's
@@ -492,14 +509,20 @@ export interface OutsideFinding {
   by?: string | undefined;
 }
 
+/**
+ * What became of turn-end findings handed to the decision step: the reviews
+ * are toggled off; none of them awaits a decision; or the message that
+ * presents those that do.
+ */
+export type TurnEndAdmission = { kind: "off" } | { kind: "decided" } | { kind: "awaiting"; message: string };
+
 /** How the turn-end checks hand their findings to the reviewers' decision step. */
 export interface DecisionDesk {
   /**
    * Adds the turn-end findings and marks them delivered, so every other tool
-   * call is refused until each is decided. Returns the message that presents
-   * the ones awaiting a decision, or null when the reviews are toggled off.
+   * call is refused until each is decided.
    */
-  admitTurnEnd(findings: readonly OutsideFinding[]): string | null;
+  admitTurnEnd(findings: readonly OutsideFinding[]): TurnEndAdmission;
   /**
    * Whether the agent already decided, in this session, a finding that is the
    * same problem: per edit or at an earlier turn end, matched by what makes
@@ -660,6 +683,23 @@ export default function pairProgrammer(
   const disputeKeys = new Map<string, DisputeKey>();
   /** Where each turn-end finding came from, for the findings log. */
   const turnEndOrigins = new Map<string, DecisionOrigin>();
+
+  function keepKey(kept: KeptKey): void {
+    disputeKeys.set(kept.id, kept.key);
+    if (kept.stage === "turn-end")
+      turnEndOrigins.set(kept.id, {
+        stage: "turn-end",
+        source: kept.key.source,
+        check: kept.key.check,
+        ...(kept.by === undefined ? {} : { by: kept.by }),
+      });
+  }
+
+  /** Keeps a finding's key, and writes it to the session the first time, so it outlives a reload. */
+  function rememberKey(kept: KeptKey): void {
+    if (!disputeKeys.has(kept.id)) pi.appendEntry(FINDING_KEY_ENTRY, kept);
+    keepKey(kept);
+  }
   let wakeTimer: NodeJS.Timeout | undefined;
   let wakePending = false;
   const controllers = new Map<AbortController, string>();
@@ -1197,7 +1237,7 @@ export default function pairProgrammer(
     const admitted = new Set(result.ids);
     for (const { finding } of judged.filter(({ finding }) => admitted.has(findingId(scope, finding)))) {
       const key = keyOfJob(job, finding.quote);
-      if (key !== null) disputeKeys.set(findingId(scope, finding), key);
+      if (key !== null) rememberKey({ id: findingId(scope, finding), key, stage: "edit" });
     }
     if (result.outcome === "added") {
       feed.attach(job.id, result.ids);
@@ -1495,6 +1535,10 @@ export default function pairProgrammer(
         }),
     );
     store = new ReviewStore(appendReviewEntry, ctx.sessionManager.getBranch());
+    for (const entry of ctx.sessionManager.getBranch()) {
+      const kept = KeptKeyEntrySchema.safeParse(entry);
+      if (kept.success) keepKey(kept.data.data);
+    }
     cardDecisions = decisionsIn(ctx.sessionManager.getBranch());
     admission = new FindingAdmission(store);
     showState(ctx);
@@ -1904,15 +1948,9 @@ export default function pairProgrammer(
   return {
     admitTurnEnd(findings) {
       checkReset?.();
-      if (!store.enabled) return null;
+      if (!store.enabled) return { kind: "off" };
       for (const { blocking, origin, by, ...finding } of findings) {
-        disputeKeys.set(finding.id, origin);
-        turnEndOrigins.set(finding.id, {
-          stage: "turn-end",
-          source: origin.source,
-          check: origin.check,
-          ...(by === undefined ? {} : { by }),
-        });
+        rememberKey({ id: finding.id, key: origin, stage: "turn-end", ...(by === undefined ? {} : { by }) });
         store.add({
           ...finding,
           reviewer: TURN_END_REVIEWER,
@@ -1924,13 +1962,12 @@ export default function pairProgrammer(
       const awaiting = holding().filter((finding) => ids.has(finding.id));
       // The turn-end message presents them; a wake must not send them again.
       for (const finding of awaiting) presented.add(finding.id);
-      return awaiting.length === 0 ? null : describe(awaiting);
+      return awaiting.length === 0 ? { kind: "decided" } : { kind: "awaiting", message: describe(awaiting) };
     },
     decided(origin) {
       checkReset?.();
       for (const [id, key] of disputeKeys) {
-        const same = key.source === origin.source && key.check === origin.check && key.file === origin.file && key.subjectHash === origin.subjectHash;
-        if (!same) continue;
+        if (key.source !== origin.source || !sameKey(key, origin)) continue;
         const status = store.lookup(id)?.status;
         if (status === "accepted" || status === "rejected" || status === "disputed") return true;
       }

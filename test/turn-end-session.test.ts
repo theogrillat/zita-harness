@@ -633,6 +633,30 @@ describe("checks when a turn ends", () => {
       expect.objectContaining({ stage: "turn-end", check: "TST-9", blocking: false, decision: "accept", reason: "I will add the test", file: "src/clock.ts" }),
       expect.objectContaining({ stage: "turn-end", check: "CTX-1", blocking: false, decision: "reject", reason: "one line" }),
     ]);
+
+    // A reload keeps the decisions: the same change ends the turn, and nothing says the reviews are off.
+    await pi.emit("session_start", { type: "session_start", reason: "reload" });
+    expect(await pi.stop()).toBeUndefined();
+    expect(pi.notifications.map((note) => note.message).join("\n")).not.toContain("reviews are off");
+    // What is decided is kept for the session: a new session asks once more.
+    const next = session(root);
+    await next.emit("session_start", { type: "session_start", reason: "startup" });
+    expect((await next.stop())?.continue).toBe(true);
+  });
+
+  test("with the reviews toggled off, a stop that changed nothing does not say the agent was sent back", async () => {
+    const root = repoWithZita();
+    writeAllApplied(root);
+    commitAll(root);
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    await pi.command("toggle");
+    write(root, "src/clock.ts", "export function tick() {}\n");
+
+    expect(await pi.stop()).toBeUndefined();
+    expect(await pi.stop()).toBeUndefined();
+    expect(pi.notifications.at(-1)!.message).toContain("The reviews are off, so the agent was not sent back");
+    expect(runs(root).map((run) => run.outcome)).toEqual(["recorded", "recorded"]);
   });
 
   test("an agent that stops again without deciding is not sent back a second time: the turn ends and the developer sees what is left", async () => {
