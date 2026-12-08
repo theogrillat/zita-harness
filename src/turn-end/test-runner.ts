@@ -136,7 +136,7 @@ function changedUnder(project: TestProject, repo: Repo, layout: Layout): string[
 export async function runProject(
   project: TestProject,
   tools: Toolbox,
-  options: { base: string; stage: Stage; repo: Repo; layout: Layout; shuffle: boolean; coverage: boolean },
+  options: { base: string; stage: Stage; repo: Repo; layout: Layout; shuffle: boolean; coverage: boolean; step?: string },
 ): Promise<ProjectRun | null> {
   const args = commandAt(project.tests, options.stage);
   if (args === null) return null;
@@ -161,7 +161,7 @@ export async function runProject(
     ...(options.shuffle ? (project.tests.shuffle ?? []) : []),
   ];
   const command = `the test command of ${project.name}`;
-  const run = await tools.progress.step(command, async () => {
+  const run = await tools.progress.step(options.step ?? command, async () => {
     const ran = await tools.exec(program.path, filled, cwd, timeLimitMs(tools.thresholds, TEST_LIMIT));
     // A run that passed its limit was stopped: its reports say nothing, and its checks did not run.
     if (ran.timedOut === true) throw new Error(passedTimeLimit(`${command} (${args.join(" ")})`, TEST_LIMIT, tools.thresholds));

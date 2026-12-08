@@ -210,6 +210,28 @@ describe("zita check with a baseline", () => {
     expect(zita(root, "check", "commit")).toMatchObject({ code: 0, stdout: "" });
   });
 
+  test("with --timings, the run on the base commit's lines, its phases and its end are stamped, inside the sort by the baseline", () => {
+    const root = recordedRepo();
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
+    commitAll(root, "a teammate's cast");
+    git(root, "checkout", "-q", "-b", "work");
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const c = 1;\n`);
+
+    const result = zita(root, "check", "commit", "--timings");
+
+    const said = result.stderr.split("\n").map((line) => line.replace(/^zita timings \+\d+\.\d s: /, ""));
+    const at = (text: string) => {
+      const index = said.findIndex((line) => line.startsWith(text));
+      expect(index, text).toBeGreaterThanOrEqual(0);
+      return index;
+    };
+    expect(at("started sorting by the baseline, with the run on the base commit")).toBeLessThan(at("zita check: first check of base"));
+    expect(at("zita check: first check of base")).toBeLessThan(at("zita check: the run on the base commit begins the copy of the base commit"));
+    expect(at("zita check: the run on the base commit begins the copy of the base commit")).toBeLessThan(at("zita check: started the rules"));
+    expect(at("zita check: the run on the base commit, or the wait for it, ended")).toBeLessThan(at("finished sorting by the baseline"));
+    expect(result.code).toBe(0);
+  });
+
   test("while a live process holds the lock of that run, the command waits, says so on stderr, and runs it once the lock is free", async () => {
     const root = recordedRepo();
     write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
