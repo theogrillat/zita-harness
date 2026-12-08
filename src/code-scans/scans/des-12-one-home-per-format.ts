@@ -72,7 +72,6 @@ function zoneKey(layout: Layout, path: string): string {
 export const oneHomePerFormatScan: CodeScan = {
   id: "DES-12",
   roles: [],
-  blocking: true,
   run(code, repo, limits) {
     const scope = scopeOf("DES-12", code, repo);
     const keyLikeText = keyLike(limits["format-literal-length-min"]);
@@ -90,7 +89,6 @@ export const oneHomePerFormatScan: CodeScan = {
         ? []
         : [
             findingAt(code, reported, {
-              blocking: true,
               message: `"${text}" is also written out in ${code.pathOf(elsewhere)}:${String(elsewhere.getStartLineNumber())}. A key or format has one home: export it once, from the wire types when both sides of the wire use it, and import it here`,
               fix: "deep-modules › Pull complexity down",
             }),

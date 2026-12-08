@@ -18,7 +18,7 @@ describe("running the checks", () => {
     const run = await runChecks(repo, fakeTools({ roles: pigenMap(), applied: ["DES-20", "FEA-3"] }));
 
     expect(run.ran).toEqual(["DES-20", "FEA-3"]);
-    expect(run.findings).toMatchObject([{ check: "DES-20", blocking: true, file: "apps/web/src/common/utils.ts" }]);
+    expect(run.findings).toMatchObject([{ check: "DES-20", file: "apps/web/src/common/utils.ts" }]);
   });
 
   test("leaves off a check that needs a role no project maps", async () => {

@@ -263,7 +263,7 @@ describe("running the code scans", () => {
 describe("/zita status for the code scans", () => {
   test("shows each code scan and says which applied checks a project with no language turns off, naming the setting", async () => {
     const { root } = await threeProjects();
-    write(root, ".zita/checks.json", JSON.stringify({ checks: { "DAT-1": { status: "applied" }, "DES-3": { status: "applied", blocking: false }, "TST-13": { status: "applied" } } }));
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "DAT-1": { status: "applied" }, "DES-3": { status: "applied", blocking: true }, "TST-13": { status: "applied" } } }));
     // No reviewer: the row shows what the code scans do.
     const { commands } = loadExtension(zitaWith({ reviewers: [] }));
     const ctx = makeContext(root);
@@ -273,7 +273,7 @@ describe("/zita status for the code scans", () => {
 
     const skipped = "off in py: not set in .zita/stack.json: projects.py.language";
     expect(row("DAT-1")).toBe(`code scan (does not block; ${skipped})`);
-    expect(row("DES-3")).toBe(`code scan (does not block; ${skipped})`);
+    expect(row("DES-3")).toBe(`code scan (blocks; ${skipped})`);
     expect(row("TST-13")).toBe(`code scan (does not block; ${skipped})`);
     expect(row("SIM-8")).toBe("off");
     expect(text).toContain(
@@ -297,7 +297,7 @@ describe("/zita status for the code scans", () => {
     const partly = await status();
     expect(partly.row("DAT-1")).toBe("code scan (does not block; off in pkg: not set in .zita/stack.json: projects.pkg.typeConfig; off in py: not read in Python yet)");
     // The Python project names no type command: the type check is off there, and the row says which setting to write.
-    expect(partly.row("BLD-1")).toBe("type check (blocks; off in py: not set in .zita/stack.json: projects.py.types)");
+    expect(partly.row("BLD-1")).toBe("type check (does not block; off in py: not set in .zita/stack.json: projects.py.types)");
     expect(partly.text).toContain(
       "Not read as TypeScript: pkg. not set in .zita/stack.json: projects.pkg.typeConfig (run the stack stage of /zita align-harness). The type check and the code scans skip it, so these applied checks are off there: BLD-1, DAT-1.",
     );

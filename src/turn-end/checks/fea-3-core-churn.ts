@@ -12,7 +12,6 @@ export const coreChurnCheck: GitCheck = {
     const lines = shared.reduce((sum, file) => sum + file.added + file.deleted, 0);
     return [
       {
-        blocking: false,
         subject: measured("core and platform lines", lines),
         message: `this feature change also changed ${String(lines)} core or platform lines: ${shared.map((file) => file.path).join(", ")}`,
         fix: "feature-slices › Shared on the third use",

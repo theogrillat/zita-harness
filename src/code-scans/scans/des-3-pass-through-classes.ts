@@ -16,7 +16,6 @@ function onlyForwards(method: MethodDeclaration): boolean {
 export const passThroughClassesScan: CodeScan = {
   id: "DES-3",
   roles: [],
-  blocking: true,
   run(code, repo, limits) {
     const scope = scopeOf("DES-3", code, repo);
     return productionFiles(code)
@@ -29,7 +28,6 @@ export const passThroughClassesScan: CodeScan = {
         return methods.length > 1 && forwarding.length / methods.length >= limits["forwarding-methods-share-min"]
           ? [
               findingAt(code, classDeclaration, {
-                blocking: true,
                 message: `${String(forwarding.length)} of this class's ${String(methods.length)} methods only forward to a field (${forwarding.map((method) => method.getName()).join(", ")}). It adds a layer and hides nothing: let callers use the field's owner, or move real behaviour in`,
                 fix: "deep-modules › Depth",
               }),

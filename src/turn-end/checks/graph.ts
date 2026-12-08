@@ -139,7 +139,7 @@ function reachableFrom(graph: Graph, from: string): Set<string> {
 
 /** A wall a finding reports: what was imported, why it may not be, and where to read how to fix it. */
 function wall(file: string, to: string, message: string, fix: string): Found {
-  return { blocking: true, subject: named(file, to), message: `imports ${to}: ${message}`, file, fix };
+  return { subject: named(file, to), message: `imports ${to}: ${message}`, file, fix };
 }
 
 /** FEA-1: a feature is reached only through the registries, and never from another feature. */
@@ -212,7 +212,7 @@ function couldLiveInAFeature(path: string, layout: Layout): boolean {
   return layout.plays(path, "platform") && not(layout, path, "test", "adapter", "ui-kit", "wire-types");
 }
 
-/** FEA-7: platform modules whose only consumer is one feature. Reported, never blocking. */
+/** FEA-7: platform modules whose only consumer is one feature. */
 export function sharedTooEarly(graph: Graph, layout: Layout): Found[] {
   return graph.modules
     .map((module) => module.source)
@@ -226,7 +226,6 @@ export function sharedTooEarly(graph: Graph, layout: Layout): Found[] {
       return consumers.length > 0 && features.size === 1 && only !== undefined && only !== null
         ? [
             {
-              blocking: false,
               subject: named(path, only),
               message: `only feature "${only}" uses this platform module. Code is shared on its third use; until then it lives in the feature`,
               file: path,

@@ -16,7 +16,6 @@ export const knownRolesCheck: GitCheck = {
         return placement.project !== null && placement.roles.size === 0;
       })
       .map((file) => ({
-        blocking: true,
         subject: named(basename(file)),
         message: "this file plays no role in its project. Name it and place it by what it is, so its path says which rules apply",
         file,

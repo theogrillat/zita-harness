@@ -1,7 +1,7 @@
 /**
  * Check seam: each push gate's own logic on fake code, fake history and a fake
- * repo placed through pigen's role map. These are pigen's gate tests; an
- * error there is a blocking finding here, and a report a non-blocking one.
+ * repo placed through pigen's role map. These are pigen's gate tests: an
+ * error there is a finding here, and a report one too.
  * The parts that run tools (Stryker, vitest, tsc) on a copy of the tree are
  * driven through the command seam in `test/push-gates-command.test.ts`.
  */
@@ -67,12 +67,11 @@ describe("TST-7 would a bug make a test fail", () => {
     location: { start: { line, column: 1 } },
   });
 
-  test("blocks when too few of the bugs planted in the new lines are caught", () => {
+  test("reports the bugs planted in the new lines no test notices, when too few are caught", () => {
     const report = { files: { [FILE]: { mutants: [mutant(2, "Killed"), mutant(3, "Survived"), mutant(4, "NoCoverage", "false"), mutant(9, "Survived")] } } };
 
     expect(missedBugs(report, new Map([[FILE, new Set([2, 3, 4])]]), MIN_SCORE)).toEqual([
       {
-        blocking: true,
         subject: measured(FILE, 2),
         file: FILE,
         message:
@@ -82,10 +81,10 @@ describe("TST-7 would a bug make a test fail", () => {
     ]);
   });
 
-  test("only reports when most of them are caught", () => {
+  test("when most of them are caught, the finding is minor: it never blocks", () => {
     const report = { files: { [FILE]: { mutants: [1, 2, 3, 4].map((line) => mutant(line, "Killed")).concat(mutant(5, "Survived")) } } };
 
-    expect(missedBugs(report, new Map([[FILE, new Set([1, 2, 3, 4, 5])]]), MIN_SCORE)).toMatchObject([{ blocking: false }]);
+    expect(missedBugs(report, new Map([[FILE, new Set([1, 2, 3, 4, 5])]]), MIN_SCORE)).toMatchObject([{ minor: true }]);
   });
 
   test("says nothing when every planted bug is caught, or the missed ones sit in old lines", () => {
@@ -150,7 +149,7 @@ describe("DES-1 lots of work, small interface", () => {
     const report = { files: { [FILE]: { mutants: [mutant(1, "Killed"), mutant(2, "Killed"), mutant(3, "Timeout"), mutant(4, "Survived")] } } };
 
     expect(depths(report, new Map([[FILE, 2]]))).toEqual([
-      { blocking: false, subject: measured(FILE, 1.5), file: FILE, message: "depth 1.5: tests catch 3 planted bugs through an interface that costs 2", fix: "deep-modules › Depth" },
+      { subject: measured(FILE, 1.5), file: FILE, message: "depth 1.5: tests catch 3 planted bugs through an interface that costs 2", fix: "deep-modules › Depth" },
     ]);
   });
 });
@@ -257,7 +256,7 @@ describe("TST-21 no flaky tests", () => {
       [outcome("clock ticks", "passed"), outcome("clock stops", "passed")],
     ];
 
-    expect(flakyTests(runs)).toMatchObject([{ blocking: true, file: FILE, message: /^this test passed 2 times and failed 1 times on the same code: clock ticks/ }]);
+    expect(flakyTests(runs)).toMatchObject([{ file: FILE, message: /^this test passed 2 times and failed 1 times on the same code: clock ticks/ }]);
   });
 
   test("says nothing about a test that always fails: that is a failure, not a flake", () => {
@@ -282,7 +281,6 @@ describe("FEA-5 hidden coupling", () => {
     expect(findings).toMatchObject([
       {
         check: "FEA-5",
-        blocking: false,
         file: PRICES,
         message: /^4 of the 5 commits that changed this file also changed apps\/web\/src\/common\/labels.ts, which this change leaves alone/,
       },
@@ -330,7 +328,7 @@ describe("DES-15 one reason to change", () => {
     );
 
     expect(findings).toMatchObject([
-      { check: "DES-15", blocking: false, file: SHARED, message: /^3 commits changed this file, alongside 3 different features \(chat, files, health\)/ },
+      { check: "DES-15", file: SHARED, message: /^3 commits changed this file, alongside 3 different features \(chat, files, health\)/ },
     ]);
   });
 
@@ -361,13 +359,13 @@ describe("DES-15 one reason to change", () => {
 });
 
 describe("a repo's threshold overrides at the gates", () => {
-  test("TST-7 blocks by the share of caught bugs the repo asks for", () => {
+  test("TST-7 is minor above the share of caught bugs the repo asks for", () => {
     const FILE = "apps/server/src/common/limits.ts";
     const at = (line: number, status: string) => ({ mutatorName: "EqualityOperator", replacement: ">=", status, location: { start: { line, column: 1 } } });
     const report = { files: { [FILE]: { mutants: [at(1, "Killed"), at(2, "Killed"), at(3, "Killed"), at(4, "Survived")] } } };
     const added = new Map([[FILE, new Set([1, 2, 3, 4])]]);
-    expect(missedBugs(report, added, MIN_SCORE)).toMatchObject([{ blocking: true, message: /\(75% caught, 80% needed\)/ }]);
-    expect(missedBugs(report, added, 0.7)).toMatchObject([{ blocking: false, message: /\(75% caught, 70% needed\)/ }]);
+    expect(missedBugs(report, added, MIN_SCORE)).toMatchObject([{ message: /\(75% caught, 80% needed\)/ }]);
+    expect(missedBugs(report, added, 0.7)).toMatchObject([{ minor: true, message: /\(75% caught, 70% needed\)/ }]);
   });
 
   test("DES-22 reads a file as hot from the changes the repo asks for", () => {
@@ -394,7 +392,7 @@ describe("DES-22 hotspots", () => {
     const findings = runGate(hotspotsGate, fakeHistory({ commits: FIVE_CHANGES }), fakeCode(files), fakeRepo({ base: { ...files, [HOT]: BRANCHY }, head: files }));
 
     expect(findings).toMatchObject([
-      { check: "DES-22", blocking: false, file: HOT, message: /^hotspot #1: changed 5 times, complexity 4, and this change makes it 1 lines longer/ },
+      { check: "DES-22", file: HOT, message: /^hotspot #1: changed 5 times, complexity 4, and this change makes it 1 lines longer/ },
     ]);
   });
 
@@ -425,7 +423,7 @@ describe("DES-23 core code redone soon after", () => {
     );
 
     expect(findings).toMatchObject([
-      { check: "DES-23", blocking: false, file: SHARED, message: /^this change rewrites 5 lines written less than 14 days ago \(the newest 2 days ago\)/ },
+      { check: "DES-23", file: SHARED, message: /^this change rewrites 5 lines written less than 14 days ago \(the newest 2 days ago\)/ },
     ]);
   });
 

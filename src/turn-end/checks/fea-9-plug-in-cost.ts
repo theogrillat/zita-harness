@@ -16,7 +16,6 @@ export const plugInCostCheck: GitCheck = {
       .filter((path) => layout.playsAnyRole(path) && !layout.plays(path, "registry") && layout.featureOf(path, features) === null);
     if (outside.length === 0) return [];
     return newFeatures.map((feature) => ({
-      blocking: false,
       subject: named(feature),
       message: `new feature "${feature}" came with ${String(outside.length)} files changed outside its folders and the registries: ${outside.join(", ")}`,
       fix: "feature-slices › Wired in one place",

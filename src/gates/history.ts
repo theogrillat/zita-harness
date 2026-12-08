@@ -1,7 +1,7 @@
 /**
  * What git remembers from before the change, for the history gates. They read
  * through `History` and nothing else, so a test can hand them a few commits
- * instead of a repository. The history gates only report: none blocks.
+ * instead of a repository.
  */
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
@@ -108,7 +108,7 @@ export function historyCheck(gate: HistoryGate): TurnEndCheck {
     stages: PUSH,
     async run(repo, _layout, tools) {
       const [history, code] = await Promise.all([historyOf(tools), workingCode(repo, tools)]);
-      return gate.run(history, code, repo, tools.thresholds).map((found) => ({ ...found, blocking: false }));
+      return gate.run(history, code, repo, tools.thresholds);
     },
   };
 }

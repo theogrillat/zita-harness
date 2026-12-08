@@ -59,12 +59,13 @@ fixtures:
     - user = User.model_validate(data)
 `;
 
-/** A repo with zita on, only `checks` applied, `.zita/` files and `files` committed as the base. */
+/** A repo with zita on, only `checks` applied and blocking, `.zita/` files and `files` committed as the base. */
 function zitaRepo(checks: readonly string[], zitaFiles: Record<string, string>, files: Record<string, string> = {}, projects?: unknown[]): string {
   const root = makeDir();
   git(root, "init", "-q");
   write(root, ".zita/zita.json", '{"version":1}');
-  write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, { status: "applied" }])) }));
+  // Marked blocking: these tests are about what stops git.
+  write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, { status: "applied", blocking: true }])) }));
   writeRoles(root, projects);
   for (const [path, content] of Object.entries(zitaFiles)) write(root, `.zita/${path}`, content);
   for (const [path, content] of Object.entries({ "src/clock.ts": "export const now = () => 0;\n", ...files })) write(root, path, content);

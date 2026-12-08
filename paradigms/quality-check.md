@@ -14,7 +14,7 @@ A finding has four parts: the check's ID, what is wrong, where, and the skill se
 2. **Load the skill and read the section** the finding names. If the skill is already loaded, re-read that section anyway.
 3. **Fix it the way the section shows.** Change the shape of the code, not how the code looks to whatever flagged it.
 
-A reviewer's finding is accepted or rejected, with a reason. Accept it and fix it, or reject it when it is wrong. Never reject one because it is inconvenient. A rejected finding goes in the report as suspected wrong, with the reason.
+A finding is accepted or rejected, with a reason. Accept it and fix it, or reject it when it is wrong. Never reject one because it is inconvenient. A rejected finding goes in the report as suspected wrong, with the reason. A finding marked blocking cannot be rejected: fix it, or dispute it when it is wrong.
 
 ## Fixing, not passing
 

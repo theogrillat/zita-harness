@@ -39,7 +39,6 @@ export function copyPaste(duplicates: readonly Duplicate[], layout: Layout): Fou
     if (acrossFeatures && copies.size <= COPIES_ALLOWED_ACROSS_FEATURES) return [];
     return [
       {
-        blocking: true,
         // Both files and the copied code, its whitespace stripped and hashed: not where either copy starts.
         subject: named(duplicate.firstFile.name, duplicate.secondFile.name, subjectKey(flaggedCode(duplicate.fragment))),
         message: acrossFeatures

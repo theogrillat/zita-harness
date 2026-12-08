@@ -107,7 +107,7 @@ function fakeGitleaks(file: string): void {
 describe("the secrets scan, on paths no check reads", () => {
   test("still stops a commit for a secret in an unread file, alone or beside other files, while every other finding there is dropped", async () => {
     const root = changedRepo();
-    write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries([...APPLIED, "PRD-13"].map((id) => [id, { status: "applied" }])) }));
+    write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries([...APPLIED.map((id) => [id, { status: "applied" }]), ["PRD-13", { status: "applied", blocking: true }]]) }));
     write(root, ".zita/roles.json", roles(["**/*.gen.ts", "src/vendor/**", "src/lib/vendored.js"]));
     fakeGitleaks("src/vendor/utils.ts");
     try {

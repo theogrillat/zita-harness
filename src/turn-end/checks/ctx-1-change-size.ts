@@ -25,6 +25,6 @@ export const changeSizeCheck: StackCheck = {
   },
   run(repo, _layout, { stack }) {
     const size = changeSize(repo, stack);
-    return [{ blocking: false, subject: measured("change", size.lines), message: `${String(size.lines)} lines changed in ${String(size.files)} files` }];
+    return [{ subject: measured("change", size.lines), message: `${String(size.lines)} lines changed in ${String(size.files)} files` }];
   },
 };

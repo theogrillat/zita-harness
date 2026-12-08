@@ -14,7 +14,6 @@ function isSharedHome(code: Code, path: string): boolean {
 export const extractedTooEarlyScan: CodeScan = {
   id: "SIM-3",
   roles: [],
-  blocking: false,
   run(code, repo) {
     const scope = scopeOf("SIM-3", code, repo);
     return productionFiles(code)
@@ -35,7 +34,6 @@ export const extractedTooEarlyScan: CodeScan = {
         return callers.size === 1 && onlyCaller !== undefined
           ? [
               findingAt(code, fn, {
-                blocking: false,
                 message: `${fn.getName() ?? "this function"} is new shared code with one caller, ${onlyCaller}. Keep it beside that caller until a second one needs it`,
                 fix: "design-doctrine › Reuse before you write",
               }),

@@ -17,7 +17,6 @@ function usualLiteral(values: readonly string[]): [string, number] | undefined {
 export const commonCaseSimpleScan: CodeScan = {
   id: "DES-6",
   roles: [],
-  blocking: true,
   run(code, repo, limits) {
     const scope = scopeOf("DES-6", code, repo);
     return productionFiles(code)
@@ -38,7 +37,6 @@ export const commonCaseSimpleScan: CodeScan = {
             return usual !== undefined && usual[1] / calls.length >= limits["common-case-literal-share-min"] && scope.reports(parameter)
               ? [
                   findingAt(code, parameter, {
-                    blocking: true,
                     message: `${String(usual[1])} of ${String(calls.length)} callers of ${nameOf(fn) ?? "this function"} pass ${usual[0]} for ${parameter.getName()}. Make that the default, so the common call is the short one`,
                     fix: "deep-modules › Pull complexity down",
                   }),

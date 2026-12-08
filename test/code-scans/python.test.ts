@@ -141,7 +141,6 @@ describe("TST-14 on Python", () => {
     expect(run(outputsNotCallsScan, { "api/tests/test_run.py": source })).toEqual([
       {
         check: "TST-14",
-        blocking: false,
         file: "api/tests/test_run.py",
         line: 1,
         subject: measured("api/tests/test_run.py", 2),
@@ -170,7 +169,7 @@ describe("TST-13 on Python", () => {
   test("reports a changed test that needs a lot of setup, at the top level or in a class", () => {
     const files = { "api/tests/test_health.py": `def test_works():\n${SETUP}\n    assert value0 == 0\n\nclass TestHealth:\n    def test_more(self):\n${SETUP.replaceAll("\n", "\n    ").replace(/^/, "    ")}\n        self.assertEqual(value0, 0)\n` };
     expect(run(smallTestsScan, files)).toMatchObject([
-      { check: "TST-13", blocking: false, file: "api/tests/test_health.py", line: 1, message: /^this test is 11 lines with 9 statements before its first assertion/ },
+      { check: "TST-13", file: "api/tests/test_health.py", line: 1, message: /^this test is 11 lines with 9 statements before its first assertion/ },
       { check: "TST-13", line: 14, message: /^this test is 11 lines with 9 statements before its first assertion/ },
     ]);
   });
@@ -197,7 +196,7 @@ describe("TST-11 on Python", () => {
   test("reports a changed function that both decides and coordinates", () => {
     const tangled = `${IMPORTS}def start(x, y):\n    if x > 1:\n        a()\n    if y > 1:\n        b()\n    for i in [x, y]:\n        if i > 2 and x > y:\n            c()\n    return 1 if x > y else 2\n`;
     expect(run(tooComplexToTestScan, { [FILE]: tangled })).toMatchObject([
-      { check: "TST-11", blocking: false, file: FILE, line: 2, message: /^start has complexity 7 and works with 3 imports \(a, b, c\)/ },
+      { check: "TST-11", file: FILE, line: 2, message: /^start has complexity 7 and works with 3 imports \(a, b, c\)/ },
     ]);
   });
 
@@ -372,7 +371,7 @@ describe("/zita status with a Python project", () => {
     const text = ctx.notifications[0]!.message;
     const row = (id: string) => text.split("\n").find((line) => line.startsWith(`${id} `))!.split(/ {2,}/).at(-1);
 
-    expect(row("DES-3")).toBe("code scan (blocks; off in api: not read in Python yet)");
+    expect(row("DES-3")).toBe("code scan (does not block; off in api: not read in Python yet)");
     expect(row("TST-13")).toBe("code scan (does not block)");
     expect(row("SIM-6")).toBe("judged check, turn end (does not block)");
     expect(text).toContain(

@@ -1,5 +1,5 @@
 import { relative } from "node:path";
-import { blocks, sourcesThatBlock } from "./blocking.ts";
+import { blocks, describeDefaults } from "./blocking.ts";
 import { countStatuses, describeFlag, type Manifest } from "./manifest.ts";
 import type { Finding } from "./reviews/review-store.ts";
 import { REVIEWERS_FILE, roleNotMapped, type ReviewerConfig } from "./reviews/reviewers.ts";
@@ -76,13 +76,12 @@ function enforcement(
   if (!manifest.applied.has(id)) return "off";
   const zone = zoneOf(id);
   if (zone !== null && !zoneIsOn(zones, id)) return `off: zone ${zone} off`;
-  /** `blocking` is undefined when each finding says for itself, as the turn-end checks' do with no override. */
   /** `off` is why the enforcer does not run here, or null; `note` follows the blocking tag. */
-  const tagged = (name: string, off: string | null, blocking: boolean | undefined, note = "") => {
+  const tagged = (name: string, off: string | null, blocking: boolean, note = "") => {
     if (off !== null) return `${name} (off: ${off})`;
-    if (blocking === undefined) return `${name} (blocking set per finding${note})`;
     return `${name} (${blocking ? "blocks" : "does not block"}${note})`;
   };
+  const checkBlocks = blocks("check", [id], manifest.overrides);
   const names =
     reviewers instanceof Error
       ? [`reviewers unknown (${REVIEWERS_FILE} is invalid)`]
@@ -115,17 +114,17 @@ function enforcement(
       tagged(
         stages?.length === 1 ? `${stages[0]!} check` : "turn-end check",
         offReason(roles, turnEnd.roles, unavailable.get(id)?.tag ?? null),
-        manifest.overrides.get(id),
-        `${here === undefined ? "" : `; ${here.reason}`}${offIn.has(id) ? `; ${offIn.get(id)!}` : ""}`,
+        checkBlocks,
+        `${checkBlocks && turnEnd.minor !== undefined ? `; never for ${turnEnd.minor}` : ""}${here === undefined ? "" : `; ${here.reason}`}${offIn.has(id) ? `; ${offIn.get(id)!}` : ""}`,
       ),
     );
   }
   const scan = CODE_SCANS.find((codeScan) => codeScan.id === id);
   const reach = reachIn(id, languages);
   const off = reachOff(reach, stack);
-  if (scan !== undefined) names.unshift(tagged("code scan", offReason(roles, scan.roles, off), manifest.overrides.get(id) ?? scan.blocking, skippedNote(reach, stack)));
+  if (scan !== undefined) names.unshift(tagged("code scan", offReason(roles, scan.roles, off), checkBlocks, skippedNote(reach, stack)));
   const judged = JUDGED_CHECKS.find((check) => check.id === id);
-  if (judged !== undefined) names.unshift(tagged("judged check, turn end", offReason(roles, judged.roles, off), manifest.overrides.get(id) ?? false, skippedNote(reach, stack)));
+  if (judged !== undefined) names.unshift(tagged("judged check, turn end", offReason(roles, judged.roles, off), checkBlocks, skippedNote(reach, stack)));
   return names.length > 0 ? names.join(", ") : "nothing yet";
 }
 
@@ -228,7 +227,7 @@ export function describeChecks(
   lines.push(...table([["ID", "Check", "Status", "Blocks", "Reason", "Enforced by"], ...rows]));
   lines.push(
     "",
-    `Blocks: by default, findings from ${sourcesThatBlock(true)} block (fix or dispute) and findings from ${sourcesThatBlock(false)} do not (accept or reject); each turn-end check sets it per finding. "(override)" marks a value set in ${manifest.file}; it applies to every finding of that ID. A reviewer's finding blocks when any applied ID the reviewer lists blocks.`,
+    `Blocks: ${describeDefaults()} An ID blocks when ${manifest.file} sets "blocking": true for it: its findings are then fixed or disputed. "(override)" marks a value set there; it applies to every finding of that ID, but those a check marks as never blocking. A reviewer's finding blocks when any applied ID the reviewer lists blocks.`,
   );
   const overridden = manifest.rows.filter((row) => row.blocking !== null).length;
   if (overridden > 0) lines.push(`${String(overridden)} check ID${overridden === 1 ? "" : "s"} override${overridden === 1 ? "s" : ""} zita's blocking default.`);

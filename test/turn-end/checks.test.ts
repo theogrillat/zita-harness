@@ -126,7 +126,7 @@ describe("CTX-1 change size", () => {
     const listed = listing({ files: { lockfiles: ["bun.lock", "**/uv.lock"] } });
 
     expect(changeSize(repo, listed.stack)).toEqual({ files: 2, lines: 2 });
-    expect(changeSizeCheck.run(repo, pigen(), listed)).toEqual([{ blocking: false, subject: measured("change", 2), message: "2 lines changed in 2 files" }]);
+    expect(changeSizeCheck.run(repo, pigen(), listed)).toEqual([{ subject: measured("change", 2), message: "2 lines changed in 2 files" }]);
   });
 
   test("knows no lockfile by its name: one the stack does not list counts like any file", () => {
@@ -163,8 +163,8 @@ describe("DES-20 file names", () => {
     });
 
     expect(vagueFileNamesCheck.run(repo, pigen())).toMatchObject([
-      { blocking: true, file: "apps/web/src/common/utils.ts" },
-      { blocking: true, file: "apps/server/src/features/health/helpers.ts" },
+      { file: "apps/web/src/common/utils.ts" },
+      { file: "apps/server/src/features/health/helpers.ts" },
     ]);
   });
 });
@@ -181,7 +181,7 @@ describe("FEA-10 features that keep growing", () => {
     });
 
     expect(featureGrowthCheck.run(repo, pigen())).toMatchObject([
-      { blocking: false, message: 'feature "health" grew from 2 to 4 lines (+100%)' },
+      { message: 'feature "health" grew from 2 to 4 lines (+100%)' },
     ]);
   });
 
@@ -204,7 +204,7 @@ describe("FEA-2 feature locality", () => {
     });
 
     expect(featureLocalityCheck.run(repo, pigen())).toMatchObject([
-      { blocking: false, message: '75% of the changed code lines are inside feature "health" (3 of 4)' },
+      { message: '75% of the changed code lines are inside feature "health" (3 of 4)' },
     ]);
   });
 
@@ -225,7 +225,7 @@ describe("FEA-3 core churn", () => {
     });
 
     expect(coreChurnCheck.run(repo, pigen())).toMatchObject([
-      { blocking: false, message: "this feature change also changed 2 core or platform lines: apps/server/src/common/clock.ts" },
+      { message: "this feature change also changed 2 core or platform lines: apps/server/src/common/clock.ts" },
     ]);
   });
 
@@ -270,8 +270,8 @@ describe("FEA-8 every file has a known role", () => {
     });
 
     expect(knownRolesCheck.run(repo, layout)).toMatchObject([
-      { blocking: true, file: "apps/web/src/loose.ts" },
-      { blocking: true, file: "apps/web/src/stray/thing.ts" },
+      { file: "apps/web/src/loose.ts" },
+      { file: "apps/web/src/stray/thing.ts" },
     ]);
   });
 });
@@ -290,7 +290,6 @@ describe("FEA-9 new features plug in cheaply", () => {
 
     expect(plugInCostCheck.run(repo, pigen())).toMatchObject([
       {
-        blocking: false,
         message: 'new feature "sessions" came with 1 files changed outside its folders and the registries: apps/server/src/common/clock.ts',
       },
     ]);
@@ -320,7 +319,6 @@ describe("PRD-18 new dependencies", () => {
 
     expect(newDependenciesCheck.run(repo, pigen(), listing(WEB_MANIFESTS))).toMatchObject([
       {
-        blocking: false,
         file: "apps/web/package.json",
         message: "new dependency sonner. Say in the commit what it is for and why an installed package would not do",
       },
@@ -419,8 +417,8 @@ describe("PRD-18 new dependencies", () => {
     });
 
     expect(newDependenciesCheck.run(repo, pigen(), backend(["../requirements.txt", "requirements"], ["../requirements-dev.txt", "requirements"]))).toMatchObject([
-      { blocking: false, file: "requirements.txt", message: expect.stringMatching(/^new dependency celery\./) },
-      { blocking: false, file: "requirements-dev.txt", message: expect.stringMatching(/^new dependency pytest\./) },
+      { file: "requirements.txt", message: expect.stringMatching(/^new dependency celery\./) },
+      { file: "requirements-dev.txt", message: expect.stringMatching(/^new dependency pytest\./) },
     ]);
   });
 
@@ -453,7 +451,7 @@ describe("SIM-4 suppressions added", () => {
     });
 
     expect(suppressionsAddedCheck.run(repo, pigen())).toMatchObject([
-      { blocking: false, file: "apps/web/src/common/clock.ts", line: 2 },
+      { file: "apps/web/src/common/clock.ts", line: 2 },
     ]);
   });
 
@@ -492,7 +490,7 @@ describe("TST-10 every feature has a front-door test", () => {
     });
 
     expect(frontDoorTestCheck.run(repo, pigen())).toMatchObject([
-      { blocking: true, file: "apps/server/src/features/health", message: expect.stringContaining("project server") },
+      { file: "apps/server/src/features/health", message: expect.stringContaining("project server") },
     ]);
   });
 
@@ -516,7 +514,7 @@ describe("TST-6 don't weaken the suite", () => {
   test("flags a test deleted while its feature stays", () => {
     const repo = fakeRepo({ base: { [ROUTES]: "a", [TEST]: "expect(1).toBe(1);" }, head: { [ROUTES]: "a" } });
 
-    expect(weakenedSuiteCheck.run(repo, pigen())).toMatchObject([{ blocking: true, file: TEST }]);
+    expect(weakenedSuiteCheck.run(repo, pigen())).toMatchObject([{ file: TEST }]);
   });
 
   test("accepts tests deleted together with their feature", () => {
@@ -532,7 +530,7 @@ describe("TST-6 don't weaken the suite", () => {
     const deletedAlone = fakeRepo({ base: { [code]: "a", [test]: "expect(1).toBe(1);" }, head: { [code]: "a" } });
 
     expect(weakenedSuiteCheck.run(deletedWithItsCode, pigen())).toEqual([]);
-    expect(weakenedSuiteCheck.run(deletedAlone, pigen())).toMatchObject([{ blocking: true, file: test }]);
+    expect(weakenedSuiteCheck.run(deletedAlone, pigen())).toMatchObject([{ file: test }]);
   });
 
   test("a test in a tests folder covers the file one folder up: deleted with it, it is accepted; deleted alone, flagged", () => {
@@ -544,7 +542,7 @@ describe("TST-6 don't weaken the suite", () => {
     const deletedAlone = fakeRepo({ base: { [code]: "a", [other]: "b", [test]: "expect(1).toBe(1);" }, head: { [code]: "a", [other]: "b" } });
 
     expect(weakenedSuiteCheck.run(deletedWithItsCode, pigen())).toEqual([]);
-    expect(weakenedSuiteCheck.run(deletedAlone, pigen())).toMatchObject([{ blocking: true, file: test }]);
+    expect(weakenedSuiteCheck.run(deletedAlone, pigen())).toMatchObject([{ file: test }]);
   });
 
   test("accepts a test that loses assertions when the code it covers lost lines too", () => {
@@ -566,7 +564,6 @@ describe("TST-6 don't weaken the suite", () => {
 
     expect(weakenedSuiteCheck.run(repo, pigen())).toMatchObject([
       {
-        blocking: true,
         file: TEST,
         message: "this change removes 1 more assertions than it adds. A change never weakens the suite: keep what each one protected",
       },
@@ -576,7 +573,7 @@ describe("TST-6 don't weaken the suite", () => {
   test("flags a test that is switched off", () => {
     const repo = fakeRepo({ head: { [TEST]: 'it.todo("reports the uptime");' } });
 
-    expect(weakenedSuiteCheck.run(repo, pigen())).toMatchObject([{ blocking: true, file: TEST, line: 1 }]);
+    expect(weakenedSuiteCheck.run(repo, pigen())).toMatchObject([{ file: TEST, line: 1 }]);
   });
 
   test("leaves alone a file that plays no test role", () => {
@@ -588,7 +585,7 @@ describe("TST-6 don't weaken the suite", () => {
   test("reports an edit to the test configuration", () => {
     const repo = fakeRepo({ base: { "vitest.config.ts": "a" }, head: { "vitest.config.ts": "b" } });
 
-    expect(weakenedSuiteCheck.run(repo, pigen())).toMatchObject([{ blocking: false, file: "vitest.config.ts" }]);
+    expect(weakenedSuiteCheck.run(repo, pigen())).toMatchObject([{ minor: true, file: "vitest.config.ts" }]);
   });
 });
 
@@ -604,7 +601,7 @@ describe("TST-9 core rules have unit tests", () => {
       },
     });
 
-    expect(domainHasUnitTestsCheck.run(repo, pigen())).toMatchObject([{ blocking: true, file: UPTIME, line: 3 }]);
+    expect(domainHasUnitTestsCheck.run(repo, pigen())).toMatchObject([{ file: UPTIME, line: 3 }]);
   });
 
   test("flags every exported function when the folder has no test", () => {
@@ -639,7 +636,6 @@ describe("TST-9 core rules have unit tests", () => {
 
     expect(domainHasUnitTestsCheck.run(repo, python)).toEqual([
       {
-        blocking: true,
         subject: named("refund"),
         message: "domain function refund has no unit test beside it. The pure core is where fast, exact tests are cheapest: cover its rules there",
         file: PRICING,

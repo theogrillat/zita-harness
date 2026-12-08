@@ -901,7 +901,7 @@ describe("rules from .zita/rules/", () => {
     await pi.command("status");
     const status = pi.notifications.at(-1)!;
     expect(status.level).toBe("warning");
-    expect(status.message.split("\n").find((line) => line.startsWith("DAT-6 "))).toMatch(/rule no-blind-casts \(blocks\)$/);
+    expect(status.message.split("\n").find((line) => line.startsWith("DAT-6 "))).toMatch(/rule no-blind-casts \(does not block\)$/);
     expect(status.message).toContain("Refused rules (2)");
     expect(status.message).toContain("- unknown-id (casts.yml): check: XYZ-1 is not a zita check ID");
   });
@@ -948,12 +948,12 @@ describe("lint from .zita/lint.json", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^- [0-9a-f]+ src\/user\.ts:2 PRD-14 Structured logs$/);
     expect(message!.content).toContain("console.log — Don't use console. (lint rule noConsole; the server-use-case skill teaches the fix)");
-    expect(message!.content).toContain("Blocking: fix it and accept it, or dispute it.");
+    expect(message!.content).not.toContain("Blocking:");
     const id = /- ([0-9a-f]+) src\/user\.ts:2/.exec(message!.content)![1]!;
 
-    // The same gate as every other finding: the next tool call waits for a decision, and a blocking one cannot be rejected.
+    // The same gate as every other finding: the next tool call waits for a decision. With no override, it is accepted or rejected, not disputed.
     expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })).toMatchObject({ block: true });
-    expect((await pi.tools[0]!.execute("call-1", { findingId: id, decision: "reject", reason: "logs are fine" })).details.saved).toBe(false);
+    expect((await pi.tools[0]!.execute("call-1", { findingId: id, decision: "dispute", reason: "logs are fine" })).details.saved).toBe(false);
     expect((await pi.tools[0]!.execute("call-2", { findingId: id, decision: "accept", reason: "use the logger" })).details.saved).toBe(true);
     expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })).toBeUndefined();
     const card = (pi.entries as Message[]).find((entry) => entry.customType === "zita-decision")!;
@@ -962,8 +962,24 @@ describe("lint from .zita/lint.json", () => {
 
     await pi.command("status");
     const status = pi.notifications.at(-1)!.message;
-    expect(status.split("\n").find((line) => line.startsWith("PRD-14 "))).toMatch(/lint noConsole \(blocks\)$/);
-    expect(status.split("\n").find((line) => line.startsWith("ARC-7 "))).toMatch(/lint noExplicitAny \(blocks\)$/);
+    expect(status.split("\n").find((line) => line.startsWith("PRD-14 "))).toMatch(/lint noConsole \(does not block\)$/);
+    expect(status.split("\n").find((line) => line.startsWith("ARC-7 "))).toMatch(/lint noExplicitAny \(does not block\)$/);
+  });
+
+  test('marked "blocking": true, a lint finding is fixed or disputed, never rejected', async () => {
+    const root = repoWithLint({ rules: { noConsole: { check: "PRD-14" } } }, { "PRD-14": { status: "applied", blocking: true } });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "export function show(name: string): void {\n  console.log(name);\n}\n");
+    await pi.emit("tool_result", { toolName: "edit", input: { path: "src/user.ts" }, isError: false });
+    await until(() => expect(pi.sent).toHaveLength(1));
+    expect(pi.sent[0]!.content).toContain("Blocking: fix it and accept it, or dispute it.");
+    const id = /- ([0-9a-f]+) src\/user\.ts:2/.exec(pi.sent[0]!.content)![1]!;
+
+    expect((await pi.tools[0]!.execute("call-1", { findingId: id, decision: "reject", reason: "logs are fine" })).details.saved).toBe(false);
+    expect((await pi.tools[0]!.execute("call-2", { findingId: id, decision: "dispute", reason: "this is a script" })).details.saved).toBe(true);
+    await pi.command("status");
+    expect(pi.notifications.at(-1)!.message.split("\n").find((line) => line.startsWith("PRD-14 "))).toMatch(/yes \(override\) .*lint noConsole \(blocks\)$/);
   });
 
   test("a lint rule mapped to an ID that is not applied stays silent", async () => {
@@ -1140,7 +1156,7 @@ describe("blocking checks: fix or dispute", () => {
   const cards = (pi: ReturnType<typeof session>) => (pi.entries as Message[]).filter((entry) => entry.customType === "zita-decision");
 
   test("a blocking finding cannot be rejected; a dispute needs a reason, shows as a card, releases the hold and leaves the finding open", async () => {
-    const root = repo();
+    const root = repo({ "DAT-6": { status: "applied", blocking: true } });
     const { pi, id, decide, read } = await castFinding(root);
     // The agent is told the finding blocks, and so is the developer, on its card.
     expect(pi.sent[0]!.content).toContain("Blocking: fix it and accept it, or dispute it.");
@@ -1188,13 +1204,13 @@ describe("blocking checks: fix or dispute", () => {
   });
 
   test("accepting a blocking finding (I will fix it) is taken", async () => {
-    const { id, decide, read } = await castFinding(repo());
+    const { id, decide, read } = await castFinding(repo({ "DAT-6": { status: "applied", blocking: true } }));
     expect((await decide.execute("call-1", { findingId: id, decision: "accept", reason: "parse it with the schema" })).details.saved).toBe(true);
     expect(await read()).toBeUndefined();
   });
 
-  test("an override in .zita/ makes the same finding accept-or-reject: a dispute is refused, a rejection stands", async () => {
-    const root = repo({ "DAT-6": { status: "applied", blocking: false } });
+  test("with no override, the same finding is accept-or-reject: a dispute is refused, a rejection stands", async () => {
+    const root = repo();
     const { pi, id, decide, read } = await castFinding(root);
     expect(pi.sent[0]!.content).not.toContain("Blocking:");
 
@@ -1210,7 +1226,7 @@ describe("blocking checks: fix or dispute", () => {
 
     await pi.command("status");
     const status = pi.notifications.at(-1)!.message;
-    expect(status.split("\n").find((line) => line.startsWith("DAT-6 "))).toMatch(/no \(override\) .*rule no-blind-casts \(does not block\)$/);
+    expect(status.split("\n").find((line) => line.startsWith("DAT-6 "))).toMatch(/default .*rule no-blind-casts \(does not block\)$/);
     expect(status).toContain("Open disputes in this session: 0");
   });
 
@@ -1220,7 +1236,7 @@ describe("blocking checks: fix or dispute", () => {
       { ...finding, line: 1, quote: "const user", title: "FEA-1 Reaches into a feature" },
     ]);
     process.argv[1] = model.script;
-    const root = repo();
+    const root = repo({ "DAT-6": { status: "applied", blocking: true } });
     // A branch with one commit, a configured identity, and a remote whose URL holds a password.
     const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
     git("config", "user.name", "Ada Lovelace");
@@ -1306,7 +1322,7 @@ describe("the per-edit checks run again at turn end", () => {
     const model = fakeModel(makeDir("zita-model-"), [finding]);
     process.argv[1] = model.script;
     // One of zita's shipped reviewers, on domain code, given the fake model by the repo's override.
-    const root = zitaRepo({ "rules/casts.yml": castRule, "reviewers.json": JSON.stringify({ reviewers: { "illegal-states": { model: "fake/reviewer" } } }) });
+    const root = zitaRepo({ "rules/casts.yml": castRule, "reviewers.json": JSON.stringify({ reviewers: { "illegal-states": { model: "fake/reviewer" } } }) }, { "DAT-6": { status: "applied", blocking: true } });
     const pi = session(root, [], REVIEWER_CORES.filter((core) => core.name === "illegal-states"));
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(root, "src/user.ts", "export const user = input as User;\nconsole.log(user.name);\n");
@@ -1343,7 +1359,7 @@ describe("the per-edit checks run again at turn end", () => {
   });
 
   test("a dispute a person upholds sends the agent back, and cannot be disputed or rejected; one a person waives is no longer put to it", async () => {
-    const root = zitaRepo({ "rules/casts.yml": castRule, "stack.json": NO_LOCKFILES_STACK });
+    const root = zitaRepo({ "rules/casts.yml": castRule, "stack.json": NO_LOCKFILES_STACK }, { "DAT-6": { status: "applied", blocking: true } });
     const pi = session(root);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(root, "src/user.ts", "export const user = input as User;\n");
@@ -1550,8 +1566,8 @@ describe("type errors on each edit", () => {
     expect(pi.sent[0]!.content).toMatch(/scripts\/report\.ts:3 BLD-1 No type errors/);
   });
 
-  test("an edit that introduces a type error gives a blocking BLD-1 finding for that file; the edit that fixes it gives none", async () => {
-    const root = typedRepo();
+  test("marked blocking, an edit that introduces a type error gives a blocking BLD-1 finding for that file; the edit that fixes it gives none", async () => {
+    const root = typedRepo({ "BLD-1": { status: "applied", blocking: true } });
     const pi = session(root);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     expect(pi.notifications).toEqual([]);
@@ -1583,6 +1599,21 @@ describe("type errors on each edit", () => {
     await settle();
     expect(pi.sent.filter((sent) => sent.customType === "zita-findings")).toHaveLength(1);
     expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/age.ts" } })).toBeUndefined();
+  });
+
+  test("with no override, a type error is accepted or rejected, not disputed", async () => {
+    const root = typedRepo();
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "scripts/report.ts", 'import { age } from "../src/age";\n\nexport const years: string = age(1990);\n');
+    await edit(pi, "scripts/report.ts");
+    await until(() => expect(pi.sent).toHaveLength(1));
+    expect(pi.sent[0]!.content).not.toContain("Blocking:");
+    const id = /- ([0-9a-f]+) scripts\/report\.ts:3/.exec(pi.sent[0]!.content)![1]!;
+
+    const decide = pi.tools[0]!;
+    expect((await decide.execute("c1", { findingId: id, decision: "dispute", reason: "it is fine" })).details.saved).toBe(false);
+    expect((await decide.execute("c2", { findingId: id, decision: "reject", reason: "a script, never run" })).details.saved).toBe(true);
   });
 
   test("only errors in the edited file are reported", async () => {
@@ -1618,7 +1649,7 @@ describe("type errors on each edit", () => {
     const projects = text.split("\n").filter((line) => line.startsWith("- tsconfig.json: "));
     expect(projects).toHaveLength(1);
     expect(projects[0]).toMatch(/TypeScript [\d.]+ \(zita's own: no types\.compiler set, .*\), 3 files, loaded once in [\d.]+ s, 2 checks, last [\d.]+ s$/);
-    expect(text.split("\n").find((line) => line.startsWith("BLD-1 "))).toMatch(/type check \(blocks\)$/);
+    expect(text.split("\n").find((line) => line.startsWith("BLD-1 "))).toMatch(/type check \(does not block\)$/);
 
     // The memory is released when the session ends.
     await pi.emit("session_shutdown", { type: "session_shutdown" });
@@ -1872,7 +1903,7 @@ describe("zones on and off", () => {
     const status = pi.notifications.at(-1)!.message;
     expect(status).toContain(`Zones off (1); their applied checks do not run:\n- TST (tests): session override (this session, pi process ${String(process.pid)})`);
     expect(status.split("\n").find((line) => line.startsWith("TST-7 "))).toMatch(/off: zone TST off$/);
-    expect(status.split("\n").find((line) => line.startsWith("PRD-14 "))).toMatch(/lint noConsole \(blocks\)$/);
+    expect(status.split("\n").find((line) => line.startsWith("PRD-14 "))).toMatch(/lint noConsole \(does not block\)$/);
 
     await pi.command("zone off XYZ");
     expect(pi.notifications.at(-1)).toMatchObject({ level: "error", message: expect.stringContaining("XYZ is not a zita zone.") });
@@ -1887,7 +1918,7 @@ describe("zones on and off", () => {
   });
 
   test("the turn-end run follows the session's zones", async () => {
-    const root = zitaRepo({ "rules/casts.yml": castRule });
+    const root = zitaRepo({ "rules/casts.yml": castRule }, { "DAT-6": { status: "applied", blocking: true } });
     const pi = session(root);
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     await pi.command("zone off DAT");

@@ -13,7 +13,7 @@ import { withToolbox } from "./toolbox.ts";
 import { CHECK_FAILED, checksOf, failedFinding, runChecks, type CheckRun, type Stage } from "./run.ts";
 import { fingerprintOf as definitionOf, readBaseline, type Baseline } from "../baseline.ts";
 import { readDefinitions } from "../baseline-run.ts";
-import type { BlockingOverrides } from "../blocking.ts";
+import { blocks, type BlockingOverrides } from "../blocking.ts";
 import { loadCode as loadFromDisk, type Code } from "../code-scans/code.ts";
 import { CODE_SCANS, runCodeScans, type CodeLoader } from "../code-scans/run.ts";
 import type { Court } from "../judged/judge.ts";
@@ -73,15 +73,18 @@ function readChange(gitRoot: string, base: string, ids: readonly string[]): Repo
 }
 
 /**
- * The repo's blocking override per check ID, applied to every finding of that
- * ID. A finding that says its check did not run stays blocking: a crash is
- * never waved through.
+ * Whether each finding blocks: the one place it is decided for the gates. A
+ * finding blocks when the repo marks its ID blocking (zita's default for its
+ * source otherwise), unless it is minor. A finding that says its check did not
+ * run stays blocking: a crash is never waved through.
  */
 function withOverrides(run: CheckRun, overrides: BlockingOverrides): CheckRun {
   return {
     ...run,
-    findings: run.findings.map((finding) =>
-      finding.message.startsWith(CHECK_FAILED) ? finding : { ...finding, blocking: overrides.get(finding.check) ?? finding.blocking },
+    findings: run.findings.map(({ minor, ...finding }) =>
+      finding.message.startsWith(CHECK_FAILED)
+        ? finding
+        : { ...finding, blocking: minor !== true && blocks(finding.source ?? "check", [finding.check], overrides) },
     ),
   };
 }

@@ -105,7 +105,17 @@ export function findingId(identity: Identity): string {
 export interface CheckFinding {
   /** The check ID zita defines, such as "FEA-8". */
   check: string;
+  /**
+   * Whether it blocks. A check does not decide it: the engine sets it from the
+   * repo's `blocking` for the ID (`checkChange`), then from its dispute.
+   */
   blocking: boolean;
+  /**
+   * A note beside the check's real findings, such as a security rule below
+   * error level: it never blocks, even when the repo marks the ID blocking.
+   * Read by the engine when it sets `blocking`, and dropped there.
+   */
+  minor?: true;
   message: string;
   /** The skill and section that teach the approach that fixes it: `skill › Section`. */
   fix?: string;
@@ -127,8 +137,11 @@ export interface CheckFinding {
   judged?: "new" | "known";
 }
 
-/** What one check returns: a finding without its check ID, which the runner stamps from the check's `id`. */
-export type Found = Omit<CheckFinding, "check">;
+/**
+ * What one check returns: a finding without its check ID, which the runner
+ * stamps from the check's `id`, and without `blocking`, which the repo decides.
+ */
+export type Found = Omit<CheckFinding, "check" | "blocking">;
 
 /** Why a check is off here: the short tag `/zita status` shows, and the whole reason, with what to do. */
 export interface Off {
@@ -177,6 +190,8 @@ export interface TurnEndCheck {
    * and this never blocks: the push and `/zita status` say it.
    */
   offIn?(where: Where): Promise<string | null>;
+  /** Which of its findings are `minor`, in words, when some are: `/zita status` says they never block. */
+  minor?: string;
   /** What it found. `tools` runs the programs a tool-backed check needs; the others ignore it. */
   run(repo: Repo, layout: Layout, tools: Toolbox): Found[] | Promise<Found[]>;
 }

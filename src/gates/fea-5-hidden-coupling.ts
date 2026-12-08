@@ -49,7 +49,6 @@ function run(history: History, code: Code, repo: Repo, limits: Thresholds): Foun
             shared >= limits["coupled-commits-min"] && shared / own.length >= limits["coupled-commits-share-min"] && !changed.has(other) && judged.has(other) && !linked(path, other),
         )
         .map(([other, shared]) => ({
-          blocking: false,
           subject: named(path, other),
           message: `${String(shared)} of the ${String(own.length)} commits that changed this file also changed ${other}, which this change leaves alone. No import links the two, so what ties them is written down nowhere: check ${other}, then give the shared rule one home`,
           file: path,
