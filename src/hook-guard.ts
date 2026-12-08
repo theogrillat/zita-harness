@@ -135,19 +135,28 @@ function commitSkip(words: readonly string[]): SkipForm | null {
 
 const setsHooksPath = (setting: string | undefined) => setting?.toLowerCase().split("=")[0] === HOOKS_PATH;
 
-/** How one git call, from the words after `git`, skips or moves the hooks, if it does. */
-function gitSkip(words: readonly string[]): SkipForm | null {
+/** One git call, from the words after `git`: its subcommand and the words after it, and whether git's own options move the hooks. */
+type GitCall = { movesHooks: true } | { movesHooks: false; subcommand: string | undefined; rest: readonly string[] };
+
+function readGitCall(words: readonly string[]): GitCall {
   let index = 0;
   for (; index < words.length; index++) {
     const word = words[index] ?? "";
     if (!word.startsWith("-")) break;
-    if (word.startsWith(`${CONFIG_ENV}=`) && setsHooksPath(word.slice(CONFIG_ENV.length + 1))) return "git -c core.hooksPath";
+    if (word.startsWith(`${CONFIG_ENV}=`) && setsHooksPath(word.slice(CONFIG_ENV.length + 1))) return { movesHooks: true };
     if (!GIT_OPTIONS_WITH_VALUE.has(word)) continue;
     index++;
-    if ((word === "-c" || word === CONFIG_ENV) && setsHooksPath(words[index])) return "git -c core.hooksPath";
+    if ((word === "-c" || word === CONFIG_ENV) && setsHooksPath(words[index])) return { movesHooks: true };
   }
-  const rest = words.slice(index + 1);
-  switch (words[index]) {
+  return { movesHooks: false, subcommand: words[index], rest: words.slice(index + 1) };
+}
+
+/** How one git call, from the words after `git`, skips or moves the hooks, if it does. */
+function gitSkip(words: readonly string[]): SkipForm | null {
+  const call = readGitCall(words);
+  if (call.movesHooks) return "git -c core.hooksPath";
+  const { rest } = call;
+  switch (call.subcommand) {
     case "commit":
       return commitSkip(rest);
     case "push": {
@@ -220,6 +229,22 @@ function skipIn(input: unknown, cwd: string): HookSkip | null {
   if (form !== null) return { kind: "command", form };
   const path = hookFileNamed(input, cwd);
   return path === null ? null : { kind: "file", path };
+}
+
+/**
+ * Whether a tool call runs `git push`, read as the guard reads commands: in
+ * every `command` and `code` argument, and in every quoted string in them.
+ */
+export function runsGitPush(input: unknown): boolean {
+  return freeTextsOf(input)
+    .flatMap(commandsIn)
+    .some((words) =>
+      words.some((word, index) => {
+        if (basename(word) !== "git") return false;
+        const call = readGitCall(words.slice(index + 1));
+        return !call.movesHooks && call.subcommand === "push";
+      }),
+    );
 }
 
 /** How a tool call skips or moves zita's git hooks, in a repo where zita is active; `null` when it does not. */

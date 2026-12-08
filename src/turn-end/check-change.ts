@@ -10,6 +10,7 @@ import { sortByBaseline, withoutBaseline, type BaseRunner } from "./ratchet.ts";
 import { fingerprintOf } from "./repeat.ts";
 import type { Repo } from "./repo.ts";
 import { withToolbox } from "./toolbox.ts";
+import { checksKey } from "../run-key.ts";
 import { CHECK_FAILED, checksOf, failedFinding, runChecks, type CheckRun, type Stage } from "./run.ts";
 import { fingerprintOf as definitionOf, readBaseline, type Baseline } from "../baseline.ts";
 import { readDefinitions } from "../baseline-run.ts";
@@ -52,9 +53,14 @@ export interface CheckedChange {
 
 /** What a run found on one change with one set of checks, before the disputes were read. */
 export interface FoundBefore {
-  /** The whole change and the checks that ran, as one value. */
+  /** The whole change, the checks that ran, the repo's `.zita/` and zita's version, as one value. */
   key: string;
   run: CheckRun;
+}
+
+/** Whether a later run may take over what `run` found: not when a check failed, nor while a judge has questions left for a later run. Such a run is run again whole. */
+export function reusable(run: CheckRun): boolean {
+  return run.findings.every((finding) => !finding.message.startsWith(CHECK_FAILED)) && (run.unjudged ?? []).length === 0;
 }
 
 /** Reads the change. When git cannot, every applied check is a blocking finding that says it did not run. */
@@ -278,7 +284,8 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   if (!("read" in whole)) return { run: whole, size: { files: 0, lines: 0 }, fingerprint: "unread" };
   if (whole.changedFiles.length === 0) return null;
   const change = withoutUnread(whole, roles);
-  const key = createHash("sha256").update(JSON.stringify([stage, fingerprintOf(whole), ids.toSorted()])).digest("hex");
+  // Not the base commit: a rebase that left the branch's files as they were reuses the run.
+  const key = createHash("sha256").update(JSON.stringify([stage, fingerprintOf(whole), ids.toSorted(), await checksKey(zitaDir)])).digest("hex");
   if (context.earlier?.key === key) {
     // A verdict a judge gave in the earlier run was put to the agent then.
     const known = { ...context.earlier.run, findings: context.earlier.run.findings.map((finding) => (finding.judged === "new" ? { ...finding, judged: "known" as const } : finding)) };

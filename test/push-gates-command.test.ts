@@ -6,10 +6,14 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
+import { repoHome } from "../src/home.ts";
+import { BASE_RUN_FILE } from "../src/turn-end/base-run.ts";
+import { recordDispute } from "../src/turn-end/disputes.ts";
+import { flaggedCode, subjectKey } from "../src/turn-end/findings.ts";
 import { makeDir, write, writeRoles } from "./helpers.ts";
 
 const ZITA = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -284,5 +288,183 @@ describe("TST-21 reruns only the tests chosen for the change, at push", () => {
     expect(calls).toEqual(["api full", "web related", "web related", "web related", "web related"]);
     expect(`${stdout}${stderr}`).toContain("zita: 1 check ran in part at this push:\n- TST-21: off in api: not set in .zita/stack.json: projects.api.tests.related");
     expect(`${stdout}${stderr}`).not.toContain("TST-21 ·");
+  });
+});
+
+describe("a push reuses its checks for the same change", () => {
+  const CAST_RULE = `id: no-blind-casts
+check: DAT-6
+roles: [domain]
+language: TypeScript
+message: A cast tells the compiler to stop checking. Parse or narrow the value instead.
+rule:
+  kind: as_expression
+fixtures:
+  invalid:
+    - const user = input as User;
+  valid:
+    - const user = parse(input);
+`;
+  const OLD = "export const a = input as Order;\n";
+  /** A person in a terminal outside pi. */
+  const outside: NodeJS.ProcessEnv = { PI_CODING_AGENT: undefined };
+  const REUSED = /^zita: push checks reused from \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(same change, checks unchanged\)$/m;
+
+  function commitAll(root: string, message: string): void {
+    git(root, "add", "-A");
+    expect(git(root, "commit", "-qm", message, "--no-verify").code).toBe(0);
+  }
+
+  /**
+   * A repo whose push runs the cast rule (DAT-6) and the tests (BLD-2): a
+   * stand-in test command writes a line to the file `ran` names each time it
+   * runs. The baseline is recorded on `main`, then a teammate's cast lands
+   * there (drift: the push runs the rule on a copy of the base commit), and
+   * the branch `work` changes `src/orders.ts`, committed.
+   */
+  function branchRepo(): { root: string; ran: string; push: (cli?: string) => ReturnType<typeof run>; runs: () => number } {
+    const root = makeDir();
+    const ran = join(makeDir("zita-ran-"), "ran.txt");
+    writeFileSync(ran, "");
+    git(root, "init", "-q");
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "DAT-6": { status: "applied", blocking: true }, "BLD-2": { status: "applied" } } }));
+    write(root, ".zita/rules/casts.yml", CAST_RULE);
+    writeRoles(root);
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { tests: { command: ["./run-tests", "{junit}"] }, installed: [] } }, files: { lockfiles: [] } }));
+    const report = '<testsuites><testsuite name="s"><testcase classname="t" name="passes" time="0.001"/></testsuite></testsuites>';
+    chmodSync(write(root, "run-tests", `#!/bin/sh\necho ran >> "$RAN"\nprintf '%s' '${report}' > "$1"\n`), 0o755);
+    write(root, "src/orders.ts", OLD);
+    commitAll(root, "start");
+    expect(zita(root, ["baseline", "--quiet"], { ...outside, RAN: ran }).code).toBe(0);
+    commitAll(root, "baseline");
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
+    commitAll(root, "a teammate's cast");
+    git(root, "checkout", "-q", "-b", "work");
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const c = 1;\n`);
+    commitAll(root, "work");
+    const push = (cli = CLI) => run(process.execPath, [cli, "check", "push"], root, { ...outside, RAN: ran });
+    const runs = () => readFileSync(ran, "utf8").split("\n").filter((line) => line !== "").length;
+    return { root, ran, push, runs };
+  }
+
+  /** Moves `main` on with a commit that changes `files`, and rebases `work` onto it. */
+  function rebaseOnto(root: string, files: Record<string, string>): void {
+    git(root, "checkout", "-q", "main");
+    for (const [path, content] of Object.entries(files)) write(root, path, content);
+    commitAll(root, "upstream");
+    git(root, "checkout", "-q", "work");
+    expect(git(root, "rebase", "-q", "main").code).toBe(0);
+  }
+
+  test("the same change pushed twice runs the checks once: the second push says it reused them, and runs nothing", () => {
+    const { push, runs } = branchRepo();
+
+    const first = push();
+    expect(first.code).toBe(0);
+    expect(first.stderr).toContain("zita check: first check of base");
+    expect(first.stderr).not.toMatch(REUSED);
+    const ranOnce = runs();
+    expect(ranOnce).toBeGreaterThan(0);
+
+    const second = push();
+    expect(second.code).toBe(0);
+    expect(second.stderr).toMatch(REUSED);
+    expect(second.stderr).not.toContain("first check of base");
+    expect(runs()).toBe(ranOnce);
+    // What the first push printed, the second prints too.
+    expect(second.stdout).toBe(first.stdout);
+  });
+
+  test("after a rebase onto a base that moved without touching the branch's files, the push reuses the result and runs nothing on the new base", () => {
+    const { root, push, runs } = branchRepo();
+    expect(push().code).toBe(0);
+    const ranOnce = runs();
+    const oldBase = git(root, "merge-base", "HEAD", "main").stdout.trim();
+
+    rebaseOnto(root, { "docs/notes.md": "upstream notes\n" });
+    expect(git(root, "merge-base", "HEAD", "main").stdout.trim()).not.toBe(oldBase);
+
+    const again = push();
+    expect(again.code).toBe(0);
+    expect(again.stderr).toMatch(REUSED);
+    expect(again.stderr).not.toContain("first check of base");
+    expect(runs()).toBe(ranOnce);
+    // Nothing ran on the new base commit.
+    const kept = JSON.parse(readFileSync(join(repoHome(root, env), BASE_RUN_FILE), "utf8")) as { commit: string };
+    expect(kept.commit).toBe(oldBase);
+  });
+
+  test("a change to the branch's files reruns the checks", () => {
+    const { root, push, runs } = branchRepo();
+    expect(push().code).toBe(0);
+    const ranOnce = runs();
+
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const c = 2;\n`);
+    const again = push();
+    expect(again.code).toBe(0);
+    expect(again.stderr).not.toMatch(REUSED);
+    expect(runs()).toBeGreaterThan(ranOnce);
+  });
+
+  test("a change to .zita/ that came with a rebase reruns the checks, though the branch's files are the same", () => {
+    const { root, push, runs } = branchRepo();
+    expect(push().code).toBe(0);
+    const ranOnce = runs();
+
+    rebaseOnto(root, { ".zita/zita.json": '{ "version": 1 }\n' });
+    const again = push();
+    expect(again.code).toBe(0);
+    expect(again.stderr).not.toMatch(REUSED);
+    expect(runs()).toBeGreaterThan(ranOnce);
+  });
+
+  test("another version of zita reruns the checks", () => {
+    const { push, runs } = branchRepo();
+    // A copy of the built zita, whose version can change.
+    const copy = makeDir("zita-copy-");
+    cpSync(join(ZITA, "dist"), join(copy, "dist"), { recursive: true });
+    cpSync(join(ZITA, "package.json"), join(copy, "package.json"));
+    for (const folder of ["node_modules", "paradigms", "skills", "fonts"]) if (existsSync(join(ZITA, folder))) symlinkSync(join(ZITA, folder), join(copy, folder));
+    const copyCli = join(copy, "dist/cli.js");
+    expect(push(copyCli).code).toBe(0);
+    expect(push(copyCli).stderr).toMatch(REUSED);
+    const ranTwice = runs();
+
+    const manifest = JSON.parse(readFileSync(join(copy, "package.json"), "utf8")) as { version: string };
+    writeFileSync(join(copy, "package.json"), JSON.stringify({ ...manifest, version: `${manifest.version}-next` }));
+    const again = push(copyCli);
+    expect(again.code).toBe(0);
+    expect(again.stderr).not.toMatch(REUSED);
+    expect(runs()).toBeGreaterThan(ranTwice);
+  });
+
+  test("a reused run reads the disputes anew: a cast a person waived since is a note, and the push goes on", async () => {
+    const { root, push, runs } = branchRepo();
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const c = input as Line;\n`);
+    commitAll(root, "a new cast");
+    const blocked = push();
+    expect(blocked.code).toBe(1);
+    expect(blocked.stderr).toContain("zita stopped the push: the checks found 1 blocking problem.");
+    const ranOnce = runs();
+
+    await recordDispute(repoHome(root, env), {
+      source: "rule",
+      check: "DAT-6",
+      file: "src/orders.ts",
+      subjectHash: subjectKey(flaggedCode("input as Line")),
+      text: "input as Line",
+      title: "DAT-6 No blind casts",
+      reason: "the caller parses it",
+    });
+    const id = (JSON.parse(zita(root, ["disputes", "--json"], outside).stdout) as { id: string }[])[0]!.id;
+    expect(zita(root, ["disputes", "waive", id, "the", "caller", "parses", "it"], outside).code).toBe(0);
+
+    const again = push();
+    expect(again.stderr).toMatch(REUSED);
+    expect(runs()).toBe(ranOnce);
+    expect(again.code).toBe(0);
+    expect(again.stdout).toContain("zita: the push checks passed, with 1 note:");
+    expect(again.stdout).toContain("Waived by the person");
   });
 });
