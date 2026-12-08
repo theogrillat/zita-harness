@@ -110,25 +110,25 @@ describe("/zita status", () => {
       "DAT-2",
       "Flags that pile up",
       "applied",
-      "default",
+      "no (default)",
       "-",
       "reviewer states (does not block), reviewer second (does not block)",
     ]);
-    expect(row(message, "DAT-5")).toEqual(["DAT-5", 'No fake "nothing"', "applied", "default", "-", "nothing yet"]);
+    expect(row(message, "DAT-5")).toEqual(["DAT-5", 'No fake "nothing"', "applied", "no (default)", "-", "nothing yet"]);
     // The turn-end checks enforce their IDs; one that needs a role no project maps is off.
-    expect(row(message, "TST-9")).toEqual(["TST-9", "Core rules have unit tests", "applied", "default", "-", "turn-end check (does not block)"]);
+    expect(row(message, "TST-9")).toEqual(["TST-9", "Core rules have unit tests", "applied", "no (default)", "-", "turn-end check (does not block)"]);
     expect(row(message, "FEA-10")).toEqual([
       "FEA-10",
       "Features that keep growing",
       "applied",
-      "default",
+      "no (default)",
       "-",
       "turn-end check (off: role not mapped)",
     ]);
-    expect(row(message, "FEA-5")).toEqual(["FEA-5", "Hidden coupling", "pending", "default", "history too short to read", "off"]);
-    expect(row(message, "PRD-17")).toEqual(["PRD-17", "Security findings", "not-applicable", "default", "nothing listens on a port", "off"]);
-    expect(row(message, "TST-7")).toEqual(["TST-7", "Would a bug make it fail?", "pending", "default", "-", "off"]);
-    expect(row(message, "SIM-1")).toEqual(["SIM-1", "No dead code", "NO STATUS", "default", "-", "off"]);
+    expect(row(message, "FEA-5")).toEqual(["FEA-5", "Hidden coupling", "pending", "no (default)", "history too short to read", "off"]);
+    expect(row(message, "PRD-17")).toEqual(["PRD-17", "Security findings", "not-applicable", "no (default)", "nothing listens on a port", "off"]);
+    expect(row(message, "TST-7")).toEqual(["TST-7", "Would a bug make it fail?", "pending", "no (default)", "-", "off"]);
+    expect(row(message, "SIM-1")).toEqual(["SIM-1", "No dead code", "NO STATUS", "no (default)", "-", "off"]);
     // Every ID zita defines has a row, in zita's order.
     const listed = message.split("\n").flatMap((line) => /^([A-Z]{3}-\d+) /.exec(line)?.[1] ?? []);
     expect(listed).toEqual(CHECKS.map((check) => check.id));
@@ -187,7 +187,7 @@ describe("/zita status", () => {
       "ARC-3",
       "One use case per action",
       "applied",
-      "default",
+      "no (default)",
       "-",
       "reviewer actions (does not block), reviewer edges (off: role not mapped)",
     ]);
@@ -374,11 +374,11 @@ describe("/zita status", () => {
       "DAT-5",
       'No fake "nothing"',
       "applied",
-      "default",
+      "no (default)",
       "-",
       "reviewer nulls (does not block), rule absence (does not block)",
     ]);
-    expect(row(message, "TST-9").slice(3)).toEqual(["default", "-", "turn-end check (does not block)"]);
+    expect(row(message, "TST-9").slice(3)).toEqual(["no (default)", "-", "turn-end check (does not block)"]);
     // A check whose minor findings never block says so once the repo makes it blocking.
     expect(row(message, "TST-6").slice(3)).toEqual(["yes (override)", "-", "turn-end check (blocks; never for an edit to the test configuration)"]);
     // Overrides apply to every finding of the ID, whatever its source, and are marked.

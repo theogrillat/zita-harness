@@ -128,9 +128,9 @@ function enforcement(
   return names.length > 0 ? names.join(", ") : "nothing yet";
 }
 
-/** The Blocks cell: the repo's override, marked, or zita's default. */
-function blockingCell(override: boolean | null): string {
-  if (override === null) return "default";
+/** The Blocks cell: the repo's override, marked, or zita's default for the ID, marked. */
+function blockingCell(id: string, override: boolean | null): string {
+  if (override === null) return blocks("check", [id], new Map()) ? "yes (default)" : "no (default)";
   return override ? "yes (override)" : "no (override)";
 }
 
@@ -220,7 +220,7 @@ export function describeChecks(
     row.check.id,
     row.check.name,
     row.status ?? "NO STATUS",
-    blockingCell(row.blocking),
+    blockingCell(row.check.id, row.blocking),
     row.reason ?? NONE,
     enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable, zones, narrowed, offIn, stack, languages, types?.commands),
   ]);
