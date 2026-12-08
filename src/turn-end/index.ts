@@ -21,8 +21,7 @@ import { createHash } from "node:crypto";
 import { dirname } from "node:path";
 import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { showBaseRun, type BaseRunEvent } from "./base-run-progress.ts";
-import { checkChange, type FoundBefore } from "./check-change.ts";
-import { CHECK_FAILED } from "./run.ts";
+import { checkChange, reusable, type FoundBefore } from "./check-change.ts";
 import { keyOf, putToAgent } from "./disputes.ts";
 import { describeDispute, formatFinding, showFinding, type CheckFinding } from "./findings.ts";
 import { logRun, type RunOutcome } from "./log.ts";
@@ -137,7 +136,7 @@ function show(ctx: ExtensionContext, message: string, level: "info" | "warning")
 const BASE_RUN_STATUS = "zita-base-run";
 
 /** Shows a run on the base commit on pi's status line, step by step with the time it has run, and clears it when the run is over. */
-function baseRunShown(ctx: ExtensionContext): (event: BaseRunEvent) => void {
+export function baseRunShown(ctx: ExtensionContext): (event: BaseRunEvent) => void {
   return showBaseRun((line) => {
     if (!ctx.hasUI) return;
     try {
@@ -172,8 +171,7 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
       earlier: lastFound,
     });
     // A run with a check that failed, or a question the judge has yet to be asked, is run again whole.
-    const whole = checked?.run.findings.every((finding) => !finding.message.startsWith(CHECK_FAILED)) === true && (checked.run.unjudged ?? []).length === 0;
-    lastFound = whole ? checked.found : undefined;
+    lastFound = checked !== null && reusable(checked.run) ? checked.found : undefined;
     if (checked === null) return undefined;
     const { size, fingerprint } = checked;
     // Every line this run logs, its settlements included, comes from the same place.

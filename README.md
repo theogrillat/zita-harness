@@ -1007,6 +1007,25 @@ Known limits, as for `.zita/`: a git alias, a shell variable, a direct edit of `
 
 A blocking finding stops the commit or the push. zita prints every finding, blocking or not, with the skill section that teaches the fix, and how to go on. A finding the agent disputed in a pi session shows its dispute under it, and blocks as its [state](#disputes) says: an open dispute is a note at commit and stops the push, an upheld one stops both, a waived one is a note. Non-blocking findings are printed as notes and let git go on. Every run goes to the findings log.
 
+### A push reuses its checks for the same change
+
+`zita check push` keeps its run in `push-run.json` in zita's folder for the checkout. The next push takes it over, and runs no check, while these are all the same:
+
+- the branch's own change: each changed file and what it holds now, unstaged files included;
+- the check IDs that run (statuses and zones);
+- every file of the repo's `.zita/`: the role map, the stack, the statuses and `blocking` overrides, the thresholds, the baseline, the rules and lint rules;
+- zita's version: the one its package names, and its installed code.
+
+The base commit is not part of it. A rebase onto a default branch that moved without touching the branch's files reuses the run in seconds, and runs nothing on the new base commit. A change upstream that breaks the branch's tests is left to CI. A rebase that changed one of the branch's files, or `.zita/`, runs the checks again.
+
+A reused run prints one line on stderr, `zita: push checks reused from 2026-12-08 14:48 (same change, checks unchanged)`, then what the run printed. The [disputes](#disputes) are read anew: a finding a person waived since is a note, and one the agent disputed since stops the push as an open dispute does. A run with a check that failed, or that could not run on the base commit, is not kept: the next push runs every check again. Only the last push run is kept.
+
+### In pi, the push checks run before `git push` starts
+
+git opens its connection to the remote before it runs the pre-push hook, and holds it open while the hook runs: a remote can drop it during a long hook, so a push whose checks passed still fails, and the agent's command can run out of its own time. So in pi, where zita is active and its pre-push hook is installed, a bash command that runs `git push` (read as the guard reads commands, a `bash -c '...'` included) first runs `zita check push`, as the hook would: the same `.zita/`, the same live sessions' zones. It runs in a process of its own, outside the command's time limit, so pi keeps redrawing and taking input. The status line says it runs and for how long (`zita: push checks before git push · 12 s`), and shows the [run on the base commit](#at-the-gates-old-new-and-drift) as the turn end does.
+
+The hook stays the gate; the pre-check only runs it early. A blocking finding refuses a command that runs git alone (`git add`, `git commit`, `git push`, and the like), with what the hook would print. A command that runs anything else before its push (`./fix.sh && git push`) may change the files first, so it runs, the developer is told, and the hook decides. Otherwise the command runs, and the hook reuses the run in seconds, unless it was not kept (a check failed, or could not run on the base commit): then the hook runs the checks again. A check that cannot run in pi (its process crashed) lets the command run, tells the developer, and leaves the checks to the hook. A push that may go from another checkout (after a `cd`, or with `git -C`) runs no pre-check: that checkout's hook checks it. Stopping the agent stops the checks, and the command does not run; a tool command they had started runs on to its end. Without zita's pre-push hook in the checkout nothing runs: zita adds no check the developer did not install. Outside pi, `zita check push` then `git push` does the same.
+
 ### Push gates
 
 The slow checks, and the ones that read git history, run at push and nowhere else. Each runs only when its ID is `applied`; the repo's `blocking` override applies as for any ID.

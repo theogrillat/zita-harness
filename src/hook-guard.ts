@@ -135,19 +135,37 @@ function commitSkip(words: readonly string[]): SkipForm | null {
 
 const setsHooksPath = (setting: string | undefined) => setting?.toLowerCase().split("=")[0] === HOOKS_PATH;
 
-/** How one git call, from the words after `git`, skips or moves the hooks, if it does. */
-function gitSkip(words: readonly string[]): SkipForm | null {
+/** `git`'s own options that make it work on another checkout than the one it runs in. */
+const ELSEWHERE_OPTIONS = ["-C", "--git-dir", "--work-tree"];
+
+/**
+ * One git call, from the words after `git`: its subcommand and the words
+ * after it, whether git's own options move the hooks, and whether they point
+ * it at another checkout.
+ */
+type GitCall = { movesHooks: true } | { movesHooks: false; subcommand: string | undefined; rest: readonly string[]; elsewhere: boolean };
+
+function readGitCall(words: readonly string[]): GitCall {
   let index = 0;
+  let elsewhere = false;
   for (; index < words.length; index++) {
     const word = words[index] ?? "";
     if (!word.startsWith("-")) break;
-    if (word.startsWith(`${CONFIG_ENV}=`) && setsHooksPath(word.slice(CONFIG_ENV.length + 1))) return "git -c core.hooksPath";
+    if (word.startsWith(`${CONFIG_ENV}=`) && setsHooksPath(word.slice(CONFIG_ENV.length + 1))) return { movesHooks: true };
+    if (ELSEWHERE_OPTIONS.some((option) => word === option || word.startsWith(`${option}=`))) elsewhere = true;
     if (!GIT_OPTIONS_WITH_VALUE.has(word)) continue;
     index++;
-    if ((word === "-c" || word === CONFIG_ENV) && setsHooksPath(words[index])) return "git -c core.hooksPath";
+    if ((word === "-c" || word === CONFIG_ENV) && setsHooksPath(words[index])) return { movesHooks: true };
   }
-  const rest = words.slice(index + 1);
-  switch (words[index]) {
+  return { movesHooks: false, subcommand: words[index], rest: words.slice(index + 1), elsewhere };
+}
+
+/** How one git call, from the words after `git`, skips or moves the hooks, if it does. */
+function gitSkip(words: readonly string[]): SkipForm | null {
+  const call = readGitCall(words);
+  if (call.movesHooks) return "git -c core.hooksPath";
+  const { rest } = call;
+  switch (call.subcommand) {
     case "commit":
       return commitSkip(rest);
     case "push": {
@@ -220,6 +238,36 @@ function skipIn(input: unknown, cwd: string): HookSkip | null {
   if (form !== null) return { kind: "command", form };
   const path = hookFileNamed(input, cwd);
   return path === null ? null : { kind: "file", path };
+}
+
+/** The commands that move a shell to another folder: a push after one may push another checkout. */
+const MOVES_FOLDER = new Set(["cd", "pushd", "popd"]);
+
+/** What a tool call does with `git push`. */
+export type PushCall =
+  /** It runs none. */
+  | { kind: "none" }
+  /** It runs one that may push another checkout than the session's: after a `cd`, or with `git -C`. */
+  | { kind: "elsewhere" }
+  /** It runs one in the session's checkout. `gitOnly`: it runs git and nothing else, so nothing but git changes the files before the push. */
+  | { kind: "here"; gitOnly: boolean };
+
+/**
+ * What a tool call does with `git push`, read as the guard reads commands: in
+ * every `command` and `code` argument, and in every quoted string in them.
+ */
+export function pushIn(input: unknown): PushCall {
+  const commands = freeTextsOf(input).flatMap(commandsIn);
+  const pushes = commands.flatMap((words) =>
+    words.flatMap((word, index) => {
+      if (basename(word) !== "git") return [];
+      const call = readGitCall(words.slice(index + 1));
+      return !call.movesHooks && call.subcommand === "push" ? [call] : [];
+    }),
+  );
+  if (pushes.length === 0) return { kind: "none" };
+  if (pushes.some((call) => call.elsewhere) || commands.some(([first]) => first !== undefined && MOVES_FOLDER.has(first))) return { kind: "elsewhere" };
+  return { kind: "here", gitOnly: commands.every(([first]) => first !== undefined && basename(first) === "git") };
 }
 
 /** How a tool call skips or moves zita's git hooks, in a repo where zita is active; `null` when it does not. */
