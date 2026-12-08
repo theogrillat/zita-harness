@@ -300,13 +300,13 @@ const CLOCK = "def tick() -> int:\n    return 1\n";
 const BROKEN = 'def tick() -> int:\n    return 1\n\n\nlimit: int = "ten"\n';
 const ASSIGNMENT = 'Incompatible types in assignment (expression has type "str", variable has type "int") [assignment]';
 
-/** A repo with zita on, BLD-1 applied, the two projects, and `api/app/clock.py` committed as the base. */
+/** A repo with zita on, BLD-1 applied and blocking, the two projects, and `api/app/clock.py` committed as the base. */
 function zitaRepo(stack: string | null, files: Record<string, string> = {}): string {
   const root = makeDir();
   git(root, "init", "-q");
   write(root, ".zita/zita.json", '{"version":1}');
   // Every other ID has a status too, so /zita status flags nothing of the manifest.
-  const statuses = CHECKS.map((check) => [check.id, check.id === "BLD-1" ? { status: "applied" } : { status: "not-applicable", reason: "not what these tests are about" }]);
+  const statuses = CHECKS.map((check) => [check.id, check.id === "BLD-1" ? { status: "applied", blocking: true } : { status: "not-applicable", reason: "not what these tests are about" }]);
   write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(statuses) }));
   write(root, ".zita/roles.json", JSON.stringify({ projects: PROJECTS }));
   if (stack !== null) write(root, ".zita/stack.json", stack);
@@ -583,7 +583,7 @@ describe("what is shown of a type command", () => {
 
     const { message, level } = await statusOf(root);
 
-    expect(message).toMatch(/BLD-1 +No type errors +applied +default +- +type check \(blocks\)\n/);
+    expect(message).toMatch(/BLD-1 +No type errors +applied +yes \(override\) +- +type check \(blocks\)\n/);
     expect(level).toBe("info");
     expect(message).toContain(
       `Checked at turn end, commit and push by the command their types.command names in .zita/stack.json, read as their types.checker says:\n- api: mypy 9.9.9; types.command ${command.join(" ")} (program at ${process.execPath})`,

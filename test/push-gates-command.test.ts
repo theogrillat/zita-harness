@@ -39,12 +39,12 @@ const PROJECT = {
   },
 };
 
-/** A committed repo with zita on, `checks` applied, zita's node_modules standing in for the repo's, which the stack lists as installed. */
-function zitaRepo(checks: string[], files: Record<string, string>): string {
+/** A committed repo with zita on, `checks` applied (those in `blocking` marked blocking), zita's node_modules standing in for the repo's, which the stack lists as installed. */
+function zitaRepo(checks: string[], files: Record<string, string>, blocking: readonly string[] = []): string {
   const root = makeDir();
   git(root, "init", "-q");
   write(root, ".zita/zita.json", '{"version":1}');
-  write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, { status: "applied" }])) }));
+  write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, blocking.includes(id) ? { status: "applied", blocking: true } : { status: "applied" }])) }));
   writeRoles(root, [PROJECT]);
   // The repo's own compiler: zita's install, linked below, stands in for it.
   write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { language: "typescript", typeConfig: "tsconfig.json", types: { compiler: "node_modules/typescript" }, installed: ["node_modules"] } } }));
@@ -81,12 +81,32 @@ const REGISTRY = 'import { health } from "../features/health/health.ts";\n\nexpo
 const HEALTH = 'export function health(): string {\n  return "ok";\n}\n';
 
 describe("FEA-4 delete the feature, at push", () => {
-  test("a feature shared code depends on stops the push, and the working tree is left as it was", () => {
+  test("with no override, a feature shared code depends on is a note: the push goes on", () => {
     const root = zitaRepo(["FEA-4"], {
       "src/app/app.ts": REGISTRY,
       "src/features/health/health.ts": HEALTH,
       "src/core/status.ts": 'export const status = (): string => "up";\n',
     });
+    write(root, "src/features/health/health.ts", 'export function health(): string {\n  return "fine";\n}\n');
+    write(root, "src/core/status.ts", 'import { health } from "../features/health/health.ts";\n\nexport const status = (): string => health();\n');
+
+    const { code, stdout, stderr } = zita(root, ["check", "push"]);
+
+    expect(`${stdout}${stderr}`).toContain("zita: the push checks passed, with 1 note:");
+    expect(`${stdout}${stderr}`).toContain('FEA-4 · deleting feature "health" (its folders and its registry lines) breaks the rest');
+    expect(code).toBe(0);
+  });
+
+  test("marked blocking, a feature shared code depends on stops the push, and the working tree is left as it was", () => {
+    const root = zitaRepo(
+      ["FEA-4"],
+      {
+        "src/app/app.ts": REGISTRY,
+        "src/features/health/health.ts": HEALTH,
+        "src/core/status.ts": 'export const status = (): string => "up";\n',
+      },
+      ["FEA-4"],
+    );
     write(root, "src/features/health/health.ts", 'export function health(): string {\n  return "fine";\n}\n');
     write(root, "src/core/status.ts", 'import { health } from "../features/health/health.ts";\n\nexport const status = (): string => health();\n');
     const before = snapshot(root);
@@ -122,7 +142,7 @@ describe("FEA-4 delete the feature, at push", () => {
       // A compiler package of the repo's own, which reports one error whatever it reads.
       "tools/compiler/package.json": JSON.stringify({ name: "typescript", version: "0.0.0", bin: { tsc: "tsc.js" } }),
       "tools/compiler/tsc.js": 'console.log("src/app/app.ts(1,1): error TS9999: the named compiler ran");\nprocess.exit(1);\n',
-    });
+    }, ["FEA-4"]);
     write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { language: "typescript", typeConfig: "tsconfig.json", types: { compiler: "tools/compiler" }, installed: ["node_modules"] } } }));
     write(root, "src/features/health/health.ts", 'export function health(): string {\n  return "fine";\n}\n');
 
@@ -141,11 +161,15 @@ describe("FEA-4 delete the feature, at push", () => {
 });
 
 describe("TST-7 planted bugs, at push", () => {
-  test("new lines whose bugs no test notices stop the push; the working tree is left as it was", () => {
-    const root = zitaRepo(["TST-7"], {
-      "src/core/limits.ts": "export const MAX = 3;\n",
-      "src/core/limits.test.ts": 'import { expect, test } from "vitest";\nimport { MAX } from "./limits.ts";\n\ntest("max", () => {\n  expect(MAX).toBe(3);\n});\n',
-    });
+  test("marked blocking, new lines whose bugs no test notices stop the push; the working tree is left as it was", () => {
+    const root = zitaRepo(
+      ["TST-7"],
+      {
+        "src/core/limits.ts": "export const MAX = 3;\n",
+        "src/core/limits.test.ts": 'import { expect, test } from "vitest";\nimport { MAX } from "./limits.ts";\n\ntest("max", () => {\n  expect(MAX).toBe(3);\n});\n',
+      },
+      ["TST-7"],
+    );
     write(root, "src/core/limits.ts", "export const MAX = 3;\n\nexport function isOver(count: number): boolean {\n  return count > MAX;\n}\n");
     write(
       root,

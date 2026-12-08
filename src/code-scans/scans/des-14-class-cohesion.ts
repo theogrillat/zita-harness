@@ -41,7 +41,6 @@ function unrelatedGroups(classDeclaration: ClassDeclaration): string[][] {
 export const classCohesionScan: CodeScan = {
   id: "DES-14",
   roles: [],
-  blocking: true,
   run(code, repo) {
     const scope = scopeOf("DES-14", code, repo);
     return productionFiles(code)
@@ -53,7 +52,6 @@ export const classCohesionScan: CodeScan = {
         return groups.length > 1
           ? [
               findingAt(code, classDeclaration, {
-                blocking: true,
                 message: `this class is ${String(groups.length)} groups of methods that share no field and never call each other (${groups.map((group) => group.join(", ")).join(" | ")}). Each group is its own job: split the class along them`,
                 fix: "deep-modules › One job",
               }),

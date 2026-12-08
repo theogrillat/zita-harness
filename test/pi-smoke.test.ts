@@ -278,7 +278,8 @@ test("in a real pi session, a turn that ends with a blocking finding is sent bac
   const checks = Object.fromEntries(
     Object.entries(allApplied()).map(([id, status]) => [id, reviewed.has(id) ? { status: "pending", reason: "no model in the smoke test" } : status]),
   );
-  write(root, ".zita/checks.json", JSON.stringify({ checks }));
+  // TST-9 blocks, so the untested function sends the agent back.
+  write(root, ".zita/checks.json", JSON.stringify({ checks: { ...checks, "TST-9": { status: "applied", blocking: true } } }));
   writeRoles(root);
   // The model writes an untested domain function, says "done"; sent back, it tries the same write again.
   const calls = [{ name: "write", arguments: { path: "src/clock.ts", content: "export function tick() {}\n" } }];

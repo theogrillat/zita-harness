@@ -52,12 +52,13 @@ function commitAll(root: string, message: string): void {
   expect(git(root, "commit", "-qm", message, "--no-verify").code).toBe(0);
 }
 
-/** A repo on its default branch with zita on, the cast rule, one old cast, and the baseline recorded and committed. */
+/** A repo on its default branch with zita on, the cast rule (its IDs blocking), one old cast, and the baseline recorded and committed. */
 function recordedRepo(checks: readonly string[] = ["DAT-6"], files: Record<string, string> = {}, rule = castRule()): string {
   const root = makeDir();
   git(root, "init", "-q");
   write(root, ".zita/zita.json", '{"version":1}');
-  write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, { status: "applied" }])) }));
+  // Marked blocking: these tests are about what stops git.
+  write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, { status: "applied", blocking: true }])) }));
   write(root, ".zita/rules/casts.yml", rule);
   writeRoles(root);
   for (const [path, content] of Object.entries({ "src/orders.ts": OLD, ...files })) write(root, path, content);

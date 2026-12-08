@@ -12,7 +12,6 @@ export const vagueFileNamesCheck: GitCheck = {
     return repo.files
       .filter((path) => VAGUE_FILE.test(path) && layout.playsAnyRole(path))
       .map((file) => ({
-        blocking: true,
         subject: named(basename(file)),
         message: "a file with this name collects unrelated functions. Name each file after the one job its code does",
         file,

@@ -90,7 +90,6 @@ export const refactorSurvivalCheck: TurnEndCheck = {
         return after
           .flatMap((test) => (test.status === "failed" && passing.has(`${test.file} ${test.name}`) ? [test] : []))
           .map((test) => ({
-            blocking: true,
             subject: named(test.name),
             message: `this test passes, and fails once the private names of the changed files are renamed: ${test.name}. ${test.failure}. It depends on how the code is written, not on what it does`,
             ...(test.file === null ? {} : { file: test.file }),

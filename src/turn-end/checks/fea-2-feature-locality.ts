@@ -26,7 +26,6 @@ export const featureLocalityCheck: GitCheck = {
       }))
       .filter(({ inside }) => inside > 0)
       .map(({ feature, inside }) => ({
-        blocking: false,
         subject: measured(feature, inside),
         message: `${String(Math.round((inside / total) * PERCENT))}% of the changed code lines are inside feature "${feature}" (${String(inside)} of ${String(total)})`,
         fix: "feature-slices › Nothing reaches in",

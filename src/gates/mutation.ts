@@ -79,8 +79,8 @@ export function withoutStyling(report: MutationReport, fileAt: (path: string) =>
 
 /**
  * TST-7: would a bug make a test fail? For each file, the bugs planted in the
- * lines the change added that no test noticed. Fewer caught than `minScore`
- * blocks: the tests are too weak to push. A few missed among many caught is a note.
+ * lines the change added that no test noticed. Fewer caught than `minScore`:
+ * the tests are too weak to push. A few missed among many caught is minor.
  */
 export function missedBugs(report: MutationReport, addedLines: ReadonlyMap<string, ReadonlySet<number>>, minScore: number): Found[] {
   return Object.entries(report.files).flatMap(([path, file]): Found[] => {
@@ -92,7 +92,7 @@ export function missedBugs(report: MutationReport, addedLines: ReadonlyMap<strin
     const listed = missed.slice(0, MAX_LISTED).map(describeMutant).join("; ");
     return [
       {
-        blocking: score < minScore,
+        ...(score < minScore ? {} : { minor: true as const }),
         subject: measured(path, missed.length),
         message: `${String(missed.length)} of the ${String(caught.length + missed.length)} bugs planted in the new lines break no test (${String(Math.round(score * PERCENT))}% caught, ${String(Math.round(minScore * PERCENT))}% needed): ${listed}. Add the case whose expected value each one changes`,
         file: path,
@@ -115,7 +115,6 @@ export function depths(report: MutationReport, interfaceCosts: ReadonlyMap<strin
     const depth = (caught / cost).toFixed(1);
     return [
       {
-        blocking: false,
         subject: measured(path, Number(depth)),
         message: `depth ${depth}: tests catch ${String(caught)} planted bugs through an interface that costs ${String(cost)}`,
         file: path,
@@ -227,6 +226,7 @@ export const plantedBugsCheck: TurnEndCheck = {
   id: "TST-7",
   roles: [],
   stages: PUSH,
+  minor: "a file whose tests catch enough of the planted bugs",
   unavailable,
   async run(repo, _layout, tools) {
     const run = await mutation(repo, tools);

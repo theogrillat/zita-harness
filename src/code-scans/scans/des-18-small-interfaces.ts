@@ -26,7 +26,6 @@ function membersRead(code: Code, parameter: ParameterDeclaration): Set<string> |
 export const smallInterfacesScan: CodeScan = {
   id: "DES-18",
   roles: [],
-  blocking: false,
   run(code, repo, limits) {
     const scope = scopeOf("DES-18", code, repo);
     return productionFiles(code)
@@ -42,7 +41,6 @@ export const smallInterfacesScan: CodeScan = {
         return read !== null && read.size > 0 && read.size / members.length <= limits["interface-read-share-max"]
           ? [
               findingAt(code, parameter, {
-                blocking: false,
                 message: `${parameter.getName()} has ${String(members.length)} members and this function reads ${String(read.size)} (${[...read].join(", ")}). Ask for just those, so callers and tests do not have to build the rest`,
                 fix: "deep-modules › One job",
               }),

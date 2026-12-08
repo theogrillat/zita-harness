@@ -23,7 +23,6 @@ function run(history: History, code: Code, repo: Repo): Found[] {
       return features.length >= MIN_FEATURES
         ? [
             {
-              blocking: false,
               subject: measured(path, features.length),
               message: `${String(commits.length)} commits changed this file, alongside ${String(features.length)} different features (${features.join(", ")}). Shared code that changes for each feature has more than one job: split it by reason to change, or move each feature's part into the feature`,
               file: path,

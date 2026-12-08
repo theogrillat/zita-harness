@@ -26,7 +26,6 @@ export const featureGrowthCheck: GitCheck = {
       }))
       .filter(({ before, after }) => before > 0 && after > before)
       .map(({ feature, before, after }) => ({
-        blocking: false,
         subject: measured(feature, after),
         message: `feature "${feature}" grew from ${String(before)} to ${String(after)} lines (+${String(Math.round(((after - before) / before) * PERCENT))}%)`,
         fix: "feature-slices › One shape for every feature",

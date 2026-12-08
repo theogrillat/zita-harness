@@ -139,7 +139,8 @@ export function runCodeScans(
   }
   for (const scan of reading) {
     try {
-      run.findings.push(...scan.run(code, repo, limits).map((found) => ({ check: scan.id, ...found })));
+      // Not blocking until the engine reads the repo's setting for the ID.
+      run.findings.push(...scan.run(code, repo, limits).map((found) => ({ check: scan.id, blocking: false, ...found })));
     } catch (error) {
       run.findings.push(failed(scan.id, reason(error)));
     }
