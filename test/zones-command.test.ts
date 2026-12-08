@@ -42,12 +42,12 @@ fixtures:
     - const user = parse(input);
 `;
 
-/** A repo where DAT-6 is applied, with its cast rule, `zones` as the repo default, and a cast waiting to be committed. */
+/** A repo where DAT-6 is applied and blocking, with its cast rule, `zones` as the repo default, and a cast waiting to be committed. */
 function castRepo(zones?: unknown): string {
   const root = makeDir();
   git(root, "init", "-q");
   write(root, ".zita/zita.json", '{"version":1}');
-  write(root, ".zita/checks.json", JSON.stringify({ checks: { "DAT-6": { status: "applied" } }, ...(zones === undefined ? {} : { zones }) }));
+  write(root, ".zita/checks.json", JSON.stringify({ checks: { "DAT-6": { status: "applied", blocking: true } }, ...(zones === undefined ? {} : { zones }) }));
   writeRoles(root);
   write(root, ".zita/rules/casts.yml", castRule);
   write(root, "src/clock.ts", "export const now = () => 0;\n");

@@ -16,7 +16,6 @@ function collaborators(file: ModelFile, fn: ModelFunction): Set<string> {
 export const tooComplexToTestScan: CodeScan = {
   id: "TST-11",
   roles: [],
-  blocking: false,
   run(code, repo, limits) {
     const scope = scopeOf("TST-11", code, repo);
     return productionModel(code)
@@ -29,7 +28,6 @@ export const tooComplexToTestScan: CodeScan = {
             return fn.complexity >= limits["complex-function-complexity-min"] && others.size >= limits["complex-function-imports-min"]
               ? [
                   findingIn(file, fn.line, {
-                    blocking: false,
                     subject: measured(fn.name ?? lineIn(file, fn.line), fn.complexity),
                     message: `${fn.name ?? "this function"} has complexity ${String(fn.complexity)} and works with ${String(others.size)} imports (${[...others].join(", ")}). It decides and coordinates at once: move the decisions into a pure domain function and leave the calls here`,
                     fix: "functional-core › Values in, values out",

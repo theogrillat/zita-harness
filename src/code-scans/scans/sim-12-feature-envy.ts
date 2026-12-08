@@ -17,7 +17,6 @@ function readsByOwner(method: MethodDeclaration): Map<string, number> {
 export const featureEnvyScan: CodeScan = {
   id: "SIM-12",
   roles: [],
-  blocking: true,
   run(code, repo, limits) {
     const scope = scopeOf("SIM-12", code, repo);
     return productionFiles(code)
@@ -32,7 +31,6 @@ export const featureEnvyScan: CodeScan = {
         return envied !== undefined && envied[1] >= limits["feature-envy-reads-min"] && envied[1] > own
           ? [
               findingAt(code, method, {
-                blocking: true,
                 message: `${method.getName()} reads ${envied[0]} ${String(envied[1])} times and its own object ${String(own)} times. The logic belongs with the data it uses: move it to ${envied[0]}'s type, or ask that object for the answer`,
                 fix: "deep-modules › Tell, don't ask",
               }),

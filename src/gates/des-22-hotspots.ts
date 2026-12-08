@@ -31,7 +31,6 @@ function run(history: History, code: Code, repo: Repo, limits: Thresholds): Foun
     return growth > 0
       ? [
           {
-            blocking: false,
             subject: measured(hotspot.path, hotspot.complexity),
             message: `hotspot #${String(index + 1)}: changed ${String(hotspot.changes)} times, complexity ${String(hotspot.complexity)}, and this change makes it ${String(growth)} lines longer. Split it by job before adding to it`,
             file: hotspot.path,

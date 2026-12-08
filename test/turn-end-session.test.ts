@@ -136,11 +136,12 @@ function commitAll(root: string): void {
   gitIn(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base");
 }
 
-/** A repo with `.zita/` committed, every check applied, a stack that says it has no lockfile, and domain code under `src/`. */
+/** A repo with `.zita/` committed, every check applied (TST-9 blocking), a stack that says it has no lockfile, and domain code under `src/`. */
 function repoWithZita(): string {
   const root = makeRepo();
   write(root, ".zita/zita.json", '{"version":1}');
-  writeAllApplied(root);
+  // TST-9 blocks: these tests are about a turn sent back.
+  write(root, ".zita/checks.json", JSON.stringify({ checks: { ...allApplied(), "TST-9": { status: "applied", blocking: true } } }));
   writeRoles(root);
   write(root, ".zita/stack.json", NO_LOCKFILES_STACK);
   write(root, "src/start.ts", "export const start = 1;\n");
@@ -223,11 +224,11 @@ process.stdin.on("end", () => {
   };
 }
 
-/** A TypeScript repo, committed, where only `applied` are applied, with `files` (paths from the root) and `config` as `zita.json`. */
-function typeScriptRepo(applied: readonly string[], files: Record<string, string>, config: unknown = { version: 1 }): string {
+/** A TypeScript repo, committed, where only `applied` are applied (those in `blocking` blocking), with `files` (paths from the root) and `config` as `zita.json`. */
+function typeScriptRepo(applied: readonly string[], files: Record<string, string>, config: unknown = { version: 1 }, blocking: readonly string[] = []): string {
   const root = makeRepo();
   write(root, ".zita/zita.json", JSON.stringify(config));
-  write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(applied.map((id) => [id, { status: "applied" }])) }));
+  write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(applied.map((id) => [id, blocking.includes(id) ? { status: "applied", blocking: true } : { status: "applied" }])) }));
   writeRoles(root);
   writeTypeScript(root);
   write(root, "tsconfig.json", JSON.stringify({ compilerOptions: { strict: true, noEmit: true }, include: ["src"] }));
@@ -364,9 +365,9 @@ fixtures:
 `;
 
 describe("the judge settles disputes at turn end", () => {
-  /** A TypeScript repo where only `applied` are applied, with the cast rule. */
+  /** A TypeScript repo where only `applied` are applied, and blocking: a dispute is of a blocking finding. With the cast rule. */
   const repoFor = (applied: string[], config?: unknown) =>
-    typeScriptRepo(applied, { ".zita/rules/casts.yml": CAST_RULE, "src/start.ts": "export const start = 1;\n" }, config);
+    typeScriptRepo(applied, { ".zita/rules/casts.yml": CAST_RULE, "src/start.ts": "export const start = 1;\n" }, config ?? { version: 1 }, applied);
 
   /** The agent is sent back with the blocking finding of `check` and disputes it. */
   async function disputed(pi: ReturnType<typeof session>, check: string, reason: string): Promise<void> {
@@ -595,6 +596,19 @@ describe("checks when a turn ends", () => {
     expect((await decide.execute("c", { findingId: idOf("CTX-1"), decision: "reject", reason: "small" })).details.saved).toBe(false);
   });
 
+  test("with no override, no turn-end finding blocks: the agent is not sent back, and the run is recorded", async () => {
+    const root = repoWithZita();
+    writeAllApplied(root);
+    commitAll(root);
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/clock.ts", "export function tick() {}\n");
+
+    expect(await pi.stop()).toBeUndefined();
+    expect(runs(root).map((run) => run.outcome)).toEqual(["recorded"]);
+    expect(logOf(root)).toContainEqual(expect.objectContaining({ type: "finding", check: "TST-9", blocking: false }));
+  });
+
   test("an edit after the send-back is a new change: it is checked again, and sent back again if a blocking finding stays", async () => {
     const root = repoWithZita();
     const pi = session(root);
@@ -681,7 +695,7 @@ describe("checks when a turn ends", () => {
   test("the tests the change affects run with the repo's own vitest, and a new line no test runs is sent back", async () => {
     const root = makeRepo();
     write(root, ".zita/zita.json", '{"version":1}');
-    write(root, ".zita/checks.json", JSON.stringify({ checks: { "BLD-2": { status: "applied" }, "TST-8": { status: "applied" }, "TST-19": { status: "applied" } } }));
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "BLD-2": { status: "applied" }, "TST-8": { status: "applied", blocking: true }, "TST-19": { status: "applied" } } }));
     writeRoles(root);
     writeVitestTests(root);
     write(root, ".gitignore", "node_modules\n");
@@ -791,7 +805,7 @@ else {
     const release = join(gate, "release");
     const root = makeRepo();
     write(root, ".zita/zita.json", '{"version":1}');
-    write(root, ".zita/checks.json", JSON.stringify({ checks: { "BLD-1": { status: "applied" } } }));
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "BLD-1": { status: "applied", blocking: true } } }));
     writeRoles(root, [{ name: "api", root: "api", roles: { domain: { include: ["app/**/*.py"] } } }]);
     const command = [process.execPath, GATED, runs, release, "-O", "json", "{files}"];
     write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { api: { language: "python", types: { checker: "mypy", command } } } }));
@@ -945,11 +959,11 @@ fixtures:
 `;
   const OLD = "export const a = input as Order;\n";
 
-  /** A committed repo with `checks` applied, a cast rule and one old cast, and a session started in it. */
+  /** A committed repo with `checks` applied and blocking, a cast rule and one old cast, and a session started in it. */
   async function castRepo(checks: readonly string[] = ["DAT-6"]) {
     const root = makeRepo();
     write(root, ".zita/zita.json", '{"version":1}');
-    write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, { status: "applied" }])) }));
+    write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, { status: "applied", blocking: true }])) }));
     write(root, ".zita/rules/casts.yml", castRule());
     writeRoles(root);
     write(root, "src/orders.ts", OLD);

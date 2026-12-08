@@ -12,7 +12,6 @@ const KINDS = { "result of a call": "outputs", value: "values read back", "calls
 export const outputsNotCallsScan: CodeScan = {
   id: "TST-14",
   roles: ["test"],
-  blocking: false,
   run(code, repo) {
     const scope = scopeOf("TST-14", code, repo);
     return testModel(code)
@@ -24,7 +23,6 @@ export const outputsNotCallsScan: CodeScan = {
           ? []
           : [
               findingIn(file, file.line, {
-                blocking: false,
                 // How many assertions check calls: the number this check asks to keep down.
                 subject: measured(file.path, count("calls")),
                 message: `${String(kinds.length)} assertions: ${String(count("outputs"))} on outputs, ${String(count("values read back"))} on values read back, ${String(count("calls"))} on calls`,

@@ -33,13 +33,13 @@ function matchedCode(result: SecurityReport["results"][number], read: (path: str
 }
 
 /**
- * PRD-17: each security rule that matched. An error-level rule blocks; the
- * others are reported. `read` gives a file's text, for the matched line when
+ * PRD-17: each security rule that matched. A rule below error level is
+ * minor. `read` gives a file's text, for the matched line when
  * the report leaves out the matched code.
  */
 export function securityFindings(report: SecurityReport, read: (path: string) => string | null): Found[] {
   return report.results.map((result) => ({
-    blocking: result.extra.severity === "ERROR",
+    ...(result.extra.severity === "ERROR" ? {} : { minor: true as const }),
     // The rule and the matched code, hashed with its whitespace stripped.
     subject: named(result.check_id, subjectKey(flaggedCode(matchedCode(result, read)))),
     message: `${result.extra.message.trim()} [${result.check_id.split(".").at(-1) ?? result.check_id}]`,
@@ -88,6 +88,7 @@ function stampOf(file: string): string {
 export const securityCheck: TurnEndCheck = {
   id: "PRD-17",
   roles: [],
+  minor: "a rule below error level",
   async unavailable(where) {
     for (const tool of [OPENGREP, OPENGREP_RULES]) if ((await tool.locate(where.env)) === null) return missingMachineTool(tool, where.env);
     return null;

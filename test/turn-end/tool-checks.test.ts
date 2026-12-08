@@ -94,7 +94,7 @@ describe("the test reports", () => {
 });
 
 describe("BLD-2 the affected tests pass", () => {
-  test("turns each failed test into a blocking finding with its first failure line, and a file that does not load into one finding", () => {
+  test("turns each failed test into a finding with its first failure line, and a file that does not load into one finding", () => {
     const cases = readJUnit(
       "vitest",
       [
@@ -111,14 +111,12 @@ describe("BLD-2 the affected tests pass", () => {
 
     expect(failedTests(cases)).toEqual([
       {
-        blocking: true,
         subject: named("the file failed to run"),
         message: "this test file failed to run: Error: Cannot find module './gone'",
         file: "apps/web/src/common/broken.test.ts",
         fix: "quality-check › Fixing, not passing",
       },
       {
-        blocking: true,
         subject: named("clock > stops"),
         message: "test failed: clock > stops. AssertionError: expected 1 to be 2",
         file: "apps/web/src/common/clock.test.ts",
@@ -263,8 +261,8 @@ describe("the repo's test commands", () => {
 
     const push = make("push");
     expect((await runChecks(repo, push, checks)).findings).toEqual([
-      { check: "BLD-2", blocking: true, subject: named("test_ticks"), message: "test failed: test_ticks. AssertionError: assert 1 == 2", file: PY_TEST, fix: "quality-check › Fixing, not passing" },
-      { check: "TST-8", blocking: true, subject: measured("new statements not run", 1), message: expect.stringMatching(/^1 new statements are not run by any test \(lines 6\)/), file: PY, fix: "testing › A test must be able to fail" },
+      { check: "BLD-2", blocking: false, subject: named("test_ticks"), message: "test failed: test_ticks. AssertionError: assert 1 == 2", file: PY_TEST, fix: "quality-check › Fixing, not passing" },
+      { check: "TST-8", blocking: false, subject: measured("new statements not run", 1), message: expect.stringMatching(/^1 new statements are not run by any test \(lines 6\)/), file: PY, fix: "testing › A test must be able to fail" },
       { check: "TST-19", blocking: false, subject: named("test timings"), message: "1 tests ran in 1 ms; slowest: test_ticks (1 ms)" },
     ]);
     const reports = reportsOf(push.calls[0]!.args);
@@ -400,7 +398,6 @@ describe("TST-8 new lines are covered", () => {
 
     expect(uncoveredNewLines(repo, pigen(), coverage, () => true)).toEqual([
       {
-        blocking: true,
         subject: measured("new statements not run", 1),
         file: CLOCK,
         message: "1 new statements are not run by any test (lines 3). Add the case that reaches them, or delete them",
@@ -446,7 +443,7 @@ describe("TST-8 new lines are covered", () => {
   test("flags changed code that no test loads at all", () => {
     const repo = fakeRepo({ head: { [CLOCK]: "export function now() { return 1; }" } });
 
-    expect(uncoveredNewLines(repo, pigen(), new Map(), () => true)).toMatchObject([{ blocking: true, file: CLOCK, message: expect.stringMatching(/^no test runs this file/) }]);
+    expect(uncoveredNewLines(repo, pigen(), new Map(), () => true)).toMatchObject([{ file: CLOCK, message: expect.stringMatching(/^no test runs this file/) }]);
   });
 
   test("asks coverage only of code that plays a role: not type-only files, registries, adapters, tests or files outside the map, such as config files", () => {
@@ -472,15 +469,15 @@ describe("TST-8 new lines are covered", () => {
 });
 
 describe("TST-19 fast feedback", () => {
-  test("reports the total time and the slowest test, never blocking", () => {
+  test("reports the total time and the slowest test", () => {
     const cases = readJUnit("vitest", junit([["a.test.ts", "quick", undefined, 0.0024], ["a.test.ts", "slow", undefined, 0.0402]]), [], "/repo");
 
-    expect(testTimings(cases)).toEqual([{ blocking: false, subject: named("test timings"), message: "2 tests ran in 43 ms; slowest: slow (40 ms)" }]);
+    expect(testTimings(cases)).toEqual([{ subject: named("test timings"), message: "2 tests ran in 43 ms; slowest: slow (40 ms)" }]);
   });
 });
 
 describe("SIM-1 no dead code", () => {
-  test("turns each unused file, export and dependency knip reports into a blocking finding", () => {
+  test("turns each unused file, export and dependency knip reports into a finding", () => {
     const report = readKnip(
       JSON.stringify({
         issues: [
@@ -499,7 +496,7 @@ describe("SIM-1 no dead code", () => {
       ["package.json", undefined, "dev dependency jest is installed but never used. Remove it"],
       ["package.json", undefined, "chalk is imported but missing from this workspace's manifest"],
     ]);
-    expect(deadCode(report).every((found) => found.blocking && found.fix === "design-doctrine › Build for today")).toBe(true);
+    expect(deadCode(report).every((found) => found.fix === "design-doctrine › Build for today")).toBe(true);
   });
 
   test("a report it cannot read throws, so the check says it did not run", () => {
@@ -606,7 +603,7 @@ describe("the import graph, its walls read from roles", () => {
       // The same feature name in another app is another feature.
       "apps/web/src/features/health/HealthStatus.tsx imports apps/server/src/features/health/routes.ts",
     ]);
-    expect(featureWalls(graph, pigen()).every((found) => found.blocking && found.fix === "feature-slices › Nothing reaches in")).toBe(true);
+    expect(featureWalls(graph, pigen()).every((found) => found.fix === "feature-slices › Nothing reaches in")).toBe(true);
   });
 
   test("FEA-6: platform code imports only platform code and outside packages", () => {
@@ -637,7 +634,7 @@ describe("the import graph, its walls read from roles", () => {
     ]);
   });
 
-  test("FEA-7: reports, without blocking, platform code only one feature uses", () => {
+  test("FEA-7: reports platform code only one feature uses", () => {
     const graph = graphOf({
       "packages/catalog/src/index.ts": [],
       "packages/ui/src/icons.ts": [],
@@ -649,7 +646,6 @@ describe("the import graph, its walls read from roles", () => {
 
     expect(sharedTooEarly(graph, pigen())).toEqual([
       {
-        blocking: false,
         subject: named("packages/catalog/src/index.ts", "session"),
         message: 'only feature "session" uses this platform module. Code is shared on its third use; until then it lives in the feature',
         file: "packages/catalog/src/index.ts",
@@ -793,12 +789,12 @@ describe("SIM-5 no copy-paste", () => {
 
   test("flags a second copy inside one feature", () => {
     expect(copyPaste([duplicate("apps/web/src/features/health/A.tsx", "apps/web/src/features/health/B.tsx")], pigen())).toMatchObject([
-      { blocking: true, file: "apps/web/src/features/health/B.tsx", line: 5, fix: "design-doctrine › Reuse before you write" },
+      { file: "apps/web/src/features/health/B.tsx", line: 5, fix: "design-doctrine › Reuse before you write" },
     ]);
   });
 
   test("flags a copy of platform code inside a feature", () => {
-    expect(copyPaste([duplicate("apps/web/src/common/clock.ts", "apps/web/src/features/health/A.tsx")], pigen())).toMatchObject([{ blocking: true }]);
+    expect(copyPaste([duplicate("apps/web/src/common/clock.ts", "apps/web/src/features/health/A.tsx")], pigen())).toMatchObject([{ file: "apps/web/src/features/health/A.tsx" }]);
   });
 
   test("lets two features each keep their own copy, and flags the third", () => {
@@ -844,7 +840,7 @@ describe("SIM-5 no copy-paste", () => {
 
     const run = await runChecks(fakeRepo({ head: files }), tools, checksOf("SIM-5"));
 
-    expect(run.findings).toMatchObject([{ check: "SIM-5", blocking: true, file: "apps/server/src/features/health/b.py" }]);
+    expect(run.findings).toMatchObject([{ check: "SIM-5", blocking: false, file: "apps/server/src/features/health/b.py" }]);
   });
 
   test("an unreadable report is refused", () => {
@@ -853,14 +849,13 @@ describe("SIM-5 no copy-paste", () => {
 });
 
 describe("PRD-13 no secrets in a commit", () => {
-  test("turns each leak gitleaks reports into a blocking finding, its path relative to the folder holding .zita/", () => {
+  test("turns each leak gitleaks reports into a finding, its path relative to the folder holding .zita/", () => {
     const report = readLeaks(
       JSON.stringify([{ RuleID: "generic-api-key", Description: "Detected a Generic API Key", File: "app/src/common/adapters/pi-runtime.ts", StartLine: 4, Secret: "REDACTED" }]),
     );
 
     expect(stagedSecrets(report, "/repo", "/repo/app")).toEqual([
       {
-        blocking: true,
         subject: named("generic-api-key"),
         file: "src/common/adapters/pi-runtime.ts",
         line: 4,
@@ -901,7 +896,7 @@ describe("PRD-13 no secrets in a commit", () => {
 });
 
 describe("PRD-17 security findings", () => {
-  test("an error-level rule blocks, the others are reported", () => {
+  test("a rule below error level is minor: it never blocks", () => {
     const report = readSecurity(
       JSON.stringify({
         results: [
@@ -913,8 +908,8 @@ describe("PRD-17 security findings", () => {
 
     const files: Record<string, string> = { "apps/server/src/app/main.ts": "a\nb\napp.disable('etag');" };
     expect(securityFindings(report, (path) => files[path] ?? null)).toEqual([
-      { blocking: false, subject: named("javascript.express.security.x-powered-by", subjectKey(flaggedCode("app.disable('etag');"))), message: "Leaks the server [x-powered-by]", file: "apps/server/src/app/main.ts", line: 3, fix: "server-use-case › Who can reach the server" },
-      { blocking: true, subject: named("generic.secrets.aws-key", subjectKey(flaggedCode("AWS key\n"))), message: "AWS key [aws-key]", file: "apps/server/src/common/keys.ts", line: 1, fix: "server-use-case › Who can reach the server" },
+      { minor: true, subject: named("javascript.express.security.x-powered-by", subjectKey(flaggedCode("app.disable('etag');"))), message: "Leaks the server [x-powered-by]", file: "apps/server/src/app/main.ts", line: 3, fix: "server-use-case › Who can reach the server" },
+      { subject: named("generic.secrets.aws-key", subjectKey(flaggedCode("AWS key\n"))), message: "AWS key [aws-key]", file: "apps/server/src/common/keys.ts", line: 1, fix: "server-use-case › Who can reach the server" },
     ]);
   });
 
@@ -1004,8 +999,8 @@ describe("the tool-backed checks", () => {
   test("report over the whole tree for now; the one switch keeps them to the change", () => {
     const repo = fakeRepo({ base: { "a.ts": "1" }, head: { "a.ts": "2", "b.ts": "1" } });
     const found: Found[] = [
-      { blocking: true, message: "x", file: "a.ts", subject: named("x") },
-      { blocking: true, message: "y", file: "c.ts", subject: named("y") },
+      { message: "x", file: "a.ts", subject: named("x") },
+      { message: "y", file: "c.ts", subject: named("y") },
     ];
     expect(inScanScope(found, repo)).toEqual(found);
     expect(inScanScope(found, repo, "change")).toEqual([found[0]]);

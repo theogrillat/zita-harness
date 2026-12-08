@@ -54,7 +54,7 @@ export function failedTests(cases: readonly TestCase[]): Found[] {
     const message = test.wholeFile ? `this test file failed to run: ${test.failure}` : `test failed: ${test.name}. ${test.failure}`;
     // The test's name; a file that failed to load, by that.
     const subject = test.wholeFile ? named("the file failed to run") : named(test.name);
-    return [{ blocking: true, subject, message, ...(test.file === null ? {} : { file: test.file }), fix: "quality-check › Fixing, not passing" }];
+    return [{ subject, message, ...(test.file === null ? {} : { file: test.file }), fix: "quality-check › Fixing, not passing" }];
   });
 }
 
@@ -97,7 +97,6 @@ export function uncoveredNewLines(repo: Repo, layout: Layout, coverage: LineCove
         return hasRuntimeCode(content ?? "")
           ? [
               {
-                blocking: true,
                 subject: named("no test runs this file"),
                 message: "no test runs this file. Cover what it does through the front door of the feature that uses it",
                 file: file.path,
@@ -119,7 +118,6 @@ export function uncoveredNewLines(repo: Repo, layout: Layout, coverage: LineCove
         ? []
         : [
             {
-              blocking: true,
               subject: measure("new statements not run", uncovered.length),
               message: `${String(uncovered.length)} new statements are not run by any test (lines ${uncovered.join(", ")}). Add the case that reaches them, or delete them`,
               file: file.path,
@@ -137,7 +135,6 @@ export function testTimings(cases: readonly TestCase[]): Found[] {
   const total = cases.reduce((sum, test) => sum + ms(test), 0);
   return [
     {
-      blocking: false,
       subject: named("test timings"),
       message: `${String(cases.length)} tests ran in ${String(Math.round(total))} ms; slowest: ${slowest.name} (${String(Math.round(ms(slowest)))} ms)`,
     },

@@ -30,12 +30,13 @@ function run(command: string, args: readonly string[], cwd: string, extra: NodeJ
 const git = (cwd: string, ...args: string[]) => run("git", args, cwd);
 const zita = (cwd: string, args: string[], extra: NodeJS.ProcessEnv = {}) => run(process.execPath, [CLI, ...args], cwd, extra);
 
-/** A committed repo with zita on, `checks` applied, and domain code under `src/` with its tests. */
+/** A committed repo with zita on, `checks` applied and blocking, and domain code under `src/` with its tests. */
 function zitaRepo(checks: string[], files: Record<string, string> = {}): string {
   const root = makeDir();
   git(root, "init", "-q");
   write(root, ".zita/zita.json", '{"version":1}');
-  write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, { status: "applied" }])) }));
+  // Marked blocking: these tests are about what stops git.
+  write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, { status: "applied", blocking: true }])) }));
   writeRoles(root);
   for (const [path, content] of Object.entries(files)) write(root, path, content);
   git(root, "add", ".");

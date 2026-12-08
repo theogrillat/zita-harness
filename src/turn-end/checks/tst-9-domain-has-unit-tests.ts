@@ -36,7 +36,6 @@ export const domainHasUnitTestsCheck: GitCheck = {
         return exportedFunctions(path, content)
           .filter(({ name }) => !namesInTestsBeside.has(name))
           .map(({ name, line }) => ({
-            blocking: true,
             subject: named(name),
             message: `domain function ${name} has no unit test beside it. The pure core is where fast, exact tests are cheapest: cover its rules there`,
             file: path,

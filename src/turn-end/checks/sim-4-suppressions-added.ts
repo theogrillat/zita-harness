@@ -12,7 +12,6 @@ export const suppressionsAddedCheck: GitCheck = {
     return repo.addedLines
       .filter((added) => SUPPRESSION.test(added.text) && layout.playsAnyRole(added.path))
       .map((added) => ({
-        blocking: false,
         subject: flaggedCode(added.text),
         message: "this change adds a suppression. Each one is a rule switched off for a line: fix the finding where you can",
         file: added.path,

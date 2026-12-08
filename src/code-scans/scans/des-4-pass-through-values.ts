@@ -95,7 +95,6 @@ function placeOf(binding: Binding): string {
 export const passThroughValuesScan: CodeScan = {
   id: "DES-4",
   roles: [],
-  blocking: true,
   run(code, repo, limits) {
     const scope = scopeOf("DES-4", code, repo);
     const chains = productionFiles(code)
@@ -111,7 +110,6 @@ export const passThroughValuesScan: CodeScan = {
         ? []
         : [
             findingAt(code, start, {
-              blocking: true,
               message: `${start.getName()} is handed on unchanged through ${String(chain.length)} functions (${chain.map(ownerName).join(" → ")}) that never use it. Each one must know about a value it does not need: read it where it is used, from shared state or a dependency, or pass down the result instead`,
               fix: "deep-modules › Pull complexity down",
             }),

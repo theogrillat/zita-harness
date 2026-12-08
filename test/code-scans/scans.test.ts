@@ -1,7 +1,7 @@
 /**
  * Check seam: each code scan run on fake code placed through pigen's role
- * map. These are pigen's scan tests; an error there is a blocking finding
- * here, and a report a non-blocking one.
+ * map. These are pigen's scan tests: an error there is a finding here, and a
+ * report one too.
  */
 import { describe, expect, test } from "vitest";
 import type { Code, CodeScan } from "../../src/code-scans/code.ts";
@@ -47,7 +47,6 @@ describe("DAT-1 count the possible states", () => {
     expect(panel('export interface PanelState {\n  open: boolean;\n  pinned: boolean;\n  mode: "list" | "grid";\n  title: string;\n}')).toMatchObject([
       {
         check: "DAT-1",
-        blocking: false,
         file: PANEL,
         line: 1,
         message: "this type allows 8 combinations of its flags, options and modes. List the ones that are legal and make it a union of exactly those",
@@ -85,7 +84,6 @@ describe("DES-2 interface cost", () => {
     expect(run(interfaceCostScan, fakeCode({ [CLOCK]: AFTER }), fakeRepo({ base: { [CLOCK]: BEFORE }, head: { [CLOCK]: AFTER } }))).toMatchObject([
       {
         check: "DES-2",
-        blocking: false,
         file: CLOCK,
         message: "interface cost 5 (was 1): 2 exports, 2 parameters, 1 boolean flags. Shared code earns each one by hiding more than it asks",
       },
@@ -108,7 +106,7 @@ describe("DES-3 classes that only pass along", () => {
       [FILE]: "export class Sessions {\n  constructor(private store: Map<string, string>) {}\n  find(id: string) { return this.store.get(id); }\n  remove(id: string) { this.store.delete(id); }\n}",
     });
     expect(run(passThroughClassesScan, code)).toMatchObject([
-      { check: "DES-3", blocking: true, file: FILE, line: 1, message: /^2 of this class's 2 methods only forward to a field \(find, remove\)/ },
+      { check: "DES-3", file: FILE, line: 1, message: /^2 of this class's 2 methods only forward to a field \(find, remove\)/ },
     ]);
   });
 
@@ -130,7 +128,6 @@ describe("DES-4 values passed straight through", () => {
     expect(run(passThroughValuesScan, code)).toMatchObject([
       {
         check: "DES-4",
-        blocking: true,
         file: "apps/server/src/common/report.ts",
         line: 1,
         message: /^locale is handed on unchanged through 3 functions \(build → section → line\) that never use it/,
@@ -167,7 +164,6 @@ describe("DES-5 each layer adds something", () => {
     expect(run(layersThatAddNothingScan, code)).toMatchObject([
       {
         check: "DES-5",
-        blocking: false,
         file: "apps/server/src/features/sessions/actions/save-session.ts",
         message: /^save takes nearly the same parameters as saveSession/,
       },
@@ -194,7 +190,7 @@ describe("DES-6 common case simple", () => {
         'import { formatBytes } from "@/common/format-bytes";\nexport const sizes = [formatBytes(1, true), formatBytes(2, true), formatBytes(3, true), formatBytes(4, true), formatBytes(5, true)];',
     });
     expect(run(commonCaseSimpleScan, code)).toMatchObject([
-      { check: "DES-6", blocking: true, file: "apps/web/src/common/format-bytes.ts", message: /^5 of 5 callers of formatBytes pass true for binary/ },
+      { check: "DES-6", file: "apps/web/src/common/format-bytes.ts", message: /^5 of 5 callers of formatBytes pass true for binary/ },
     ]);
   });
 
@@ -218,7 +214,7 @@ describe("DES-7 pull complexity down", () => {
         'import { readTitle } from "@/common/titles";\nexport const a = readTitle("1") ?? "Untitled";\nexport const b = readTitle("2") ?? "Untitled";\nexport const c = readTitle("3") ?? "Untitled";',
     });
     expect(run(repeatedGuardsScan, code)).toMatchObject([
-      { check: "DES-7", blocking: true, file: "apps/web/src/common/titles.ts", message: /^3 callers wrap readTitle in the same fallback for nothing/ },
+      { check: "DES-7", file: "apps/web/src/common/titles.ts", message: /^3 callers wrap readTitle in the same fallback for nothing/ },
     ]);
   });
 
@@ -253,7 +249,6 @@ describe("DES-12 one home per format", () => {
     ).toMatchObject([
       {
         check: "DES-12",
-        blocking: true,
         file: "apps/server/src/app/create-app.ts",
         line: 1,
         message: /^"\/api\/health" is also written out in apps\/web\/src\/features\/health\/health-atoms.ts:1/,
@@ -352,7 +347,6 @@ describe("DES-14 one job per class", () => {
     expect(run(classCohesionScan, code)).toMatchObject([
       {
         check: "DES-14",
-        blocking: true,
         file: FILE,
         message: /^this class is 2 groups of methods that share no field and never call each other \(rename, label \| tick, elapsed\)/,
       },
@@ -374,7 +368,7 @@ describe("DES-18 small interfaces", () => {
   test("reports a function that takes a large type and reads a small part", () => {
     const code = fakeCode({ "apps/web/src/common/session.ts": `${SESSION}\nexport function label(session: Session) { return session.title.trim(); }` });
     expect(run(smallInterfacesScan, code)).toMatchObject([
-      { check: "DES-18", blocking: false, line: 2, message: /^session has 5 members and this function reads 1 \(title\)/ },
+      { check: "DES-18", line: 2, message: /^session has 5 members and this function reads 1 \(title\)/ },
     ]);
   });
 
@@ -392,7 +386,7 @@ describe("SIM-2 built for today", () => {
 
   test("flags an interface with one implementation and no fake", () => {
     expect(run(builtForTodayScan, fakeCode({ [PORT]: INTERFACE }))).toMatchObject([
-      { check: "SIM-2", blocking: true, file: PORT, line: 1, message: /^PiRuntime has one implementation and no fake/ },
+      { check: "SIM-2", file: PORT, line: 1, message: /^PiRuntime has one implementation and no fake/ },
     ]);
   });
 
@@ -430,7 +424,7 @@ describe("SIM-2 built for today", () => {
       "apps/server/src/common/titles.ts":
         "export function title(text: string, fallback = 'Untitled', trim?: boolean) { return (trim ? text.trim() : text) || fallback; }\nexport const a = title('x', 'y');\nexport const b = title('z');",
     });
-    expect(run(builtForTodayScan, code)).toMatchObject([{ check: "SIM-2", blocking: true, message: /^no caller of title passes trim/ }]);
+    expect(run(builtForTodayScan, code)).toMatchObject([{ check: "SIM-2", message: /^no caller of title passes trim/ }]);
   });
 });
 
@@ -443,7 +437,6 @@ describe("SIM-3 extract on the second caller", () => {
     expect(runOnChange(extractedTooEarlyScan, { [SHARED]: SOURCE, "apps/web/src/features/chat/Chat.tsx": CALLER })).toMatchObject([
       {
         check: "SIM-3",
-        blocking: false,
         file: SHARED,
         message: "elapsed is new shared code with one caller, apps/web/src/features/chat/Chat.tsx. Keep it beside that caller until a second one needs it",
       },
@@ -471,7 +464,7 @@ describe("SIM-8 data clumps", () => {
         "export function open(x: number, y: number, width: number, height: number) {}\nexport function move(height: number, width: number, x: number, y: number) {}\nexport const resize = (x: number, y: number, width: number, height: number, animate: boolean) => {};",
     });
     expect(run(dataClumpsScan, code)).toMatchObject([
-      { check: "SIM-8", blocking: true, file: FILE, line: 1, message: /^parameters height, width, x, y travel together through 3 functions \(open, move, resize\)/ },
+      { check: "SIM-8", file: FILE, line: 1, message: /^parameters height, width, x, y travel together through 3 functions \(open, move, resize\)/ },
     ]);
   });
 
@@ -492,7 +485,7 @@ describe("SIM-12 logic lives with its data", () => {
         "interface Order { net: number; tax: number; discount: number }\nexport class Invoice {\n  private rate = 1;\n  total(order: Order) { return (order.net + order.tax - order.discount) * this.rate; }\n}",
     });
     expect(run(featureEnvyScan, code)).toMatchObject([
-      { check: "SIM-12", blocking: true, file: FILE, line: 4, message: /^total reads order 3 times and its own object 1 times/ },
+      { check: "SIM-12", file: FILE, line: 4, message: /^total reads order 3 times and its own object 1 times/ },
     ]);
   });
 
@@ -511,7 +504,7 @@ describe("TST-11 too complex to test", () => {
   test("reports a changed function that both decides and coordinates", () => {
     const tangled = `${IMPORTS}export function start(x: number, y: number) {\n  if (x > 1) { a(); }\n  if (y > 1) { b(); }\n  for (const i of [x, y]) { if (i > 2 && x > y) { c(); } }\n  return x > y ? 1 : 2;\n}`;
     expect(runOnChange(tooComplexToTestScan, { [FILE]: tangled })).toMatchObject([
-      { check: "TST-11", blocking: false, file: FILE, line: 2, message: /^start has complexity 7 and works with 3 imports \(a, b, c\)/ },
+      { check: "TST-11", file: FILE, line: 2, message: /^start has complexity 7 and works with 3 imports \(a, b, c\)/ },
     ]);
   });
 
@@ -534,7 +527,7 @@ describe("TST-13 small tests", () => {
 
   test("reports a changed test that needs a lot of setup", () => {
     expect(runOnChange(smallTestsScan, { [FILE]: `it("works", () => {\n${setup}\n  expect(value0).toBe(0);\n});` })).toMatchObject([
-      { check: "TST-13", blocking: false, file: FILE, line: 1, message: /^this test is 12 lines with 9 statements before its first assertion/ },
+      { check: "TST-13", file: FILE, line: 1, message: /^this test is 12 lines with 9 statements before its first assertion/ },
     ]);
   });
 
@@ -550,7 +543,7 @@ describe("TST-14 check outputs, not calls", () => {
     const source =
       'it("works", async () => {\n  expect(run(1)).toBe(2);\n  expect(await load()).toEqual([]);\n  expect(lines).toEqual([]);\n  expect(send).toHaveBeenCalledTimes(1);\n});';
     expect(runOnChange(outputsNotCallsScan, { [FILE]: source })).toMatchObject([
-      { check: "TST-14", blocking: false, file: FILE, message: "4 assertions: 2 on outputs, 1 on values read back, 1 on calls" },
+      { check: "TST-14", file: FILE, message: "4 assertions: 2 on outputs, 1 on values read back, 1 on calls" },
     ]);
   });
 });

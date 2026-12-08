@@ -223,7 +223,6 @@ export const deleteTheFeatureCheck: TurnEndCheck = {
       const broken = await oneAtATime(tools, () => withScratchTree(tools, (tree) => breakage(tree, repo, layout, tools, feature)));
       if (broken !== null)
         found.push({
-          blocking: true,
           subject: named(feature),
           message: `deleting feature "${feature}" (its folders and its registry lines) breaks the rest: ${broken}. Code outside the feature depends on it, or it is wired in with more than one removable line per registry`,
           fix: "feature-slices › Wired in one place",

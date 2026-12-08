@@ -92,7 +92,8 @@ async function guarded(check: TurnEndCheck, repo: Repo, layout: ReturnType<typeo
   try {
     const step = `${check.id} ${findCheck(check.id)?.name ?? ""}`.trimEnd();
     const found = await tools.progress.step(step, async () => check.run(repo, layout, tools), (each) => each.length);
-    return found.map((each) => ({ check: check.id, ...each }));
+    // Not blocking until the engine reads the repo's setting for the ID.
+    return found.map((each) => ({ check: check.id, blocking: false, ...each }));
   } catch (error) {
     return [failedFinding(check.id, error instanceof Error ? error.message : String(error))];
   }

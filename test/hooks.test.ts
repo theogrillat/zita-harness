@@ -31,8 +31,8 @@ function hook(root: string, name: string): string {
   return join(root, ".git", "hooks", name);
 }
 
-/** A repo with zita on, DES-20 (vague file names) applied, and `.zita/` committed. */
-function zitaRepo(checks: Record<string, unknown> = { "DES-20": { status: "applied" } }): string {
+/** A repo with zita on, DES-20 (vague file names) applied and blocking, and `.zita/` committed. */
+function zitaRepo(checks: Record<string, unknown> = { "DES-20": { status: "applied", blocking: true } }): string {
   const root = makeDir();
   git(root, "init", "-q");
   write(root, ".zita/zita.json", '{"version":1}');

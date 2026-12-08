@@ -163,7 +163,6 @@ export const newDependenciesCheck: StackCheck = {
         return [...dependencies(kind, repo.read(path))]
           .filter(([key]) => !before.has(key))
           .map(([, name]) => ({
-            blocking: false,
             subject: named(name),
             message: `new dependency ${name}. Say in the commit what it is for and why an installed package would not do`,
             file: path,

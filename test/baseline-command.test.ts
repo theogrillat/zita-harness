@@ -44,12 +44,12 @@ fixtures:
     - const sizes = [1, 2] as const;
 `;
 
-/** A repo with zita on, `checks` applied, the cast rule, and `files` committed. */
+/** A repo with zita on, `checks` applied and blocking, the cast rule, and `files` committed. */
 function zitaRepo(checks: readonly string[], files: Record<string, string>): string {
   const root = makeDir();
   git(root, "init", "-q");
   write(root, ".zita/zita.json", '{"version":1}');
-  write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, { status: "applied" }])) }));
+  write(root, ".zita/checks.json", JSON.stringify({ checks: Object.fromEntries(checks.map((id) => [id, { status: "applied", blocking: true }])) }));
   write(root, ".zita/rules/casts.yml", castRule);
   writeRoles(root);
   for (const [path, content] of Object.entries(files)) write(root, path, content);

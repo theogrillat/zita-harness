@@ -41,12 +41,11 @@ export function readKnip(text: string): KnipReport {
   return readReport("knip", text, KnipSchema);
 }
 
-/** SIM-1: files, exports and dependencies nothing uses. Every one blocks. Each file is named as knip reports it: from the folder it ran in. */
+/** SIM-1: files, exports and dependencies nothing uses. Each file is named as knip reports it: from the folder it ran in. */
 export function deadCode(report: KnipReport): Found[] {
   return report.issues.flatMap((issue: Issue) =>
     KINDS.flatMap(({ key, say }) =>
       issue[key].map((item) => ({
-        blocking: true,
         subject: named(key, item.name),
         message: say(item.name),
         file: issue.file,

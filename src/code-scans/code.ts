@@ -48,8 +48,6 @@ export interface CodeScan {
   id: string;
   /** The roles it cannot work without. When a project maps none of one, the scan is off: "role not mapped". */
   roles: readonly Role[];
-  /** Whether its findings block, before the repo's override. */
-  blocking: boolean;
   /** `limits` holds the numbers it judges by: it keeps none of its own. */
   run(code: Code, repo: Repo, limits: Thresholds): Found[];
 }

@@ -25,7 +25,6 @@ function run(history: History, code: Code, repo: Repo, limits: Thresholds): Foun
       return youngAges.length >= limits["redone-lines-min"]
         ? [
             {
-              blocking: false,
               // The file alone: how many of its lines count as young changes as days pass, on the same code.
               subject: named(path),
               message: `this change rewrites ${String(youngAges.length)} lines written less than ${String(youngDays)} days ago (the newest ${String(Math.min(...youngAges))} days ago). Shared code redone this soon was settled too early: decide what it should hide before changing it again`,
