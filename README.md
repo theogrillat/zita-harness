@@ -1007,6 +1007,8 @@ Known limits, as for `.zita/`: a git alias, a shell variable, a direct edit of `
 
 A blocking finding stops the commit or the push. zita prints every finding, blocking or not, with the skill section that teaches the fix, and how to go on. A finding the agent disputed in a pi session shows its dispute under it, and blocks as its [state](#disputes) says: an open dispute is a note at commit and stops the push, an upheld one stops both, a waived one is a note. Non-blocking findings are printed as notes and let git go on. Every run goes to the findings log.
 
+`zita check commit|push --timings` also says on stderr where a slow run's time goes: a line when each step starts and ends, after how far into the run (`zita timings +83.4 s: finished BLD-2 Tests pass in 1 min 12 s: 0 findings`), and at the end the whole run's time and its 25 longest steps, each with when it started. A step is each check, each test command (TST-21's reruns by number), each copy of the tree, each push gate's turn in the gate queue (it starts when the gates before it have ended), vitest, tsc and Stryker in the gates, the code scans, the rules, lint and each type check, and the sort by the baseline with the run on the base commit, whose own steps are stamped the same way. The findings and the exit code are the same; the hooks never pass it.
+
 ### A push reuses its checks for the same change
 
 `zita check push` keeps its run in `push-run.json` in zita's folder for the checkout. The next push takes it over, and runs no check, while these are all the same:

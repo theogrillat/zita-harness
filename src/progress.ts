@@ -75,6 +75,47 @@ export function describeProgress(event: ProgressEvent): string {
   }
 }
 
+/** How far into a run something happened, to the tenth of a second: `+0.0 s`, `+83.4 s`. Seconds alone, so lines line up and sort. */
+export function describeOffset(ms: number): string {
+  return `+${(Math.max(0, ms) / SECOND_MS).toFixed(1)} s`;
+}
+
+/** How many of the longest steps a timeline sums up at its end. */
+const LONGEST_LISTED = 25;
+
+/**
+ * A run's timeline, for `zita check <stage> --timings`: each step's lines, as
+ * `reportProgress` says them, after how far into the run they came, and any
+ * other line the run prints there (`stamp`) the same way. `summary` gives the
+ * whole run's time and its longest steps, longest first, each with when it
+ * started: a step that starts late waited for another.
+ */
+export function timeline(
+  write: (line: string) => void,
+  now: () => number = Date.now,
+): Progress & { stamp(line: string): string; summary(): string[]; stop(): void } {
+  const start = now();
+  const stamp = (line: string) => `zita timings ${describeOffset(now() - start)}: ${line}`;
+  const ended: { step: string; from: number; ms: number; how: string }[] = [];
+  const progress = reportProgress((event) => {
+    write(stamp(describeProgress(event)));
+    if (event.kind === "finished" || event.kind === "did not run")
+      ended.push({ step: event.step, from: now() - start - event.ms, ms: event.ms, how: event.kind === "finished" ? "" : " (did not run)" });
+  }, now);
+  return {
+    step: progress.step.bind(progress),
+    stop: progress.stop,
+    stamp,
+    summary: () => [
+      `zita timings: the whole run took ${describeDuration(now() - start)}; the longest steps, with when each started:`,
+      ...ended
+        .toSorted((one, other) => other.ms - one.ms)
+        .slice(0, LONGEST_LISTED)
+        .map(({ step, from, ms, how }) => `- ${describeDuration(ms)} from ${describeOffset(from)}: ${step}${how}`),
+    ],
+  };
+}
+
 /**
  * A progress that tells `tell` of each step. Once a minute, the latest step
  * still running that has run for a minute or more is said again. `stop` ends

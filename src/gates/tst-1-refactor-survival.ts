@@ -80,12 +80,12 @@ export const refactorSurvivalCheck: TurnEndCheck = {
   async run(repo, layout, tools) {
     const targets = changedCode(repo).filter((path) => isJudged(layout, path) && !layout.plays(path, "test"));
     if (targets.length === 0) return [];
-    return oneAtATime(tools, () =>
+    return oneAtATime(tools, "TST-1", () =>
       withScratchTree(tools, async (tree): Promise<Found[]> => {
         const related = ["related", "--run", ...targets];
         const before = await runVitestIn(tree, tools, related, "tests-before-refactor", repo.files);
         const passing = new Set(before.filter((test) => test.status === "passed").map((test) => `${test.file} ${test.name}`));
-        if (refactor(tree, repo, layout, tools, targets) === 0) return [];
+        if ((await tools.progress.step("TST-1 renaming the hidden names", async () => refactor(tree, repo, layout, tools, targets))) === 0) return [];
         const after = await runVitestIn(tree, tools, related, "tests-after-refactor", repo.files);
         return after
           .flatMap((test) => (test.status === "failed" && passing.has(`${test.file} ${test.name}`) ? [test] : []))

@@ -184,7 +184,7 @@ async function copyTree(gitRoot: string, root: string, installed: readonly strin
 export async function withScratchTree<T>(tools: Toolbox, use: (tree: ScratchTree) => Promise<T>): Promise<T> {
   const root = realpathSync(await mkdtemp(join(tools.scratch, "tree-")));
   try {
-    await copyTree(tools.gitRoot, root, installedIn(tools.gitRoot, tools.base, tools.stack, tools.roles));
+    await tools.progress.step("a copy of the working tree", () => copyTree(tools.gitRoot, root, installedIn(tools.gitRoot, tools.base, tools.stack, tools.roles)));
     const inside = relative(realpathSync(tools.gitRoot), realpathSync(tools.base));
     const base = inside === "" ? root : join(root, ...inside.split(sep));
     await mkdir(base, { recursive: true });
