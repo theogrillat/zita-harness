@@ -39,7 +39,7 @@ export type Settler = (typeof SETTLERS)[number];
 export const VERDICTS = ["upheld", "waived"] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
-const KeySchema = z.object({
+export const KeySchema = z.object({
   /** What produced the finding: a rule, lint, the type check, or a turn-end check. Shown; not matched on. */
   source: z.enum(["rule", "lint", "types", "turn-end"]),
   check: z.string(),
@@ -92,7 +92,8 @@ export function keyOf(finding: CheckFinding): DisputeKey {
   };
 }
 
-function sameKey(left: Identity, right: Identity): boolean {
+/** Whether two findings or disputes are the same problem: the same check, file and subject. */
+export function sameKey(left: Identity, right: Identity): boolean {
   return left.check === right.check && left.file === right.file && left.subjectHash === right.subjectHash;
 }
 

@@ -214,13 +214,15 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
     // A non-blocking finding is put to the agent until it decides it, per edit or at an earlier turn end: its decision stands.
     const undecided = forAgent.filter((finding) => !finding.blocking && finding.judged === undefined && !desk.decided(keyOf(finding)));
     // A verdict given before was already put to the agent: its decision stands, so it is not asked again.
-    const toDecide = forAgent.filter((finding) => blocking.includes(finding) || judged.includes(finding) || undecided.includes(finding));
-    const asked = undecided.filter((finding) => !RIDES_ALONG.has(finding.check));
+    const putToAgentNow = new Set([...blocking, ...judged, ...undecided]);
+    const toDecide = forAgent.filter((finding) => putToAgentNow.has(finding));
+    const undecidedSending = undecided.filter((finding) => !RIDES_ALONG.has(finding.check));
     // What sends the agent back: the blocking findings, the new verdicts and the undecided findings. A run that only repeats them changed nothing.
-    const sendsBack = [...blocking, ...judged, ...asked];
+    const sendsBack = [...blocking, ...judged, ...undecidedSending];
     const now: TurnEndRun = { change: fingerprint, sendsBack: sendsBack.map(askedAs) };
     const repeat = isRepeat(last, now);
-    last = now;
+    // Only a run that sent the agent back can be repeated: one that did not leaves nothing the agent was told.
+    last = repeat ? last : null;
 
     const record = (outcome: RunOutcome) => logRun(stateDir, provenance, { stage: "turn-end", size, run, outcome });
     if (sendsBack.length === 0) {
@@ -231,23 +233,29 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
     const found = [
       ...(blocking.length > 0 ? [`${String(blocking.length)} blocking problems`] : []),
       ...(judged.length > 0 ? [`${String(judged.length)} judged findings`] : []),
-      ...(asked.length > 0 ? [`${String(asked.length)} non-blocking findings`] : []),
+      ...(undecidedSending.length > 0 ? [`${String(undecidedSending.length)} non-blocking findings`] : []),
     ].join(" and ");
     if (repeat) {
       await record("left-standing");
       show(ctx, `zita: the turn ended with ${found} left standing. The agent was sent back with them and changed nothing since:\n${list}${why}`, "warning");
       return undefined;
     }
-    const message = desk.admitTurnEnd(toDecide.map((finding) => toDecision(fingerprint, finding)));
-    if (message === null) {
+    const admitted = desk.admitTurnEnd(toDecide.map((finding) => toDecision(fingerprint, finding)));
+    if (admitted.kind === "off") {
       await record("recorded");
       show(ctx, `zita: the turn-end checks found ${found}. The reviews are off, so the agent was not sent back:\n${list}${why}`, "warning");
       return undefined;
     }
+    // Each one was already decided under this change, such as before a reload: nothing is asked again.
+    if (admitted.kind === "decided") {
+      await record("recorded");
+      return undefined;
+    }
+    last = now;
     await record("sent-back");
     show(ctx, `zita: the turn-end checks found ${found}. The agent is sent back once to decide on each.${why}`, "info");
     return {
-      entries: [...event.entries, { type: "custom_message" as const, customType: FINDINGS_MESSAGE, content: message, display: false }],
+      entries: [...event.entries, { type: "custom_message" as const, customType: FINDINGS_MESSAGE, content: admitted.message, display: false }],
       continue: true,
     };
   });
