@@ -19,7 +19,6 @@ export function flakyTests(runs: readonly (readonly Outcome[])[]): Found[] {
     return passed > 0 && failed > 0
       ? [
           {
-            blocking: true,
             subject: named(test.name),
             message: `this test passed ${String(passed)} times and failed ${String(failed)} times on the same code: ${test.name}. It depends on order, time or something another test left behind: give it its own inputs and a clock it controls`,
             ...(test.file === null ? {} : { file: test.file }),

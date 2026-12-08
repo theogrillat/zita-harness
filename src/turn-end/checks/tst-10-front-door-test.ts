@@ -38,7 +38,6 @@ export const frontDoorTestCheck: GitCheck = {
     return [...halves.values()]
       .filter(({ files }) => !files.some((path) => isFrontDoorTest(layout, path)))
       .map(({ project, feature, files }) => ({
-        blocking: true,
         subject: named(project, feature),
         message: `feature "${feature}" has no front-door test in project ${project}. Add one that goes in through its entry point, the way a caller does`,
         file: commonFolder(files),

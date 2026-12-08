@@ -12,7 +12,6 @@ import { scopeOf } from "../scope.ts";
 export const layersThatAddNothingScan: CodeScan = {
   id: "DES-5",
   roles: [],
-  blocking: false,
   run(code, repo, limits) {
     const scope = scopeOf("DES-5", code, repo);
     return productionFiles(code)
@@ -33,7 +32,6 @@ export const layersThatAddNothingScan: CodeScan = {
           ? []
           : [
               findingAt(code, outer, {
-                blocking: false,
                 message: `${nameOf(outer) ?? "this function"} takes nearly the same parameters as ${nameOf(repeated) ?? "the function it calls"} in ${code.pathOf(repeated)}. A layer that repeats the interface below it hides nothing: merge the two, or make this one decide something`,
                 fix: "deep-modules › Depth",
               }),

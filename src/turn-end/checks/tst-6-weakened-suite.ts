@@ -66,7 +66,6 @@ function deletedTests(repo: Repo, layout: Layout): Found[] {
       return feature === null || liveFeatures.has(feature);
     })
     .map((file) => ({
-      blocking: true,
       subject: named("deleted"),
       message: "this test file was deleted while the code it covers stays. Move its cases to the new front door instead of dropping them",
       file: file.path,
@@ -87,7 +86,6 @@ function removedAssertions(repo: Repo, layout: Layout): Found[] {
     }))
     .filter(({ lost }) => lost > 0)
     .map(({ path, lost }) => ({
-      blocking: true,
       subject: measured("assertions removed", lost),
       message: `this change removes ${String(lost)} more assertions than it adds. A change never weakens the suite: keep what each one protected`,
       file: path,
@@ -99,7 +97,6 @@ function disabledTests(repo: Repo, layout: Layout): Found[] {
   return repo.addedLines
     .filter((added) => layout.plays(added.path, "test") && DISABLED_TEST.test(added.text))
     .map((added) => ({
-      blocking: true,
       subject: flaggedCode(added.text),
       message: "this test is switched off, focused or expected to fail. Fix it or delete it with the behaviour it covered",
       file: added.path,
@@ -112,7 +109,7 @@ function configEdits(repo: Repo): Found[] {
   return repo.changedFiles
     .filter((file) => file.kind !== "added" && TEST_CONFIG.test(file.path))
     .map((file) => ({
-      blocking: false,
+      minor: true as const,
       subject: named("test configuration changed"),
       message: "the test configuration changed. Check it does not exclude tests or lower a threshold",
       file: file.path,
@@ -124,6 +121,7 @@ function configEdits(repo: Repo): Found[] {
 export const weakenedSuiteCheck: GitCheck = {
   id: "TST-6",
   roles: ["test"],
+  minor: "an edit to the test configuration",
   run(repo, layout) {
     return [...deletedTests(repo, layout), ...removedAssertions(repo, layout), ...disabledTests(repo, layout), ...configEdits(repo)];
   },

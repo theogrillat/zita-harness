@@ -230,7 +230,7 @@ describe("zita check", () => {
     const root = makeDir();
     run(root, "git", "init", "-q");
     write(root, ".zita/zita.json", '{"version":1}');
-    write(root, ".zita/checks.json", JSON.stringify({ checks: { "DES-6": { status: "applied" } } }));
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "DES-6": { status: "applied", blocking: true } } }));
     writeRoles(root);
     writeTypeScript(root);
     if (thresholds !== null) write(root, ".zita/thresholds.json", JSON.stringify(thresholds));

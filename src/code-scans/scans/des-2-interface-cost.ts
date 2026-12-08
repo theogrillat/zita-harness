@@ -37,7 +37,6 @@ function costAtBase(repo: Repo, path: string, scratch: Project): Cost | null {
 export const interfaceCostScan: CodeScan = {
   id: "DES-2",
   roles: [],
-  blocking: false,
   run(code, repo) {
     const scope = scopeOf("DES-2", code, repo);
     // One throwaway program for the base versions: building one per file would
@@ -53,7 +52,6 @@ export const interfaceCostScan: CodeScan = {
           ? []
           : [
               findingAt(code, file, {
-                blocking: false,
                 subject: measured(code.pathOf(file), totalCost(cost)),
                 message: `interface cost ${String(totalCost(cost))} (${was}): ${String(cost.exports)} exports, ${String(cost.parameters)} parameters, ${String(cost.flags)} boolean flags. Shared code earns each one by hiding more than it asks`,
                 fix: "deep-modules › Depth",

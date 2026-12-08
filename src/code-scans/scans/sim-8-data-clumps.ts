@@ -41,7 +41,6 @@ function dataClumps(functions: readonly FunctionLike[], size: number, minFunctio
 export const dataClumpsScan: CodeScan = {
   id: "SIM-8",
   roles: [],
-  blocking: true,
   run(code, repo, limits) {
     const scope = scopeOf("SIM-8", code, repo);
     const functions = productionFiles(code).filter(scope.judges).flatMap(functionsIn);
@@ -51,7 +50,6 @@ export const dataClumpsScan: CodeScan = {
         ? []
         : [
             findingAt(code, first, {
-              blocking: true,
               message: `parameters ${[...clump.names].join(", ")} travel together through ${String(clump.functions.length)} functions (${clump.functions.map((fn) => nameOf(fn) ?? "anonymous").join(", ")}). They are one thing: give it a type and pass that`,
               fix: "deep-modules › Honest functions",
             }),

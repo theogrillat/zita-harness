@@ -61,7 +61,6 @@ function loneImplementations(code: Code, scope: InScope): Found[] {
     .filter((declaration) => counts.get(keyOf(declaration.getSymbol()) ?? "") === 1)
     .map((declaration) =>
       findingAt(code, declaration, {
-        blocking: true,
         message: `${declaration.getName()} has one implementation and no fake. An interface earns its place when a second thing implements it: use the implementation directly until then, or add the fake that tests need`,
         fix: FIX,
       }),
@@ -81,7 +80,6 @@ function unusedOptions(code: Code, scope: InScope): Found[] {
         .filter((parameter, index) => parameter.isOptional() && calls.every((call) => call.getArguments().length <= index) && scope.reports(parameter))
         .map((parameter) =>
           findingAt(code, parameter, {
-            blocking: true,
             message: `no caller of ${nameOf(fn) ?? "this function"} passes ${parameter.getName()}. An option nobody uses is code for later: remove it, and add it back with the caller that needs it`,
             fix: FIX,
           }),
@@ -92,7 +90,6 @@ function unusedOptions(code: Code, scope: InScope): Found[] {
 export const builtForTodayScan: CodeScan = {
   id: "SIM-2",
   roles: [],
-  blocking: true,
   run(code, repo) {
     const scope = scopeOf("SIM-2", code, repo);
     return [...loneImplementations(code, scope), ...unusedOptions(code, scope)];

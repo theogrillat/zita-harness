@@ -29,7 +29,6 @@ interface GuardedCallee {
 export const repeatedGuardsScan: CodeScan = {
   id: "DES-7",
   roles: [],
-  blocking: true,
   run(code, repo, limits) {
     const scope = scopeOf("DES-7", code, repo);
     const guarded = productionFiles(code)
@@ -49,7 +48,6 @@ export const repeatedGuardsScan: CodeScan = {
       .filter(({ callee, sites }) => sites >= limits["repeated-guard-callers-min"] && scope.reports(callee))
       .map(({ callee, guard, sites }) =>
         findingAt(code, callee, {
-          blocking: true,
           message: `${String(sites)} callers wrap ${nameOf(callee) ?? "this function"} in the same ${guard}. Handle that case once, inside it, and give every caller the simple result`,
           fix: "deep-modules › Pull complexity down",
         }),

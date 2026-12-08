@@ -21,10 +21,9 @@ export function readLeaks(text: string): LeakReport {
   return readReport("gitleaks", text, ReportSchema);
 }
 
-/** PRD-13: one blocking finding per secret about to be committed. Paths become relative to `base`. */
+/** PRD-13: one finding per secret about to be committed. Paths become relative to `base`. */
 export function stagedSecrets(report: LeakReport, gitRoot: string, base: string): Found[] {
   return report.map((leak) => ({
-    blocking: true,
     // The rule and the redacted match, hashed as code; the rule alone when gitleaks gives no match.
     subject: leak.Match === undefined ? named(leak.RuleID) : named(leak.RuleID, subjectKey(flaggedCode(leak.Match))),
     message: `a secret is about to be committed (${leak.RuleID}: ${leak.Description}). Take it out, read it from the environment, and replace the real one if it was ever pushed`,

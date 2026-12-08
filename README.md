@@ -217,18 +217,21 @@ A refused decision is not recorded: the tool says why, and the agent's next tool
 
 A dispute is for a finding the agent believes is wrong. It is recorded with its reason and shown as the same card as the other decisions, marked `disputed`. It releases the hold, so the agent goes on, and the finding cannot be decided again; `/zita status` lists it with its reason. A dispute of a finding from a rule, lint, the type check or a turn-end check is **open** until a person settles it: **upheld** (the finding is right: fix it) or **waived** (the finding is wrong here). See [Disputes](#disputes) for what each state does at each gate, and how a person settles one.
 
-By default, findings from rules, lint and the type check block, and findings from reviewers do not; each turn-end check says per finding whether it blocks. A repo overrides this per check ID, for every finding of that ID whatever produced it, with `blocking` in `.zita/checks.json`:
+**Nothing blocks unless `.zita/checks.json` says so.** With no setting, every finding, whatever produced it (a rule, lint, the type check, a reviewer, a turn-end check, a code scan, a judged check or a push gate), is accepted or rejected. A check ID blocks when the repo sets `"blocking": true` on it, for every finding of that ID whatever produced it:
 
 ```json
 {
   "checks": {
-    "DAT-6": { "status": "applied", "blocking": false },
-    "DAT-5": { "status": "applied", "blocking": true }
+    "DAT-6": { "status": "applied", "blocking": true }
   }
 }
 ```
 
-A rule names one ID. A reviewer lists several, and its finding names none of them, so it blocks when any applied ID it lists blocks. Blocking belongs to the manifest only: a rule or a reviewer cannot make itself non-blocking. `/zita status` shows `default`, `yes (override)` or `no (override)` per ID, and counts the overrides.
+`"blocking": false` is the default written out. Two things block whatever the setting: a finding whose dispute was [upheld](#disputes), until it is fixed, and a finding that says its check did not run, so that a crash is never waved through.
+
+A few checks report minor findings beside their real ones, and those never block, even on an ID marked blocking: a security rule below error level (`PRD-17`), an edit to a test runner's config (`TST-6`), and a file whose tests catch enough of the planted bugs (`TST-7`). `/zita status` names them on a blocking ID.
+
+A rule names one ID. A reviewer lists several, and its finding names none of them, so it blocks when any applied ID it lists blocks. Blocking belongs to the manifest only: a rule, a reviewer or a check cannot make itself blocking or non-blocking. `/zita status` shows `no (default)`, `yes (override)` or `no (override)` per ID, tags each enforcer `(blocks)` or `(does not block)`, and counts the overrides.
 
 ## Thresholds
 
@@ -537,7 +540,7 @@ fixtures:
 
 Unknown keys are refused. A rule that names no check ID, an ID zita does not define, a role zita does not define, or a pattern the engine cannot compile is refused, and so is a second rule with a name already taken. The other rules still load. zita warns once at session start, naming each refused rule and why, and `/zita status` lists them.
 
-After each successful `write` or `edit`, the rules whose ID is `applied` and whose roles the file plays run on it. Each match is a finding that goes through the same mechanism as a reviewer's: dropped when the change did not cause it, injected, held until `zita_decide`, and shown as the same card (a rule's finding blocks by default: it is fixed or disputed, never rejected), with the rule's `id` where a reviewer's name goes. A rule's or a lint rule's finding on a line the task did not change is dropped without asking anything: the code was there when the task started. Only one on a changed line is put to the outside service. What the task started from is kept for the session, so a session resumed after pi restarts or reloads still knows it. A finding's title is its check ID and name; its text is the rule's message and the skill that teaches the fix. At most ten findings per rule and file revision are kept, matches on changed lines first. A rule whose ID is not `applied`, or none of whose roles is mapped, does not run.
+After each successful `write` or `edit`, the rules whose ID is `applied` and whose roles the file plays run on it. Each match is a finding that goes through the same mechanism as a reviewer's: dropped when the change did not cause it, injected, held until `zita_decide`, and shown as the same card, with the rule's `id` where a reviewer's name goes. A rule's or a lint rule's finding on a line the task did not change is dropped without asking anything: the code was there when the task started. Only one on a changed line is put to the outside service. What the task started from is kept for the session, so a session resumed after pi restarts or reloads still knows it. A finding's title is its check ID and name; its text is the rule's message and the skill that teaches the fix. At most ten findings per rule and file revision are kept, matches on changed lines first. A rule whose ID is not `applied`, or none of whose roles is mapped, does not run.
 
 ### pigen's rules
 
@@ -551,7 +554,7 @@ Where roles alone cannot say a folder scope (no role is one app, one package or 
 
 ## Type errors on each edit
 
-`BLD-1` (No type errors) is the type check. While it is `applied`, each successful `write` or `edit` of a TypeScript file (`.ts`, `.tsx`, `.mts`, `.cts`; not `.d.ts`) under the folder holding `.zita/` is type-checked, whatever role the file plays, unless the role map says no check reads it. Its type errors are findings that go through the same mechanism as a rule's: filtered by the same outside service when the change did not cause them, injected, held until `zita_decide`, and shown as the same card, labelled `type check`. They block by default (fixed or disputed); `blocking` in `.zita/checks.json` overrides that like any ID. In the middle of the agent's turn a type error waits: a change made over several edits does not type-check between two of them, and the next edit of the file checks it again. It is put to the agent when it stops with the error still there. A finding's title is `BLD-1 No type errors`; its text is the compiler's code and message, the TypeScript version and project, and `quality-check › Fixing, not passing`. At most ten per file revision, those on changed lines first.
+`BLD-1` (No type errors) is the type check. While it is `applied`, each successful `write` or `edit` of a TypeScript file (`.ts`, `.tsx`, `.mts`, `.cts`; not `.d.ts`) under the folder holding `.zita/` is type-checked, whatever role the file plays, unless the role map says no check reads it. Its type errors are findings that go through the same mechanism as a rule's: filtered by the same outside service when the change did not cause them, injected, held until `zita_decide`, and shown as the same card, labelled `type check`. Like any finding, they block only when `.zita/checks.json` marks `BLD-1` blocking (see [Blocking checks](#blocking-checks-fix-or-dispute)). In the middle of the agent's turn a type error waits: a change made over several edits does not type-check between two of them, and the next edit of the file checks it again. It is put to the agent when it stops with the error still there. A finding's title is `BLD-1 No type errors`; its text is the compiler's code and message, the TypeScript version and project, and `quality-check › Fixing, not passing`. At most ten per file revision, those on changed lines first.
 
 - **The project** is one of the compiler configs [the stack](#the-stack) names for the file's role-map project (`projects.<p>.typeConfig`): the first that includes the file, directly or through its project references. A file in no role-map project, such as a config file beside a project's root, is read with the first config of any project that includes it. zita does not look for a `tsconfig.json`: a file no named config includes is skipped, and with no project the stack says is TypeScript the type check is off, `(off: not set in .zita/stack.json: projects.<p>.language)` in `/zita status`.
 - **Its own settings and compiler.** The project is checked with its own compiler options, and with the compiler package the stack names for it (`projects.<p>.types.compiler`), so zita agrees with the build. zita's own TypeScript is used when the stack names none, or when the package named does not load. `/zita status` says which, and why; before any edit, it lists a named compiler that does not load and a named config that is not there, and flags them.
@@ -595,7 +598,7 @@ ruff reads `.py` files in the projects whose `language` is `python` in `.zita/st
 
 zita does not bring ruff, and does not guess where it is: it runs the command `ruff.command` names, only when a mapping names ruff, and checks that it says it is ruff (`ruff --version`). When `ruff.command` is not set, ruff's rules still load but are off, "not set in .zita/: ruff.command in lint.json"; when it is set but invalid, or names nothing that runs as ruff (`ruff not found at .venv/bin/ruff`), they are off with that reason. zita warns once at session start with the reason and which rules are off, `/zita status` shows it on each (`lint S113 (off: not set in .zita/: ruff.command in lint.json)`), and Biome's rules still run. At turn end, commit and push, a change that touches a file such a rule would read says it did not run (`zita: 1 check did not run at this commit: - PRD-1: lint S113: ruff not found at .venv/bin/ruff`) and goes on; it is never a silent pass. Their codes and options cannot be checked without ruff, so a bad one is refused once ruff is found.
 
-After each successful `write` or `edit` of a TypeScript file (`.ts`, `.tsx`, `.mts`, `.cts`), the mapped Biome rules that apply to it run on it; after one of a Python file (`.py`), the mapped ruff rules. Each diagnostic is a finding that goes through the same mechanism as a rule's and the type check's: filtered when the change did not cause it, injected, held until `zita_decide`, and shown as the same card, with the lint rule's name (or ruff code) where a reviewer's name goes. Lint findings block by default. A finding's title is its check ID and name; its text is the linter's message and the skill that teaches the fix. At most ten findings per lint rule and file revision are kept, those on changed lines first.
+After each successful `write` or `edit` of a TypeScript file (`.ts`, `.tsx`, `.mts`, `.cts`), the mapped Biome rules that apply to it run on it; after one of a Python file (`.py`), the mapped ruff rules. Each diagnostic is a finding that goes through the same mechanism as a rule's and the type check's: filtered when the change did not cause it, injected, held until `zita_decide`, and shown as the same card, with the lint rule's name (or ruff code) where a reviewer's name goes. A finding's title is its check ID and name; its text is the linter's message and the skill that teaches the fix. At most ten findings per lint rule and file revision are kept, those on changed lines first.
 
 Rules that follow imports and types (`noImportCycles`, `noFloatingPromises`, ...) see the whole repo: Biome runs in a worker thread, which reads the repo's source files at the first edit of a session and, before each lint, takes in the files changed on disk since. At a gate, where the change does not move while lint runs, and in `zita applied`, the worker reads the repo's files once for the whole run.
 
@@ -613,38 +616,38 @@ The change is the working tree (committed, staged, unstaged and untracked files)
 
 These checks need only git and the role map. Each runs only when its ID is `applied`, and is off when it needs a role no project maps (`/zita status` shows `turn-end check (off: role not mapped)`):
 
-| ID | What it reports | Blocking | Needs |
-|---|---|---|---|
-| CTX-1 | lines and files changed, the lockfiles `.zita/stack.json` lists left out (`files.lockfiles`); off while it is not set | no | |
-| DES-20 | a file that plays a role and is named `utils`, `helpers`, `misc`, `shared`, `stuff` or `common` | yes | |
-| FEA-10 | how much a touched feature grew, tests left out | no | feature |
-| FEA-2 | the share of changed lines inside each touched feature (its `<feature>` wire types count, registries do not) | no | feature |
-| FEA-3 | core and platform lines changed along with a feature | no | feature |
-| FEA-8 | a file inside a project's root that plays no role | yes | |
-| FEA-9 | files a new feature changed outside itself and the registries | no | feature |
-| PRD-18 | a dependency added to a manifest `.zita/stack.json` lists (`projects.<p>.manifests`), read in the [format](#manifests-installed-folders-and-lockfiles) it gives: `npm`, `pep621`, `poetry` or `requirements`. A manifest it does not list is not read, whatever its name, and lockfiles are not read. Off while a project the stack gives a language or tests does not list its manifests | no | |
-| SIM-4 | a suppression comment added to a file that plays a role | no | |
-| TST-10 | a feature, per project, with no test outside its domain, actions and adapters | yes | feature, test |
-| TST-6 | a test deleted while its code stays (the file beside it, or one folder up from a tests folder such as `__tests__/`), assertions removed while the code the test covers lost no line, a test switched off or focused; an edit to a test runner's config (non-blocking) | yes | test |
-| TST-9 | an exported domain function no test in its folder names; in Python, a top-level `def` or `async def` whose name does not start with `_` | yes | domain, test |
+| ID | What it reports | Needs |
+|---|---|---|
+| CTX-1 | lines and files changed, the lockfiles `.zita/stack.json` lists left out (`files.lockfiles`); off while it is not set | |
+| DES-20 | a file that plays a role and is named `utils`, `helpers`, `misc`, `shared`, `stuff` or `common` | |
+| FEA-10 | how much a touched feature grew, tests left out | feature |
+| FEA-2 | the share of changed lines inside each touched feature (its `<feature>` wire types count, registries do not) | feature |
+| FEA-3 | core and platform lines changed along with a feature | feature |
+| FEA-8 | a file inside a project's root that plays no role | |
+| FEA-9 | files a new feature changed outside itself and the registries | feature |
+| PRD-18 | a dependency added to a manifest `.zita/stack.json` lists (`projects.<p>.manifests`), read in the [format](#manifests-installed-folders-and-lockfiles) it gives: `npm`, `pep621`, `poetry` or `requirements`. A manifest it does not list is not read, whatever its name, and lockfiles are not read. Off while a project the stack gives a language or tests does not list its manifests | |
+| SIM-4 | a suppression comment added to a file that plays a role | |
+| TST-10 | a feature, per project, with no test outside its domain, actions and adapters | feature, test |
+| TST-6 | a test deleted while its code stays (the file beside it, or one folder up from a tests folder such as `__tests__/`), assertions removed while the code the test covers lost no line, a test switched off or focused; an edit to a test runner's config (minor) | test |
+| TST-9 | an exported domain function no test in its folder names; in Python, a top-level `def` or `async def` whose name does not start with `_` | domain, test |
 
 ### The checks that run a tool
 
 These run a tool on the code. Each runs only when its ID is `applied`, and is off, with the reason, when its tool is missing or cannot run here: `/zita status` shows `(off: tool missing)` and lists each one with the reason and how to install it, the findings log records it, and `zita check` prints it. `/zita align-harness`'s tool check lists every tool, present or missing.
 
-| ID | What it reports | Blocking | Tool | Stages |
-|---|---|---|---|---|
-| BLD-2 | a test the run reaches that fails, or a test file that does not load | yes | the repo's [test commands](#the-repos-test-commands) | turn end (projects with `related`), push |
-| TST-8 | new lines no test runs, or a changed file no test loads | yes | the same, with an LCOV report | as BLD-2 |
-| TST-19 | how many tests ran, how long, and the slowest | no | the same | as BLD-2 |
-| SIM-1 | files, exports and dependencies nothing uses | yes | knip, with the repo's knip config, from the folder of each `npm` manifest the stack lists | all |
-| FEA-1 | a feature that imports another feature; a file other than a registry that imports a feature | yes | dependency-cruiser | all |
-| FEA-6 | platform code that imports code playing another role | yes | dependency-cruiser | all |
-| ARC-1 | an import of a registry from below it; domain code reaching an action, adapter, entry point or registry, an adapter reaching an action, entry point or registry, an action reaching an entry point or registry, directly or through other modules | yes | dependency-cruiser | all |
-| FEA-7 | a platform module only one feature uses | no | dependency-cruiser | all |
-| SIM-5 | copied code (60 tokens or more) among the JavaScript, TypeScript and Python files that play a role, tests, type declarations and stubs left out; two features may each keep a copy, a third is flagged | yes | jscpd | all |
-| PRD-13 | a secret in the staged changes | yes | gitleaks, on the machine | commit |
-| PRD-17 | what the security rules match in each project's root; an error-level rule blocks | error level only | opengrep and a rule pack, on the machine | all |
+| ID | What it reports | Tool | Stages |
+|---|---|---|---|
+| BLD-2 | a test the run reaches that fails, or a test file that does not load | the repo's [test commands](#the-repos-test-commands) | turn end (projects with `related`), push |
+| TST-8 | new lines no test runs, or a changed file no test loads | the same, with an LCOV report | as BLD-2 |
+| TST-19 | how many tests ran, how long, and the slowest | the same | as BLD-2 |
+| SIM-1 | files, exports and dependencies nothing uses | knip, with the repo's knip config, from the folder of each `npm` manifest the stack lists | all |
+| FEA-1 | a feature that imports another feature; a file other than a registry that imports a feature | dependency-cruiser | all |
+| FEA-6 | platform code that imports code playing another role | dependency-cruiser | all |
+| ARC-1 | an import of a registry from below it; domain code reaching an action, adapter, entry point or registry, an adapter reaching an action, entry point or registry, an action reaching an entry point or registry, directly or through other modules | dependency-cruiser | all |
+| FEA-7 | a platform module only one feature uses | dependency-cruiser | all |
+| SIM-5 | copied code (60 tokens or more) among the JavaScript, TypeScript and Python files that play a role, tests, type declarations and stubs left out; two features may each keep a copy, a third is flagged | jscpd | all |
+| PRD-13 | a secret in the staged changes | gitleaks, on the machine | commit |
+| PRD-17 | what the security rules match in each project's root; a rule below error level is minor | opengrep and a rule pack, on the machine | all |
 
 - **Tests.** The tests run with each project's [test commands](#the-repos-test-commands), from its root: the related tests at turn end and push, or the full suite at push only. One run serves BLD-2, TST-8 and TST-19. It is shuffled when TST-20 is applied, with the project's shuffle arguments. The results are read from JUnit XML and the coverage from LCOV, whatever runs the tests. The commit runs no tests.
 - **Coverage.** Which files must be covered comes from roles, under the root of a project whose tests wrote LCOV: code that plays a role, except tests, registries, adapters (the seam tests replace with a fake) and files with only types. No config file is known by its name: one that plays no role is not asked, and one that plays a role is asked like any code. A file the LCOV report measures counts as code, whatever its language. Lines that cannot run by design are not asked: an `assertNever` function and each statement that only calls it.
@@ -669,7 +672,7 @@ The rules, lint and type check run here too, on the same change: see [Rules, lin
 
 With a [baseline](#at-the-gates-old-new-and-drift), only the findings the change made are flagged. An old finding is never put to the agent and needs no `zita_decide`. Drift and the findings of a stale or unrecorded check are shown to the developer at turn end, never to the agent, and never send it back.
 
-A turn that changed no file since the last run runs no check again: the findings of that run are taken over, and only the disputes made since are read. When a run has a blocking finding, the agent is sent back once with every finding of the run, blocking or not. They go through the reviewers' decision step: the agent's other tool calls are refused until it decides each one with `zita_decide`, and each decision shows as the same card, labelled `turn-end check`. A blocking finding is fixed (accept) or disputed, a non-blocking one accepted or rejected (see [Blocking checks](#blocking-checks-fix-or-dispute)). Each turn-end check says per finding whether it blocks; the repo's `blocking` override for the ID replaces that, except for a finding that says its check did not run, which always blocks.
+A turn that changed no file since the last run runs no check again: the findings of that run are taken over, and only the disputes made since are read. When a run has a blocking finding, the agent is sent back once with every finding of the run, blocking or not. They go through the reviewers' decision step: the agent's other tool calls are refused until it decides each one with `zita_decide`, and each decision shows as the same card, labelled `turn-end check`. A blocking finding is fixed (accept) or disputed, a non-blocking one accepted or rejected (see [Blocking checks](#blocking-checks-fix-or-dispute)). A finding blocks when the repo marks its ID blocking; one that says its check did not run always blocks.
 
 Before that, [the judge](#the-judge) settles each open dispute it may. A finding whose [dispute](#disputes) is open or waived is not put to the agent again: it neither sends it back nor joins the findings it is sent back with. The developer is shown each one at turn end with its dispute: an open one as waiting for a person, a waived one as a note. A finding whose dispute was upheld blocks and sends the agent back once more, with the reason it was upheld, even when nothing changed since it disputed it; `dispute` is refused on it.
 
@@ -712,7 +715,7 @@ The per-edit checks only see pi's `write` and `edit`. A formatter, a script, a f
 - **The type check** (`BLD-1`) reads the whole project of each changed file, not only the file: the config that includes it among those [the stack](#the-stack) names, as per edit (for a deleted file, every config named for its role-map project). It reads every project (each config the stack names and the projects they reference) when the change touches a lockfile the stack lists (`files.lockfiles`), a compiler config (one the stack names or one of those references, whatever its name, or a `tsconfig*.json` or `jsconfig.json`), a file in a shared package (the folder of an `npm` manifest the stack lists, whose name another listed `npm` manifest depends on), or a file of a project another project references. Every type error in a project it reads is a finding, at most ten per file. At turn end it reuses the programs the session already loaded. With no project the stack says is TypeScript, it does not run: a gate whose change touches a TypeScript file says so (`BLD-1: type check: not set in .zita/stack.json: projects.<p>.language`) and goes on. A config the stack names that cannot be read is not skipped: `BLD-1` is a blocking finding that says it did not run and names the config. At turn end the session's programs are reused only while the stack and the role map are the ones the session started with; after an edit to either, the gate reads them fresh.
 - **Reviewers never run at a gate.** Their findings are per edit only.
 
-These findings block by default and the repo's `blocking` override applies, as per edit. Each one reads `<ID> · <name>: <message> (<rule, lint rule, TypeScript and project, or checker and project>) (<file>:<line>) → <skill>`. A rule, lint or type check that crashes is a blocking finding that says it did not run. They run at all three stages.
+They block as per edit: only on an ID the repo marks blocking. Each one reads `<ID> · <name>: <message> (<rule, lint rule, TypeScript and project, or checker and project>) (<file>:<line>) → <skill>`. A rule, lint or type check that crashes is a blocking finding that says it did not run. They run at all three stages.
 
 ### A project a command checks
 
@@ -1008,24 +1011,24 @@ A blocking finding stops the commit or the push. zita prints every finding, bloc
 
 The slow checks, and the ones that read git history, run at push and nowhere else. Each runs only when its ID is `applied`; the repo's `blocking` override applies as for any ID.
 
-| ID | What it reports | Blocking | Needs |
-|---|---|---|---|
-| FEA-4 | for each feature the change touched: delete its files and its registry lines, then type-check every compiler config the stack names (`typeConfig`) and the projects they reference, each with its project's compiler (`types.compiler`, else zita's), and run every test the role map names; what breaks | yes | feature, registry; a project the stack says is TypeScript; the repo's `node_modules/.bin/vitest` |
-| TST-1 | a test of the changed code that passes, and fails once the changed files' private names are renamed | yes | the repo's `node_modules/.bin/vitest` |
-| TST-21 | a test that passes in some of three reruns (by default) of the tests a project's `related` command picks for the change, and fails in others; each run shuffled with the project's shuffle arguments. It never reruns a full suite: a project with no `related` is not rerun, and the push (`ran in part`) and `/zita status` say `off in <project>: not set in .zita/stack.json: projects.<project>.tests.related`; that never blocks | yes | the repo's test commands; `related` in at least one project |
-| TST-7 | bugs planted in the lines the change added that no test notices; blocks below 80% caught (by default), a note above | below 80% (by default) | the repo's `node_modules/.bin/vitest` |
-| DES-1 | per changed shared file, the planted bugs tests catch for each unit of interface cost | no | the repo's `node_modules/.bin/vitest` |
-| FEA-5 | a changed file whose usual partner in past commits (4 or more, 70% of its commits) is left alone, with no import between them | no | |
-| DES-15 | changed core or platform code (JavaScript, TypeScript or Python, tests left out) that past commits changed alongside three or more features | no | feature |
-| DES-22 | a change that makes one of the ten most complex, most changed files longer (TypeScript and [Python](#python)) | no | |
-| DES-23 | a change that rewrites five or more lines of core or platform code (JavaScript, TypeScript or Python, tests left out) written less than 14 days ago | no | |
+| ID | What it reports | Needs |
+|---|---|---|
+| FEA-4 | for each feature the change touched: delete its files and its registry lines, then type-check every compiler config the stack names (`typeConfig`) and the projects they reference, each with its project's compiler (`types.compiler`, else zita's), and run every test the role map names; what breaks | feature, registry; a project the stack says is TypeScript; the repo's `node_modules/.bin/vitest` |
+| TST-1 | a test of the changed code that passes, and fails once the changed files' private names are renamed | the repo's `node_modules/.bin/vitest` |
+| TST-21 | a test that passes in some of three reruns (by default) of the tests a project's `related` command picks for the change, and fails in others; each run shuffled with the project's shuffle arguments. It never reruns a full suite: a project with no `related` is not rerun, and the push (`ran in part`) and `/zita status` say `off in <project>: not set in .zita/stack.json: projects.<project>.tests.related`; that never blocks | the repo's test commands; `related` in at least one project |
+| TST-7 | bugs planted in the lines the change added that no test notices; minor at 80% caught or more (by default) | the repo's `node_modules/.bin/vitest` |
+| DES-1 | per changed shared file, the planted bugs tests catch for each unit of interface cost | the repo's `node_modules/.bin/vitest` |
+| FEA-5 | a changed file whose usual partner in past commits (4 or more, 70% of its commits) is left alone, with no import between them | |
+| DES-15 | changed core or platform code (JavaScript, TypeScript or Python, tests left out) that past commits changed alongside three or more features | feature |
+| DES-22 | a change that makes one of the ten most complex, most changed files longer (TypeScript and [Python](#python)) | |
+| DES-23 | a change that rewrites five or more lines of core or platform code (JavaScript, TypeScript or Python, tests left out) written less than 14 days ago | |
 
 - **On a copy.** FEA-4, TST-1, TST-21 and the mutation run work on a throwaway copy of the working tree, in the run's folder in zita's folder for the checkout. The copy holds every file git does not ignore; the folders the stack lists as installed (`projects.<p>.installed`) are linked, not copied (see [how an installed folder is linked](#manifests-installed-folders-and-lockfiles)). zita looks for none by its name: these gates are off, `not set in .zita/stack.json: projects.<p>.installed`, while a project the stack gives a language or tests does not list its folders, or no project lists any, since the copy would hold none of its packages. The copy is removed after the gate, and the working tree is never written. These four run one after the other, so they do not slow each other down.
 - **Roles, not folders.** A feature is the files that play the `feature` role under its `<feature>` name; its registry lines are the imports of those files in the files that play `registry`, and each line that uses them (a list entry, a JSX child, an object property, a chained call or a statement). A use that is not one removable line stays, so the type check says where. Bugs are planted in changed TypeScript that plays `core` or `platform`, not `adapter` or `test`. TST-1 renames in changed TypeScript that plays a role and is not a test, with the tests left out of the program so the rename does not fix them up.
 - **Mutation.** zita brings [Stryker](https://stryker-mutator.io/) and its vitest runner, which runs the repo's own vitest. Each push starts fresh (no incremental run), with zita's settings; a Stryker config in the repo is not read. Bugs planted on lines that cannot run by design (an `assertNever` function and each statement that only calls it) are not counted, nor bugs planted in styling: a `className` or `style` attribute, code typed `CSSProperties`, or a call the repo names in `code.classNameCalls` in `zita.json`. One run serves TST-7 and DES-1.
 - **The type check** of FEA-4 uses the repo's `tsc` when it has one, else zita's, with unused locals and parameters allowed: the gate asks what breaks, not what is left over.
 - **vitest only, for now.** FEA-4, TST-1, TST-7 and DES-1 run the repo's `node_modules/.bin/vitest`; they do not read `.zita/stack.json` yet. Without one they are off, tagged `vitest only for now` in `/zita status`, not `tool missing`.
-- **History** is read from git: up to 500 commits before where the branch left the default branch, and blame at that commit. The history gates only report: none blocks.
+- **History** is read from git: up to 500 commits before where the branch left the default branch, and blame at that commit.
 - The 80% of TST-7, the three reruns of TST-21 and the history gates' numbers are [thresholds](#thresholds) a repo can override.
 
 On pigen, with every check ID applied, a push of a 390-line change in 15 files (pigen's commit `8c6537c`) took 105 s on an Apple Silicon laptop, about as long as pigen's own pre-push (103 s). Mutation is most of it (75 s alone), then FEA-4 (29 s), TST-1 and TST-21 (8 s each); the history gates take about a second. The gates gave the findings pigen's own gates gave on that change (DES-1 on `packages/protocol/src/session.ts`, DES-22 on `apps/server/src/app/main.ts`). The number of bugs caught varies by a few from run to run, in pigen's harness and in zita alike: a planted bug that makes a test hang ends as a timeout or not.
@@ -1034,25 +1037,25 @@ On pigen, with every check ID applied, a push of a 390-line change in 15 files (
 
 Seventeen checks parse the code. They run at turn end, commit and push, through the same engine and the same decision step as the git checks and the tool checks, after them. Each runs only when its ID is `applied`. TST-11, TST-13 and TST-14 read Python as well as TypeScript (see [Python](#python)); the others read TypeScript only.
 
-| ID | What it reports | Blocking | Reports on |
-|---|---|---|---|
-| DAT-1 | a state type (an interface, a type alias, or a state call's state) with more than 4 combinations of flags and modes | no | changed files |
-| DES-2 | core or platform code whose interface cost (exports, parameters, boolean flags) grew against the base | no | changed files |
-| DES-3 | a class where half the methods or more only forward to a field | yes | all code |
-| DES-4 | a value handed on unchanged through 3 or more functions or components | yes | all code |
-| DES-5 | a function that takes nearly the parameters of one it calls in another folder | no | all code |
-| DES-6 | a required parameter that 90% of 5 or more callers set to the same literal | yes | all code |
-| DES-7 | the same try/catch or `??` fallback around one function at 3 or more call sites | yes | all code |
-| DES-12 | a key, path or format written out as a string in two zones (a feature, or a project's registry, core or platform code) | yes | added lines |
-| DES-14 | a class whose methods fall into groups that share no field and never call each other | yes | all code |
-| DES-18 | a function that takes one of the repo's types with 4 or more members and reads a third of them or fewer | no | all code |
-| SIM-2 | an interface with behaviour and one implementation; an optional parameter no caller passes | yes | all code |
-| SIM-3 | a function added to core or platform code (adapters left out) that one other file calls | no | added lines |
-| SIM-8 | the same 3 or more parameter names in 3 or more signatures | yes | all code |
-| SIM-12 | a class method that reads one parameter more than its own object | yes | all code |
-| TST-11 | a function with complexity 5 or more that also uses 3 or more imports | no | changed files |
-| TST-13 | a test over 30 lines, or with more than 8 statements before its first assertion | no | changed files |
-| TST-14 | per test file, how many assertions check outputs, values read back, and calls | no | changed files |
+| ID | What it reports | Reports on |
+|---|---|---|
+| DAT-1 | a state type (an interface, a type alias, or a state call's state) with more than 4 combinations of flags and modes | changed files |
+| DES-2 | core or platform code whose interface cost (exports, parameters, boolean flags) grew against the base | changed files |
+| DES-3 | a class where half the methods or more only forward to a field | all code |
+| DES-4 | a value handed on unchanged through 3 or more functions or components | all code |
+| DES-5 | a function that takes nearly the parameters of one it calls in another folder | all code |
+| DES-6 | a required parameter that 90% of 5 or more callers set to the same literal | all code |
+| DES-7 | the same try/catch or `??` fallback around one function at 3 or more call sites | all code |
+| DES-12 | a key, path or format written out as a string in two zones (a feature, or a project's registry, core or platform code) | added lines |
+| DES-14 | a class whose methods fall into groups that share no field and never call each other | all code |
+| DES-18 | a function that takes one of the repo's types with 4 or more members and reads a third of them or fewer | all code |
+| SIM-2 | an interface with behaviour and one implementation; an optional parameter no caller passes | all code |
+| SIM-3 | a function added to core or platform code (adapters left out) that one other file calls | added lines |
+| SIM-8 | the same 3 or more parameter names in 3 or more signatures | all code |
+| SIM-12 | a class method that reads one parameter more than its own object | all code |
+| TST-11 | a function with complexity 5 or more that also uses 3 or more imports | changed files |
+| TST-13 | a test over 30 lines, or with more than 8 statements before its first assertion | changed files |
+| TST-14 | per test file, how many assertions check outputs, values read back, and calls | changed files |
 
 "Reports on" is the part of the code a scan reports findings in, kept as the harness zita came from had it, in one table (`src/code-scans/scope.ts`). Every scan reads the whole code to follow calls and types.
 
@@ -1126,7 +1129,7 @@ Four checks need a model's judgement after a script has narrowed the cases. They
 | FEA-11 | a changed feature file (not domain code), and up to two files that play the same roles in other features, of the same kind and project, those with the same shape of name first | does it do a recurring job a different way? | feature |
 | DES-19 | a core or platform file the change touched (not a feature, registry or wire types) whose own names or texts contain a feature's name | does it know that feature? | feature |
 
-- **Non-blocking.** A judged finding does not block by default; `blocking` in `.zita/checks.json` overrides it like any ID. The agent accepts it (and fixes it) or rejects it with its reason, through `zita_decide`, and the decision shows as the same card, labelled `turn-end check`. A rejection stands.
+- **Non-blocking.** A judged finding blocks only when the repo marks its ID blocking, like any finding. The agent accepts it (and fixes it) or rejects it with its reason, through `zita_decide`, and the decision shows as the same card, labelled `turn-end check`. A rejection stands.
 - **Asked once.** A verdict is kept on the machine, in `judgements.json` in zita's folder, by question: the check, the criterion and the code shown. The same question is never asked twice, in any session or checkout of the machine; it is asked again only when that code changes.
 - **Decided once.** A violation the model found in this run sends the agent back, even with no blocking finding, to decide on it. A verdict given before was already put to the agent: later runs only record it in the findings log and never send it back again, even with other findings.
 - **A limit.** A run asks at most 6 new questions, side by side (the `judged-questions-max` [threshold](#thresholds)). The rest wait for the next run.

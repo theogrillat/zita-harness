@@ -45,7 +45,6 @@ function stateType(code: Code, call: Node): Type | null {
 export const stateCardinalityScan: CodeScan = {
   id: "DAT-1",
   roles: [],
-  blocking: false,
   run(code, repo, limits) {
     const scope = scopeOf("DAT-1", code, repo);
     return productionFiles(code)
@@ -57,7 +56,6 @@ export const stateCardinalityScan: CodeScan = {
         return count > limits["state-combinations-max"] && scope.reports(site)
           ? [
               findingAt(code, site, {
-                blocking: false,
                 subject: measured(stateName(site), count),
                 message: `this type allows ${String(count)} combinations of its flags, options and modes. List the ones that are legal and make it a union of exactly those`,
                 fix: "choose-the-right-state › Only legal states",
