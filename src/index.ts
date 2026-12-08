@@ -13,8 +13,8 @@ import { DISPUTE_BRIEF, disputeJudgeModel } from "./judged/dispute-judge.ts";
 import { ONBOARDING_FILE } from "./onboarding.ts";
 import { refusalForCall, refusalMessage } from "./guard.ts";
 import { CLOSED_SECTION, closedList, closedNotice, closedRefusalForCall, closedRefusalMessage, closedWarning, describeClosed } from "./closed-paths.ts";
-import { hookSkipForCall, hookSkipMessage, runsGitPush } from "./hook-guard.ts";
-import { checkBeforePush } from "./push-check.ts";
+import { hookSkipForCall, hookSkipMessage, pushIn } from "./hook-guard.ts";
+import { checkBeforePush, commandAfter } from "./push-check.ts";
 import { describeHooks, hooksWarning, readHooks } from "./hooks.ts";
 import { manifestWarning, readManifest } from "./manifest.ts";
 import { loadReviewers } from "./reviews/reviewers.ts";
@@ -168,8 +168,10 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
     const skip = await hookSkipForCall(event.input, ctx.cwd);
     if (skip !== null) return { block: true, reason: hookSkipMessage(skip, ctx.cwd) };
     // The push checks run before git connects to the remote, which the hook would hold open while they ran.
-    if (event.toolName === "bash" && runsGitPush(event.input)) {
-      const refusal = await checkBeforePush(ctx, baseRunShown(ctx));
+    // A push that may go from another checkout is left to that checkout's hook.
+    const push = event.toolName === "bash" ? pushIn(event.input) : { kind: "none" as const };
+    if (push.kind === "here") {
+      const refusal = commandAfter(await checkBeforePush(ctx, baseRunShown(ctx)), push.gitOnly, (message, level) => say(ctx, message, level));
       if (refusal !== null) return { block: true, reason: refusal };
     }
   });

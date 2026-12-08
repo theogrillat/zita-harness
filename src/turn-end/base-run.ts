@@ -15,14 +15,14 @@
  * there once per base commit and definition. A check that could not run is
  * not kept: the next gate tries again.
  */
-import { fork, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { devNull } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { askChild } from "../child-process.ts";
 import { entryKey } from "../baseline.ts";
 import { baselinePhases, runBaselineChecks, type BaselinePlace } from "../baseline-run.ts";
 import { PHASES, reportProgress, type Progress } from "../progress.ts";
@@ -246,48 +246,21 @@ export interface CopyRequest {
   checks: string[];
 }
 
-/** What it says back: each event as it comes, then its answers, or why it could not give them. */
-export type CopyMessage = { kind: "event"; event: BaseRunEvent } | { kind: "answers"; answers: CopyAnswer[] } | { kind: "error"; message: string };
-
 /** Where the process's code is: next to this file, as TypeScript under the tests and as JavaScript once built. */
 function childUrl(): URL {
   return new URL(import.meta.url.endsWith(".ts") ? "./base-run-child.ts" : "./base-run-child.js", import.meta.url);
 }
 
-/** How much of what the process wrote on stderr is kept, to say why it stopped. */
-const STDERR_KEPT = 2000;
-
 /**
- * Runs `runOnCopy` in a child process, so pi's main thread stays free: pi
- * redraws, takes input, and shows each event as it comes. A process that
- * stops before it answers, or crashes, is an error with what it said.
+ * Runs `runOnCopy` in a child process (`base-run-child.ts`), so pi's main
+ * thread stays free: pi redraws, takes input, and shows each event as it
+ * comes. A process that stops before it answers, or crashes, is an error
+ * with what it said.
  */
-function inChild(request: CopyRequest, tell: (event: BaseRunEvent) => void): Promise<CopyAnswer[]> {
-  return new Promise((resolve, reject) => {
-    // No flags of the parent: pi's, or a test runner's, are not the child's.
-    const child = fork(fileURLToPath(childUrl()), [], { execArgv: [], stdio: ["ignore", "ignore", "pipe", "ipc"], serialization: "advanced" });
-    let stderr = "";
-    child.stderr?.setEncoding("utf8");
-    child.stderr?.on("data", (chunk: string) => {
-      stderr = (stderr + chunk).slice(-STDERR_KEPT);
-    });
-    let answered: CopyAnswer[] | null = null;
-    let failure: string | null = null;
-    child.on("message", (message: CopyMessage) => {
-      if (message.kind === "event") tell(message.event);
-      else if (message.kind === "answers") answered = message.answers;
-      else failure = message.message;
-    });
-    child.on("error", (error) => {
-      failure ??= error.message;
-    });
-    child.on("close", (code, signal) => {
-      if (answered !== null) return resolve(answered);
-      const said = stderr.trim();
-      reject(new Error(failure ?? `the run stopped before it answered (${signal === null ? `exit code ${String(code)}` : `signal ${signal}`})${said === "" ? "" : `: ${said}`}`));
-    });
-    child.send(request);
-  });
+async function inChild(request: CopyRequest, tell: (event: BaseRunEvent) => void): Promise<CopyAnswer[]> {
+  const result = await askChild<CopyRequest, BaseRunEvent, CopyAnswer[]>(childUrl(), request, tell);
+  if (result.kind === "answered") return result.answer;
+  throw new Error(result.kind === "failed" ? result.reason : "the run was stopped");
 }
 
 /**

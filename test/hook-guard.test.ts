@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { checkStage } from "../src/gate.ts";
-import { runsGitPush } from "../src/hook-guard.ts";
+import { pushIn } from "../src/hook-guard.ts";
 import zita from "../src/index.ts";
 import { PUSH_CHECK_STOPPED } from "../src/push-check.ts";
 import { loadExtension, makeContext, makeDir, makeRepo, write, writeRoles, writeZitaHooks } from "./helpers.ts";
@@ -178,11 +178,21 @@ describe("the agent cannot skip zita's git hooks", () => {
 });
 
 describe("reading a git push out of a command", () => {
-  test("a push, however it is written, is read; a command that only names one is not", () => {
-    for (const command of ["git push", "git push -u origin HEAD", "npm test && git push", "git -C . push", "cd app; git push origin main", "bash -c 'git push'", "/usr/bin/git push"])
-      expect(runsGitPush({ command }), command).toBe(true);
+  test("a push in the session's checkout, however it is written, is read, with whether the command runs git alone", () => {
+    for (const command of ["git push", "git push -u origin HEAD", "git add -A && git commit -m wip && git push", "git fetch; git push origin main"])
+      expect(pushIn({ command }), command).toEqual({ kind: "here", gitOnly: true });
+    for (const command of ["npm test && git push", "bash -c 'git push'", "./fix.sh; git push", "/usr/bin/git push && echo done"])
+      expect(pushIn({ command }), command).toEqual({ kind: "here", gitOnly: false });
+  });
+
+  test("a push that may go from another checkout is told apart", () => {
+    for (const command of ["git -C ../other push", "git --git-dir=../other/.git push", "cd ../other && git push", "pushd app; git push"])
+      expect(pushIn({ command }), command).toEqual({ kind: "elsewhere" });
+  });
+
+  test("a command that only names a push runs none", () => {
     for (const command of ["git status", 'git commit -m "then git push"', "git log --grep push", "echo push", "git pushx", "gh pr create"])
-      expect(runsGitPush({ command }), command).toBe(false);
+      expect(pushIn({ command }), command).toEqual({ kind: "none" });
   });
 });
 
@@ -293,5 +303,27 @@ fixtures:
     controller.abort();
     const ctx = { ...makeContext(root), signal: controller.signal };
     expect(await emit("tool_call", bash("git push"), ctx)).toEqual({ block: true, reason: PUSH_CHECK_STOPPED });
+  });
+
+  test("a blocking result lets a command that runs anything before its push go on, tells the developer, and leaves the verdict to the hook", async () => {
+    const root = pushRepo("export const a = input as Order;\n");
+    const { emit } = loadExtension(zita);
+    const ctx = makeContext(root);
+
+    expect(await emit("tool_call", bash("./fix-casts.sh && git push"), ctx)).toBeUndefined();
+
+    expect(ctx.notifications).toEqual([{ message: expect.stringContaining("the pre-push hook decides"), level: "info" }]);
+    // Nothing changed the files: the hook reuses the run, and blocks.
+    const after = await hook(root);
+    expect(after.code).toBe(1);
+    expect(after.printed[0]).toMatch(REUSED);
+  });
+
+  test("a push that may go from another checkout runs no check here", async () => {
+    const root = pushRepo("export const a = input as Order;\n");
+    const { emit } = loadExtension(zita);
+    const ctx = makeContext(root);
+    for (const command of ["git -C ../other push", "cd ../other && git push"]) expect(await emit("tool_call", bash(command), ctx), command).toBeUndefined();
+    expect(ctx.statuses).toEqual([]);
   });
 });
