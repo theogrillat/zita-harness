@@ -222,7 +222,7 @@ export const deleteTheFeatureCheck: TurnEndCheck = {
     const touched = layout.featureNames(repo.changedFiles.map((file) => file.path)).filter((feature) => present.has(feature));
     const found: Found[] = [];
     for (const feature of touched) {
-      const broken = await oneAtATime(tools, `FEA-4 on feature ${feature}`, () => withScratchTree(tools, (tree) => breakage(tree, repo, layout, tools, feature)));
+      const broken = await oneAtATime(tools, `FEA-4 on feature ${feature}`, () => withScratchTree(tools, (tree) => breakage(tree, repo, layout, tools, feature), `FEA-4 on feature ${feature}`));
       if (broken !== null)
         found.push({
           subject: named(feature),

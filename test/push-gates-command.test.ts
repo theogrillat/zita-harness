@@ -210,13 +210,15 @@ describe("zita check push --timings", () => {
     const lines = timed.stderr.split("\n").filter((line) => line.startsWith("zita timings +"));
     const said = (text: string) => lines.some((line) => /^zita timings \+\d+\.\d s: /.test(line) && line.includes(text));
     expect(said("started reading the change")).toBe(true);
-    expect(said("finished FEA-4 on feature health, its turn in the gate queue in ")).toBe(true);
-    expect(said("finished a copy of the working tree in ")).toBe(true);
+    expect(lines.some((line) => /finished FEA-4 on feature health, after [\d.]+ s in the gate queue in /.test(line))).toBe(true);
+    expect(lines.some((line) => /finished TST-7 and DES-1, after [\d.]+ s in the gate queue in /.test(line))).toBe(true);
+    expect(said("finished a copy of the working tree for FEA-4 on feature health in ")).toBe(true);
+    expect(said("finished stryker, on 1 file in ")).toBe(true);
     expect(said("finished tsc, tsconfig.json in ")).toBe(true);
     expect(said("finished FEA-4 ")).toBe(true);
     expect(said("finished the code scans in ")).toBe(true);
     expect(said("finished the git, tool and gate checks in ")).toBe(true);
-    expect(timed.stderr).toMatch(/zita timings: the whole run took [\d.]+ (s|min)[^\n]*; the longest steps, with when each started:\n- .+ from \+\d+\.\d s: the git, tool and gate checks\n/);
+    expect(timed.stderr).toMatch(/zita timings: the whole run took [\d.]+ (s|min)[^\n]*; the longest steps, with when each started:\n {2}.+ from \+\d+\.\d s: the git, tool and gate checks\n/);
     expect(timed.code).toBe(1);
 
     // Pushed again without it, from a fresh state: the same findings, and nothing of the timings.
@@ -224,7 +226,7 @@ describe("zita check push --timings", () => {
     const plain = zita(root, ["check", "push"]);
     expect(plain.stderr).not.toContain("zita timings");
     expect(plain.code).toBe(1);
-    const findings = (stderr: string) => stderr.split("\n").filter((line) => line.startsWith("- ") && !line.includes(" from +"));
+    const findings = (stderr: string) => stderr.split("\n").filter((line) => line.startsWith("- "));
     expect(findings(timed.stderr)).toEqual(findings(plain.stderr));
   });
 });

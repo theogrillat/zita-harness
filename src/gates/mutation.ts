@@ -184,7 +184,7 @@ async function plantBugs(tools: Toolbox, targets: readonly string[]): Promise<Mu
       if (run.status === 0 && error instanceof Error && error.message.startsWith(NO_REPORT)) return { files: {} };
       throw error;
     }
-  });
+  }, "TST-7 and DES-1");
 }
 
 interface MutationRun {

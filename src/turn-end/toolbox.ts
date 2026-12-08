@@ -37,7 +37,7 @@ export interface Toolbox extends Where {
   thresholds: Thresholds;
   /** Runs a program and waits for it. With `timeoutMs`, one still running then is stopped with what it started, and `timedOut` is set. */
   exec(file: string, args: readonly string[], cwd: string, timeoutMs?: number): Promise<ToolRun>;
-  /** What the run says of its steps while it works: `zita baseline`'s; silent at the gates. */
+  /** What the run says of its steps while it works: `zita baseline`'s, and `zita check --timings`'s; silent at the gates otherwise. */
   progress: Progress;
   /** Runs `make` once per run and key: checks that read one tool's report share it. */
   once<T>(key: string, make: () => Promise<T>): Promise<T>;

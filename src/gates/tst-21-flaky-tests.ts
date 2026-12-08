@@ -86,7 +86,7 @@ export const flakyTestsCheck: TurnEndCheck = {
           runs.push(cases);
         }
         return flakyTests(runs);
-      }),
+      }, "TST-21"),
     );
   },
 };

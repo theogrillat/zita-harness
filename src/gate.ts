@@ -22,7 +22,7 @@ import { describeWhen, readPushRun, writePushRun } from "./push-run.ts";
 import { checkChange, reusable } from "./turn-end/check-change.ts";
 import { showFinding, type CheckFinding } from "./turn-end/findings.ts";
 import { logRun } from "./turn-end/log.ts";
-import { timeline } from "./progress.ts";
+import { timeline, type Timeline } from "./progress.ts";
 import { logProvenance } from "./turn-end/provenance.ts";
 import { describeNoBaseline, describeSorted } from "./turn-end/ratchet.ts";
 import type { CheckRun, Stage } from "./turn-end/run.ts";
@@ -48,6 +48,13 @@ function howToFix(stage: HookStage): string[] {
     "- If one looks wrong, leave the code as it is and raise it with whoever keeps the repo's .zita/.",
     "- A finding the agent disputed in a pi session shows its dispute under it. An open dispute stops the push, and an upheld one stops every stage: you decide. `zita disputes` lists them; `zita disputes waive <id> <reason>` makes one a note, `zita disputes uphold <id> <reason>` sends it back to be fixed.",
   ];
+}
+
+/** With `--timings`, what the run on the base commit says besides its steps: each phase as it begins, the copy of the commit first, and its end. */
+function describeBaseRunPhase(event: BaseRunEvent): string | null {
+  if (event.kind === "phase") return `zita check: the run on the base commit begins ${event.phase}`;
+  if (event.kind === "ended") return "zita check: the run on the base commit, or the wait for it, ended";
+  return null;
 }
 
 /** Whether a push run may be kept for the next push: one that ran whole, and whose run on the base commit failed nowhere, so the next push does not keep that failure. */
@@ -76,12 +83,12 @@ export async function checkStage(
   { timings = false }: { timings?: boolean } = {},
 ): Promise<number> {
   if (!timings) return checkStageWith(stage, dir, output, tellBaseRun, null);
-  const clock = timeline(output.err);
+  const steps = timeline(output.err);
   try {
-    return await checkStageWith(stage, dir, output, tellBaseRun, clock);
+    return await checkStageWith(stage, dir, output, tellBaseRun, steps);
   } finally {
-    clock.stop();
-    output.err(clock.summary().join("\n"));
+    steps.stop();
+    output.err(steps.summary().join("\n"));
   }
 }
 
@@ -90,7 +97,7 @@ async function checkStageWith(
   dir: string,
   { out, err }: Output,
   tellBaseRun: ((event: BaseRunEvent) => void) | undefined,
-  clock: ReturnType<typeof timeline> | null,
+  steps: Timeline | null,
 ): Promise<number> {
   // The hook names the folder that held `.zita/` when it was installed; a checkout without it has nothing to check.
   if (!existsSync(dir)) return 0;
@@ -105,11 +112,11 @@ async function checkStageWith(
   if (zonesOff.length > 0) out([`zita: ${plural(zonesOff.length, "zone")} off at this ${stage}; their checks do not run:`, ...zonesOff].join("\n"));
   // A run on a copy of the base commit says what it does on stderr, as `zita baseline` does.
   const onStderr = (event: BaseRunEvent) => {
-    const line = describeBaseRunEvent("zita check", event);
-    if (line !== null) err(clock === null ? line : clock.stamp(line));
+    const line = describeBaseRunEvent("zita check", event) ?? (steps === null ? null : describeBaseRunPhase(event));
+    if (line !== null) err(steps === null ? line : steps.stamp(line));
   };
   const earlier = stage === "push" ? await readPushRun(stateDir) : null;
-  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir, zoneSessions, tellBaseRun: tellBaseRun ?? onStderr, earlier: earlier?.found, progress: clock ?? undefined });
+  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir, zoneSessions, tellBaseRun: tellBaseRun ?? onStderr, earlier: earlier?.found, progress: steps ?? undefined });
   if (checked === null) return 0;
   const { run, size, found } = checked;
   if (earlier !== null && found?.key === earlier.found.key) err(`zita: ${stage} checks reused from ${describeWhen(earlier.at)} (same change, checks unchanged)`);

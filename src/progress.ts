@@ -2,9 +2,10 @@
  * What a long run says while it works, so a person can tell a slow run from a
  * stuck one: a line when each step starts and when it ends, with how long it
  * took, and once a minute the latest step still running. `zita baseline`
- * prints the lines on stderr; `/zita baseline` shows them to the developer.
- * A step is a unit the run already has: a check, a repo's command, the code
- * scans, the rules and lint, a type check.
+ * prints the lines on stderr; `/zita baseline` shows them to the developer;
+ * `zita check --timings` prints them on stderr, each after how far into the
+ * run it came. A step is a unit the run already has: a check, a repo's
+ * command, the code scans, the rules and lint, a type check.
  */
 
 /** One thing a run says of a step. */
@@ -44,7 +45,7 @@ export const PHASES = {
 /** One phase of a run over the whole repo, by what a person reads. */
 export type Phase = (typeof PHASES)[keyof typeof PHASES];
 
-/** A run that says nothing: a gate's own checks, and a baseline asked to be quiet. */
+/** A run that says nothing: a gate's own checks without `--timings`, and a baseline asked to be quiet. */
 export const SILENT: Progress = { step: (_name, work) => work() };
 
 const MINUTE_MS = 60_000;
@@ -83,36 +84,48 @@ export function describeOffset(ms: number): string {
 /** How many of the longest steps a timeline sums up at its end. */
 const LONGEST_LISTED = 25;
 
+/** A run's timeline: a progress that stamps its lines, and sums the run up at its end. */
+export interface Timeline extends Progress {
+  /** `line`, after how far into the run it came: for a line the run prints besides its steps. */
+  stamp(line: string): string;
+  /** The whole run's time, then its longest steps, longest first. */
+  summary(): string[];
+  /** Ends the clock that says a step is still running. */
+  stop(): void;
+}
+
 /**
  * A run's timeline, for `zita check <stage> --timings`: each step's lines, as
  * `reportProgress` says them, after how far into the run they came, and any
  * other line the run prints there (`stamp`) the same way. `summary` gives the
  * whole run's time and its longest steps, longest first, each with when it
- * started: a step that starts late waited for another.
+ * started: a step that starts late waited for another. Steps nest: a check
+ * holds its test commands, so their times overlap.
  */
-export function timeline(
-  write: (line: string) => void,
-  now: () => number = Date.now,
-): Progress & { stamp(line: string): string; summary(): string[]; stop(): void } {
+export function timeline(write: (line: string) => void, now: () => number = Date.now): Timeline {
   const start = now();
   const stamp = (line: string) => `zita timings ${describeOffset(now() - start)}: ${line}`;
-  const ended: { step: string; from: number; ms: number; how: string }[] = [];
+  const ended: { step: string; from: number; ms: number; ran: boolean }[] = [];
   const progress = reportProgress((event) => {
     write(stamp(describeProgress(event)));
     if (event.kind === "finished" || event.kind === "did not run")
-      ended.push({ step: event.step, from: now() - start - event.ms, ms: event.ms, how: event.kind === "finished" ? "" : " (did not run)" });
+      ended.push({ step: event.step, from: now() - start - event.ms, ms: event.ms, ran: event.kind === "finished" });
   }, now);
   return {
     step: progress.step.bind(progress),
     stop: progress.stop,
     stamp,
-    summary: () => [
-      `zita timings: the whole run took ${describeDuration(now() - start)}; the longest steps, with when each started:`,
-      ...ended
-        .toSorted((one, other) => other.ms - one.ms)
-        .slice(0, LONGEST_LISTED)
-        .map(({ step, from, ms, how }) => `- ${describeDuration(ms)} from ${describeOffset(from)}: ${step}${how}`),
-    ],
+    summary: () => {
+      const whole = `zita timings: the whole run took ${describeDuration(now() - start)}`;
+      if (ended.length === 0) return [whole];
+      return [
+        `${whole}; the longest steps, with when each started:`,
+        ...ended
+          .toSorted((one, other) => other.ms - one.ms)
+          .slice(0, LONGEST_LISTED)
+          .map(({ step, from, ms, ran }) => `  ${describeDuration(ms)} from ${describeOffset(from)}: ${step}${ran ? "" : " (did not run)"}`),
+      ];
+    },
   };
 }
 
