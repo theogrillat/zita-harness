@@ -11,6 +11,7 @@ import { readJUnit, type TestCase } from "../turn-end/test-reports.ts";
 import { readWritten } from "../turn-end/test-runner.ts";
 import type { Toolbox, Where } from "../turn-end/toolbox.ts";
 import { notListed, readProjects } from "../stack.ts";
+import { describeDuration } from "../progress.ts";
 import { locateInRepo } from "../tools.ts";
 import type { ScratchTree } from "./scratch-tree.ts";
 
@@ -28,12 +29,13 @@ const queues = new WeakMap<Toolbox, Promise<unknown>>();
  * Runs `job` once the slow gates queued before it on this run have ended.
  * Each one plants bugs or reruns the tests: side by side, they would slow
  * each other down, and a test that depends on time would flake. `name` is
- * the job's step: it starts when the job's turn comes, so the time before is
- * the time it waited.
+ * the job's step: it starts when the job's turn comes, and says how long it
+ * waited for it.
  */
 export function oneAtATime<T>(tools: Toolbox, name: string, job: () => Promise<T>): Promise<T> {
   const previous = queues.get(tools) ?? Promise.resolve();
-  const turn = () => tools.progress.step(`${name}, its turn in the gate queue`, job);
+  const queued = Date.now();
+  const turn = () => tools.progress.step(`${name}, after ${describeDuration(Date.now() - queued)} in the gate queue`, job);
   const next = previous.then(turn, turn);
   queues.set(
     tools,

@@ -66,10 +66,11 @@ describe("the progress of a run", () => {
     ]);
     expect(clock.summary()).toEqual([
       "zita timings: the whole run took 1 min 31 s; the longest steps, with when each started:",
-      "- 1 min 30 s from +1.0 s: TST-21, its turn in the gate queue",
-      "- 4.2 s from +1.0 s: the code scans",
-      "- 2 s from +1.0 s: stryker (did not run)",
+      "  1 min 30 s from +1.0 s: TST-21, its turn in the gate queue",
+      "  4.2 s from +1.0 s: the code scans",
+      "  2 s from +1.0 s: stryker (did not run)",
     ]);
+    expect(timeline(() => undefined).summary()).toEqual(["zita timings: the whole run took 0 s"]);
   });
 
   test("a step that fails says it did not run, and why; the failure goes on to the caller", async () => {

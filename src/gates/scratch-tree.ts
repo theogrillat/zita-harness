@@ -179,12 +179,13 @@ async function copyTree(gitRoot: string, root: string, installed: readonly strin
 
 /**
  * Runs `use` on a fresh copy of the working tree in the run's scratch folder,
- * and removes the copy after, whatever `use` did.
+ * and removes the copy after, whatever `use` did. `gate` names the gate the
+ * copy is for, in the run's steps.
  */
-export async function withScratchTree<T>(tools: Toolbox, use: (tree: ScratchTree) => Promise<T>): Promise<T> {
+export async function withScratchTree<T>(tools: Toolbox, use: (tree: ScratchTree) => Promise<T>, gate = "a gate"): Promise<T> {
   const root = realpathSync(await mkdtemp(join(tools.scratch, "tree-")));
   try {
-    await tools.progress.step("a copy of the working tree", () => copyTree(tools.gitRoot, root, installedIn(tools.gitRoot, tools.base, tools.stack, tools.roles)));
+    await tools.progress.step(`a copy of the working tree for ${gate}`, () => copyTree(tools.gitRoot, root, installedIn(tools.gitRoot, tools.base, tools.stack, tools.roles)));
     const inside = relative(realpathSync(tools.gitRoot), realpathSync(tools.base));
     const base = inside === "" ? root : join(root, ...inside.split(sep));
     await mkdir(base, { recursive: true });

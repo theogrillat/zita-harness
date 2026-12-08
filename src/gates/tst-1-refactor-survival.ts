@@ -95,7 +95,7 @@ export const refactorSurvivalCheck: TurnEndCheck = {
             ...(test.file === null ? {} : { file: test.file }),
             fix: "testing › Through the front door",
           }));
-      }),
+      }, "TST-1"),
     );
   },
 };
