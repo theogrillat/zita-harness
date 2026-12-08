@@ -176,7 +176,9 @@ async function typeErrors(tree: ScratchTree, tools: Toolbox): Promise<string[]> 
     if (tsc === null) throw new Error("no TypeScript compiler found: zita's own is missing from its dependencies. Reinstall zita");
     for (const config of configsIn(tree, tools, project).filter((each) => !checked.has(each))) {
       checked.add(config);
-      const run = await tools.exec(process.execPath, [tsc, "--noEmit", "--pretty", "false", "--project", config, ...LEFTOVERS_ALLOWED], tree.base);
+      const run = await tools.progress.step(`tsc, ${config}`, () =>
+        tools.exec(process.execPath, [tsc, "--noEmit", "--pretty", "false", "--project", config, ...LEFTOVERS_ALLOWED], tree.base),
+      );
       if (run.error !== undefined) throw new Error(`tsc did not start: ${run.error}`);
       errors.push(...readTypeErrors(run.stdout));
     }
@@ -193,7 +195,7 @@ async function unavailable(where: Where): Promise<Off | null> {
 
 /** What stops working once the feature is gone, in a few words. Null when nothing does. */
 async function breakage(tree: ScratchTree, repo: Repo, layout: Layout, tools: Toolbox, feature: string): Promise<string | null> {
-  await deleteFeature(tree, repo, layout, tools, feature);
+  await tools.progress.step(`FEA-4 deleting feature ${feature}`, () => deleteFeature(tree, repo, layout, tools, feature));
   const [firstError, ...otherErrors] = await typeErrors(tree, tools);
   if (firstError !== undefined) return `${String(otherErrors.length + 1)} type errors, the first: ${firstError}`;
   const removed = new Set(featureFiles(repo.files, layout, feature));
@@ -220,7 +222,7 @@ export const deleteTheFeatureCheck: TurnEndCheck = {
     const touched = layout.featureNames(repo.changedFiles.map((file) => file.path)).filter((feature) => present.has(feature));
     const found: Found[] = [];
     for (const feature of touched) {
-      const broken = await oneAtATime(tools, () => withScratchTree(tools, (tree) => breakage(tree, repo, layout, tools, feature)));
+      const broken = await oneAtATime(tools, `FEA-4 on feature ${feature}`, () => withScratchTree(tools, (tree) => breakage(tree, repo, layout, tools, feature), `FEA-4 on feature ${feature}`));
       if (broken !== null)
         found.push({
           subject: named(feature),

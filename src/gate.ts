@@ -22,6 +22,7 @@ import { describeWhen, readPushRun, writePushRun } from "./push-run.ts";
 import { checkChange, reusable } from "./turn-end/check-change.ts";
 import { showFinding, type CheckFinding } from "./turn-end/findings.ts";
 import { logRun } from "./turn-end/log.ts";
+import { timeline, type Timeline } from "./progress.ts";
 import { logProvenance } from "./turn-end/provenance.ts";
 import { describeNoBaseline, describeSorted } from "./turn-end/ratchet.ts";
 import type { CheckRun, Stage } from "./turn-end/run.ts";
@@ -49,6 +50,13 @@ function howToFix(stage: HookStage): string[] {
   ];
 }
 
+/** With `--timings`, what the run on the base commit says besides its steps: each phase as it begins, the copy of the commit first, and its end. */
+function describeBaseRunPhase(event: BaseRunEvent): string | null {
+  if (event.kind === "phase") return `zita check: the run on the base commit begins ${event.phase}`;
+  if (event.kind === "ended") return "zita check: the run on the base commit, or the wait for it, ended";
+  return null;
+}
+
 /** Whether a push run may be kept for the next push: one that ran whole, and whose run on the base commit failed nowhere, so the next push does not keep that failure. */
 function keepable(run: CheckRun): boolean {
   return reusable(run) && (run.baseline?.kind !== "sorted" || run.baseline.baseRunFailed.length === 0);
@@ -62,8 +70,35 @@ function keepable(run: CheckRun): boolean {
  * A push takes over the last push run of the checkout when the change, the
  * checks, the repo's `.zita/` and zita's version are the same, whatever the
  * base commit: it runs no check, says so, and reads only the disputes anew.
+ *
+ * With `timings`, it also says on stderr when each step starts and ends, how
+ * far into the run, and ends with the whole run's time and its longest steps:
+ * where the time of a slow run goes. The findings and the exit code are the same.
  */
-export async function checkStage(stage: HookStage, dir: string, { out, err }: Output, tellBaseRun?: (event: BaseRunEvent) => void): Promise<number> {
+export async function checkStage(
+  stage: HookStage,
+  dir: string,
+  output: Output,
+  tellBaseRun?: (event: BaseRunEvent) => void,
+  { timings = false }: { timings?: boolean } = {},
+): Promise<number> {
+  if (!timings) return checkStageWith(stage, dir, output, tellBaseRun, null);
+  const steps = timeline(output.err);
+  try {
+    return await checkStageWith(stage, dir, output, tellBaseRun, steps);
+  } finally {
+    steps.stop();
+    output.err(steps.summary().join("\n"));
+  }
+}
+
+async function checkStageWith(
+  stage: HookStage,
+  dir: string,
+  { out, err }: Output,
+  tellBaseRun: ((event: BaseRunEvent) => void) | undefined,
+  steps: Timeline | null,
+): Promise<number> {
   // The hook names the folder that held `.zita/` when it was installed; a checkout without it has nothing to check.
   if (!existsSync(dir)) return 0;
   const status = await resolveStatus(dir);
@@ -77,11 +112,11 @@ export async function checkStage(stage: HookStage, dir: string, { out, err }: Ou
   if (zonesOff.length > 0) out([`zita: ${plural(zonesOff.length, "zone")} off at this ${stage}; their checks do not run:`, ...zonesOff].join("\n"));
   // A run on a copy of the base commit says what it does on stderr, as `zita baseline` does.
   const onStderr = (event: BaseRunEvent) => {
-    const line = describeBaseRunEvent("zita check", event);
-    if (line !== null) err(line);
+    const line = describeBaseRunEvent("zita check", event) ?? (steps === null ? null : describeBaseRunPhase(event));
+    if (line !== null) err(steps === null ? line : steps.stamp(line));
   };
   const earlier = stage === "push" ? await readPushRun(stateDir) : null;
-  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir, zoneSessions, tellBaseRun: tellBaseRun ?? onStderr, earlier: earlier?.found });
+  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir, zoneSessions, tellBaseRun: tellBaseRun ?? onStderr, earlier: earlier?.found, progress: steps ?? undefined });
   if (checked === null) return 0;
   const { run, size, found } = checked;
   if (earlier !== null && found?.key === earlier.found.key) err(`zita: ${stage} checks reused from ${describeWhen(earlier.at)} (same change, checks unchanged)`);

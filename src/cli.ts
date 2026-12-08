@@ -5,7 +5,8 @@
  *   zita test-rules              runs each rule in `.zita/rules/` on its own examples
  *   zita hooks install           installs zita's pre-commit and pre-push hooks in this checkout
  *   zita hooks uninstall         removes them and puts back the hooks that were there
- *   zita check <commit|push> [dir]  runs a stage's checks; the hooks call it
+ *   zita check <commit|push> [--timings] [dir]  runs a stage's checks; the hooks call it.
+ *                                `--timings` also says on stderr how long each step took
  *   zita roles <file>            shows what a role map (proposed, or `.zita/roles.json`) does to this repo
  *   zita stack <file>            shows what a stack (proposed, or `.zita/stack.json`) says of this repo's projects
  *   zita statuses <file>         shows a manifest (proposed, or `.zita/checks.json`) beside the evidence, by skill
@@ -83,7 +84,7 @@ import { locateTypeCommands } from "./type-command.ts";
 const USAGE = [
   "Usage: zita test-rules",
   "       zita hooks install | uninstall",
-  "       zita check commit | push [dir]",
+  "       zita check commit | push [--timings] [dir]",
   "       zita roles <file>",
   "       zita stack <file>",
   "       zita statuses <file>",
@@ -97,6 +98,8 @@ const USAGE = [
 
 /** Set by pi in every shell it starts, the agent's included. */
 const AGENT_SHELL = "PI_CODING_AGENT";
+/** `zita check`'s flag that says how long each step took. */
+const TIMINGS = "--timings";
 const isHookStage = (value: string | undefined): value is HookStage => value === "commit" || value === "push";
 
 interface Output {
@@ -391,9 +394,10 @@ export async function main(args: readonly string[], cwd: string, output: Output)
   const disputes = command === "disputes" ? readDisputesArgs(rest) : undefined;
   if (disputes !== undefined) return showDisputes(cwd, disputes, process.env, output);
   if (command === "baseline") return recordBaseline(cwd, rest, process.env, output);
-  const [stage, dir, ...extra] = rest;
+  const timings = rest.includes(TIMINGS);
+  const [stage, dir, ...extra] = rest.filter((arg) => arg !== TIMINGS);
   if (command === "check" && isHookStage(stage) && extra.length === 0)
-    return checkStage(stage, resolve(cwd, dir ?? "."), output);
+    return checkStage(stage, resolve(cwd, dir ?? "."), output, undefined, { timings });
   output.err(USAGE);
   return 2;
 }

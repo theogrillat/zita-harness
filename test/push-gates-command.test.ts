@@ -6,7 +6,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
@@ -188,6 +188,46 @@ describe("TST-7 planted bugs, at push", () => {
     expect(stderr).toContain("(src/core/limits.ts) → testing › A test must be able to fail");
     expect(code).toBe(1);
     expect(snapshot(root)).toEqual(before);
+  });
+});
+
+describe("zita check push --timings", () => {
+  test("says when each step of the push starts and ends, the gates' turns in their queue included, then the longest steps; the findings and the exit code are those of a run without it", () => {
+    const root = zitaRepo(
+      ["FEA-4", "TST-7"],
+      {
+        "src/app/app.ts": REGISTRY,
+        "src/features/health/health.ts": HEALTH,
+        "src/core/status.ts": 'export const status = (): string => "up";\n',
+      },
+      ["FEA-4"],
+    );
+    write(root, "src/features/health/health.ts", 'export function health(): string {\n  return "fine";\n}\n');
+    write(root, "src/core/status.ts", 'import { health } from "../features/health/health.ts";\n\nexport const status = (): string => health();\n');
+
+    const timed = zita(root, ["check", "push", "--timings"]);
+
+    const lines = timed.stderr.split("\n").filter((line) => line.startsWith("zita timings +"));
+    const said = (text: string) => lines.some((line) => /^zita timings \+\d+\.\d s: /.test(line) && line.includes(text));
+    expect(said("started reading the change")).toBe(true);
+    expect(lines.some((line) => /finished FEA-4 on feature health, after [\d.]+ s in the gate queue in /.test(line))).toBe(true);
+    expect(lines.some((line) => /finished TST-7 and DES-1, after [\d.]+ s in the gate queue in /.test(line))).toBe(true);
+    expect(said("finished a copy of the working tree for FEA-4 on feature health in ")).toBe(true);
+    expect(said("finished stryker, on 1 file in ")).toBe(true);
+    expect(said("finished tsc, tsconfig.json in ")).toBe(true);
+    expect(said("finished FEA-4 ")).toBe(true);
+    expect(said("finished the code scans in ")).toBe(true);
+    expect(said("finished the git, tool and gate checks in ")).toBe(true);
+    expect(timed.stderr).toMatch(/zita timings: the whole run took [\d.]+ (s|min)[^\n]*; the longest steps, with when each started:\n {2}.+ from \+\d+\.\d s: the git, tool and gate checks\n/);
+    expect(timed.code).toBe(1);
+
+    // Pushed again without it, from a fresh state: the same findings, and nothing of the timings.
+    rmSync(repoHome(root, env), { recursive: true, force: true });
+    const plain = zita(root, ["check", "push"]);
+    expect(plain.stderr).not.toContain("zita timings");
+    expect(plain.code).toBe(1);
+    const findings = (stderr: string) => stderr.split("\n").filter((line) => line.startsWith("- "));
+    expect(findings(timed.stderr)).toEqual(findings(plain.stderr));
   });
 });
 
