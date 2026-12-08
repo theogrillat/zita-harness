@@ -15,7 +15,11 @@ import type { CheckRun } from "./turn-end/run.ts";
 /** The file's name inside zita's folder for one checkout. */
 export const PUSH_RUN_FILE = "push-run.json";
 
-/** The parts of a run every reader of it reads first; the key, which names zita's version, vouches for the rest. */
+/**
+ * The parts of a run every reader of it reads first. The rest is not parsed:
+ * the key names zita's version, so a run kept by another zita is never read
+ * back as this one's.
+ */
 const RunSchema = z.looseObject({
   ran: z.array(z.string()),
   roleNotMapped: z.array(z.string()),
@@ -26,7 +30,7 @@ const RunSchema = z.looseObject({
 const StoredSchema = z.strictObject({
   version: z.literal(1),
   /** When the run ran, ISO 8601. */
-  at: z.string(),
+  at: z.iso.datetime(),
   key: z.string(),
   run: z.custom<CheckRun>((value) => RunSchema.safeParse(value).success),
 });
@@ -49,7 +53,7 @@ export async function readPushRun(stateDir: string): Promise<PushRun | null> {
   }
 }
 
-/** Keeps `run` as the checkout's last push run, in one step, through a temporary file renamed over it. */
+/** Keeps a push run, found at `at`, as the checkout's last, in one step, through a temporary file renamed over it. */
 export async function writePushRun(stateDir: string, { at, found }: PushRun): Promise<void> {
   await mkdir(stateDir, { recursive: true });
   const temporary = join(stateDir, `${PUSH_RUN_FILE}.${String(process.pid)}.${randomUUID()}`);
