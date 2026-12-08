@@ -231,7 +231,7 @@ A dispute is for a finding the agent believes is wrong. It is recorded with its 
 
 A few checks report minor findings beside their real ones, and those never block, even on an ID marked blocking: a security rule below error level (`PRD-17`), an edit to a test runner's config (`TST-6`), and a file whose tests catch enough of the planted bugs (`TST-7`). `/zita status` names them on a blocking ID.
 
-A rule names one ID. A reviewer lists several, and its finding names none of them, so it blocks when any applied ID it lists blocks. Blocking belongs to the manifest only: a rule, a reviewer or a check cannot make itself blocking or non-blocking. `/zita status` shows `default`, `yes (override)` or `no (override)` per ID, tags each enforcer `(blocks)` or `(does not block)`, and counts the overrides.
+A rule names one ID. A reviewer lists several, and its finding names none of them, so it blocks when any applied ID it lists blocks. Blocking belongs to the manifest only: a rule, a reviewer or a check cannot make itself blocking or non-blocking. `/zita status` shows `no (default)`, `yes (override)` or `no (override)` per ID, tags each enforcer `(blocks)` or `(does not block)`, and counts the overrides.
 
 ## Thresholds
 

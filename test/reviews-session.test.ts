@@ -954,11 +954,11 @@ describe("lint from .zita/lint.json", () => {
     // The same gate as every other finding: the next tool call waits for a decision. With no override, it is accepted or rejected, not disputed.
     expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })).toMatchObject({ block: true });
     expect((await pi.tools[0]!.execute("call-1", { findingId: id, decision: "dispute", reason: "logs are fine" })).details.saved).toBe(false);
-    expect((await pi.tools[0]!.execute("call-2", { findingId: id, decision: "accept", reason: "use the logger" })).details.saved).toBe(true);
+    expect((await pi.tools[0]!.execute("call-2", { findingId: id, decision: "reject", reason: "this module is the logger" })).details.saved).toBe(true);
     expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/user.ts" } })).toBeUndefined();
     const card = (pi.entries as Message[]).find((entry) => entry.customType === "zita-decision")!;
-    expect(pi.draw(card)![1]).toBe("  src/user.ts:2 · noConsole · accepted");
-    expect(pi.transcript().map((shown) => shown[1])).toEqual(["   src/user.ts:2 · noConsole · accepted"]);
+    expect(pi.draw(card)![1]).toBe("  src/user.ts:2 · noConsole · rejected");
+    expect(pi.transcript().map((shown) => shown[1])).toEqual(["   src/user.ts:2 · noConsole · rejected"]);
 
     await pi.command("status");
     const status = pi.notifications.at(-1)!.message;
@@ -1226,7 +1226,7 @@ describe("blocking checks: fix or dispute", () => {
 
     await pi.command("status");
     const status = pi.notifications.at(-1)!.message;
-    expect(status.split("\n").find((line) => line.startsWith("DAT-6 "))).toMatch(/default .*rule no-blind-casts \(does not block\)$/);
+    expect(status.split("\n").find((line) => line.startsWith("DAT-6 "))).toMatch(/no \(default\) .*rule no-blind-casts \(does not block\)$/);
     expect(status).toContain("Open disputes in this session: 0");
   });
 

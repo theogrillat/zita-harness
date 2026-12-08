@@ -94,6 +94,28 @@ describe("what blocks at a gate", () => {
     }
   }, 60_000);
 
+  test("a check's minor finding never blocks, even on an ID marked blocking; its real findings do", async () => {
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "TST-6": { status: "applied", blocking: true } } }));
+    write(root, ".zita/roles.json", JSON.stringify({ projects: [{ name: "app", root: ".", roles: { domain: { include: ["src/**"] }, test: { include: ["**/*.test.ts"] } } }] }));
+    write(root, "vitest.config.ts", "export default {};\n");
+    write(root, "src/a.test.ts", 'it("works", () => {});\n');
+    execFileSync("git", ["-C", root, "add", "-A"]);
+    execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+    // An edit to the test runner's config is minor; a test switched off is not.
+    write(root, "vitest.config.ts", "export default { test: {} };\n");
+    write(root, "src/a.test.ts", 'it.skip("works", () => {});\n');
+
+    const found = await findings(root);
+
+    expect(found.map(({ file, blocking }) => [file, blocking])).toEqual([
+      ["src/a.test.ts", true],
+      ["vitest.config.ts", false],
+    ]);
+    expect(found.every((finding) => !("minor" in finding))).toBe(true);
+  });
+
   test("a finding whose dispute was upheld blocks with no override, and can only be accepted", async () => {
     const root = changedRepo();
     const stateDir = makeDir("zita-state-");

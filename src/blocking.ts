@@ -35,7 +35,7 @@ const SOURCE_LABELS: Readonly<Record<FindingSource, string>> = {
   check: "zita's own checks",
 };
 
-/** The sources whose findings block, or do not, by default, as words: `rules, lint, the type check`; empty when there is none. */
+/** The sources whose findings block, or do not, by default, as words joined by commas; empty when there is none. */
 function sourcesThatBlock(blocking: boolean): string {
   return (Object.keys(BLOCKS_BY_DEFAULT) as FindingSource[])
     .filter((source) => BLOCKS_BY_DEFAULT[source] === blocking)

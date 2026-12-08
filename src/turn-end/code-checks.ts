@@ -17,7 +17,6 @@ import { basename, join, posix, relative } from "node:path";
 import { flaggedCode, named, type CheckFinding, type CodeSource } from "./findings.ts";
 import { addedLinesIn, type Repo } from "./repo.ts";
 import { CHECK_FAILED, type CheckRun } from "./run.ts";
-import { blocks } from "../blocking.ts";
 import { lintKey, LintEngine, lintOff, lintRoleNotMapped, loadLint, matchingLint, ruffOf, type LintRule, type Ruff } from "../lint.ts";
 import { loadRules, matchesIn, matchingRules, MAX_RULE_FINDINGS, ruleRoleNotMapped, type Rule } from "../rules.ts";
 import type { RoleMap } from "../roles.ts";
@@ -141,7 +140,8 @@ function changedFirst<T extends Hit>(hits: readonly T[], added: ReadonlySet<numb
 }
 
 function finding(source: CodeSource, check: string, by: string, file: string, hit: Hit, message: string, fix: string): CheckFinding {
-  return { check, blocking: blocks(source, [check], new Map()), source, by, file, line: hit.line, subject: flaggedCode(hit.quote), message, fix };
+  // Not blocking until the engine reads the repo's setting for the ID.
+  return { check, blocking: false, source, by, file, line: hit.line, subject: flaggedCode(hit.quote), message, fix };
 }
 
 /** The touched files that still exist, with their text and the lines the change added. */
