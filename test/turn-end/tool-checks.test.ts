@@ -339,8 +339,8 @@ describe("the repo's test commands", () => {
     expect((await run(stackWith({ server: related }, []))).unavailable).toEqual([]);
   });
 
-  test("TST-21 reruns each project's related tests, shuffled with its shuffle arguments, in the runner's order without them", async () => {
-    const run = async (pytest: ProjectTests) => {
+  test("TST-21 reruns the test files that failed in the stage's run, shuffled with the project's shuffle arguments, in the runner's order without them", async () => {
+    const run = async (pytest: ProjectTests, failsFirst = true) => {
       const root = stackRepo();
       // The reruns work on a copy of the tree, which git lists. The programs sit in an ignored folder, as a
       // virtual environment does: the copy has none, and they are found in the working tree.
@@ -353,7 +353,8 @@ describe("the repo's test commands", () => {
         stage: "push",
         stack: stackOf({ server: pytest }),
         applied: ["TST-21"],
-        exec: (call) => void write(reportsOf(call.args), "junit.xml", junit([["common.test_clock", "test_ticks", tools.calls.length === 2 ? "flaky" : undefined]])),
+        // The stage's run, the first call, fails the test; the reruns pass it.
+        exec: (call) => void write(reportsOf(call.args), "junit.xml", junit([["common.test_clock", "test_ticks", failsFirst && tools.calls.length === 1 ? "flaky" : undefined]])),
       });
       const found = await runChecks(fakeRepo({ head: { [PY]: "x", [PY_TEST]: "x" } }), tools, checksOf("TST-21"));
       return { found: found.findings, args: tools.calls.map((call) => call.args.slice(3)) };
@@ -362,10 +363,13 @@ describe("the repo's test commands", () => {
     // The related command is the full one here, so the arguments read the same.
     const related = { ...PYTEST, related: PYTEST.command };
     const shuffled = await run(related);
-    expect(shuffled.found).toMatchObject([{ check: "TST-21", file: PY_TEST, message: expect.stringMatching(/^this test passed 2 times and failed 1 times/) }]);
-    expect(shuffled.args).toEqual(Array.from({ length: 3 }, () => ["-p", "randomly"]));
+    expect(shuffled.found).toMatchObject([{ check: "TST-21", file: PY_TEST, message: expect.stringMatching(/^this test passed 3 times and failed 1 times/) }]);
+    // The stage's run is shuffled only when TST-20 is applied; each rerun is.
+    expect(shuffled.args).toEqual([[], ...Array.from({ length: 3 }, () => ["-p", "randomly"])]);
     const { shuffle: _shuffle, ...unshuffled } = related;
-    expect((await run(unshuffled)).args).toEqual(Array.from({ length: 3 }, () => []));
+    expect((await run(unshuffled)).args).toEqual(Array.from({ length: 4 }, () => []));
+    // Every test passed in the stage's run: nothing is rerun.
+    expect(await run(related, false)).toEqual({ found: [], args: [[]] });
   });
 
   test("TST-21's reruns on a copy of the tree give {changedAbsolute} as paths in the copy", async () => {
@@ -379,14 +383,18 @@ describe("the repo's test commands", () => {
       stage: "push",
       stack: stackOf({ web: { command: ["bin/vitest", "run", "--junit={junit}"], related: ["bin/vitest", "related", "{changedAbsolute}", "--junit={junit}"] } }),
       applied: ["TST-21"],
-      exec: (call) => void write(reportsOf(call.args), "junit.xml", junit([["common/a.test.ts", "a"]])),
+      exec: (call) => void write(reportsOf(call.args), "junit.xml", junit([["common/a.test.ts", "a", tools.calls.length === 1 ? "failed" : undefined]])),
     });
-    await runChecks(fakeRepo({ head: { [CLOCK]: "x" } }), tools, checksOf("TST-21"));
+    await runChecks(fakeRepo({ head: { [CLOCK]: "x", "apps/web/src/common/a.test.ts": "x" } }), tools, checksOf("TST-21"));
 
-    expect(tools.calls).toHaveLength(3);
-    for (const call of tools.calls) {
+    // The stage's run, in the working tree, gives the changed files; each rerun, in the copy, gives the test file that failed.
+    const [stage, ...reruns] = tools.calls;
+    expect(stage!.cwd.startsWith(root)).toBe(true);
+    expect(stage!.args.slice(1, 3).toSorted()).toEqual([join(stage!.cwd, "common/a.test.ts"), join(stage!.cwd, "common/clock.ts")]);
+    expect(reruns).toHaveLength(3);
+    for (const call of reruns) {
       expect(call.cwd.startsWith(root)).toBe(false);
-      expect(call.args[1]).toBe(join(call.cwd, "common/clock.ts"));
+      expect(call.args.slice(1, -1)).toEqual([join(call.cwd, "common/a.test.ts")]);
     }
   });
 });
