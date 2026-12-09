@@ -4,7 +4,7 @@
  * runners and coverage tools write both.
  */
 import { realpathSync } from "node:fs";
-import { extname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
 import { PREVIEW_LENGTH } from "./report.ts";
 
 
@@ -109,7 +109,7 @@ export type TestCase = {
     }
 );
 
-/** Finds the repo's file a report names: a path, absolute or relative, or a dotted module name. */
+/** Finds the repo's file a report names: a path, absolute or relative to where the runner ran or to a folder above it, or a dotted module name. */
 function fileResolver(files: readonly string[], roots: readonly string[]): (named: string | undefined) => string | null {
   const known = new Set(files);
   /** The extensions of the repo's files: a name ending in one is a file name, never a module name. */
@@ -131,6 +131,13 @@ function fileResolver(files: readonly string[], roots: readonly string[]): (name
     }
     const plain = path.replace(/^\.\//, "");
     if (known.has(plain)) return plain;
+    // A runner told to take a folder above the one it ran in as its root names files from there: the nearest such folder first.
+    for (const root of roots)
+      for (let above = dirname(root); ; above = dirname(above)) {
+        const inside = relative(root, resolve(above, plain)).split("\\").join("/");
+        if (!inside.startsWith("..") && known.has(inside)) return inside;
+        if (dirname(above) === above) break;
+      }
     // A dotted module name, as some runners write the class of a test. A file name is not one.
     if (!/^[\w.]+$/.test(plain) || extensions.has(extname(plain))) return null;
     const parts = plain.split(".");

@@ -46,7 +46,8 @@ const relatedSetting = (project: TestProject) => `projects.${project.name}.tests
  * once and passed once is flaky; one that fails every time is broken, which
  * BLD-2 says. A test of those files that passed first and fails in a rerun
  * is flaky too. A run where every test passed reruns nothing. A failed test
- * whose report names no file cannot be rerun alone, and is not judged.
+ * whose report names no file of the repo cannot be rerun alone: the check
+ * then says it did not run, and names those tests, never a silent pass.
  *
  * A project without a related command is not rerun: its full suite already
  * ran once at this push. The push and `/zita status` say TST-21 is off there,
@@ -76,8 +77,16 @@ export const flakyTestsCheck: TurnEndCheck = {
   async run(repo, layout, tools) {
     const { reran } = byRelated(tools);
     const names = new Set(reran.map((project) => project.name));
+    const tested = await stageTests(repo, tools);
+    const nameless = tested.flatMap(({ project, cases }) =>
+      names.has(project.name) ? cases.filter((test) => test.status === "failed" && test.file === null).map((test) => `${test.name} (${project.name})`) : [],
+    );
+    if (nameless.length > 0)
+      throw new Error(
+        `the test report names no file of the repo for ${String(nameless.length)} failed test${nameless.length === 1 ? "" : "s"}, so they cannot be rerun alone: ${nameless.slice(0, 3).join("; ")}${nameless.length > 3 ? "; …" : ""}`,
+      );
     // Each project reruns the files of its own run's failed tests, whatever other project's root holds them.
-    const rerun = (await stageTests(repo, tools)).flatMap(({ project, cases }) => {
+    const rerun = tested.flatMap(({ project, cases }) => {
       const files = [...new Set(cases.flatMap((test) => (test.status === "failed" && test.file !== null ? [test.file] : [])))];
       return names.has(project.name) && files.length > 0 ? [{ project, files, cases }] : [];
     });
