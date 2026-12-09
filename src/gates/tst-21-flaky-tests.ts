@@ -1,7 +1,7 @@
 import { notListed, settingOff, STACK_FILE } from "../stack.ts";
 import { named, type Found, type TurnEndCheck } from "../turn-end/findings.ts";
-import { casesOf, stageTests } from "../turn-end/checks/tests.ts";
-import { commandsOff, measures, NO_TEST_COMMAND, runProject, testProjects, type TestProject } from "../turn-end/test-runner.ts";
+import { stageTests } from "../turn-end/checks/tests.ts";
+import { commandsOff, NO_TEST_COMMAND, runProject, testProjects, type TestProject } from "../turn-end/test-runner.ts";
 import type { Where } from "../turn-end/toolbox.ts";
 import type { TestCase } from "../turn-end/test-reports.ts";
 import { oneAtATime, PUSH } from "./common.ts";
@@ -44,7 +44,8 @@ const relatedSetting = (project: TestProject) => `projects.${project.name}.tests
  * tree, `flaky-test-reruns` times, each with the project's related command
  * given those files: a test file is related to itself. A test that failed
  * once and passed once is flaky; one that fails every time is broken, which
- * BLD-2 says. A run where every test passed reruns nothing. A failed test
+ * BLD-2 says. A test of those files that passed first and fails in a rerun
+ * is flaky too. A run where every test passed reruns nothing. A failed test
  * whose report names no file cannot be rerun alone, and is not judged.
  *
  * A project without a related command is not rerun: its full suite already
@@ -63,7 +64,8 @@ export const flakyTestsCheck: TurnEndCheck = {
     const { reran, skipped } = byRelated(where);
     if (reran.length === 0) return skipped.length === 0 ? NO_TEST_COMMAND : settingOff(where.stack, skipped.map(relatedSetting).join(", "));
     const names = new Set(reran.map((project) => project.name));
-    const off = await commandsOff({ ...where, roles: { ...where.roles, projects: where.roles.projects.filter((project) => names.has(project.name)) } });
+    // Its first run is the stage's run of every project's tests: each must be able to run.
+    const off = await commandsOff(where);
     return off ?? notListed(where.stack, "installed", [...names]);
   },
   async offIn(where) {
@@ -73,13 +75,15 @@ export const flakyTestsCheck: TurnEndCheck = {
   },
   async run(repo, layout, tools) {
     const { reran } = byRelated(tools);
-    const first = casesOf(await stageTests(repo, tools));
-    const failed = [...new Set(first.flatMap((test) => (test.status === "failed" && test.file !== null ? [test.file] : [])))];
-    const rerun = reran.flatMap((project) => {
-      const files = failed.filter((path) => measures(project, path));
-      return files.length === 0 ? [] : [{ project, files }];
+    const names = new Set(reran.map((project) => project.name));
+    // Each project reruns the files of its own run's failed tests, whatever other project's root holds them.
+    const rerun = (await stageTests(repo, tools)).flatMap(({ project, cases }) => {
+      const files = [...new Set(cases.flatMap((test) => (test.status === "failed" && test.file !== null ? [test.file] : [])))];
+      return names.has(project.name) && files.length > 0 ? [{ project, files, cases }] : [];
     });
     if (rerun.length === 0) return [];
+    // Only the tests of the files rerun are compared.
+    const first = rerun.flatMap(({ files, cases }) => cases.filter((test) => test.file !== null && files.includes(test.file)));
     return oneAtATime(tools, "TST-21", () =>
       withScratchTree(tools, async (tree) => {
         const runs: TestCase[][] = [first];
@@ -94,7 +98,7 @@ export const flakyTestsCheck: TurnEndCheck = {
               shuffle: true,
               coverage: false,
               files,
-              step: `the test command of ${project.name}, TST-21 rerun ${String(index)} of ${String(files.length)} test file${files.length === 1 ? "" : "s"}`,
+              step: `the test command of ${project.name}, TST-21 rerun ${String(index)}, ${String(files.length)} test file${files.length === 1 ? "" : "s"}`,
             });
             if (run !== null) cases.push(...run.cases);
           }
