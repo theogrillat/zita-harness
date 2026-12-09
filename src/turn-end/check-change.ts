@@ -30,17 +30,7 @@ import type { TypeCheck } from "../type-check.ts";
 import { effectiveZones, runnable, type ZoneSession } from "../zones.ts";
 import { SILENT, type Progress } from "../progress.ts";
 
-/**
- * How long the tools get to start their processes before the code scans take
- * this thread. Too short only runs them one after the other, as before.
- */
-const TOOLS_HEAD_START_MS = 1000;
-
 const noop = (): void => undefined;
-const delay = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    setTimeout(resolve, ms).unref();
-  });
 
 /** What the checks of one stage found on the change. */
 export interface CheckedChange {
@@ -247,8 +237,9 @@ function merge(first: CheckRun, ...others: CheckRun[]): CheckRun {
 /**
  * The one engine behind the turn end and the git hooks: reads the repo's
  * statuses and role map, reads the change, and runs the stage's checks whose
- * ID is `applied` (the git checks and the tool checks), then the code scans,
- * then the rules, lint and type check again on what the change touched, with
+ * ID is `applied` (the git checks and the tool checks) and, once those have
+ * started their processes, beside them the code scans, then the rules, lint
+ * and type check again on what the change touched, with
  * the repo's thresholds and blocking overrides. The baseline then sorts the
  * findings: the old ones leave the run, drift and the findings of a stale or
  * unrecorded check are kept apart to be shown, and only the new ones stay to
@@ -308,18 +299,24 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const where = { base: roles.base, gitRoot, roles, applied, stack, stage, stateDir, settings, thresholds: limits, progress };
   // A change to unread files alone runs only the checks that still read them.
   const others = onlyUnread ? [] : checks.filter((check) => !READS_UNREAD.has(check.id));
+  const { promise: started, resolve: processesStarted } = Promise.withResolvers<void>();
   const toolsRun = progress.step("the git, tool and gate checks", () =>
-    withToolbox(where, async (toolbox) => merge(await runChecks(change, toolbox, others), await runChecks(whole, toolbox, readsUnread))),
+    withToolbox(where, async (toolbox) => merge(await runChecks(change, toolbox, others, processesStarted), await runChecks(whole, toolbox, readsUnread))),
   );
   // The code scans, the judged checks and the code checks read no unread file:
   // a change to unread files alone gives them nothing to read.
   let run: CheckRun;
   if (onlyUnread) run = await toolsRun;
   else {
-    // The code scans keep this thread busy for seconds and need nothing the
-    // tools find: the tools start their processes first, then both run at once.
-    await Promise.race([toolsRun.then(noop, noop), delay(TOOLS_HEAD_START_MS)]);
+    // The code scans, the rules, lint and the type check keep this thread busy
+    // for seconds and need nothing the tools find: the tools start their
+    // processes first, then all of them run while those processes do.
+    await Promise.race([toolsRun.then(noop, noop), started]);
     const scans = await progress.step("the code scans", async () => runCodeScans(change, roles, applied, settings, failedFinding, loadCode, limits));
+    // With a baseline every finding is read, and the limit per file applies to what the baseline leaves.
+    const codeRun = runCodeChecks(change, roles, code, types, baseline.kind === "valid" ? Number.POSITIVE_INFINITY : MAX_RULE_FINDINGS, progress);
+    // Awaited below, after the tools: a failure is not left unhandled meanwhile.
+    codeRun.catch(noop);
     const tools = await toolsRun;
     const judging =
       court === undefined ? [] : [await progress.step("the judged checks", () => runJudgedChecks(change, roles, applied, settings, court, failedFinding, loadCode, limits))];
@@ -327,8 +324,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
       tools,
       { ran: scans.ran, roleNotMapped: scans.roleNotMapped, unavailable: [], findings: scans.findings, notTypeScript: scans.notTypeScript, ...(scans.notReadInPython === undefined ? {} : { notReadInPython: scans.notReadInPython }) },
       ...judging,
-      // With a baseline every finding is read, and the limit per file applies to what the baseline leaves.
-      await runCodeChecks(change, roles, code, types, baseline.kind === "valid" ? Number.POSITIVE_INFINITY : MAX_RULE_FINDINGS, progress),
+      await codeRun,
     );
   }
   const found = withOverrides(withoutUnreadFindings(run, roles), manifest.overrides);

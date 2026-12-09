@@ -48,6 +48,38 @@ describe("running the checks", () => {
     expect(tools.calls).toEqual([]);
   });
 
+  test("the checks that start a process start first; the git checks, which hold the thread, after; the findings come back in the checks' order", async () => {
+    const repo = fakeRepo({ head: { "apps/web/src/common/utils.ts": "x" } });
+    const steps: string[] = [];
+    const tools = { ...fakeTools({ roles: pigenMap(), applied: ALL }), progress: { step: <T>(name: string, work: () => Promise<T>) => (steps.push(name), work()) } };
+    const processCheck = { id: "SIM-1", roles: [], run: async () => [{ subject: named("dead"), message: "dead code" }] };
+    const desTwenty = GIT_CHECKS.find((check) => check.id === "DES-20")!;
+
+    const run = await runChecks(repo, tools, [desTwenty, processCheck], () => steps.push("started"));
+
+    expect(steps).toEqual(["SIM-1 No dead code", "started", "DES-20 Names that say what it does"]);
+    expect(run.ran).toEqual(["DES-20", "SIM-1"]);
+    expect(run.findings.map((finding) => finding.check)).toEqual(["DES-20", "SIM-1"]);
+  });
+
+  test("a check whose process is still running lets the git checks start after the head start", async () => {
+    const repo = fakeRepo({ head: { "apps/web/src/common/utils.ts": "x" } });
+    const steps: string[] = [];
+    const tools = { ...fakeTools({ roles: pigenMap(), applied: ALL }), progress: { step: <T>(name: string, work: () => Promise<T>) => (steps.push(name), work()) } };
+    const { promise: processDone, resolve: endProcess } = Promise.withResolvers<void>();
+    const processCheck = { id: "SIM-1", roles: [], run: async () => (await processDone, []) };
+    const desTwenty = GIT_CHECKS.find((check) => check.id === "DES-20")!;
+    const { promise: processesStarted, resolve: tellStarted } = Promise.withResolvers<void>();
+
+    const running = runChecks(repo, tools, [desTwenty, processCheck], tellStarted);
+    await processesStarted;
+    endProcess();
+    const run = await running;
+
+    expect(steps).toEqual(["SIM-1 No dead code", "DES-20 Names that say what it does"]);
+    expect(run.findings.map((finding) => finding.check)).toEqual(["DES-20"]);
+  });
+
   test("a check that crashes is a blocking finding that says it did not run", async () => {
     const repo = fakeRepo({ head: { "a.ts": "x" } });
     const crashing = { id: "SIM-4", roles: [], run: () => { throw new Error("boom"); } };

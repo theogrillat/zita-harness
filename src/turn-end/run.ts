@@ -127,35 +127,79 @@ async function keptOut(check: TurnEndCheck, where: Where, stage: Stage): Promise
   }
 }
 
+/** What `runChecks` makes of one check before it runs: not applied, a role not mapped, off here and why, kept to other stages, or run, maybe in part. */
+type Decision =
+  | { kind: "skip" }
+  | { kind: "role not mapped" }
+  | { kind: "unavailable"; reason: string }
+  | { kind: "run"; partly: string | null };
+
+async function decide(check: TurnEndCheck, tools: Toolbox): Promise<Decision> {
+  if (!tools.applied.has(check.id)) return { kind: "skip" };
+  if (unmappedRoles(tools.roles, check.roles).length > 0) return { kind: "role not mapped" };
+  const off = await unavailable(check, tools);
+  if (off !== null) return { kind: "unavailable", reason: off.reason };
+  if (await keptOut(check, tools, tools.stage)) return { kind: "skip" };
+  return { kind: "run", partly: await offIn(check, tools) };
+}
+
+/** The checks that need only git and zita's thread: they start last, once the others have started their processes. */
+const THREAD_ONLY: ReadonlySet<TurnEndCheck> = new Set(GIT_CHECKS);
+
+/**
+ * How long the checks that run a process get to start it before the git
+ * checks take this thread: some read git for seconds without letting go.
+ */
+const PROCESSES_HEAD_START_MS = 1000;
+
+const delay = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms).unref();
+  });
+
 /**
  * Runs every check whose ID is `applied`, whose roles are mapped and that can
  * run here, on `repo`. At the toolbox's stage, a check this repo keeps to other stages
- * does not run, and is not off either. The checks run side by side; their
- * findings come back in the checks' order.
+ * does not run, and is not off either. Whether each can run is asked of all
+ * at once. The checks run side by side: those that start a process (the
+ * tests, the scanners, the gates) first, then, after a head start, the git
+ * checks, which hold zita's thread. Their findings come back in the checks' order.
+ * `processesStarted` is told once the checks that start a process have had
+ * their head start: other work that holds the thread may begin then.
  */
-export async function runChecks(repo: Repo, tools: Toolbox, checks: readonly TurnEndCheck[] = TURN_END_CHECKS): Promise<CheckRun> {
-  const { roles, applied } = tools;
-  const layout = layoutOf(roles);
+export async function runChecks(
+  repo: Repo,
+  tools: Toolbox,
+  checks: readonly TurnEndCheck[] = TURN_END_CHECKS,
+  processesStarted: () => void = () => undefined,
+): Promise<CheckRun> {
+  const layout = layoutOf(tools.roles);
   const result: CheckRun = { ran: [], roleNotMapped: [], unavailable: [], findings: [] };
-  const running: Promise<CheckFinding[]>[] = [];
-  for (const check of checks) {
-    if (!applied.has(check.id)) continue;
-    if (unmappedRoles(roles, check.roles).length > 0) {
-      result.roleNotMapped.push(check.id);
-      continue;
+  const decisions = await Promise.all(checks.map((check) => decide(check, tools)));
+  const toRun: TurnEndCheck[] = [];
+  checks.forEach((check, index) => {
+    const decision = decisions[index]!;
+    switch (decision.kind) {
+      case "skip":
+        return;
+      case "role not mapped":
+        result.roleNotMapped.push(check.id);
+        return;
+      case "unavailable":
+        result.unavailable.push({ check: check.id, reason: decision.reason });
+        return;
+      case "run":
+        result.ran.push(check.id);
+        if (decision.partly !== null) (result.partly ??= []).push({ check: check.id, reason: decision.partly });
+        toRun.push(check);
     }
-    const off = await unavailable(check, tools);
-    if (off !== null) {
-      result.unavailable.push({ check: check.id, reason: off.reason });
-      continue;
-    }
-    if (await keptOut(check, tools, tools.stage)) continue;
-    result.ran.push(check.id);
-    const partly = await offIn(check, tools);
-    if (partly !== null) (result.partly ??= []).push({ check: check.id, reason: partly });
-    running.push(guarded(check, repo, layout, tools));
-  }
-  for (const findings of await Promise.all(running)) result.findings.push(...findings);
+  });
+  const running = new Map<TurnEndCheck, Promise<CheckFinding[]>>();
+  for (const check of toRun) if (!THREAD_ONLY.has(check)) running.set(check, guarded(check, repo, layout, tools));
+  if (running.size > 0) await Promise.race([Promise.allSettled(running.values()), delay(PROCESSES_HEAD_START_MS)]);
+  processesStarted();
+  for (const check of toRun) if (THREAD_ONLY.has(check)) running.set(check, guarded(check, repo, layout, tools));
+  for (const check of toRun) result.findings.push(...(await running.get(check)!));
   return result;
 }
 
