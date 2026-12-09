@@ -381,7 +381,7 @@ export async function sortByBaseline(run: CheckRun, { baseline, fingerprint, rep
     pending.push(...sortCounted(check, counted, section.entries, trees, put), ...sortMeasures(check, measures, section.entries, trees, put));
   }
   const asked = [...new Set(pending.map((group) => group.check))];
-  const files: AskedFiles = new Map(asked.map((check) => [check, [...new Set(pending.filter((group) => group.check === check).map((group) => group.file))]]));
+  const files: AskedFiles = new Map([...groupBy(pending, (group) => group.check)].map(([check, groups]) => [check, [...new Set(groups.map((group) => group.file))]]));
   const answers = asked.length === 0 ? new Map<string, AtBase>() : await atBase(asked, files);
   const answerFor = (check: string): AtBase => answers.get(check) ?? { kind: "failed", reason: "it did not run there" };
   for (const group of pending) group.settle(answerFor(group.check));

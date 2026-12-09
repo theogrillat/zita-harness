@@ -8,7 +8,7 @@ import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import { BASE_RUN_FILE, baseRunner, startedEarly, withBaseTree } from "../../src/turn-end/base-run.ts";
-import type { AtBase } from "../../src/turn-end/ratchet.ts";
+import type { AskedFiles, AtBase } from "../../src/turn-end/ratchet.ts";
 import { baseRunStatus, describeBaseRunEvent, showBaseRun, MAX_STATUS_LENGTH, type BaseRunEvent } from "../../src/turn-end/base-run-progress.ts";
 import { flaggedCode, subjectKey } from "../../src/turn-end/findings.ts";
 import { makeDir, write, writeRoles } from "../helpers.ts";
@@ -171,13 +171,14 @@ describe("the run on the base commit", () => {
 
   test("started early, it answers each later ask from that run, and runs after it only what that run did not cover", async () => {
     const asked: string[][] = [];
-    const runner = async (checks: readonly string[]) => (asked.push([...checks]), new Map(checks.map((check): [string, AtBase] => [check, { kind: "ran", findings: [] }])));
+    const runner = async (checks: readonly string[], files?: AskedFiles) => (asked.push([...checks, ...(files === undefined ? [] : [...files.keys()].map((check) => `files of ${check}`))]), new Map(checks.map((check): [string, AtBase] => [check, { kind: "ran", findings: [] }])));
 
     const early = startedEarly(runner, ["DAT-6", "SIM-1"]);
     expect(asked).toEqual([["DAT-6", "SIM-1"]]);
 
-    expect([...(await early.runner(["SIM-1", "TST-9"])).keys()]).toEqual(["SIM-1", "TST-9"]);
-    expect(asked).toEqual([["DAT-6", "SIM-1"], ["TST-9"]]);
+    expect([...(await early.runner(["SIM-1", "TST-9"], new Map([["TST-9", ["src/a.ts"]]]))).keys()]).toEqual(["SIM-1", "TST-9"]);
+    // What it runs after is told the files the sorter asks about.
+    expect(asked).toEqual([["DAT-6", "SIM-1"], ["TST-9", "files of TST-9"]]);
     await early.finish();
 
     // A run started early that crashed answers nothing: the checks asked run again.

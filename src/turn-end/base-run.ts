@@ -372,8 +372,8 @@ export function baseRunner(setup: BaseRunSetup): BaseRunner {
       // Read again: the gate that held the lock may have run what this one needs.
       const { cache, missing } = await unanswered();
       if (missing.length === 0) return answers;
-      // Nothing kept for a check on this commit: a first run. Else what was kept was found with other definitions.
-      const why = missing.some((check) => cache.checks[check] === undefined) ? "first" : "changed";
+      // Nothing kept for a check on this commit, or kept for other tests' files: a first run. Else what was kept was found with other definitions.
+      const why = missing.some((check) => cache.checks[check]?.fingerprint.startsWith(setup.fingerprint(check)) ?? true) ? "first" : "changed";
       let ran: CopyAnswer[];
       try {
         tell({ kind: "begun", commit, why, phases: [PHASES.copy, ...(await baselinePhases(setup.zitaDir, new Set(missing)))] });
