@@ -146,6 +146,8 @@ export async function runProject(
     step?: string;
     /** The files `{changed}` stands for, from the folder holding `.zita/`, in place of the change's: TST-21's reruns give the test files that failed. */
     files?: readonly string[];
+    /** Told once its command has started. */
+    started?: () => void;
   },
 ): Promise<ProjectRun | null> {
   const args = commandAt(project.tests, options.stage);
@@ -172,7 +174,9 @@ export async function runProject(
   ];
   const command = `the test command of ${project.name}`;
   const run = await tools.progress.step(options.step ?? command, async () => {
-    const ran = await tools.exec(program.path, filled, cwd, timeLimitMs(tools.thresholds, TEST_LIMIT));
+    const running = tools.exec(program.path, filled, cwd, timeLimitMs(tools.thresholds, TEST_LIMIT));
+    options.started?.();
+    const ran = await running;
     // A run that passed its limit was stopped: its reports say nothing, and its checks did not run.
     if (ran.timedOut === true) throw new Error(passedTimeLimit(`${command} (${args.join(" ")})`, TEST_LIMIT, tools.thresholds));
     return ran;

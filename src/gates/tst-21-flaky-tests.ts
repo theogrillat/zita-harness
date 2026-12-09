@@ -1,6 +1,6 @@
 import { notListed, settingOff, STACK_FILE } from "../stack.ts";
 import { named, type Found, type TurnEndCheck } from "../turn-end/findings.ts";
-import { stageTests } from "../turn-end/checks/tests.ts";
+import { stageTests, startTests } from "../turn-end/checks/tests.ts";
 import { commandsOff, NO_TEST_COMMAND, runProject, testProjects, type TestProject } from "../turn-end/test-runner.ts";
 import type { Where } from "../turn-end/toolbox.ts";
 import type { TestCase } from "../turn-end/test-reports.ts";
@@ -61,6 +61,7 @@ export const flakyTestsCheck: TurnEndCheck = {
   id: "TST-21",
   roles: [],
   stages: PUSH,
+  startsFirst: startTests,
   async unavailable(where) {
     const { reran, skipped } = byRelated(where);
     if (reran.length === 0) return skipped.length === 0 ? NO_TEST_COMMAND : settingOff(where.stack, skipped.map(relatedSetting).join(", "));
