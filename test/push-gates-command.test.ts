@@ -6,7 +6,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
@@ -235,7 +235,8 @@ describe("the copy a push gate works on, for a project whose tools sit in a virt
   /**
    * A project whose tests run with a program in `.venv/`, a folder git
    * ignores, as a Python project's runner does. The program writes where it
-   * ran and where it was found to the file `RAN` names, then a passing report.
+   * ran and where it was found to the file `RAN` names, then a report where
+   * the test fails, so TST-21 reruns it.
    */
   function venvRepo(installed: string[] | undefined): string {
     const root = makeDir();
@@ -247,9 +248,10 @@ describe("the copy a push gate works on, for a project whose tools sit in a virt
     write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { api: { language: "python", tests: { command: run, related: [...run, "{changed}"] }, installed } } }));
     write(root, ".gitignore", ".venv\n");
     write(root, "api/app/clock.py", "def tick():\n    return 1\n");
+    write(root, "api/tests/test_clock.py", "def test_ticks():\n    assert False\n");
     git(root, "add", ".");
     expect(git(root, "commit", "-qm", "start", "--no-verify").code).toBe(0);
-    const report = '<testsuites><testsuite name="s"><testcase classname="tests.test_clock" name="test_ticks" time="0.001"/></testsuite></testsuites>';
+    const report = '<testsuites><testsuite name="s"><testcase classname="tests.test_clock" name="test_ticks" time="0.001"><failure message="no">no</failure></testcase></testsuite></testsuites>';
     chmodSync(write(root, "api/.venv/bin/run-tests", `#!/bin/sh\necho "$(pwd -P) $0" >> "$RAN"\nprintf '%s' '${report}' > "$1"\n`), 0o755);
     write(root, "api/app/clock.py", "def tick():\n    return 2\n");
     return root;
@@ -263,8 +265,9 @@ describe("the copy a push gate works on, for a project whose tools sit in a virt
 
     expect(`${stdout}${stderr}`).not.toContain("did not run");
     expect(code).toBe(0);
-    const runs = readFileSync(ran, "utf8").trim().split("\n").map((line) => line.split(" "));
-    // Three reruns, each in the copy of the project, with the program the copy holds.
+    const [stage, ...runs] = readFileSync(ran, "utf8").trim().split("\n").map((line) => line.split(" "));
+    // The stage's run in the working tree, then three reruns of the failed test, each in the copy of the project, with the program the copy holds.
+    expect(stage?.[0]).toBe(join(realpathSync(root), "api"));
     expect(runs).toHaveLength(3);
     for (const [cwd = "", program = ""] of runs) {
       expect(cwd).toMatch(/\/tree-[^/]+\/api$/);
@@ -289,10 +292,12 @@ describe("the copy a push gate works on, for a project whose tools sit in a virt
 describe("TST-21 reruns only the tests chosen for the change, at push", () => {
   /**
    * Two projects with the same stand-in test command: `web` names its related
-   * tests, `api` does not. The command writes its project and how it was run
-   * (`full` or `related`) to the file `RAN` names, then a passing report.
+   * tests, `api` does not. The command writes its project, how it was run
+   * (`full` or `related`) and the first file it was given to the file `RAN`
+   * names, then its report. With `flaky`, web's test fails on its first run
+   * and passes after.
    */
-  function twoProjects(): string {
+  function twoProjects(flaky = false): string {
     const root = makeDir();
     git(root, "init", "-q");
     write(root, ".zita/zita.json", '{"version":1}');
@@ -305,10 +310,14 @@ describe("TST-21 reruns only the tests chosen for the change, at push", () => {
     ]);
     const tests = (related: boolean) => ({ command: ["./run-tests", "full", "{junit}"], ...(related ? { related: ["./run-tests", "related", "{junit}", "{changed}"] } : {}) });
     write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { web: { tests: tests(true), installed: [] }, api: { tests: tests(false), installed: [] } } }));
-    const report = '<testsuites><testsuite name="s"><testcase classname="t" name="passes" time="0.001"/></testsuite></testsuites>';
+    const passes = '<testsuites><testsuite name="s"><testcase classname="tests/a.test.ts" name="passes" time="0.001"/></testsuite></testsuites>';
+    const fails = '<testsuites><testsuite name="s"><testcase classname="tests/a.test.ts" name="passes" time="0.001"><failure message="no">no</failure></testcase></testsuite></testsuites>';
     for (const project of ["web", "api"]) {
-      chmodSync(write(root, `${project}/run-tests`, `#!/bin/sh\necho "${project} $1" >> "$RAN"\nprintf '%s' '${report}' > "$2"\n`), 0o755);
+      const firstFails = flaky && project === "web";
+      const report = firstFails ? `if [ -f "$RAN.once" ]; then printf '%s' '${passes}' > "$2"; else touch "$RAN.once"; printf '%s' '${fails}' > "$2"; fi` : `printf '%s' '${passes}' > "$2"`;
+      chmodSync(write(root, `${project}/run-tests`, `#!/bin/sh\necho "${project} $1 $3" >> "$RAN"\n${report}\n`), 0o755);
       write(root, `${project}/src/a.ts`, "export const a = 1;\n");
+      write(root, `${project}/tests/a.test.ts`, "export {};\n");
     }
     git(root, "add", ".");
     expect(git(root, "commit", "-qm", "start", "--no-verify").code).toBe(0);
@@ -323,11 +332,24 @@ describe("TST-21 reruns only the tests chosen for the change, at push", () => {
     const { code, stdout, stderr } = zita(root, ["check", "push"], { RAN: ran });
 
     expect(code).toBe(0);
-    const calls = readFileSync(ran, "utf8").trim().split("\n").toSorted();
-    // BLD-2 runs each project once; TST-21 reruns web's related tests three times, and nothing of api.
-    expect(calls).toEqual(["api full", "web related", "web related", "web related", "web related"]);
+    const calls = readFileSync(ran, "utf8").trim().split("\n").map((line) => line.trimEnd()).toSorted();
+    // BLD-2 runs each project once; every test passed, so TST-21 reruns nothing.
+    expect(calls).toEqual(["api full", "web related src/a.ts"]);
     expect(`${stdout}${stderr}`).toContain("zita: 1 check ran in part at this push:\n- TST-21: off in api: not set in .zita/stack.json: projects.api.tests.related");
     expect(`${stdout}${stderr}`).not.toContain("TST-21 ·");
+  });
+
+  test("a test that fails in the stage's run is rerun alone, three times: one that passes then is flaky, and stops the push", () => {
+    const root = twoProjects(true);
+    const ran = join(makeDir("zita-ran-"), "ran.txt");
+
+    const { code, stderr } = zita(root, ["check", "push"], { RAN: ran });
+
+    const calls = readFileSync(ran, "utf8").trim().split("\n").map((line) => line.trimEnd()).toSorted();
+    // web's related command gets the changed source file once, then only the test file that failed, three times.
+    expect(calls).toEqual(["api full", "web related src/a.ts", "web related tests/a.test.ts", "web related tests/a.test.ts", "web related tests/a.test.ts"]);
+    expect(stderr).toContain("- TST-21 · this test passed 3 times and failed 1 times on the same code: passes. It depends on order, time or something another test left behind");
+    expect(code).toBe(1);
   });
 });
 

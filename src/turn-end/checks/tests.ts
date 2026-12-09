@@ -32,7 +32,7 @@ export function runnerOff(where: Where): Promise<Off | null> {
 type TestRuns = readonly ProjectRun[];
 
 /** Runs the stage's test commands once per check run, side by side with nothing else of theirs. */
-function stageTests(repo: Repo, tools: Toolbox): Promise<TestRuns> {
+export function stageTests(repo: Repo, tools: Toolbox): Promise<TestRuns> {
   return tools.once("tests", async () => {
     const layout = layoutOf(tools.roles);
     const runs: ProjectRun[] = [];
@@ -45,7 +45,7 @@ function stageTests(repo: Repo, tools: Toolbox): Promise<TestRuns> {
   });
 }
 
-const casesOf = (runs: TestRuns) => runs.flatMap((run) => run.cases);
+export const casesOf = (runs: TestRuns) => runs.flatMap((run) => run.cases);
 
 /** BLD-2: every test the run reaches passes, and every test file loads. */
 export function failedTests(cases: readonly TestCase[]): Found[] {
