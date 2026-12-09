@@ -3,7 +3,8 @@ import type { Repo } from "./repo.ts";
 
 /**
  * What a turn-end run saw: the change it judged, and the findings that send
- * the agent back: the blocking ones, and the verdicts a judge gave in that run.
+ * the agent back: the blocking ones, the verdicts a judge gave in that run,
+ * and the non-blocking ones the agent has not decided.
  */
 export interface TurnEndRun {
   change: string;

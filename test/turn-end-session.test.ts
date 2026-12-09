@@ -596,7 +596,7 @@ describe("checks when a turn ends", () => {
     expect((await decide.execute("c", { findingId: idOf("CTX-1"), decision: "reject", reason: "small" })).details.saved).toBe(false);
   });
 
-  test("with no override, no turn-end finding blocks: the agent is not sent back, and the run is recorded", async () => {
+  test("with no override, a non-blocking finding sends the agent back once to accept or reject it; once decided, it ends the turn, and the decisions are in the findings log", async () => {
     const root = repoWithZita();
     writeAllApplied(root);
     commitAll(root);
@@ -604,9 +604,114 @@ describe("checks when a turn ends", () => {
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     write(root, "src/clock.ts", "export function tick() {}\n");
 
+    const first = await pi.stop();
+    expect(first?.continue).toBe(true);
+    const content = first!.entries[0]!.content;
+    expect(content).toContain("src/clock.ts:1 TST-9 · domain function tick has no unit test beside it");
+    expect(content).toContain("Non-blocking: accept or reject it. → functional-core › Values in, values out");
+    expect(content).toContain("zita_decide(findingId, decision, reason)");
+    // The change's size comes along, to be decided too.
+    expect(content).toContain("(the change) CTX-1 · 1 lines changed in 1 files");
+    expect(pi.notifications.at(-1)).toMatchObject({ level: "info", message: expect.stringContaining("1 non-blocking findings. The agent is sent back once") });
+
+    // Every other tool call is refused until each is decided; a non-blocking finding is accepted or rejected, never disputed.
+    const idOf = (text: string) => /^- ([0-9a-f]{16}) /.exec(content.split("\n").find((line) => line.includes(text))!)![1]!;
+    const decide = pi.tools[0]!;
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/clock.ts" } })).toMatchObject({ block: true });
+    expect((await decide.execute("c", { findingId: idOf("TST-9"), decision: "dispute", reason: "tick is wired" })).details.saved).toBe(false);
+    expect((await decide.execute("c", { findingId: idOf("TST-9"), decision: "accept", reason: "I will add the test" })).details.saved).toBe(true);
+    expect((await decide.execute("c", { findingId: idOf("CTX-1"), decision: "reject", reason: "one line" })).details.saved).toBe(true);
+    expect(await pi.emit("tool_call", { toolName: "edit", input: { path: "src/clock.ts" } })).toBeUndefined();
+
+    // Decided, the same findings end the turn: on the same change, and after an edit that leaves them as they were.
+    expect(await pi.stop()).toBeUndefined();
+    write(root, "src/other.ts", "export const other = 1;\n");
+    expect(await pi.stop()).toBeUndefined();
+    expect(runs(root).map((run) => run.outcome)).toEqual(["sent-back", "recorded", "recorded"]);
+    expect(logOf(root)).toContainEqual(expect.objectContaining({ type: "finding", check: "TST-9", blocking: false }));
+    expect(logOf(root).filter((record) => record.type === "decision")).toEqual([
+      expect.objectContaining({ stage: "turn-end", check: "TST-9", blocking: false, decision: "accept", reason: "I will add the test", file: "src/clock.ts" }),
+      expect.objectContaining({ stage: "turn-end", check: "CTX-1", blocking: false, decision: "reject", reason: "one line" }),
+    ]);
+
+    // A reload keeps the decisions: the same change ends the turn, and nothing says the reviews are off.
+    await pi.emit("session_start", { type: "session_start", reason: "reload" });
+    expect(await pi.stop()).toBeUndefined();
+    expect(pi.notifications.map((note) => note.message).join("\n")).not.toContain("reviews are off");
+    // What is decided is kept for the session: a new session asks once more.
+    const next = session(root);
+    await next.emit("session_start", { type: "session_start", reason: "startup" });
+    expect((await next.stop())?.continue).toBe(true);
+  });
+
+  test("with the reviews toggled off, a stop that changed nothing does not say the agent was sent back", async () => {
+    const root = repoWithZita();
+    writeAllApplied(root);
+    commitAll(root);
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    await pi.command("toggle");
+    write(root, "src/clock.ts", "export function tick() {}\n");
+
+    expect(await pi.stop()).toBeUndefined();
+    expect(await pi.stop()).toBeUndefined();
+    expect(pi.notifications.at(-1)!.message).toContain("The reviews are off, so the agent was not sent back");
+    expect(runs(root).map((run) => run.outcome)).toEqual(["recorded", "recorded"]);
+  });
+
+  test("an agent that stops again without deciding is not sent back a second time: the turn ends and the developer sees what is left", async () => {
+    const root = repoWithZita();
+    writeAllApplied(root);
+    commitAll(root);
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/clock.ts", "export function tick() {}\n");
+
+    expect((await pi.stop())?.continue).toBe(true);
+    expect(await pi.stop()).toBeUndefined();
+    expect(pi.notifications.at(-1)).toMatchObject({ level: "warning", message: expect.stringContaining("left standing") });
+    expect(pi.notifications.at(-1)!.message).toContain("TST-9 · domain function tick has no unit test beside it");
+    expect(runs(root).map((run) => run.outcome)).toEqual(["sent-back", "left-standing"]);
+  });
+
+  test("the change's size alone does not send the agent back", async () => {
+    const root = repoWithZita();
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "CTX-1": { status: "applied" } } }));
+    commitAll(root);
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/clock.ts", "export function tick() {}\n");
+
     expect(await pi.stop()).toBeUndefined();
     expect(runs(root).map((run) => run.outcome)).toEqual(["recorded"]);
-    expect(logOf(root)).toContainEqual(expect.objectContaining({ type: "finding", check: "TST-9", blocking: false }));
+    expect(logOf(root)).toContainEqual(expect.objectContaining({ type: "finding", check: "CTX-1" }));
+  });
+
+  test("a finding the agent decided per edit is not put to it again at turn end", async () => {
+    const root = typeScriptRepo(["DAT-6"], { ".zita/rules/casts.yml": CAST_RULE, "src/start.ts": "export const start = 1;\n" });
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    write(root, "src/user.ts", "export const user = input as User;\n");
+    await pi.emit("tool_result", { toolName: "write", input: { path: "src/user.ts" }, isError: false });
+    // The rule's finding reaches the agent per edit, and it rejects it.
+    const findings = async () => {
+      for (let tries = 0; tries < 100; tries += 1) {
+        await pi.emit("turn_end", { type: "turn_end" });
+        const sent = pi.sent.find((message) => message.customType === "zita-findings");
+        if (sent !== undefined) return sent.content;
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      throw new Error("the rule's finding never reached the agent");
+    };
+    const content = await findings();
+    expect(content).toContain("DAT-6");
+    const id = /^- ([0-9a-f]+) /m.exec(content)![1]!;
+    expect((await pi.tools[0]!.execute("c", { findingId: id, decision: "reject", reason: "input is parsed by the caller" })).details.saved).toBe(true);
+
+    // At turn end the rule runs again and finds the same cast: it was decided, so the turn ends.
+    expect(await pi.stop()).toBeUndefined();
+    expect(logOf(root)).toContainEqual(expect.objectContaining({ type: "finding", check: "DAT-6", blocking: false }));
+    expect(runs(root).map((run) => run.outcome)).toEqual(["recorded"]);
   });
 
   test("an edit after the send-back is a new change: it is checked again, and sent back again if a blocking finding stays", async () => {
