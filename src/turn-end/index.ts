@@ -175,7 +175,7 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
     const zitaDir = setup.zitaDir(ctx.cwd);
     const checked = await checkChange(gitRoot, zitaDir, "turn-end", {
       stateDir,
-      baseRunsDir: sharedBaseRuns(gitRoot, zitaDir),
+      baseRunsDir: () => sharedBaseRuns(gitRoot, zitaDir),
       types: setup.typeCheck(),
       court: setup.court(ctx),
       zoneSessions: setup.zoneSessions(),

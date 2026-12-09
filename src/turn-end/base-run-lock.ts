@@ -1,7 +1,7 @@
 /**
- * The lock of the run on the base commit: one per folder its runs are kept in (the repo's) and base commit,
- * so two gates that need the same run run it once. The lock is a file in
- * zita's folder for the checkout, naming the process that holds it and its
+ * The lock of the run on the base commit: one per repo and base commit, so
+ * two gates that need the same run, in any checkout of the repo, run it once.
+ * The lock is a file in the folder the runs are kept in, naming the process that holds it and its
  * start time. A gate that finds it held by a live process waits for it to go;
  * one held by a process that is gone, or by another process with the same ID,
  * is taken over.

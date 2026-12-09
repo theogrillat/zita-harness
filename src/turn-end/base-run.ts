@@ -32,7 +32,7 @@ import type { BaseRunEvent } from "./base-run-progress.ts";
 import { lockBaseRun } from "./base-run-lock.ts";
 import { installedIn, linkInstalled } from "../gates/scratch-tree.ts";
 import { readRoleMap } from "../roles.ts";
-import { readStack } from "../stack.ts";
+import { isLockfile, readStack, STACK_FILE } from "../stack.ts";
 import { identityOf, type CheckFinding } from "./findings.ts";
 import type { AskedFiles, AtBase, BaseFinding, BaseRunner } from "./ratchet.ts";
 import { READS_TESTS } from "./checks/tests.ts";
@@ -65,6 +65,22 @@ const CacheSchema = z.strictObject({
   checks: z.record(z.string(), z.strictObject({ fingerprint: z.string(), findings: z.array(FindingSchema) })),
 });
 type Cache = z.infer<typeof CacheSchema>;
+
+/**
+ * What the copy of the base commit reads from the checkout that asks, besides
+ * the definitions a check's fingerprint covers: `.zita/stack.json` and the
+ * lockfiles it lists, which say what the linked installed folders hold. A
+ * run kept by another checkout answers only one with the same.
+ */
+async function copyKey(zitaDir: string): Promise<string> {
+  const hash = createHash("sha256");
+  const base = dirname(zitaDir);
+  hash.update(await readFile(join(zitaDir, STACK_FILE), "utf8").catch(() => ""));
+  const stack = await readStack(zitaDir, await readRoleMap(zitaDir));
+  const lockfiles = git(base, ["ls-files", "-z"]).split("\0").filter((path) => path !== "" && isLockfile(stack, path));
+  for (const path of lockfiles.toSorted()) hash.update(`\0${path}\0`).update(await readFile(join(base, path)).catch(() => ""));
+  return hash.digest("hex").slice(0, 16);
+}
 
 /** `baseRunsHome`, or nothing when git cannot say where the repo's git folder is: the checkout's own folder then keeps the runs. */
 export function sharedBaseRuns(gitRoot: string, zitaDir: string): string | undefined {
@@ -159,8 +175,12 @@ async function untied<T>(gitRoot: string, use: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Removes the copies a killed gate left in `stateDir`. A copy another gate is using now is young, and stays. */
+/** What an older zita kept in zita's folder for the checkout: the runs are now kept for the whole repo. */
+const OLD_KEPT_FILE = "base-run.json";
+
+/** Removes the copies a killed gate left in `stateDir`, and the file an older zita kept there. A copy another gate is using now is young, and stays. */
 async function removeLeftBehind(stateDir: string, now = Date.now()): Promise<void> {
+  await rm(join(stateDir, OLD_KEPT_FILE), { force: true });
   for (const name of await readdir(stateDir)) {
     if (!name.startsWith(COPY_PREFIX)) continue;
     const folder = join(stateDir, name);
@@ -248,8 +268,8 @@ export interface BaseRunSetup extends BaselinePlace {
   fingerprint(check: string): string;
   /** Told what the run on the base commit does, while it runs. Not told anything when every check is answered from the file. */
   tell?: ((event: BaseRunEvent) => void) | undefined;
-  /** Where what it found is kept, and its lock: the repo's, which every checkout shares (`baseRunsHome`). Zita's folder for the checkout when not set. */
-  keptIn?: string | undefined;
+  /** Where what it found is kept, and its lock: the repo's, which every checkout shares (`baseRunsHome`). Zita's folder for the checkout when not set, or when it says none. */
+  keptIn?: (() => string | undefined) | undefined;
 }
 
 /** What one check found on the copy of the base commit, or why it did not run there. */
@@ -356,38 +376,41 @@ export function testFilesOf(checks: readonly string[], files: AskedFiles | undef
 }
 
 /**
- * The run on the base commit for one checkout. A check kept for this commit
- * and fingerprint is answered from the file; the others run together on one
+ * The run on the base commit for one checkout. A check kept for this commit,
+ * fingerprint, and what the copy reads from this checkout (`copyKey`) is
+ * answered from the file, whichever checkout kept it; the others run together on one
  * copy of the commit, in a process of their own. A check that reads the
  * tests runs there only the tests of the files the sorter asks about
  * (`testFilesOf`), and is kept for those files only. A copy that cannot be made,
  * a check that does not run there, or a process that crashes, is a failure
  * with its reason, never a clean answer.
  *
- * One gate at a time runs on a checkout's base commit: a gate that needs the
+ * One gate at a time runs on a repo's base commit: a gate that needs the
  * run while another holds its lock waits for it, says so, and reads what it
  * kept. A lock whose holder is gone is taken over.
  */
 export function baseRunner(setup: BaseRunSetup): BaseRunner {
-  const keptIn = setup.keptIn ?? setup.stateDir;
   return async (checks, files) => {
     const answers = new Map<string, AtBase>();
-    const testFiles = testFilesOf(checks, files);
-    /** What a check is kept by: its fingerprint, and for one that reads the tests, the files whose tests it ran. */
-    const keptBy = (check: string) =>
-      testFiles !== undefined && READS_TESTS.has(check)
-        ? `${setup.fingerprint(check)} tests of ${createHash("sha256").update(JSON.stringify(testFiles)).digest("hex").slice(0, 16)}`
-        : setup.fingerprint(check);
     const fail = (missing: readonly string[], reason: string) => {
       for (const check of missing) answers.set(check, { kind: "failed", reason });
       return answers;
     };
     let commit: string;
+    let copy: string;
     try {
       commit = setup.commit();
+      copy = await copyKey(setup.zitaDir);
     } catch (error) {
       return fail(checks, `the base commit could not be read (${error instanceof Error ? error.message : String(error)})`);
     }
+    const keptIn = setup.keptIn?.() ?? setup.stateDir;
+    const testFiles = testFilesOf(checks, files);
+    /** What a check is kept by: its fingerprint, what the copy reads from this checkout, and for one that reads the tests, the files whose tests it ran. */
+    const keptBy = (check: string) =>
+      `${setup.fingerprint(check)} from ${copy}${
+        testFiles !== undefined && READS_TESTS.has(check) ? ` tests of ${createHash("sha256").update(JSON.stringify(testFiles)).digest("hex").slice(0, 16)}` : ""
+      }`;
     /** The checks not answered from the file, and what the file holds. */
     const unanswered = async () => {
       const cache = await readCache(keptIn, commit);
@@ -434,7 +457,7 @@ export function baseRunner(setup: BaseRunSetup): BaseRunner {
         answers.set(check, answer);
         if (answer.kind === "ran") kept[check] = { fingerprint: keptBy(check), findings: [...answer.findings] };
       }
-      // Read again: another gate of this checkout, on another base commit's lock, may have written since.
+      // Read again: another base commit's writer may have pruned the file since.
       if (Object.keys(kept).length > 0) {
         const latest = await readCache(keptIn, commit);
         await writeCache(keptIn, { ...latest, checks: { ...latest.checks, ...kept } });

@@ -1175,7 +1175,7 @@ fixtures:
     expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", findings: 0, baseline: { counts: [{ check: "DAT-6", old: 1, new: 0, drift: 1 }], notRecorded: ["DES-20"], baseRunFailed: [] } });
   });
 
-  test("a turn end that misses the base-run cache shows on the status line which base commit zita checks, why, and each step; it is cleared after, and a turn end answered from base-run.json shows nothing", { timeout: 30_000 }, async () => {
+  test("a turn end that misses the base-run cache shows on the status line which base commit zita checks, why, and each step; it is cleared after, and a turn end answered from what was kept shows nothing", { timeout: 30_000 }, async () => {
     const { root, pi } = await recorded();
     // A teammate merged a cast without zita: the baseline does not hold it, so the base commit is asked.
     write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);

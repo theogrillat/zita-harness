@@ -158,7 +158,7 @@ export interface StageContext {
   /** Told what a run on a copy of the base commit does, while it runs: shown to the developer. */
   tellBaseRun?: ((event: BaseRunEvent) => void) | undefined;
   /** Where what the checks found on base commits is kept, for every checkout of the repo (`baseRunsHome`). `stateDir` when not set. */
-  baseRunsDir?: string | undefined;
+  baseRunsDir?: (() => string | undefined) | undefined;
   /**
    * What the last run of this stage found. When the change and the checks are
    * the same, no check runs again: its findings are taken over, and only the
