@@ -337,6 +337,10 @@ describe("the repo's test commands", () => {
       { check: "TST-21", reason: "not set in .zita/stack.json: projects.server.tests.related (run the stack stage of /zita align-harness)" },
     ]);
     expect((await run(stackWith({ server: related }, []))).unavailable).toEqual([]);
+    // Its first run is the stage's run of every project: a project it does not rerun whose program is missing turns it off, never a failure.
+    expect((await run(stackWith({ server: related, web: { command: ["bin/missing", "--junit={junit}"] } }, []))).unavailable).toEqual([
+      { check: "TST-21", reason: expect.stringContaining("the test command of web: its program bin/missing is not found") },
+    ]);
   });
 
   test("TST-21 reruns the test files that failed in the stage's run, shuffled with the project's shuffle arguments, in the runner's order without them", async () => {
