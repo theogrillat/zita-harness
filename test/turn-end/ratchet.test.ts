@@ -5,7 +5,7 @@
 import { describe, expect, test } from "vitest";
 import type { Baseline, BaselineEntry } from "../../src/baseline.ts";
 import { flaggedCode, measured, named, subjectKey, type CheckFinding, type Subject } from "../../src/turn-end/findings.ts";
-import { describeNoBaseline, describeSorted, sortByBaseline, withoutBaseline, type AtBase, type BaseFinding } from "../../src/turn-end/ratchet.ts";
+import { describeNoBaseline, describeSorted, sortByBaseline, withoutBaseline, type AskedFiles, type AtBase, type BaseFinding } from "../../src/turn-end/ratchet.ts";
 import { CHECK_FAILED, type CheckRun } from "../../src/turn-end/run.ts";
 import { fakeRepo } from "./fake-repo.ts";
 
@@ -52,8 +52,10 @@ const atBaseOf = (subject: Subject, file: string, count = 1): BaseFinding => ({
 /** A fake run on the base commit: what each check finds there, and which checks were asked for. */
 function baseRun(found: Record<string, AtBase | BaseFinding[]> = {}) {
   const asked: string[] = [];
-  const atBase = (checks: readonly string[]) => {
+  const files: AskedFiles[] = [];
+  const atBase = (checks: readonly string[], about: AskedFiles = new Map()) => {
     asked.push(...checks);
+    files.push(about);
     return Promise.resolve(
       new Map(
         checks.map((check) => {
@@ -63,7 +65,7 @@ function baseRun(found: Record<string, AtBase | BaseFinding[]> = {}) {
       ),
     );
   };
-  return { asked, atBase };
+  return { asked, files, atBase };
 }
 
 const sorted = (run: CheckRun) => {
@@ -208,6 +210,8 @@ describe("a finding that is in neither", () => {
     expect(sorted(run).shown).toEqual([{ why: "drift", finding: { ...merged, blocking: false } }]);
     expect(sorted(run).counts).toEqual([{ check: "DAT-6", old: 1, new: 0, drift: 1 }]);
     expect(base.asked).toEqual(["DAT-6"]);
+    // It is told the files of the findings it is asked about.
+    expect(base.files).toEqual([new Map([["DAT-6", ["src/orders.ts"]]])]);
   });
 
   test("is new when the base commit does not have it, though its code is in the file there", async () => {

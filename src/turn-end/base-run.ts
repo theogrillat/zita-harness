@@ -16,7 +16,7 @@
  * not kept: the next gate tries again.
  */
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { devNull } from "node:os";
@@ -32,7 +32,8 @@ import { installedIn, linkInstalled } from "../gates/scratch-tree.ts";
 import { readRoleMap } from "../roles.ts";
 import { readStack } from "../stack.ts";
 import { identityOf, type CheckFinding } from "./findings.ts";
-import type { AtBase, BaseFinding, BaseRunner } from "./ratchet.ts";
+import type { AskedFiles, AtBase, BaseFinding, BaseRunner } from "./ratchet.ts";
+import { READS_TESTS } from "./checks/tests.ts";
 
 /** The file's name inside zita's folder for one checkout. */
 export const BASE_RUN_FILE = "base-run.json";
@@ -219,7 +220,13 @@ export type CopyAnswer = [check: string, answer: AtBase];
  * This is the part that takes long: it runs in a process of its own
  * (`base-run-child.ts`), never in pi's.
  */
-export async function runOnCopy(place: BaselinePlace, commit: string, checks: readonly string[], tell: (event: BaseRunEvent) => void): Promise<CopyAnswer[]> {
+export async function runOnCopy(
+  place: BaselinePlace,
+  commit: string,
+  checks: readonly string[],
+  tell: (event: BaseRunEvent) => void,
+  testFiles?: readonly string[],
+): Promise<CopyAnswer[]> {
   const steps = reportProgress((event) => tell({ kind: "step", event }));
   const progress: Progress = {
     step: steps.step.bind(steps),
@@ -228,7 +235,7 @@ export async function runOnCopy(place: BaselinePlace, commit: string, checks: re
     plan: (phases) => tell({ kind: "planned", phases: [PHASES.copy, ...phases] }),
   };
   try {
-    const run = await withBaseTree(place, commit, (copy) => runBaselineChecks(copy, new Set(checks), progress));
+    const run = await withBaseTree(place, commit, (copy) => runBaselineChecks(copy, new Set(checks), progress, testFiles));
     return checks.map((check): CopyAnswer => {
       const found = run.recorded.get(check);
       if (found !== undefined) return [check, { kind: "ran", findings: baseFindings(found) }];
@@ -244,6 +251,8 @@ export interface CopyRequest {
   place: BaselinePlace;
   commit: string;
   checks: string[];
+  /** The files whose tests run there, in place of every test: see `testFilesOf`. */
+  testFiles?: string[];
 }
 
 /** Where the process's code is: next to this file, as TypeScript under the tests and as JavaScript once built. */
@@ -277,10 +286,10 @@ export interface EarlyBaseRun {
 export function startedEarly(runner: BaseRunner, checks: readonly string[]): EarlyBaseRun {
   const early = runner(checks).catch((): ReadonlyMap<string, AtBase> => new Map());
   return {
-    runner: async (asked) => {
+    runner: async (asked, files) => {
       const answered = await early;
       const rest = asked.filter((check) => !answered.has(check));
-      const more = rest.length === 0 ? new Map<string, AtBase>() : await runner(rest);
+      const more = rest.length === 0 ? new Map<string, AtBase>() : await runner(rest, files);
       return new Map(asked.flatMap((check) => {
         const answer = answered.get(check) ?? more.get(check);
         return answer === undefined ? [] : [[check, answer] as const];
@@ -293,9 +302,24 @@ export function startedEarly(runner: BaseRunner, checks: readonly string[]): Ear
 }
 
 /**
+ * The files whose tests the checks that read the tests run on the base
+ * commit: the files of their findings the sorter asks about, a failed test's
+ * file or a changed file's. Not set, every test runs: none of those checks is
+ * asked, a finding of theirs is on no file, or the sorter names no files.
+ */
+export function testFilesOf(checks: readonly string[], files: AskedFiles | undefined): string[] | undefined {
+  const reading = checks.filter((check) => READS_TESTS.has(check));
+  if (reading.length === 0 || files === undefined) return undefined;
+  const named = reading.flatMap((check) => files.get(check) ?? [""]);
+  return named.includes("") ? undefined : [...new Set(named)].toSorted();
+}
+
+/**
  * The run on the base commit for one checkout. A check kept for this commit
  * and fingerprint is answered from the file; the others run together on one
- * copy of the commit, in a process of their own. A copy that cannot be made,
+ * copy of the commit, in a process of their own. A check that reads the
+ * tests runs there only the tests of the files the sorter asks about
+ * (`testFilesOf`), and is kept for those files only. A copy that cannot be made,
  * a check that does not run there, or a process that crashes, is a failure
  * with its reason, never a clean answer.
  *
@@ -304,8 +328,14 @@ export function startedEarly(runner: BaseRunner, checks: readonly string[]): Ear
  * kept. A lock whose holder is gone is taken over.
  */
 export function baseRunner(setup: BaseRunSetup): BaseRunner {
-  return async (checks) => {
+  return async (checks, files) => {
     const answers = new Map<string, AtBase>();
+    const testFiles = testFilesOf(checks, files);
+    /** What a check is kept by: its fingerprint, and for one that reads the tests, the files whose tests it ran. */
+    const keptBy = (check: string) =>
+      testFiles !== undefined && READS_TESTS.has(check)
+        ? `${setup.fingerprint(check)} tests of ${createHash("sha256").update(JSON.stringify(testFiles)).digest("hex").slice(0, 16)}`
+        : setup.fingerprint(check);
     const fail = (missing: readonly string[], reason: string) => {
       for (const check of missing) answers.set(check, { kind: "failed", reason });
       return answers;
@@ -322,7 +352,7 @@ export function baseRunner(setup: BaseRunSetup): BaseRunner {
       const missing: string[] = [];
       for (const check of checks) {
         const kept = cache.checks[check];
-        if (kept !== undefined && kept.fingerprint === setup.fingerprint(check)) answers.set(check, { kind: "ran", findings: kept.findings });
+        if (kept !== undefined && kept.fingerprint === keptBy(check)) answers.set(check, { kind: "ran", findings: kept.findings });
         else missing.push(check);
       }
       return { cache, missing };
@@ -349,7 +379,9 @@ export function baseRunner(setup: BaseRunSetup): BaseRunner {
         tell({ kind: "begun", commit, why, phases: [PHASES.copy, ...(await baselinePhases(setup.zitaDir, new Set(missing)))] });
         tell({ kind: "phase", phase: PHASES.copy });
         const { gitRoot, zitaDir, stateDir } = setup;
-        ran = await inChild({ place: { gitRoot, zitaDir, stateDir }, commit, checks: missing }, tell);
+        // The tests' files, only when a check that reads them still runs.
+        const runsTests = testFiles !== undefined && missing.some((check) => READS_TESTS.has(check));
+        ran = await inChild({ place: { gitRoot, zitaDir, stateDir }, commit, checks: missing, ...(runsTests ? { testFiles } : {}) }, tell);
       } catch (error) {
         return fail(missing, `the copy of the base commit could not be checked (${error instanceof Error ? error.message : String(error)})`);
       } finally {
@@ -358,7 +390,7 @@ export function baseRunner(setup: BaseRunSetup): BaseRunner {
       const kept: Cache["checks"] = {};
       for (const [check, answer] of ran) {
         answers.set(check, answer);
-        if (answer.kind === "ran") kept[check] = { fingerprint: setup.fingerprint(check), findings: [...answer.findings] };
+        if (answer.kind === "ran") kept[check] = { fingerprint: keptBy(check), findings: [...answer.findings] };
       }
       // Read again: another gate of this checkout, on another base commit's lock, may have written since.
       if (Object.keys(kept).length > 0) {

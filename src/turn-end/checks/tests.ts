@@ -52,6 +52,7 @@ function stageTestRun(repo: Repo, tools: Toolbox): Promise<StageTestRun> {
         shuffle: tools.applied.has("TST-20"),
         coverage: tools.applied.has("TST-8"),
         started: hasStarted,
+        ...(tools.testFiles === undefined ? {} : { files: tools.testFiles }),
       }).finally(hasStarted);
       return { started, run };
     });
@@ -221,3 +222,6 @@ export const testTimingsCheck: TurnEndCheck = {
     return testTimings(casesOf(await stageTests(repo, tools)));
   },
 };
+
+/** The checks that read the stage's run of the tests: on the base commit they run only the tests the sorter asks about. */
+export const READS_TESTS: ReadonlySet<string> = new Set([testsPassCheck.id, newLinesCoveredCheck.id, testTimingsCheck.id]);
