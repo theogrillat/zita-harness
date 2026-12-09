@@ -136,11 +136,21 @@ function changedUnder(project: TestProject, repo: Repo, layout: Layout): string[
 export async function runProject(
   project: TestProject,
   tools: Toolbox,
-  options: { base: string; stage: Stage; repo: Repo; layout: Layout; shuffle: boolean; coverage: boolean; step?: string },
+  options: {
+    base: string;
+    stage: Stage;
+    repo: Repo;
+    layout: Layout;
+    shuffle: boolean;
+    coverage: boolean;
+    step?: string;
+    /** The files `{changed}` stands for, from the folder holding `.zita/`, in place of the change's: TST-21's reruns give the test files that failed. */
+    files?: readonly string[];
+  },
 ): Promise<ProjectRun | null> {
   const args = commandAt(project.tests, options.stage);
   if (args === null) return null;
-  const changed = changedUnder(project, options.repo, options.layout);
+  const changed = options.files === undefined ? changedUnder(project, options.repo, options.layout) : options.files.flatMap((path) => within(project, path) ?? []);
   if (args.some(isChangedPlaceholder) && changed.length === 0) return null;
   // A copy of the tree holds only what git lists: a program in an ignored folder (a virtual environment, say) is found in the working tree.
   let program = await locateProgram(options.base, project, args, tools.env);
