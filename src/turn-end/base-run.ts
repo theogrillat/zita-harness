@@ -263,6 +263,35 @@ async function inChild(request: CopyRequest, tell: (event: BaseRunEvent) => void
   throw new Error(result.kind === "failed" ? result.reason : "the run was stopped");
 }
 
+/** A run on the base commit started before it is asked: `finish` waits for it, asked or not. */
+export interface EarlyBaseRun {
+  runner: BaseRunner;
+  finish(): Promise<void>;
+}
+
+/**
+ * Starts `runner` on `checks` now, before the sorter asks: the run on the
+ * base commit then runs beside the change's checks. Each later ask is
+ * answered from that run; a check it did not cover runs after it, as before.
+ */
+export function startedEarly(runner: BaseRunner, checks: readonly string[]): EarlyBaseRun {
+  const early = runner(checks).catch((): ReadonlyMap<string, AtBase> => new Map());
+  return {
+    runner: async (asked) => {
+      const answered = await early;
+      const rest = asked.filter((check) => !answered.has(check));
+      const more = rest.length === 0 ? new Map<string, AtBase>() : await runner(rest);
+      return new Map(asked.flatMap((check) => {
+        const answer = answered.get(check) ?? more.get(check);
+        return answer === undefined ? [] : [[check, answer] as const];
+      }));
+    },
+    finish: async () => {
+      await early;
+    },
+  };
+}
+
 /**
  * The run on the base commit for one checkout. A check kept for this commit
  * and fingerprint is answered from the file; the others run together on one
