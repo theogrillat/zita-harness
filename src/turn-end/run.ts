@@ -164,10 +164,15 @@ const delay = (ms: number): Promise<void> =>
  * at once. The checks run side by side: those that start a process (the
  * tests, the scanners, the gates) first, then, after a head start, the git
  * checks, which hold zita's thread. Their findings come back in the checks' order.
- * `started` is told once the checks that start a process have had their head
- * start: other work that holds the thread may begin then.
+ * `processesStarted` is told once the checks that start a process have had
+ * their head start: other work that holds the thread may begin then.
  */
-export async function runChecks(repo: Repo, tools: Toolbox, checks: readonly TurnEndCheck[] = TURN_END_CHECKS, started: () => void = () => undefined): Promise<CheckRun> {
+export async function runChecks(
+  repo: Repo,
+  tools: Toolbox,
+  checks: readonly TurnEndCheck[] = TURN_END_CHECKS,
+  processesStarted: () => void = () => undefined,
+): Promise<CheckRun> {
   const layout = layoutOf(tools.roles);
   const result: CheckRun = { ran: [], roleNotMapped: [], unavailable: [], findings: [] };
   const decisions = await Promise.all(checks.map((check) => decide(check, tools)));
@@ -192,7 +197,7 @@ export async function runChecks(repo: Repo, tools: Toolbox, checks: readonly Tur
   const running = new Map<TurnEndCheck, Promise<CheckFinding[]>>();
   for (const check of toRun) if (!THREAD_ONLY.has(check)) running.set(check, guarded(check, repo, layout, tools));
   if (running.size > 0) await Promise.race([Promise.allSettled(running.values()), delay(PROCESSES_HEAD_START_MS)]);
-  started();
+  processesStarted();
   for (const check of toRun) if (THREAD_ONLY.has(check)) running.set(check, guarded(check, repo, layout, tools));
   for (const check of toRun) result.findings.push(...(await running.get(check)!));
   return result;

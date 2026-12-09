@@ -237,8 +237,9 @@ function merge(first: CheckRun, ...others: CheckRun[]): CheckRun {
 /**
  * The one engine behind the turn end and the git hooks: reads the repo's
  * statuses and role map, reads the change, and runs the stage's checks whose
- * ID is `applied` (the git checks and the tool checks), then the code scans,
- * then the rules, lint and type check again on what the change touched, with
+ * ID is `applied` (the git checks and the tool checks) and, once those have
+ * started their processes, beside them the code scans, then the rules, lint
+ * and type check again on what the change touched, with
  * the repo's thresholds and blocking overrides. The baseline then sorts the
  * findings: the old ones leave the run, drift and the findings of a stale or
  * unrecorded check are kept apart to be shown, and only the new ones stay to
@@ -298,10 +299,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const where = { base: roles.base, gitRoot, roles, applied, stack, stage, stateDir, settings, thresholds: limits, progress };
   // A change to unread files alone runs only the checks that still read them.
   const others = onlyUnread ? [] : checks.filter((check) => !READS_UNREAD.has(check.id));
-  let processesStarted = noop;
-  const started = new Promise<void>((resolve) => {
-    processesStarted = resolve;
-  });
+  const { promise: started, resolve: processesStarted } = Promise.withResolvers<void>();
   const toolsRun = progress.step("the git, tool and gate checks", () =>
     withToolbox(where, async (toolbox) => merge(await runChecks(change, toolbox, others, processesStarted), await runChecks(whole, toolbox, readsUnread))),
   );
