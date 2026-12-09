@@ -185,6 +185,6 @@ export async function runProject(
   // Coverage is read only when a check asks for it. A command that names {lcov} must write it; one that only
   // names {reports} may: a folder with no lcov.info is a run with no coverage.
   const coverage = options.coverage ? await readCoverage(args, lcov, name, run) : null;
-  const lines = coverage === null ? null : readLcov(name, coverage, cwd);
+  const lines = coverage === null ? null : readLcov(name, coverage, cwd, here);
   return { project, cases, coverage: lines === null ? null : new Map([...lines].map(([path, hits]) => [fromRoot(project, path), hits])) };
 }
