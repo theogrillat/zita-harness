@@ -117,7 +117,7 @@ async function checkStageWith(
     if (line !== null) err(steps === null ? line : steps.stamp(line));
   };
   const earlier = stage === "push" ? await readPushRun(stateDir) : null;
-  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir, baseRunsDir: sharedBaseRuns(status.gitRoot, status.zitaDir), zoneSessions, tellBaseRun: tellBaseRun ?? onStderr, earlier: earlier?.found, progress: steps ?? undefined });
+  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir, baseRunsDir: () => sharedBaseRuns(status.gitRoot, status.zitaDir), zoneSessions, tellBaseRun: tellBaseRun ?? onStderr, earlier: earlier?.found, progress: steps ?? undefined });
   if (checked === null) return 0;
   const { run, size, found } = checked;
   if (earlier !== null && found?.key === earlier.found.key) err(`zita: ${stage} checks reused from ${describeWhen(earlier.at)} (same change, checks unchanged)`);

@@ -4,7 +4,7 @@
  * find is kept by base commit and by the check's fingerprint.
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import { baseRunFile, baseRunner, baseRunsHome, startedEarly, withBaseTree } from "../../src/turn-end/base-run.ts";
@@ -62,6 +62,28 @@ describe("the run on the base commit", () => {
     expect(git(place.gitRoot, "worktree", "list").split("\n")).toHaveLength(1);
     // The copy is gone; only what the check found is kept.
     expect(readdirSync(place.stateDir)).toEqual([baseRunFile(place.commit)]);
+  });
+
+  test("keeps the ten base commits most recently used, and reads none kept for another stack", async () => {
+    const place = repo();
+    const old = Array.from({ length: 10 }, (_, index) => baseRunFile(index.toString(16).padStart(40, "0")));
+    old.forEach((name, index) => {
+      write(place.stateDir, name, "{}");
+      utimesSync(join(place.stateDir, name), 1000 + index, 1000 + index);
+    });
+    const run = () => baseRunner({ ...place, commit: () => place.commit, fingerprint: () => "f1" })(["DAT-6"]);
+
+    await run();
+
+    // The oldest went; the run just kept stays.
+    expect(readdirSync(place.stateDir).toSorted()).toEqual([...old.slice(1), baseRunFile(place.commit)].toSorted());
+    // Another stack in the checkout that asks: what was kept does not answer it.
+    const kept = join(place.stateDir, baseRunFile(place.commit));
+    const mark = JSON.parse(readFileSync(kept, "utf8")) as { checks: Record<string, { findings: { count: number }[] }> };
+    mark.checks["DAT-6"]!.findings[0]!.count = 7;
+    writeFileSync(kept, JSON.stringify(mark));
+    write(place.base, ".zita/stack.json", JSON.stringify({ version: 1, projects: {} }));
+    expect((await run()).get("DAT-6")).toMatchObject({ kind: "ran", findings: [{ count: 1 }] });
   });
 
   test("every worktree of a repo keeps its runs in one folder, one per .zita/ of the repo", () => {
@@ -138,7 +160,8 @@ describe("the run on the base commit", () => {
     await run("f1");
     const file = join(place.stateDir, baseRunFile(place.commit));
     const kept = JSON.parse(readFileSync(file, "utf8")) as { commit: string; checks: Record<string, { fingerprint: string; findings: { count: number }[] }> };
-    expect(kept).toMatchObject({ version: 1, commit: place.commit, checks: { "DAT-6": { fingerprint: "f1" } } });
+    // Kept by the check's fingerprint, and by what the copy read from this checkout: its stack and lockfiles.
+    expect(kept).toMatchObject({ version: 1, commit: place.commit, checks: { "DAT-6": { fingerprint: expect.stringMatching(/^f1 from [0-9a-f]{16}$/) } } });
     // A mark no run would write shows which answers are read from the file.
     kept.checks["DAT-6"]!.findings[0]!.count = 7;
     writeFileSync(file, JSON.stringify(kept));
