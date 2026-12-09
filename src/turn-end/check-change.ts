@@ -157,6 +157,8 @@ export interface StageContext {
   atBase?: BaseRunner | undefined;
   /** Told what a run on a copy of the base commit does, while it runs: shown to the developer. */
   tellBaseRun?: ((event: BaseRunEvent) => void) | undefined;
+  /** Where what the checks found on base commits is kept, for every checkout of the repo (`baseRunsHome`). `stateDir` when not set. */
+  baseRunsDir?: string | undefined;
   /**
    * What the last run of this stage found. When the change and the checks are
    * the same, no check runs again: its findings are taken over, and only the
@@ -302,7 +304,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const others = onlyUnread ? [] : checks.filter((check) => !READS_UNREAD.has(check.id));
   const definitions = baseline.kind === "valid" ? await readDefinitions(zitaDir) : null;
   const fingerprint = (check: string) => (definitions === null ? "" : definitionOf(check, definitions));
-  const runAtBase = () => baseRunner({ gitRoot, zitaDir, stateDir, commit: () => baseCommit(gitRoot), fingerprint, tell: context.tellBaseRun });
+  const runAtBase = () => baseRunner({ gitRoot, zitaDir, stateDir, commit: () => baseCommit(gitRoot), fingerprint, tell: context.tellBaseRun, keptIn: context.baseRunsDir });
   // At push the run on the base commit starts now, in its own process, beside the checks: on every
   // check the baseline holds as defined today, which the sorter may ask of it. What it runs is kept
   // for the next push on this base commit.

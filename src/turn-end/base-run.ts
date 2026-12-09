@@ -10,19 +10,21 @@
  * for the checkout and is removed after the run; the working tree and the
  * repo's git folder are never touched.
  *
- * What a check found is kept in `base-run.json` in zita's folder for the
- * checkout, by base commit and by the check's fingerprint, so each check runs
- * there once per base commit and definition. A check that could not run is
- * not kept: the next gate tries again.
+ * What a check found is kept in `base-run.<commit>.json`, in a folder every
+ * checkout of the repo shares (`baseRunsHome`), by the check's fingerprint,
+ * so each check runs there once per base commit and definition, whichever
+ * worktree asks. The ten most recently used base commits are kept. A check
+ * that could not run is not kept: the next gate tries again.
  */
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { devNull } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { askChild } from "../child-process.ts";
+import { repoKey, zitaHome } from "../home.ts";
 import { entryKey } from "../baseline.ts";
 import { baselinePhases, runBaselineChecks, type BaselinePlace } from "../baseline-run.ts";
 import { PHASES, reportProgress, type Progress } from "../progress.ts";
@@ -35,8 +37,12 @@ import { identityOf, type CheckFinding } from "./findings.ts";
 import type { AskedFiles, AtBase, BaseFinding, BaseRunner } from "./ratchet.ts";
 import { READS_TESTS } from "./checks/tests.ts";
 
-/** The file's name inside zita's folder for one checkout. */
-export const BASE_RUN_FILE = "base-run.json";
+/** The file that keeps what the checks found on `commit`, in the folder the runs are kept in. */
+export const baseRunFile = (commit: string) => `base-run.${commit}.json`;
+const KEPT_FILE = /^base-run\.[0-9a-f]+\.json$/;
+
+/** How many base commits' runs are kept: the most recently used. */
+const KEPT_COMMITS = 10;
 
 /** 256 MiB: room for the list of a large tree's files. */
 const MAX_OUTPUT_BYTES = 268_435_456;
@@ -60,23 +66,56 @@ const CacheSchema = z.strictObject({
 });
 type Cache = z.infer<typeof CacheSchema>;
 
-/** What is kept for `commit`; nothing when the file is missing, unreadable, or for another commit. */
-async function readCache(stateDir: string, commit: string): Promise<Cache> {
-  const empty: Cache = { version: 1, commit, checks: {} };
+/** `baseRunsHome`, or nothing when git cannot say where the repo's git folder is: the checkout's own folder then keeps the runs. */
+export function sharedBaseRuns(gitRoot: string, zitaDir: string): string | undefined {
   try {
-    const parsed = CacheSchema.safeParse(JSON.parse(await readFile(join(stateDir, BASE_RUN_FILE), "utf8")));
-    return parsed.success && parsed.data.commit === commit ? parsed.data : empty;
+    return baseRunsHome(gitRoot, zitaDir);
+  } catch {
+    return undefined;
+  }
+}
+
+/** What is kept for `commit` in `dir`; nothing when the file is missing or unreadable. A file read is marked used now. */
+async function readCache(dir: string, commit: string): Promise<Cache> {
+  const empty: Cache = { version: 1, commit, checks: {} };
+  const file = join(dir, baseRunFile(commit));
+  try {
+    const parsed = CacheSchema.safeParse(JSON.parse(await readFile(file, "utf8")));
+    if (!parsed.success || parsed.data.commit !== commit) return empty;
+    const now = new Date();
+    await utimes(file, now, now).catch(() => undefined);
+    return parsed.data;
   } catch {
     return empty;
   }
 }
 
-/** Writes the file in one step, through a temporary file renamed over it. */
-async function writeCache(stateDir: string, cache: Cache): Promise<void> {
-  await mkdir(stateDir, { recursive: true });
-  const temporary = join(stateDir, `${BASE_RUN_FILE}.${String(process.pid)}.${randomUUID()}`);
+/** Writes the file in one step, through a temporary file renamed over it, then keeps only the most recently used commits' files. */
+async function writeCache(dir: string, cache: Cache): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  const temporary = join(dir, `${baseRunFile(cache.commit)}.${String(process.pid)}.${randomUUID()}`);
   await writeFile(temporary, JSON.stringify(cache));
-  await rename(temporary, join(stateDir, BASE_RUN_FILE));
+  await rename(temporary, join(dir, baseRunFile(cache.commit)));
+  const kept = await Promise.all(
+    (await readdir(dir))
+      .filter((name) => KEPT_FILE.test(name))
+      .map(async (name) => ({ name, used: await stat(join(dir, name)).then((found) => found.mtimeMs, () => 0) })),
+  );
+  for (const { name } of kept.toSorted((one, other) => other.used - one.used).slice(KEPT_COMMITS)) await rm(join(dir, name), { force: true });
+}
+
+/**
+ * The folder the runs on base commits are kept in for every checkout of one
+ * repo: its worktrees share the repo's git folder, so a new worktree, or a
+ * rebase onto a base commit another checkout ran on, reads what was found
+ * there. Each `.zita/` of the repo has its own: findings name files from it.
+ */
+export function baseRunsHome(gitRoot: string, zitaDir: string, env: NodeJS.ProcessEnv = process.env): string {
+  const common = realpathSync(resolve(gitRoot, git(gitRoot, ["rev-parse", "--git-common-dir"]).trim()));
+  const inside = relative(realpathSync(gitRoot), realpathSync(dirname(zitaDir)));
+  // A repo's git folder is its `.git`, in its main checkout; a bare repo's is the repo itself.
+  const owner = basename(common) === ".git" ? dirname(common) : common;
+  return join(zitaHome(env), "base-runs", repoKey(owner), ...(inside === "" ? [] : [createHash("sha256").update(inside).digest("hex").slice(0, 12)]));
 }
 
 /** A check's findings as the sorter reads them: one per identity, counted, a measure with its name and value. */
@@ -209,6 +248,8 @@ export interface BaseRunSetup extends BaselinePlace {
   fingerprint(check: string): string;
   /** Told what the run on the base commit does, while it runs. Not told anything when every check is answered from the file. */
   tell?: ((event: BaseRunEvent) => void) | undefined;
+  /** Where what it found is kept, and its lock: the repo's, which every checkout shares (`baseRunsHome`). Zita's folder for the checkout when not set. */
+  keptIn?: string | undefined;
 }
 
 /** What one check found on the copy of the base commit, or why it did not run there. */
@@ -328,6 +369,7 @@ export function testFilesOf(checks: readonly string[], files: AskedFiles | undef
  * kept. A lock whose holder is gone is taken over.
  */
 export function baseRunner(setup: BaseRunSetup): BaseRunner {
+  const keptIn = setup.keptIn ?? setup.stateDir;
   return async (checks, files) => {
     const answers = new Map<string, AtBase>();
     const testFiles = testFilesOf(checks, files);
@@ -348,7 +390,7 @@ export function baseRunner(setup: BaseRunSetup): BaseRunner {
     }
     /** The checks not answered from the file, and what the file holds. */
     const unanswered = async () => {
-      const cache = await readCache(setup.stateDir, commit);
+      const cache = await readCache(keptIn, commit);
       const missing: string[] = [];
       for (const check of checks) {
         const kept = cache.checks[check];
@@ -361,8 +403,8 @@ export function baseRunner(setup: BaseRunSetup): BaseRunner {
     const tell = setup.tell ?? (() => undefined);
     let lock: Awaited<ReturnType<typeof lockBaseRun>>;
     try {
-      await mkdir(setup.stateDir, { recursive: true });
-      lock = await lockBaseRun(setup.stateDir, commit, () => tell({ kind: "waiting", commit }));
+      await mkdir(keptIn, { recursive: true });
+      lock = await lockBaseRun(keptIn, commit, () => tell({ kind: "waiting", commit }));
     } catch (error) {
       tell({ kind: "ended" });
       return fail(checks.filter((check) => !answers.has(check)), `the run on the base commit could not be locked (${error instanceof Error ? error.message : String(error)})`);
@@ -394,8 +436,8 @@ export function baseRunner(setup: BaseRunSetup): BaseRunner {
       }
       // Read again: another gate of this checkout, on another base commit's lock, may have written since.
       if (Object.keys(kept).length > 0) {
-        const latest = await readCache(setup.stateDir, commit);
-        await writeCache(setup.stateDir, { ...latest, checks: { ...latest.checks, ...kept } });
+        const latest = await readCache(keptIn, commit);
+        await writeCache(keptIn, { ...latest, checks: { ...latest.checks, ...kept } });
       }
       return answers;
     } finally {

@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test, vi } from "vitest";
 import { repoHome } from "../src/home.ts";
 import { processStart } from "../src/zone-records.ts";
-import { BASE_RUN_FILE } from "../src/turn-end/base-run.ts";
+import { baseRunFile, baseRunsHome } from "../src/turn-end/base-run.ts";
 import { checkChange } from "../src/turn-end/check-change.ts";
 import type { AtBase } from "../src/turn-end/ratchet.ts";
 import { FINDINGS_LOG } from "../src/turn-end/log.ts";
@@ -110,7 +110,7 @@ describe("zita check with a baseline", () => {
       expect(lastRun(root)).toMatchObject({ stage, outcome: "blocked", findings: 1, baseline: { state: "used", counts: [{ check: "DAT-6", old: 1, new: 1, drift: 0 }] } });
       // Code that is not in the file at the base commit needs no run there; a push starts it
       // with its checks, before it knows, and keeps what it found for the next push.
-      expect(existsSync(join(repoHome(root, env), BASE_RUN_FILE))).toBe(stage === "push");
+      expect(existsSync(join(baseRunsHome(root, join(root, ".zita"), env), baseRunFile(git(root, "rev-parse", "HEAD").stdout.trim())))).toBe(stage === "push");
     }
     // The old finding has no line in the log: it is only counted.
     expect(findingLines(root).map((line) => line["line"])).toEqual([2, 2]);
@@ -193,8 +193,9 @@ describe("zita check with a baseline", () => {
     expect(git(root, "status", "--porcelain").stdout).toBe(before);
     expect(git(root, "worktree", "list").stdout.trim().split("\n")).toHaveLength(1);
     const stateDir = repoHome(root, env);
-    expect(readdirSync(stateDir).filter((name) => name.startsWith("base-") && name !== BASE_RUN_FILE)).toEqual([]);
-    const kept = JSON.parse(readFileSync(join(stateDir, BASE_RUN_FILE), "utf8")) as { commit: string; checks: Record<string, { findings: { file: string; count: number }[] }> };
+    expect(readdirSync(stateDir).filter((name) => name.startsWith("base-"))).toEqual([]);
+    const baseCommit = git(root, "merge-base", "HEAD", "main").stdout.trim();
+    const kept = JSON.parse(readFileSync(join(baseRunsHome(root, join(root, ".zita"), env), baseRunFile(baseCommit)), "utf8")) as { commit: string; checks: Record<string, { findings: { file: string; count: number }[] }> };
     expect(kept.commit).toBe(git(root, "merge-base", "HEAD", "main").stdout.trim());
     expect(kept.checks["DAT-6"]!.findings.map(({ file, count }) => ({ file, count }))).toEqual([
       { file: "src/orders.ts", count: 1 },
@@ -211,6 +212,24 @@ describe("zita check with a baseline", () => {
     const id = /\[([0-9a-f]{8})\]/.exec(result.stdout)![1]!;
     expect(zita(root, "baseline", "--add", id, "--reason", "merged before zita").code).toBe(0);
     expect(zita(root, "check", "commit")).toMatchObject({ code: 0, stdout: "" });
+  });
+
+  test("another worktree of the repo on the same base commit reads what the first one's run there kept: it runs nothing there", () => {
+    const root = recordedRepo();
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
+    commitAll(root, "a teammate's cast");
+    git(root, "checkout", "-q", "-b", "work");
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const c = 1;\n`);
+    commitAll(root, "work");
+    const other = join(makeDir("zita-worktree-"), "other");
+    expect(git(root, "worktree", "add", "-q", "-b", "other-work", other, "work").code).toBe(0);
+    write(other, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const d = 2;\n`);
+
+    expect(zita(root, "check", "commit").stderr).toContain("first check of base");
+    const second = zita(other, "check", "commit");
+
+    expect(second.stderr).toBe("");
+    expect(second.stdout).toContain("zita: drift, never blocking (1 finding).");
   });
 
   test("with --timings, the run on the base commit's lines, its phases and its end are stamped, inside the sort by the baseline", () => {
@@ -269,9 +288,9 @@ describe("zita check with a baseline", () => {
     git(root, "checkout", "-q", "-b", "work");
     write(root, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const c = 1;\n`);
     const commit = git(root, "merge-base", "HEAD", "main").stdout.trim();
-    const stateDir = repoHome(root, env);
+    const keptIn = baseRunsHome(root, join(root, ".zita"), env);
     // This test's own process holds it, as another session would.
-    const lock = write(stateDir, `base-run.${commit}.lock`, JSON.stringify({ pid: process.pid, started: processStart(process.pid), token: "another session" }));
+    const lock = write(keptIn, `base-run.${commit}.lock`, JSON.stringify({ pid: process.pid, started: processStart(process.pid), token: "another session" }));
 
     const child = spawn(process.execPath, [CLI, "check", "commit"], { cwd: root, env });
     let stderr = "";

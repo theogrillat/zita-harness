@@ -24,6 +24,7 @@ import { dirname } from "node:path";
 import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { showBaseRun, type BaseRunEvent } from "./base-run-progress.ts";
 import { checkChange, reusable, type FoundBefore } from "./check-change.ts";
+import { sharedBaseRuns } from "./base-run.ts";
 import { keyOf, putToAgent } from "./disputes.ts";
 import { describeDispute, formatFinding, showFinding, type CheckFinding } from "./findings.ts";
 import { logRun, type RunOutcome } from "./log.ts";
@@ -171,8 +172,10 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
     if (event.outcome !== "completed") return undefined;
     const stateDir = setup.stateDir(ctx.cwd);
     const gitRoot = setup.gitRoot(ctx.cwd);
-    const checked = await checkChange(gitRoot, setup.zitaDir(ctx.cwd), "turn-end", {
+    const zitaDir = setup.zitaDir(ctx.cwd);
+    const checked = await checkChange(gitRoot, zitaDir, "turn-end", {
       stateDir,
+      baseRunsDir: sharedBaseRuns(gitRoot, zitaDir),
       types: setup.typeCheck(),
       court: setup.court(ctx),
       zoneSessions: setup.zoneSessions(),
