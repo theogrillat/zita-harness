@@ -101,7 +101,7 @@ export function findingId(identity: Identity): string {
     .slice(0, 8);
 }
 
-/** What a turn-end check reports. A blocking finding sends the agent back; a non-blocking one is recorded. */
+/** What a turn-end check reports. A blocking finding sends the agent back to fix or dispute it; a non-blocking one, to accept or reject it until it is decided. */
 export interface CheckFinding {
   /** The check ID zita defines, such as "FEA-8". */
   check: string;
