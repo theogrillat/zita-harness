@@ -193,7 +193,8 @@ export interface TurnEndCheck {
   /**
    * Work it starts before any other check, done once it has started its
    * processes: the tests, which take longest, start before the checks whose
-   * setup holds zita's thread could delay them. Never rejects.
+   * setup holds zita's thread could delay them. A failure here is not
+   * reported: the check's own run reports it.
    */
   startsFirst?(repo: Repo, tools: Toolbox): Promise<void>;
   /** Which of its findings are `minor`, in words, when some are: `/zita status` says they never block. */
