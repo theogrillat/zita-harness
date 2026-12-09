@@ -415,7 +415,15 @@ describe("the repo's test commands", () => {
     tools.exec = async (...call) => {
       const ran = exec(...call);
       if (tools.calls.length === 2) bothHaveStarted();
-      await bothStarted;
+      let timer: NodeJS.Timeout | undefined;
+      const oneAfterTheOther = new Promise((_, fail) => {
+        timer = setTimeout(() => fail(new Error("the test commands ran one after the other")), 2000);
+      });
+      try {
+        await Promise.race([bothStarted, oneAfterTheOther]);
+      } finally {
+        clearTimeout(timer);
+      }
       return ran;
     };
     const started: string[] = [];
