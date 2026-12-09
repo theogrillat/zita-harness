@@ -305,10 +305,9 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   // At push the run on the base commit starts now, in its own process, beside the checks: on every
   // check the baseline holds as defined today, which the sorter may ask of it. What it runs is kept
   // for the next push on this base commit.
-  const early =
-    stage === "push" && baseline.kind === "valid"
-      ? startedEarly(context.atBase ?? runAtBase(), ids.filter((id) => baseline.baseline.checks[id]?.fingerprint === fingerprint(id)))
-      : null;
+  // A change to unread files alone runs no check a baseline records.
+  const heldToday = baseline.kind === "valid" && !onlyUnread ? ids.filter((id) => baseline.baseline.checks[id]?.fingerprint === fingerprint(id)) : [];
+  const early = stage === "push" && heldToday.length > 0 ? startedEarly(context.atBase ?? runAtBase(), heldToday) : null;
   const { promise: started, resolve: processesStarted } = Promise.withResolvers<void>();
   const toolsRun = progress.step("the git, tool and gate checks", () =>
     withToolbox(where, async (toolbox) => merge(await runChecks(change, toolbox, others, processesStarted), await runChecks(whole, toolbox, readsUnread))),
