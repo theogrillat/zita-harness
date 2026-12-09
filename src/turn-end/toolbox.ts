@@ -41,6 +41,13 @@ export interface Toolbox extends Where {
   progress: Progress;
   /** Runs `make` once per run and key: checks that read one tool's report share it. */
   once<T>(key: string, make: () => Promise<T>): Promise<T>;
+  /**
+   * The files whose tests the stage's test run runs, by each project's related
+   * command, in place of the change's: the run on the base commit gives those
+   * of the change's findings. A project without a related command runs its
+   * full suite still. Not set: the change's files.
+   */
+  testFiles?: readonly string[] | undefined;
 }
 
 /**
@@ -63,7 +70,15 @@ export function inScanScope(found: readonly Found[], repo: Repo, scope: "tree" |
 
 /** Runs `use` with a real toolbox whose scratch folder lives in `stateDir`, and removes that folder after. */
 export async function withToolbox<T>(
-  where: Omit<Where, "env" | "packageRoot"> & { stage: Stage; stateDir: string; env?: NodeJS.ProcessEnv; settings?: CodeSettings; thresholds?: Thresholds; progress?: Progress },
+  where: Omit<Where, "env" | "packageRoot"> & {
+    stage: Stage;
+    stateDir: string;
+    env?: NodeJS.ProcessEnv;
+    settings?: CodeSettings;
+    thresholds?: Thresholds;
+    progress?: Progress;
+    testFiles?: readonly string[] | undefined;
+  },
   use: (tools: Toolbox) => Promise<T>,
 ): Promise<T> {
   const { stateDir, env = process.env, settings = codeSettings(null), thresholds = DEFAULT_THRESHOLDS, progress = SILENT, ...rest } = where;

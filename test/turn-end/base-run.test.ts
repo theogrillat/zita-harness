@@ -402,6 +402,29 @@ describe("a tool in an installed folder that is not node_modules", () => {
     expect(answers.get("BLD-2")).toMatchObject({ kind: "ran", findings: [{ file: "", count: 1 }] });
   });
 
+  test("a check that reads the tests runs there only the tests of the files the sorter asks about, and is kept for those files only", async () => {
+    const place = venvRepo([".venv"]);
+    const log = join(makeDir("zita-log-"), "calls");
+    const report = '<testsuites><testsuite name="s"><testcase classname="tests.test_orders" name="test_total" time="0.001"/></testsuite></testsuites>';
+    chmodSync(write(place.base, ".venv/bin/run-tests", `#!/bin/sh\nprintf '%s' '${report}' > "$1"\nshift\necho "$*" >> '${log}'\n`), 0o755);
+    const tests = { command: [".venv/bin/run-tests", "{junit}"], related: [".venv/bin/run-tests", "{junit}", "{changed}"] };
+    write(place.base, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { language: "python", tests, installed: [".venv"] } } }));
+    const run = baseRunner({ ...place, commit: () => place.commit, fingerprint: () => "f1" });
+    const calls = () => readFileSync(log, "utf8").trim().split("\n");
+
+    expect((await run(["BLD-2"], new Map([["BLD-2", ["tests/test_orders.py"]]]))).get("BLD-2")).toEqual({ kind: "ran", findings: [] });
+    expect(calls()).toEqual(["tests/test_orders.py"]);
+    // The same files: answered from the file. Other files: run again, for them.
+    await run(["BLD-2"], new Map([["BLD-2", ["tests/test_orders.py"]]]));
+    expect(calls()).toEqual(["tests/test_orders.py"]);
+    await run(["BLD-2"], new Map([["BLD-2", ["tests/test_other.py"]]]));
+    expect(calls()).toEqual(["tests/test_orders.py", "tests/test_other.py"]);
+    // A finding on no file: every test runs.
+    await run(["BLD-2"], new Map([["BLD-2", [""]]]));
+    expect(calls()).toHaveLength(3);
+    expect(calls()[2]!.split(" ")).toContain("src/orders.ts");
+  });
+
   test("is not in the copy while the folder is not listed: the check could not run there, and says which program is missing", async () => {
     const place = venvRepo(undefined);
 

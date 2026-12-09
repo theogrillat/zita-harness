@@ -8,4 +8,4 @@ import { answerParent } from "../child-process.ts";
 import { runOnCopy, type CopyAnswer, type CopyRequest } from "./base-run.ts";
 import type { BaseRunEvent } from "./base-run-progress.ts";
 
-answerParent<CopyRequest, BaseRunEvent, CopyAnswer[]>((request, tell) => runOnCopy(request.place, request.commit, request.checks, tell));
+answerParent<CopyRequest, BaseRunEvent, CopyAnswer[]>((request, tell) => runOnCopy(request.place, request.commit, request.checks, tell, request.testFiles));
