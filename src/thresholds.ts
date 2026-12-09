@@ -224,7 +224,7 @@ const DEFINITIONS = [
     default: 3,
     kind: "count",
     min: 2,
-    measures: "how many times the affected tests are rerun to find one that passes and fails on the same code",
+    measures: "how many times the test files where a test failed are rerun to find one that passes and fails on the same code",
   },
   {
     name: "history-commits-max",

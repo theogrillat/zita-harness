@@ -2,7 +2,7 @@
  * The repo's tests, run with its own test commands (`.zita/stack.json`):
  * BLD-2 (they pass), TST-8 (the lines the change adds are run by a test) and
  * TST-19 (how long they took). One run of the stage's commands serves the
- * three; it is shuffled when TST-20 is applied, and measures coverage when
+ * three, and is TST-21's first run at push; it is shuffled when TST-20 is applied, and measures coverage when
  * TST-8 is. The results are read from JUnit XML and the coverage from LCOV.
  *
  * A project with `related` runs the tests its changed files affect, at turn
@@ -32,7 +32,7 @@ export function runnerOff(where: Where): Promise<Off | null> {
 type TestRuns = readonly ProjectRun[];
 
 /** Runs the stage's test commands once per check run, side by side with nothing else of theirs. */
-function stageTests(repo: Repo, tools: Toolbox): Promise<TestRuns> {
+export function stageTests(repo: Repo, tools: Toolbox): Promise<TestRuns> {
   return tools.once("tests", async () => {
     const layout = layoutOf(tools.roles);
     const runs: ProjectRun[] = [];
