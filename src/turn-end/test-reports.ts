@@ -109,9 +109,32 @@ export type TestCase = {
     }
 );
 
+/**
+ * The paths a relative name may stand for, from the folder the runner ran in:
+ * the name itself, then the name read from each folder above it, nearest
+ * first. A runner told to take a folder above the one it ran in as its root
+ * names files from there. A name that leaves the folder stands for none.
+ */
+function readFromAbove(roots: readonly string[]): (plain: string) => string[] {
+  const prefixes = [
+    ...new Set(
+      roots.flatMap((root) => {
+        const found: string[] = [];
+        for (let above = dirname(root); ; above = dirname(above)) {
+          found.push(`${relative(above, root).split("\\").join("/")}/`);
+          if (dirname(above) === above) break;
+        }
+        return found;
+      }),
+    ),
+  ].toSorted((one, other) => one.length - other.length);
+  return (plain) => [plain, ...prefixes.filter((prefix) => plain.startsWith(prefix)).map((prefix) => plain.slice(prefix.length))];
+}
+
 /** Finds the repo's file a report names: a path, absolute or relative to where the runner ran or to a folder above it, or a dotted module name. */
 function fileResolver(files: readonly string[], roots: readonly string[]): (named: string | undefined) => string | null {
   const known = new Set(files);
+  const fromAbove = readFromAbove(roots);
   /** The extensions of the repo's files: a name ending in one is a file name, never a module name. */
   const extensions = new Set(files.map((file) => extname(file)).filter((ext) => ext !== ""));
   const byStem = new Map<string, string>();
@@ -130,14 +153,8 @@ function fileResolver(files: readonly string[], roots: readonly string[]): (name
       return null;
     }
     const plain = path.replace(/^\.\//, "");
-    if (known.has(plain)) return plain;
-    // A runner told to take a folder above the one it ran in as its root names files from there: the nearest such folder first.
-    for (const root of roots)
-      for (let above = dirname(root); ; above = dirname(above)) {
-        const inside = relative(root, resolve(above, plain)).split("\\").join("/");
-        if (!inside.startsWith("..") && known.has(inside)) return inside;
-        if (dirname(above) === above) break;
-      }
+    const found = fromAbove(plain).find((inside) => known.has(inside));
+    if (found !== undefined) return found;
     // A dotted module name, as some runners write the class of a test. A file name is not one.
     if (!/^[\w.]+$/.test(plain) || extensions.has(extname(plain))) return null;
     const parts = plain.split(".");
@@ -212,10 +229,15 @@ const LCOV_LINE = /^([A-Z]+:|end_of_record$)/;
 /**
  * Reads an LCOV report: per source file (`SF`), the hits of each line (`DA`).
  * Paths are made relative to `root`, where the runner ran; a file outside it
- * is left out. A text that is not LCOV throws.
+ * is left out. A relative path that names one of `files` (relative to
+ * `root`) from a folder above it, as a runner given a root above the folder
+ * it ran in writes it, is read as that file. A text that is not LCOV throws.
  */
-export function readLcov(tool: string, text: string, root: string): LineCoverage {
+export function readLcov(tool: string, text: string, root: string, files: readonly string[] = []): LineCoverage {
   const roots = rootsOf(root);
+  const known = new Set(files);
+  const fromAbove = readFromAbove(roots);
+  const relativeFile = (plain: string) => fromAbove(plain).find((inside) => known.has(inside)) ?? plain;
   const coverage = new Map<string, Map<number, number>>();
   let lines: Map<number, number> | null = null;
   for (const [index, raw] of text.split("\n").entries()) {
@@ -226,7 +248,7 @@ export function readLcov(tool: string, text: string, root: string): LineCoverage
       const named = line.slice(3).split("\\").join("/");
       const path = isAbsolute(named)
         ? roots.map((base) => relative(base, named).split("\\").join("/")).find((inside) => !inside.startsWith(".."))
-        : named.replace(/^\.\//, "");
+        : relativeFile(named.replace(/^\.\//, ""));
       // A file outside the folder the runner ran in is not the project's.
       lines = path === undefined || path.startsWith("../") ? null : (coverage.get(path) ?? new Map<number, number>());
       if (path !== undefined && lines !== null) coverage.set(path, lines);
