@@ -76,6 +76,22 @@ describe("the test reports", () => {
     ]);
   });
 
+  test("reads a test's file named from a folder above the one the runner ran in, as a runner given a root above it writes it", () => {
+    const text = [
+      "<testsuites>",
+      '<testsuite name="src/components/a.test.tsx"><testcase classname="src/components/a.test.tsx" name="a" time="0.1"/></testsuite>',
+      '<testsuite name="other/b.test.tsx"><testcase classname="other/b.test.tsx" name="b" time="0.1"/></testsuite>',
+      "</testsuites>",
+    ].join("\n");
+
+    // The runner ran in /repo/frontend/src, with its root at /repo/frontend: the files are named from there.
+    expect(readJUnit("vitest", text, ["components/a.test.tsx", "b.test.tsx"], "/repo/frontend/src").map((test) => test.file)).toEqual([
+      "components/a.test.tsx",
+      // A file above the folder the runner ran in is not its project's.
+      null,
+    ]);
+  });
+
   test("a report that is not JUnit XML throws, so the check says it did not run", () => {
     expect(() => readJUnit("vitest", "{}", [], "/repo")).toThrow(/^vitest's report is not a JUnit report/);
     expect(() => readJUnit("vitest", "<testsuites><testsuite>", [], "/repo")).toThrow(/^vitest did not write the JUnit XML report this check reads \(<testsuite> is never closed\)/);
@@ -374,6 +390,28 @@ describe("the repo's test commands", () => {
     expect((await run(unshuffled)).args).toEqual(Array.from({ length: 4 }, () => []));
     // Every test passed in the stage's run: nothing is rerun.
     expect(await run(related, false)).toEqual({ found: [], args: [[]] });
+  });
+
+  test("TST-21 says it did not run, and names the tests, when a failed test's report names no file of the repo: it is never a silent pass", async () => {
+    const root = stackRepo();
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    write(root, ".gitignore", "bin/\n");
+    const tools = fakeTools({
+      roles: pigenMap(),
+      base: root,
+      gitRoot: root,
+      stage: "push",
+      stack: stackOf({ server: { ...PYTEST, related: PYTEST.command } }),
+      applied: ["TST-21"],
+      exec: (call) => void write(reportsOf(call.args), "junit.xml", junit([["nowhere.test_gone", "test_ticks", "flaky"]])),
+    });
+
+    const run = await runChecks(fakeRepo({ head: { [PY]: "x", [PY_TEST]: "x" } }), tools, checksOf("TST-21"));
+
+    expect(run.findings).toMatchObject([
+      { check: "TST-21", blocking: true, message: expect.stringMatching(/the test report names no file of the repo for 1 failed test, so they cannot be rerun alone: test_ticks \(server\)$/) },
+    ]);
+    expect(tools.calls).toHaveLength(1);
   });
 
   test("TST-21's reruns on a copy of the tree give {changedAbsolute} as paths in the copy", async () => {
