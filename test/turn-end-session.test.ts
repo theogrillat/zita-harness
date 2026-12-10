@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import zita from "../src/index.ts";
 import { repoHome } from "../src/home.ts";
+import { baseRunFile, baseRunsHome } from "../src/turn-end/base-run.ts";
 import { FINDINGS_LOG } from "../src/turn-end/log.ts";
 import { CODE_SCANS } from "../src/code-scans/run.ts";
 import { JUDGED_CHECKS } from "../src/judged/run.ts";
@@ -1007,15 +1008,15 @@ else {
   test("a lock left by a process that is gone, or by another process with the same ID, does not hold the next turn end", { timeout: 60_000 }, async () => {
     const repo = await driftRepo();
     repo.release();
-    const stateDir = repoHome(repo.root);
+    const keptIn = baseRunsHome(repo.root, join(repo.root, ".zita"));
     const commit = gitIn(repo.root, "rev-parse", "HEAD");
-    const lock = join(stateDir, `base-run.${commit}.lock`);
+    const lock = join(keptIn, `base-run.${commit}.lock`);
     const gone = spawnSync(process.execPath, ["-e", ""]).pid!;
     const pi = await repo.started();
 
     for (const owner of [{ pid: gone, started: "Mon Jan  1 00:00:00 2024", token: "gone" }, { pid: process.pid, started: "Mon Jan  1 00:00:00 2024", token: "reused" }]) {
-      rmSync(join(stateDir, "base-run.json"), { force: true });
-      write(stateDir, `base-run.${commit}.lock`, JSON.stringify(owner));
+      rmSync(join(keptIn, baseRunFile(commit)), { force: true });
+      write(keptIn, `base-run.${commit}.lock`, JSON.stringify(owner));
       // A turn that changed no file runs nothing again: each stop here follows a change.
       write(repo.root, "notes.md", `${owner.token}\n`);
 
@@ -1043,8 +1044,9 @@ else {
     expect(runs(repo.root).at(-1)).toMatchObject({ outcome: "sent-back", baseline: { baseRunFailed: [{ check: "BLD-1", reason: expect.stringContaining("signal SIGKILL") }] } });
     expect(baseLines(pi).at(-1)).toBeUndefined();
     // Nothing was kept, and the lock is free: the next turn end runs it again.
-    expect(existsSync(join(repoHome(repo.root), "base-run.json"))).toBe(false);
-    expect(readdirSync(repoHome(repo.root)).filter((name) => name.endsWith(".lock"))).toEqual([]);
+    const keptIn = baseRunsHome(repo.root, join(repo.root, ".zita"));
+    expect(existsSync(join(keptIn, baseRunFile(gitIn(repo.root, "rev-parse", "HEAD"))))).toBe(false);
+    expect(readdirSync(keptIn).filter((name) => name.endsWith(".lock"))).toEqual([]);
   });
 });
 
@@ -1173,7 +1175,7 @@ fixtures:
     expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", findings: 0, baseline: { counts: [{ check: "DAT-6", old: 1, new: 0, drift: 1 }], notRecorded: ["DES-20"], baseRunFailed: [] } });
   });
 
-  test("a turn end that misses the base-run cache shows on the status line which base commit zita checks, why, and each step; it is cleared after, and a turn end answered from base-run.json shows nothing", { timeout: 30_000 }, async () => {
+  test("a turn end that misses the base-run cache shows on the status line which base commit zita checks, why, and each step; it is cleared after, and a turn end answered from what was kept shows nothing", { timeout: 30_000 }, async () => {
     const { root, pi } = await recorded();
     // A teammate merged a cast without zita: the baseline does not hold it, so the base commit is asked.
     write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
