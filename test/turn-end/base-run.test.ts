@@ -7,7 +7,8 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import { BASE_RUN_FILE, baseRunner, withBaseTree } from "../../src/turn-end/base-run.ts";
+import { BASE_RUN_FILE, baseRunner, startedEarly, withBaseTree } from "../../src/turn-end/base-run.ts";
+import type { AtBase } from "../../src/turn-end/ratchet.ts";
 import { baseRunStatus, describeBaseRunEvent, showBaseRun, MAX_STATUS_LENGTH, type BaseRunEvent } from "../../src/turn-end/base-run-progress.ts";
 import { flaggedCode, subjectKey } from "../../src/turn-end/findings.ts";
 import { makeDir, write, writeRoles } from "../helpers.ts";
@@ -166,6 +167,22 @@ describe("the run on the base commit", () => {
     expect((await missing(["DAT-6"])).get("DAT-6")).toEqual({ kind: "failed", reason: expect.stringContaining("the copy of the base commit could not be checked (git read-tree failed") });
     // Nothing is left behind, and nothing is kept.
     expect(readdirSync(place.stateDir)).toEqual([]);
+  });
+
+  test("started early, it answers each later ask from that run, and runs after it only what that run did not cover", async () => {
+    const asked: string[][] = [];
+    const runner = async (checks: readonly string[]) => (asked.push([...checks]), new Map(checks.map((check): [string, AtBase] => [check, { kind: "ran", findings: [] }])));
+
+    const early = startedEarly(runner, ["DAT-6", "SIM-1"]);
+    expect(asked).toEqual([["DAT-6", "SIM-1"]]);
+
+    expect([...(await early.runner(["SIM-1", "TST-9"])).keys()]).toEqual(["SIM-1", "TST-9"]);
+    expect(asked).toEqual([["DAT-6", "SIM-1"], ["TST-9"]]);
+    await early.finish();
+
+    // A run started early that crashed answers nothing: the checks asked run again.
+    const crashed = startedEarly(async (checks) => (checks.length === 2 ? Promise.reject(new Error("boom")) : runner(checks)), ["DAT-6", "SIM-1"]);
+    expect([...(await crashed.runner(["DAT-6"])).keys()]).toEqual(["DAT-6"]);
   });
 });
 

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { baseRunner } from "./base-run.ts";
+import { baseRunner, startedEarly } from "./base-run.ts";
 import type { BaseRunEvent } from "./base-run-progress.ts";
 import { changeSize } from "./checks/ctx-1-change-size.ts";
 import { codeCheckIds, loadCodeChecks, runCodeChecks } from "./code-checks.ts";
@@ -299,6 +299,15 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const where = { base: roles.base, gitRoot, roles, applied, stack, stage, stateDir, settings, thresholds: limits, progress };
   // A change to unread files alone runs only the checks that still read them.
   const others = onlyUnread ? [] : checks.filter((check) => !READS_UNREAD.has(check.id));
+  const definitions = baseline.kind === "valid" ? await readDefinitions(zitaDir) : null;
+  const fingerprint = (check: string) => (definitions === null ? "" : definitionOf(check, definitions));
+  const runAtBase = () => baseRunner({ gitRoot, zitaDir, stateDir, commit: () => baseCommit(gitRoot), fingerprint, tell: context.tellBaseRun });
+  // At push the run on the base commit starts now, in its own process, beside the checks: on every
+  // check the baseline holds as defined today, which the sorter may ask of it. What it runs is kept
+  // for the next push on this base commit.
+  // A change to unread files alone runs no check a baseline records.
+  const heldToday = baseline.kind === "valid" && !onlyUnread ? ids.filter((id) => baseline.baseline.checks[id]?.fingerprint === fingerprint(id)) : [];
+  const early = stage === "push" && heldToday.length > 0 ? startedEarly(context.atBase ?? runAtBase(), heldToday) : null;
   const { promise: started, resolve: processesStarted } = Promise.withResolvers<void>();
   const toolsRun = progress.step("the git, tool and gate checks", () =>
     withToolbox(where, async (toolbox) => merge(await runChecks(change, toolbox, others, processesStarted), await runChecks(whole, toolbox, readsUnread))),
@@ -329,10 +338,10 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   }
   const found = withOverrides(withoutUnreadFindings(run, roles), manifest.overrides);
   const sort = async (held: Baseline): Promise<CheckRun> => {
-    const definitions = await readDefinitions(zitaDir);
-    const fingerprint = (check: string) => definitionOf(check, definitions);
-    const atBase = context.atBase ?? baseRunner({ gitRoot, zitaDir, stateDir, commit: () => baseCommit(gitRoot), fingerprint, tell: context.tellBaseRun });
+    const atBase = early?.runner ?? context.atBase ?? runAtBase();
     const sorted = await sortByBaseline(found, { baseline: held, fingerprint, repo: change, atBase });
+    // A run on the base commit the sorter did not ask of still ends here, not after the push.
+    await early?.finish();
     return { ...sorted, findings: capped(sorted.findings) };
   };
   const undisputed =
