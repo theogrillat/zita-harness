@@ -43,8 +43,11 @@ export interface BaseFinding {
 /** What one check finds on the base commit, or why it could not run there. */
 export type AtBase = { kind: "ran"; findings: readonly BaseFinding[] } | { kind: "failed"; reason: string };
 
-/** Runs checks on the base commit: per check asked for, what it finds there. */
-export type BaseRunner = (checks: readonly string[]) => Promise<ReadonlyMap<string, AtBase>>;
+/** Per check asked, the files of its findings the base files could not settle: "" for a finding on no file. */
+export type AskedFiles = ReadonlyMap<string, readonly string[]>;
+
+/** Runs checks on the base commit: per check asked for, what it finds there. `files` says what the sorter asks about: a check that reads the tests runs only those files' tests there. */
+export type BaseRunner = (checks: readonly string[], files?: AskedFiles) => Promise<ReadonlyMap<string, AtBase>>;
 
 /** Why a finding is shown to a person and never blocks. */
 export type ShownWhy = "drift" | "stale" | "not-recorded";
@@ -210,6 +213,8 @@ type Put = (finding: CheckFinding, sorting: Sorting) => void;
 /** A group of findings that waits for the run on the base commit. */
 interface Pending {
   check: string;
+  /** The file of the findings that wait: "" for findings on no file. */
+  file: string;
   settle(atBase: AtBase): void;
 }
 
@@ -276,6 +281,7 @@ function sortCounted(check: string, findings: readonly CheckFinding[], entries: 
     else
       pending.push({
         check,
+        file: first.file ?? "",
         settle(atBase) {
           // With no run there, what the baseline holds stays old and the rest is new.
           if (atBase.kind === "failed") settle(Math.min(rest.length, held));
@@ -321,6 +327,7 @@ function sortMeasures(check: string, findings: readonly CheckFinding[], entries:
     }
     pending.push({
       check,
+      file,
       settle(atBase) {
         if (atBase.kind === "failed") {
           for (const { finding, value } of waiting) put(finding, take(keyAt(value)) ? "old" : "new");
@@ -374,7 +381,8 @@ export async function sortByBaseline(run: CheckRun, { baseline, fingerprint, rep
     pending.push(...sortCounted(check, counted, section.entries, trees, put), ...sortMeasures(check, measures, section.entries, trees, put));
   }
   const asked = [...new Set(pending.map((group) => group.check))];
-  const answers = asked.length === 0 ? new Map<string, AtBase>() : await atBase(asked);
+  const files: AskedFiles = new Map([...groupBy(pending, (group) => group.check)].map(([check, groups]) => [check, [...new Set(groups.map((group) => group.file))]]));
+  const answers = asked.length === 0 ? new Map<string, AtBase>() : await atBase(asked, files);
   const answerFor = (check: string): AtBase => answers.get(check) ?? { kind: "failed", reason: "it did not run there" };
   for (const group of pending) group.settle(answerFor(group.check));
 

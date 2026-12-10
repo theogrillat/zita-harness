@@ -111,12 +111,19 @@ export async function baselinePhases(zitaDir: string, ids: ReadonlySet<string>):
 
 /**
  * Runs, over the whole repo, every check whose ID is `applied` and in `ids`,
- * and that a baseline records. Every finding is kept: no cap per file.
+ * and that a baseline records. Every finding is kept: no cap per file. With
+ * `testFiles`, the tests run only for those files, by each project's related
+ * command: the run on the base commit asks only about them.
  * `progress` is told of each step: each check, each of the repo's commands,
  * the code scans, the rules and lint, and each type check; and of each
  * phase as it begins, after the list of them all.
  */
-export async function runBaselineChecks({ gitRoot, zitaDir, stateDir }: BaselinePlace, ids: ReadonlySet<string>, progress: Progress = SILENT): Promise<BaselineRun> {
+export async function runBaselineChecks(
+  { gitRoot, zitaDir, stateDir }: BaselinePlace,
+  ids: ReadonlySet<string>,
+  progress: Progress = SILENT,
+  testFiles?: readonly string[],
+): Promise<BaselineRun> {
   const { definitions, applied, code } = await readRun(zitaDir, ids);
   const { roles, settings, thresholds } = definitions;
   const phases = phasesOf(applied, code);
@@ -133,7 +140,7 @@ export async function runBaselineChecks({ gitRoot, zitaDir, stateDir }: Baseline
   const stack = await readStack(zitaDir, roles);
   // The stack says which projects the checks that parse the code read, and in which language.
   const read = withStack(settings, stack, roles);
-  const where = { base: roles.base, gitRoot, roles, applied, stack, stage: "push" as const, stateDir, settings: read, thresholds, progress };
+  const where = { base: roles.base, gitRoot, roles, applied, stack, stage: "push" as const, stateDir, settings: read, thresholds, progress, testFiles };
   if (phases.includes(PHASES.checks)) progress.phase?.(PHASES.checks);
   const tools = await withToolbox(where, (toolbox) => runChecks(repo, toolbox, RECORDED_CHECKS));
   const runScans = () => runCodeScans(repo, roles, applied, read, failedFinding, undefined, thresholds);
