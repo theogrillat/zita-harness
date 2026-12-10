@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { baseRunner, startedEarly } from "./base-run.ts";
 import type { BaseRunEvent } from "./base-run-progress.ts";
 import { changeSize } from "./checks/ctx-1-change-size.ts";
+import { READS_TESTS } from "./checks/tests.ts";
 import { codeCheckIds, loadCodeChecks, runCodeChecks } from "./code-checks.ts";
 import { withDisputes } from "./disputes.ts";
 import type { CheckFinding } from "./findings.ts";
@@ -305,8 +306,10 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   // At push the run on the base commit starts now, in its own process, beside the checks: on every
   // check the baseline holds as defined today, which the sorter may ask of it. What it runs is kept
   // for the next push on this base commit.
-  // A change to unread files alone runs no check a baseline records.
-  const heldToday = baseline.kind === "valid" && !onlyUnread ? ids.filter((id) => baseline.baseline.checks[id]?.fingerprint === fingerprint(id)) : [];
+  // A change to unread files alone runs no check a baseline records. The checks that read the
+  // tests run there only the tests the sorter asks about, which the change's run tells: they wait for it.
+  const heldToday =
+    baseline.kind === "valid" && !onlyUnread ? ids.filter((id) => !READS_TESTS.has(id) && baseline.baseline.checks[id]?.fingerprint === fingerprint(id)) : [];
   const early = stage === "push" && heldToday.length > 0 ? startedEarly(context.atBase ?? runAtBase(), heldToday) : null;
   const { promise: started, resolve: processesStarted } = Promise.withResolvers<void>();
   const toolsRun = progress.step("the git, tool and gate checks", () =>
