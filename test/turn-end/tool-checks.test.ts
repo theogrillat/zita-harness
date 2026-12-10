@@ -399,6 +399,42 @@ describe("the repo's test commands", () => {
     expect(await run(related, false)).toEqual({ found: [], args: [[]] });
   });
 
+  test("every project's tests run side by side, started before any other check; their findings come back in the projects' order", async () => {
+    const root = stackRepo();
+    const tools = fakeTools({
+      roles: pigenMap(),
+      base: root,
+      stage: "push",
+      stack: stackOf({ server: PYTEST, web: { command: ["bin/test", "--junit={junit}"] } }),
+      applied: ["BLD-2", "SIM-1"],
+      exec: (call) => void write(reportsOf(call.args), "junit.xml", junit([["suite", call.file.endsWith("pytest") ? "server test" : "web test", "broken"]])),
+    });
+    // Each command ends only once both have started: run one after the other, they would never end.
+    const { promise: bothStarted, resolve: bothHaveStarted } = Promise.withResolvers<void>();
+    const exec = tools.exec;
+    tools.exec = async (...call) => {
+      const ran = exec(...call);
+      if (tools.calls.length === 2) bothHaveStarted();
+      let timer: NodeJS.Timeout | undefined;
+      const oneAfterTheOther = new Promise((_, fail) => {
+        timer = setTimeout(() => fail(new Error("the test commands ran one after the other")), 2000);
+      });
+      try {
+        await Promise.race([bothStarted, oneAfterTheOther]);
+      } finally {
+        clearTimeout(timer);
+      }
+      return ran;
+    };
+    const started: string[] = [];
+    const deadCode = { id: "SIM-1", roles: [], run: () => (started.push(`SIM-1 after ${String(tools.calls.length)} test commands`), []) };
+
+    const run = await runChecks(fakeRepo({ head: { [PY]: "x" } }), tools, [deadCode, ...checksOf("BLD-2")]);
+
+    expect(started).toEqual(["SIM-1 after 2 test commands"]);
+    expect(run.findings.map((finding) => finding.message)).toEqual(["test failed: server test. AssertionError: broken", "test failed: web test. AssertionError: broken"]);
+  });
+
   test("TST-21 reruns the failed tests whose file the report names, and a finding names those whose file it does not: never a silent pass", async () => {
     const root = stackRepo();
     execFileSync("git", ["init", "-q"], { cwd: root });
