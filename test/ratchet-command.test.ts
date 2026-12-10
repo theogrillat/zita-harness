@@ -11,6 +11,8 @@ import { describe, expect, test, vi } from "vitest";
 import { repoHome } from "../src/home.ts";
 import { processStart } from "../src/zone-records.ts";
 import { BASE_RUN_FILE } from "../src/turn-end/base-run.ts";
+import { checkChange } from "../src/turn-end/check-change.ts";
+import type { AtBase } from "../src/turn-end/ratchet.ts";
 import { FINDINGS_LOG } from "../src/turn-end/log.ts";
 import { makeDir, write, writeRoles } from "./helpers.ts";
 
@@ -106,11 +108,12 @@ describe("zita check with a baseline", () => {
       expect(result.stderr).not.toContain("input as Order");
       expect(result.stdout).toBe("");
       expect(lastRun(root)).toMatchObject({ stage, outcome: "blocked", findings: 1, baseline: { state: "used", counts: [{ check: "DAT-6", old: 1, new: 1, drift: 0 }] } });
+      // Code that is not in the file at the base commit needs no run there; a push starts it
+      // with its checks, before it knows, and keeps what it found for the next push.
+      expect(existsSync(join(repoHome(root, env), BASE_RUN_FILE))).toBe(stage === "push");
     }
     // The old finding has no line in the log: it is only counted.
     expect(findingLines(root).map((line) => line["line"])).toEqual([2, 2]);
-    // Code that is not in the file at the base commit needs no run there.
-    expect(existsSync(join(repoHome(root, env), BASE_RUN_FILE))).toBe(false);
   });
 
   test("old findings never hide a new one: past the limit per file, on a line the change did not add, it still blocks", () => {
@@ -230,6 +233,33 @@ describe("zita check with a baseline", () => {
     expect(at("zita check: the run on the base commit begins the copy of the base commit")).toBeLessThan(at("zita check: started the rules"));
     expect(at("zita check: the run on the base commit, or the wait for it, ended")).toBeLessThan(at("finished sorting by the baseline"));
     expect(result.code).toBe(0);
+  });
+
+  test("at push, the run on the base commit starts with the checks, on every check the baseline holds, before the sort by the baseline asks it", async () => {
+    const root = recordedRepo();
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
+    commitAll(root, "a teammate's cast");
+    git(root, "checkout", "-q", "-b", "work");
+    write(root, "src/orders.ts", `${OLD}export const b = other as Item;\nexport const c = 1;\n`);
+    commitAll(root, "work");
+
+    const said: string[] = [];
+    const progress = { step: async <T>(name: string, work: () => Promise<T>) => (said.push(`started ${name}`), await work().finally(() => said.push(`finished ${name}`))) };
+    const atBase = async (checks: readonly string[]) => (
+      said.push(`asked the base commit of ${checks.join(", ")}`), new Map(checks.map((check): [string, AtBase] => [check, { kind: "failed", reason: "a fake" }]))
+    );
+
+    const checked = await checkChange(root, join(root, ".zita"), "push", { stateDir: makeDir("zita-state-"), progress, atBase });
+
+    expect(said.slice(0, 4)).toEqual(["started reading the change", "finished reading the change", "asked the base commit of DAT-6", "started the git, tool and gate checks"]);
+    // The sorter's own ask is answered from the run started then.
+    expect(said.filter((line) => line.startsWith("asked"))).toEqual(["asked the base commit of DAT-6"]);
+    expect(checked!.run.baseline).toMatchObject({ kind: "sorted" });
+
+    // At the other stages it starts only when the sorter asks, after the checks.
+    said.length = 0;
+    await checkChange(root, join(root, ".zita"), "commit", { stateDir: makeDir("zita-state-"), progress, atBase });
+    expect(said.indexOf("asked the base commit of DAT-6")).toBeGreaterThan(said.indexOf("finished the git, tool and gate checks"));
   });
 
   test("while a live process holds the lock of that run, the command waits, says so on stderr, and runs it once the lock is free", async () => {
