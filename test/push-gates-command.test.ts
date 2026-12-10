@@ -11,7 +11,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { repoHome } from "../src/home.ts";
-import { BASE_RUN_FILE } from "../src/turn-end/base-run.ts";
+import { baseRunFile, baseRunsHome } from "../src/turn-end/base-run.ts";
 import { recordDispute } from "../src/turn-end/disputes.ts";
 import { flaggedCode, subjectKey } from "../src/turn-end/findings.ts";
 import { makeDir, write, writeRoles } from "./helpers.ts";
@@ -453,8 +453,9 @@ fixtures:
     expect(again.stderr).not.toContain("first check of base");
     expect(runs()).toBe(ranOnce);
     // Nothing ran on the new base commit.
-    const kept = JSON.parse(readFileSync(join(repoHome(root, env), BASE_RUN_FILE), "utf8")) as { commit: string };
-    expect(kept.commit).toBe(oldBase);
+    const keptIn = baseRunsHome(root, join(root, ".zita"), env);
+    expect(existsSync(join(keptIn, baseRunFile(oldBase)))).toBe(true);
+    expect(existsSync(join(keptIn, baseRunFile(git(root, "merge-base", "HEAD", "main").stdout.trim())))).toBe(false);
   });
 
   test("a change to the branch's files reruns the checks", () => {

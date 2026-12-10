@@ -20,6 +20,7 @@ import { describeStatus, resolveStatus } from "./status.ts";
 import { describeBaseRunEvent, type BaseRunEvent } from "./turn-end/base-run-progress.ts";
 import { describeWhen, readPushRun, writePushRun } from "./push-run.ts";
 import { checkChange, reusable } from "./turn-end/check-change.ts";
+import { sharedBaseRuns } from "./turn-end/base-run.ts";
 import { showFinding, type CheckFinding } from "./turn-end/findings.ts";
 import { logRun } from "./turn-end/log.ts";
 import { timeline, type Timeline } from "./progress.ts";
@@ -116,7 +117,7 @@ async function checkStageWith(
     if (line !== null) err(steps === null ? line : steps.stamp(line));
   };
   const earlier = stage === "push" ? await readPushRun(stateDir) : null;
-  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir, zoneSessions, tellBaseRun: tellBaseRun ?? onStderr, earlier: earlier?.found, progress: steps ?? undefined });
+  const checked = await checkChange(status.gitRoot, status.zitaDir, stage, { stateDir, baseRunsDir: () => sharedBaseRuns(status.gitRoot, status.zitaDir), zoneSessions, tellBaseRun: tellBaseRun ?? onStderr, earlier: earlier?.found, progress: steps ?? undefined });
   if (checked === null) return 0;
   const { run, size, found } = checked;
   if (earlier !== null && found?.key === earlier.found.key) err(`zita: ${stage} checks reused from ${describeWhen(earlier.at)} (same change, checks unchanged)`);

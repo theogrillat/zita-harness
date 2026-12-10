@@ -4,10 +4,10 @@
  * find is kept by base commit and by the check's fingerprint.
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import { BASE_RUN_FILE, baseRunner, startedEarly, withBaseTree } from "../../src/turn-end/base-run.ts";
+import { baseRunFile, baseRunner, baseRunsHome, startedEarly, withBaseTree } from "../../src/turn-end/base-run.ts";
 import type { AskedFiles, AtBase } from "../../src/turn-end/ratchet.ts";
 import { baseRunStatus, describeBaseRunEvent, showBaseRun, MAX_STATUS_LENGTH, type BaseRunEvent } from "../../src/turn-end/base-run-progress.ts";
 import { flaggedCode, subjectKey } from "../../src/turn-end/findings.ts";
@@ -61,7 +61,43 @@ describe("the run on the base commit", () => {
     expect(git(place.gitRoot, "status", "--porcelain")).toBe(before);
     expect(git(place.gitRoot, "worktree", "list").split("\n")).toHaveLength(1);
     // The copy is gone; only what the check found is kept.
-    expect(readdirSync(place.stateDir)).toEqual([BASE_RUN_FILE]);
+    expect(readdirSync(place.stateDir)).toEqual([baseRunFile(place.commit)]);
+  });
+
+  test("keeps the ten base commits most recently used, and reads none kept for another stack", async () => {
+    const place = repo();
+    const old = Array.from({ length: 10 }, (_, index) => baseRunFile(index.toString(16).padStart(40, "0")));
+    old.forEach((name, index) => {
+      write(place.stateDir, name, "{}");
+      utimesSync(join(place.stateDir, name), 1000 + index, 1000 + index);
+    });
+    const run = () => baseRunner({ ...place, commit: () => place.commit, fingerprint: () => "f1" })(["DAT-6"]);
+
+    await run();
+
+    // The oldest went; the run just kept stays.
+    expect(readdirSync(place.stateDir).toSorted()).toEqual([...old.slice(1), baseRunFile(place.commit)].toSorted());
+    // Another stack in the checkout that asks: what was kept does not answer it.
+    const kept = join(place.stateDir, baseRunFile(place.commit));
+    const mark = JSON.parse(readFileSync(kept, "utf8")) as { checks: Record<string, { findings: { count: number }[] }> };
+    mark.checks["DAT-6"]!.findings[0]!.count = 7;
+    writeFileSync(kept, JSON.stringify(mark));
+    write(place.base, ".zita/stack.json", JSON.stringify({ version: 1, projects: {} }));
+    expect((await run()).get("DAT-6")).toMatchObject({ kind: "ran", findings: [{ count: 1 }] });
+  });
+
+  test("every worktree of a repo keeps its runs in one folder, one per .zita/ of the repo", () => {
+    const place = repo();
+    const other = join(makeDir("zita-worktree-"), "other");
+    git(place.gitRoot, "worktree", "add", "-q", other);
+    const env = { ZITA_HOME: makeDir("zita-home-") };
+
+    const shared = baseRunsHome(place.gitRoot, place.zitaDir, env);
+    expect(baseRunsHome(other, join(other, ".zita"), env)).toBe(shared);
+    expect(shared.startsWith(join(env.ZITA_HOME, "base-runs"))).toBe(true);
+    // A .zita/ in a subfolder reads files from there: its runs are kept apart.
+    write(place.gitRoot, "app/.zita/zita.json", '{"version":1}');
+    expect(baseRunsHome(place.gitRoot, join(place.gitRoot, "app/.zita"), env)).not.toBe(shared);
   });
 
   test("runs with the .zita/ of the working tree: the definitions of today on the code of then", async () => {
@@ -122,9 +158,10 @@ describe("the run on the base commit", () => {
     const place = repo();
     const run = (fingerprint: string, commit = place.commit) => baseRunner({ ...place, commit: () => commit, fingerprint: () => fingerprint })(["DAT-6"]);
     await run("f1");
-    const file = join(place.stateDir, BASE_RUN_FILE);
+    const file = join(place.stateDir, baseRunFile(place.commit));
     const kept = JSON.parse(readFileSync(file, "utf8")) as { commit: string; checks: Record<string, { fingerprint: string; findings: { count: number }[] }> };
-    expect(kept).toMatchObject({ version: 1, commit: place.commit, checks: { "DAT-6": { fingerprint: "f1" } } });
+    // Kept by the check's fingerprint, and by what the copy read from this checkout: its stack and lockfiles.
+    expect(kept).toMatchObject({ version: 1, commit: place.commit, checks: { "DAT-6": { fingerprint: expect.stringMatching(/^f1 from [0-9a-f]{16}$/) } } });
     // A mark no run would write shows which answers are read from the file.
     kept.checks["DAT-6"]!.findings[0]!.count = 7;
     writeFileSync(file, JSON.stringify(kept));
@@ -136,7 +173,11 @@ describe("the run on the base commit", () => {
     write(place.base, "src/more.ts", "export const m = 1;\n");
     git(place.gitRoot, "add", "-A");
     git(place.gitRoot, "commit", "-qm", "more");
-    expect((await run("f1", git(place.gitRoot, "rev-parse", "HEAD"))).get("DAT-6")).toMatchObject({ kind: "ran", findings: [{ count: 1 }] });
+    const next = git(place.gitRoot, "rev-parse", "HEAD");
+    expect((await run("f1", next)).get("DAT-6")).toMatchObject({ kind: "ran", findings: [{ count: 1 }] });
+    // Both base commits are kept: back on the first, it is read from the file.
+    expect(readdirSync(place.stateDir).toSorted()).toEqual([baseRunFile(place.commit), baseRunFile(next)].toSorted());
+    expect((await run("f1")).get("DAT-6")).toMatchObject({ kind: "ran", findings: [{ count: 7 }] });
   });
 
   test("a check that cannot run there fails with its reason, and is not kept: the next gate tries again", async () => {
@@ -148,7 +189,7 @@ describe("the run on the base commit", () => {
     // The dead-code check reads the code from a manifest the stack lists, and it lists none.
     expect(answers.get("SIM-1")).toEqual({ kind: "failed", reason: "not set in .zita/stack.json: projects.<p>.manifests (run the stack stage of /zita align-harness)" });
     expect(answers.get("DAT-6")).toMatchObject({ kind: "ran" });
-    const kept = JSON.parse(readFileSync(join(place.stateDir, BASE_RUN_FILE), "utf8")) as { checks: Record<string, unknown> };
+    const kept = JSON.parse(readFileSync(join(place.stateDir, baseRunFile(place.commit)), "utf8")) as { checks: Record<string, unknown> };
     expect(Object.keys(kept.checks)).toEqual(["DAT-6"]);
   });
 
