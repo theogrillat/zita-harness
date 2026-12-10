@@ -190,6 +190,13 @@ export interface TurnEndCheck {
    * and this never blocks: the push and `/zita status` say it.
    */
   offIn?(where: Where): Promise<string | null>;
+  /**
+   * Work it starts before any other check, done once it has started its
+   * processes: the tests, which take longest, start before the checks whose
+   * setup holds zita's thread could delay them. A failure here is not
+   * reported: the check's own run reports it.
+   */
+  startsFirst?(repo: Repo, tools: Toolbox): Promise<void>;
   /** Which of its findings are `minor`, in words, when some are: `/zita status` says they never block. */
   minor?: string;
   /** What it found. `tools` runs the programs a tool-backed check needs; the others ignore it. */

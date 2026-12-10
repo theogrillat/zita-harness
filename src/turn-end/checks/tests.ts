@@ -31,18 +31,45 @@ export function runnerOff(where: Where): Promise<Off | null> {
 /** What one run of the stage's commands gave, each command's own. */
 type TestRuns = readonly ProjectRun[];
 
-/** Runs the stage's test commands once per check run, side by side with nothing else of theirs. */
-export function stageTests(repo: Repo, tools: Toolbox): Promise<TestRuns> {
+/** The stage's run of the tests: told once each project's command has started, or has nothing to run, and what all of them gave. */
+interface StageTestRun {
+  started: Promise<void>;
+  runs: Promise<TestRuns>;
+}
+
+/** Starts the stage's test commands once per check run, every project side by side; each project's run comes back in the projects' order. */
+function stageTestRun(repo: Repo, tools: Toolbox): Promise<StageTestRun> {
   return tools.once("tests", async () => {
     const layout = layoutOf(tools.roles);
-    const runs: ProjectRun[] = [];
-    for (const project of testProjects(tools)) {
+    const projects = testProjects(tools).map((project) => {
+      const { promise: started, resolve: hasStarted } = Promise.withResolvers<void>();
       // TST-20: tests pass in any order.
-      const run = await runProject(project, tools, { base: tools.base, stage: tools.stage, repo, layout, shuffle: tools.applied.has("TST-20"), coverage: tools.applied.has("TST-8") });
-      if (run !== null) runs.push(run);
-    }
-    return runs;
+      const run = runProject(project, tools, {
+        base: tools.base,
+        stage: tools.stage,
+        repo,
+        layout,
+        shuffle: tools.applied.has("TST-20"),
+        coverage: tools.applied.has("TST-8"),
+        started: hasStarted,
+      }).finally(hasStarted);
+      return { started, run };
+    });
+    const runs = Promise.all(projects.map((project) => project.run)).then((all) => all.filter((run): run is ProjectRun => run !== null));
+    // Read by the checks when they run; a failure is not left unhandled meanwhile.
+    runs.catch(() => undefined);
+    return { started: Promise.all(projects.map((project) => project.started)).then(() => undefined), runs };
   });
+}
+
+/** The stage's test commands' runs: one per check run, which every check that reads the tests shares. */
+export async function stageTests(repo: Repo, tools: Toolbox): Promise<TestRuns> {
+  return (await stageTestRun(repo, tools)).runs;
+}
+
+/** Starts the stage's test commands, and tells once each has started: the checks that read the tests start them before any other check. */
+export async function startTests(repo: Repo, tools: Toolbox): Promise<void> {
+  await (await stageTestRun(repo, tools)).started;
 }
 
 const casesOf = (runs: TestRuns) => runs.flatMap((run) => run.cases);
@@ -157,6 +184,7 @@ export const testsPassCheck: TurnEndCheck = {
   stages: TEST_STAGES,
   stagesHere: testStagesHere,
   unavailable: runnerOff,
+  startsFirst: startTests,
   async run(repo, _layout, tools) {
     return failedTests(casesOf(await stageTests(repo, tools)));
   },
@@ -173,6 +201,7 @@ export const newLinesCoveredCheck: TurnEndCheck = {
     const writesLcov = testProjects(where).some((project) => [project.tests.command, project.tests.related ?? []].some(writesCoverage));
     return writesLcov ? null : notSet(`projects.<project>.tests with ${LCOV_PLACEHOLDER}, where the tests write LCOV coverage`);
   },
+  startsFirst: startTests,
   async run(repo, layout, tools) {
     const measured = (await stageTests(repo, tools)).filter((run) => run.coverage !== null);
     const coverage = new Map(measured.flatMap((run) => [...(run.coverage ?? [])]));
@@ -187,6 +216,7 @@ export const testTimingsCheck: TurnEndCheck = {
   stages: TEST_STAGES,
   stagesHere: testStagesHere,
   unavailable: runnerOff,
+  startsFirst: startTests,
   async run(repo, _layout, tools) {
     return testTimings(casesOf(await stageTests(repo, tools)));
   },

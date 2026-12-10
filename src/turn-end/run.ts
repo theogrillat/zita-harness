@@ -152,6 +152,9 @@ const THREAD_ONLY: ReadonlySet<TurnEndCheck> = new Set(GIT_CHECKS);
  */
 const PROCESSES_HEAD_START_MS = 1000;
 
+/** The longest the other checks wait for what some start first (`startsFirst`): it only starts processes. */
+const STARTS_FIRST_LIMIT_MS = 5000;
+
 const delay = (ms: number): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, ms).unref();
@@ -161,9 +164,10 @@ const delay = (ms: number): Promise<void> =>
  * Runs every check whose ID is `applied`, whose roles are mapped and that can
  * run here, on `repo`. At the toolbox's stage, a check this repo keeps to other stages
  * does not run, and is not off either. Whether each can run is asked of all
- * at once. The checks run side by side: those that start a process (the
- * tests, the scanners, the gates) first, then, after a head start, the git
- * checks, which hold zita's thread. Their findings come back in the checks' order.
+ * at once. The checks run side by side: what some start first (the tests)
+ * starts before the rest, then those that start a process (the tests, the
+ * scanners, the gates), then, after a head start, the git checks, which hold
+ * zita's thread. Their findings come back in the checks' order.
  * `processesStarted` is told once the checks that start a process have had
  * their head start: other work that holds the thread may begin then.
  */
@@ -194,6 +198,8 @@ export async function runChecks(
         toRun.push(check);
     }
   });
+  const first = toRun.flatMap((check) => (check.startsFirst === undefined ? [] : [check.startsFirst(repo, tools)]));
+  if (first.length > 0) await Promise.race([Promise.allSettled(first), delay(STARTS_FIRST_LIMIT_MS)]);
   const running = new Map<TurnEndCheck, Promise<CheckFinding[]>>();
   for (const check of toRun) if (!THREAD_ONLY.has(check)) running.set(check, guarded(check, repo, layout, tools));
   if (running.size > 0) await Promise.race([Promise.allSettled(running.values()), delay(PROCESSES_HEAD_START_MS)]);
