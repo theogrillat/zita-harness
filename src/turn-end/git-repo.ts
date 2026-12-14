@@ -39,14 +39,81 @@ export function defaultBranch(gitRoot: string): string | null {
   return null;
 }
 
+/** A branch the work may have started from, and where HEAD left it. */
+interface Parent {
+  name: string;
+  isDefault: boolean;
+  mergeBase: string;
+  /** The commits from `mergeBase` to HEAD. */
+  distance: number;
+}
+
 /**
- * The commit this work started from: where HEAD left the default branch. With
- * no default branch, HEAD; with no commit at all, the empty tree.
+ * What git answered about commits, by repo and the commits' IDs: the same IDs
+ * name the same history, so an answer never goes stale. It spares a turn end
+ * a git run per local branch when HEAD and the branches have not moved.
+ * Bounded, since a session asks at every turn end.
+ */
+const answers = new Map<string, string | null>();
+
+function byCommits(gitRoot: string, args: readonly string[]): string | null {
+  const key = `${gitRoot}\0${args.join(" ")}`;
+  if (!answers.has(key)) {
+    if (answers.size >= 4096) answers.clear();
+    answers.set(key, tryGit(gitRoot, args)?.trim() || null);
+  }
+  return answers.get(key) ?? null;
+}
+
+function mergeBase(gitRoot: string, head: string, tip: string): string | null {
+  return byCommits(gitRoot, ["merge-base", head, tip]);
+}
+
+/** Where HEAD left the branch at `tip`, and how far behind HEAD that is; null when they share no commit or the base is HEAD itself. */
+function parentAt(gitRoot: string, head: string, candidate: { name: string; tip: string; isDefault: boolean }): Parent | null {
+  const base = mergeBase(gitRoot, head, candidate.tip);
+  if (base === null || base === head) return null;
+  const distance = Number(byCommits(gitRoot, ["rev-list", "--count", `${base}..${head}`]));
+  return Number.isInteger(distance) ? { name: candidate.name, isDefault: candidate.isDefault, mergeBase: base, distance } : null;
+}
+
+/** Closest to HEAD first; on a tie the default branch, then the branch name. */
+function closer(a: Parent, b: Parent): number {
+  return a.distance - b.distance || Number(b.isDefault) - Number(a.isDefault) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+}
+
+/** The local branches but `current`, with the commit each points to. */
+function otherLocalBranches(gitRoot: string, current: string): { name: string; tip: string }[] {
+  return lines(tryGit(gitRoot, ["for-each-ref", "--format=%(objectname)%00%(refname:short)", "refs/heads"]) ?? "").flatMap((line) => {
+    const [tip = "", name = ""] = line.split("\0");
+    return name === current ? [] : [{ name, tip }];
+  });
+}
+
+/**
+ * The commit this work started from. On a branch, where HEAD left its nearest
+ * parent: of the other local branches and the default branch, the one whose
+ * merge base with HEAD is closest to HEAD (on a tie the default branch, then
+ * the name); a branch at HEAD or ahead of it is no parent. So a branch stacked
+ * on another is checked on its own commits. Else, and when HEAD is detached or
+ * already on the default branch, where HEAD left the default branch. With no
+ * default branch, HEAD; with no commit at all, the empty tree.
  */
 export function baseCommit(gitRoot: string): string {
+  const head = headCommit(gitRoot);
+  if (head === null) return emptyTree(gitRoot);
   const branch = defaultBranch(gitRoot);
-  const base = (branch === null ? null : tryGit(gitRoot, ["merge-base", "HEAD", branch])?.trim()) ?? headCommit(gitRoot);
-  return base ?? emptyTree(gitRoot);
+  const defaultTip = branch === null ? null : (tryGit(gitRoot, ["rev-parse", "-q", "--verify", `${branch}^{commit}`])?.trim() ?? null);
+  const fromDefault = defaultTip === null ? null : mergeBase(gitRoot, head, defaultTip);
+  const current = currentBranch(gitRoot);
+  // Detached, or already on the default branch (HEAD is in it): as before stacks were read.
+  if (current === null || fromDefault === head) return fromDefault ?? head;
+  const candidates = [
+    ...(branch === null || defaultTip === null ? [] : [{ name: branch, tip: defaultTip, isDefault: true }]),
+    ...otherLocalBranches(gitRoot, current).map((local) => ({ ...local, isDefault: false })),
+  ];
+  const nearest = candidates.flatMap((candidate) => parentAt(gitRoot, head, candidate) ?? []).toSorted(closer)[0];
+  return nearest?.mergeBase ?? fromDefault ?? head;
 }
 
 /** The empty tree: compared with it, every file of the working tree is new. */
@@ -129,8 +196,8 @@ function isFile(path: string): boolean {
 }
 
 /**
- * The working tree compared with where the branch left the default branch,
- * seen from `base`, the folder holding `.zita/`. Paths are relative to `base`;
+ * The working tree compared with the base commit (see `baseCommit`), seen
+ * from `base`, the folder holding `.zita/`. Paths are relative to `base`;
  * files outside it and under `.zita/` are left out. `commit` replaces that
  * base: the empty tree makes every file new.
  */
