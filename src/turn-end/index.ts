@@ -37,6 +37,7 @@ import { judgeDisputes, type DisputeCourt, type DisputeJudgement, type SettledDi
 import type { TypeCheck } from "../type-check.ts";
 import { describeUnjudged, type Court } from "../judged/judge.ts";
 import type { ZoneSession } from "../zones.ts";
+import { describeQueued, slotWhenNeeded, takeRunSlot, type RunSlot } from "../run-slots.ts";
 
 /** Where a session's repo and its `.zita/` are, and where zita keeps its files for that checkout. */
 export interface TurnEndSetup {
@@ -157,15 +158,49 @@ export function baseRunShown(ctx: ExtensionContext): (event: BaseRunEvent) => vo
   });
 }
 
+/** The status line a turn end keeps while it waits for a run slot. */
+const QUEUE_STATUS = "zita-run-queue";
+
+/** Takes a run slot for the turn end, showing its place in the queue on pi's status line while it waits. `signal` ends the wait. */
+async function queueShown(ctx: ExtensionContext, signal: AbortSignal): Promise<RunSlot> {
+  const set = (line: string | undefined) => {
+    if (!ctx.hasUI) return;
+    try {
+      ctx.ui.setStatus(QUEUE_STATUS, line);
+    } catch {
+      // A session replaced or reloaded meanwhile has no status line left to show it on.
+    }
+  };
+  let waited = false;
+  try {
+    return await takeRunSlot(
+      (position) => {
+        waited = true;
+        set(`zita: turn-end checks ${describeQueued(position)}`);
+      },
+      { signal },
+    );
+  } finally {
+    if (waited) set(undefined);
+  }
+}
+
 export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: DecisionDesk): void {
   /** The last run of this session: one send-back per change. */
   let last: TurnEndRun | null = null;
   /** What the last run found, taken over by a run on the same change: a turn that changed no file runs no check again. */
   let lastFound: FoundBefore | undefined;
 
+  /** Ends a turn end's wait for a run slot when the session ends: a run for a session that is gone would only take a slot from another. */
+  let session = new AbortController();
+
   pi.on("session_start", () => {
     last = null;
     lastFound = undefined;
+  });
+  pi.on("session_shutdown", () => {
+    session.abort(new Error("the session ended while its turn end waited for a run slot"));
+    session = new AbortController();
   });
 
   pi.on("agent_before_settle", async (event: AgentBeforeSettleEvent, ctx) => {
@@ -173,15 +208,27 @@ export default function turnEnd(pi: ExtensionAPI, setup: TurnEndSetup, desk: Dec
     const stateDir = setup.stateDir(ctx.cwd);
     const gitRoot = setup.gitRoot(ctx.cwd);
     const zitaDir = setup.zitaDir(ctx.cwd);
-    const checked = await checkChange(gitRoot, zitaDir, "turn-end", {
-      stateDir,
-      baseRunsDir: () => sharedBaseRuns(gitRoot, zitaDir),
-      types: setup.typeCheck(),
-      court: setup.court(ctx),
-      zoneSessions: setup.zoneSessions(),
-      tellBaseRun: baseRunShown(ctx),
-      earlier: lastFound,
-    });
+    const { signal } = session;
+    const slot = slotWhenNeeded(() => queueShown(ctx, signal));
+    let checked: Awaited<ReturnType<typeof checkChange>>;
+    try {
+      checked = await checkChange(gitRoot, zitaDir, "turn-end", {
+        stateDir,
+        baseRunsDir: () => sharedBaseRuns(gitRoot, zitaDir),
+        types: setup.typeCheck(),
+        court: setup.court(ctx),
+        zoneSessions: setup.zoneSessions(),
+        tellBaseRun: baseRunShown(ctx),
+        earlier: lastFound,
+        slot,
+      });
+    } catch (error) {
+      // The session ended while the turn end waited its turn: nothing ran, and nobody is left to tell.
+      if (signal.aborted) return undefined;
+      throw error;
+    } finally {
+      await slot.release();
+    }
     // A run with a check that failed, or a question the judge has yet to be asked, is run again whole.
     lastFound = checked !== null && reusable(checked.run) ? checked.found : undefined;
     if (checked === null) return undefined;

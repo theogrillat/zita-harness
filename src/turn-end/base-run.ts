@@ -30,6 +30,7 @@ import { baselinePhases, runBaselineChecks, type BaselinePlace } from "../baseli
 import { PHASES, reportProgress, type Progress } from "../progress.ts";
 import type { BaseRunEvent } from "./base-run-progress.ts";
 import { lockBaseRun } from "./base-run-lock.ts";
+import { takeRunSlot, type RunSlot } from "../run-slots.ts";
 import { installedIn, linkInstalled } from "../gates/scratch-tree.ts";
 import { readRoleMap } from "../roles.ts";
 import { isLockfile, readStack, STACK_FILE } from "../stack.ts";
@@ -387,7 +388,9 @@ export function testFilesOf(checks: readonly string[], files: AskedFiles | undef
  *
  * One gate at a time runs on a repo's base commit: a gate that needs the
  * run while another holds its lock waits for it, says so, and reads what it
- * kept. A lock whose holder is gone is taken over.
+ * kept. A lock whose holder is gone is taken over. The run itself is one of
+ * the host's check runs: it takes a run slot before its process starts, and
+ * waits in the queue while every slot is held (`run-slots.ts`).
  */
 export function baseRunner(setup: BaseRunSetup): BaseRunner {
   return async (checks, files) => {
@@ -440,7 +443,10 @@ export function baseRunner(setup: BaseRunSetup): BaseRunner {
       // Nothing kept for a check on this commit, or kept for other tests' files: a first run. Else what was kept was found with other definitions.
       const why = missing.some((check) => cache.checks[check]?.fingerprint.startsWith(setup.fingerprint(check)) ?? true) ? "first" : "changed";
       let ran: CopyAnswer[];
+      let slot: RunSlot | null = null;
       try {
+        // A run of its own on the host: it waits for a slot before its process starts.
+        slot = await takeRunSlot((position) => tell({ kind: "queued", commit, position }));
         tell({ kind: "begun", commit, why, phases: [PHASES.copy, ...(await baselinePhases(setup.zitaDir, new Set(missing)))] });
         tell({ kind: "phase", phase: PHASES.copy });
         const { gitRoot, zitaDir, stateDir } = setup;
@@ -450,6 +456,7 @@ export function baseRunner(setup: BaseRunSetup): BaseRunner {
       } catch (error) {
         return fail(missing, `the copy of the base commit could not be checked (${error instanceof Error ? error.message : String(error)})`);
       } finally {
+        await slot?.release();
         tell({ kind: "ended" });
       }
       const kept: Cache["checks"] = {};

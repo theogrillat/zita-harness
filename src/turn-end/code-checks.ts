@@ -49,9 +49,19 @@ export interface CodeChecks {
   thresholds: Thresholds;
 }
 
-/** Reads the repo's rules and lint mapping through the per-edit readers, keeping what may run. */
-export async function loadCodeChecks(zitaDir: string, roles: RoleMap, applied: ReadonlySet<string>, thresholds: Thresholds): Promise<CodeChecks> {
-  const [ruleSet, lintSet, stack] = await Promise.all([loadRules(zitaDir), loadLint(zitaDir), readStack(zitaDir, roles)]);
+/**
+ * Reads the repo's rules and lint mapping through the per-edit readers, keeping
+ * what may run. With `askRuff: false` no tool is started (see `loadLint`): the
+ * result lists the checks, and is not run.
+ */
+export async function loadCodeChecks(
+  zitaDir: string,
+  roles: RoleMap,
+  applied: ReadonlySet<string>,
+  thresholds: Thresholds,
+  { askRuff = true }: { askRuff?: boolean } = {},
+): Promise<CodeChecks> {
+  const [ruleSet, lintSet, stack] = await Promise.all([loadRules(zitaDir), loadLint(zitaDir, { askRuff }), readStack(zitaDir, roles)]);
   // One pass: each eligible lint rule either runs or is off with its linter's reason.
   const lint: LintRule[] = [];
   const off: { rule: LintRule; reason: string }[] = [];

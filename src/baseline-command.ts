@@ -40,6 +40,7 @@ import { findingId, identityOf, type CheckFinding } from "./turn-end/findings.ts
 import { headCommit, uncommittedFiles } from "./turn-end/git-repo.ts";
 import { dirname } from "node:path";
 import { SILENT, type Progress } from "./progress.ts";
+import { describeQueued, takeRunSlot, type RunSlot } from "./run-slots.ts";
 
 /** How the command is asked for, after its name. */
 export const BASELINE_USAGE = "baseline [--check <ID> | --shrink | --add <id> --reason <text>] [--quiet]";
@@ -180,11 +181,38 @@ function uncommitted(place: Place): string | null {
   ].join("\n");
 }
 
+/**
+ * Runs the checks over the whole repo in one of the host's run slots
+ * (`run-slots.ts`). When every slot is held it waits its turn first, before
+ * anything is loaded, and says so: each place in the queue is a step, which
+ * ends when the run moves up or gets its slot.
+ */
+async function checkWhole(place: BaselinePlace, ids: ReadonlySet<string>, progress: Progress): Promise<BaselineRun> {
+  /** The steps of the wait, one per place in the queue, each ended by `done`. */
+  const steps: { done: () => void; step: Promise<void> }[] = [];
+  let slot: RunSlot;
+  try {
+    slot = await takeRunSlot((position) => {
+      steps.at(-1)?.done();
+      const { promise, resolve } = Promise.withResolvers<void>();
+      steps.push({ done: resolve, step: progress.step(describeQueued(position), () => promise) });
+    });
+  } finally {
+    steps.at(-1)?.done();
+    await Promise.all(steps.map(({ step }) => step));
+  }
+  try {
+    return await runBaselineChecks(place, ids, progress);
+  } finally {
+    await slot.release();
+  }
+}
+
 /** `zita baseline`: every applied check, over the whole repo. Keeps the earlier entries of a check that could not run. */
 async function record(place: Place): Promise<Result> {
   const dirty = uncommitted(place);
   if (dirty !== null) return { error: dirty };
-  const run = await runBaselineChecks(place, ALL_CHECKS, place.progress);
+  const run = await checkWhole(place, ALL_CHECKS, place.progress);
   const before = startingPoint(place.read);
   const off = new Set(run.notRecorded.map((entry) => entry.check));
   const kept = Object.entries(before?.checks ?? {}).filter(([check]) => off.has(check));
@@ -206,7 +234,7 @@ async function recordOne(place: Place, check: string): Promise<Result> {
   if (!isCheckId(check)) return { error: `${check} is not a zita check ID.` };
   const dirty = uncommitted(place);
   if (dirty !== null) return { error: dirty };
-  const run = await runBaselineChecks(place, new Set([check]), place.progress);
+  const run = await checkWhole(place, new Set([check]), place.progress);
   if (!run.recorded.has(check)) {
     const why = run.notRecorded.find((off) => off.check === check)?.reason ?? "it is not applied in .zita/checks.json";
     return { error: `${named(check)} was not recorded: ${why}.${place.read.kind === "missing" ? "" : " The baseline is unchanged."}` };
@@ -233,7 +261,7 @@ async function shrink(place: Place): Promise<Result> {
   if (read.kind === "missing") return { error: `There is no ${read.file} to shrink. \`zita baseline\` records one.` };
   if (read.kind === "invalid") return { error: `${read.file} is invalid: ${read.problem}. \`zita baseline\` records it again.` };
   const recorded = read.kind === "valid" ? read.baseline.checks : { ...read.sides[0].checks, ...read.sides[1].checks };
-  const run = await runBaselineChecks(place, new Set(Object.keys(recorded)), place.progress);
+  const run = await checkWhole(place, new Set(Object.keys(recorded)), place.progress);
   const current = new Map(Object.keys(recorded).map((check) => [check, fingerprintOf(check, run.definitions)]));
   const before = read.kind === "valid" ? read.baseline : bothSidesHave(read.sides[0], read.sides[1], current);
   const removed: string[] = [];
@@ -277,7 +305,7 @@ async function add(place: Place, id: string, reason: string): Promise<Result> {
   if (read.kind === "invalid") return { error: `${read.file} is invalid: ${read.problem}. \`zita baseline\` records it again.` };
   if (read.kind === "conflicted") return { error: `${read.file} has merge conflict markers. \`zita baseline --shrink\` settles it first.` };
   const before = read.baseline;
-  const run = await runBaselineChecks(place, ALL_CHECKS, place.progress);
+  const run = await checkWhole(place, ALL_CHECKS, place.progress);
   const matching = [...run.recorded.values()].flat().filter((finding) => findingId(identityOf(finding)) === id);
   const [entry] = entriesOf(matching, undefined);
   const check = matching[0]?.check;

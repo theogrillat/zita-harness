@@ -3,11 +3,12 @@
  * command. It records what is already wrong in `.zita/baseline.json`, only for
  * a person, and `--shrink` only ever removes.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import { takeRunSlot } from "../src/run-slots.ts";
 import { fingerprintOf, readBaseline, type Baseline } from "../src/baseline.ts";
 import { readDefinitions } from "../src/baseline-run.ts";
 import { findingId, flaggedCode, named, subjectKey } from "../src/turn-end/findings.ts";
@@ -200,6 +201,28 @@ describe("zita baseline", () => {
     expect(pushed.code).toBe(1);
     expect(pushed.stderr).toContain(`- BLD-2 · the check itself failed, so it did not run: ${why} [`);
     expect(await gone(Number(readFileSync(pidFile, "utf8").trim()))).toBe(true);
+  });
+
+  test("waits for a free run slot on the host before it checks anything, says so on stderr, and records once the slot frees", async () => {
+    const root = zitaRepo(["DAT-6"], { "src/orders.ts": "export const a = input as Order;\n" });
+    const ownHome = makeDir("zita-home-");
+    write(ownHome, "host.json", JSON.stringify({ runSlots: 1 }));
+    const held = await takeRunSlot(() => undefined, { env: { ZITA_HOME: ownHome } });
+    const child = spawn(process.execPath, [CLI, "baseline"], { cwd: root, env: { ...env, ZITA_HOME: ownHome } });
+    let stderr = "";
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    const ended = new Promise<number | null>((settle) => child.on("close", settle));
+
+    await vi.waitFor(() => expect(stderr).toContain("zita baseline: started waiting for a free run slot on this machine, position 1 in the queue"), { timeout: 10_000, interval: 50 });
+    await new Promise((settle) => setTimeout(settle, 500));
+    // No step but the wait has started.
+    expect(stderr.split("\n").filter((line) => line.includes("started") && !line.includes("waiting"))).toEqual([]);
+    expect(existsSync(join(root, ".zita/baseline.json"))).toBe(false);
+
+    await held.release();
+    expect(await ended).toBe(0);
+    expect(stderr).toMatch(/zita baseline: finished waiting for a free run slot on this machine, position 1 in the queue in [\d.]+ s/);
+    expect(baselineOf(root).checks["DAT-6"]?.entries).toHaveLength(1);
   });
 
   test("with no stack.json, a code scan and the type check are not recorded as clean: each says which setting is missing", () => {

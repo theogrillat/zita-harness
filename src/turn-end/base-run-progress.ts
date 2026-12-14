@@ -4,6 +4,7 @@
  * a status line in pi, or stderr outside it, shows.
  */
 import { describeDuration, describeProgress, type Phase, type ProgressEvent } from "../progress.ts";
+import { describeQueued } from "../run-slots.ts";
 
 /** Why the run on the base commit runs: nothing is kept for that commit, or what is kept was found with other definitions. */
 export type BaseRunWhy = "first" | "changed";
@@ -20,6 +21,8 @@ export type BaseRunEvent =
   | { kind: "step"; event: ProgressEvent }
   /** Another session runs it on the same base commit: this one waits, then reads what it kept. */
   | { kind: "waiting"; commit: string }
+  /** Every run slot on the host is held: the run waits in the queue, at `position` (1: next), before its process starts. Told again when the position changes. */
+  | { kind: "queued"; commit: string; position: number }
   /** The run, or the wait, is over: it ended, failed or threw. */
   | { kind: "ended" };
 
@@ -40,15 +43,21 @@ function describeWaiting(commit: string): string {
   return `waiting for another session's base run of base ${commit.slice(0, SHORT_COMMIT)}`;
 }
 
+/** That the run on `commit` waits for a run slot, at `position` in the host's queue. */
+function describeInQueue(commit: string, position: number): string {
+  return `base run of base ${commit.slice(0, SHORT_COMMIT)} ${describeQueued(position)}`;
+}
+
 /**
  * A run's events as lines, as `zita baseline` prints its own on stderr: what
  * the run checks and why when it begins, or that it waits for another
- * session's run, then each step as it starts and ends, each after `prefix`. Null for an event that prints nothing.
+ * session's run or for a run slot, then each step as it starts and ends, each after `prefix`. Null for an event that prints nothing.
  */
 export function describeBaseRunEvent(prefix: string, event: BaseRunEvent): string | null {
   if (event.kind === "begun") return `${prefix}: ${describeBaseRun(event.commit, event.why)}`;
   if (event.kind === "step") return `${prefix}: ${describeProgress(event.event)}`;
   if (event.kind === "waiting") return `${prefix}: ${describeWaiting(event.commit)}`;
+  if (event.kind === "queued") return `${prefix}: ${describeInQueue(event.commit, event.position)}`;
   return null;
 }
 
@@ -79,12 +88,14 @@ type Followed =
       /** The steps of the phase still running, in the order they started, with when each started. */
       running: { step: string; since: number }[];
     }
-  | { kind: "waiting"; commit: string; since: number };
+  | { kind: "waiting"; commit: string; since: number }
+  | { kind: "queued"; commit: string; position: number; since: number };
 
 /** The line for `followed` at `at`, or null before the run's first phase. */
 function lineOf(followed: Followed, at: number): string | null {
   if (followed.kind === "waiting")
     return `zita: ${describeWaiting(followed.commit)} · ${elapsed(at - followed.since)}`;
+  if (followed.kind === "queued") return `zita: ${describeInQueue(followed.commit, followed.position)} · ${elapsed(at - followed.since)}`;
   if (followed.phase === null) return null;
   const number = followed.phases.indexOf(followed.phase) + 1;
   const head = `zita: ${describeBaseRun(followed.commit, followed.why)} · step ${String(number)}/${String(followed.phases.length)}: `;
@@ -132,6 +143,12 @@ export function baseRunStatus(now: () => number = Date.now): BaseRunStatus {
     }
     if (event.kind === "waiting") {
       followed = { kind: "waiting", commit: event.commit, since: now() };
+      return shown();
+    }
+    if (event.kind === "queued") {
+      // A new place in the same queue: the wait goes on, and so does its time.
+      const since = followed?.kind === "queued" ? followed.since : now();
+      followed = { kind: "queued", commit: event.commit, position: event.position, since };
       return shown();
     }
     if (event.kind === "ended") {

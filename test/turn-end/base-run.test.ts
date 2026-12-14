@@ -11,6 +11,7 @@ import { baseRunFile, baseRunner, baseRunsHome, startedEarly, withBaseTree } fro
 import type { AskedFiles, AtBase } from "../../src/turn-end/ratchet.ts";
 import { baseRunStatus, describeBaseRunEvent, showBaseRun, MAX_STATUS_LENGTH, type BaseRunEvent } from "../../src/turn-end/base-run-progress.ts";
 import { flaggedCode, subjectKey } from "../../src/turn-end/findings.ts";
+import { takeRunSlot } from "../../src/run-slots.ts";
 import { makeDir, write, writeRoles } from "../helpers.ts";
 
 const git = (root: string, ...args: string[]) =>
@@ -262,6 +263,33 @@ describe("what the run on the base commit shows while it runs", () => {
     expect(again.lines).toEqual([]);
   });
 
+  test("waits for a free run slot on the host before its process starts, and says its place in the queue", async () => {
+    vi.stubEnv("ZITA_HOME", makeDir("zita-home-"));
+    try {
+      write(process.env["ZITA_HOME"]!, "host.json", JSON.stringify({ runSlots: 1 }));
+      const place = repo();
+      const held = await takeRunSlot(() => undefined);
+      const queued = shown(place);
+
+      const answered = queued.run(["DAT-6"]);
+      const line = `zita: base run of base ${place.commit.slice(0, 7)} waiting for a free run slot on this machine, position 1 in the queue · 0 s`;
+      await vi.waitFor(() => expect(queued.lines).toEqual([line]));
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      // Still waiting: no copy was made, no step began.
+      expect(queued.lines).toEqual([line]);
+      expect(readdirSync(place.stateDir).filter((name) => name.startsWith("base-tree-"))).toEqual([]);
+
+      await held.release();
+      expect((await answered).get("DAT-6")).toMatchObject({ kind: "ran" });
+      expect(queued.lines[1]).toBe(`zita: first check of base ${place.commit.slice(0, 7)}, may take minutes · step 1/2: the copy of the base commit · 0 s`);
+      expect(queued.lines.at(-1)).toBeNull();
+      // The run gave its slot back.
+      await (await takeRunSlot(() => undefined)).release();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   test("says when the checks' definitions changed since the base commit was checked", async () => {
     const place = repo();
     await shown(place, "f1").run(["DAT-6"]);
@@ -300,6 +328,9 @@ describe("what the run on the base commit shows while it runs", () => {
     expect(describeBaseRunEvent("zita check", { kind: "begun", commit: "abcdef0123", why: "changed", phases: [] })).toBe("zita check: checks changed, rechecking base abcdef0, may take minutes");
     expect(describeBaseRunEvent("zita check", { kind: "step", event: { kind: "running", step: "the rules", ms: 125_000 } })).toBe("zita check: still running the rules, 2 min");
     expect(describeBaseRunEvent("zita check", { kind: "waiting", commit: "abcdef0123" })).toBe("zita check: waiting for another session's base run of base abcdef0");
+    expect(describeBaseRunEvent("zita check", { kind: "queued", commit: "abcdef0123", position: 2 })).toBe(
+      "zita check: base run of base abcdef0 waiting for a free run slot on this machine, position 2 in the queue",
+    );
     expect(describeBaseRunEvent("zita check", { kind: "phase", phase: "the rules" })).toBeNull();
     expect(describeBaseRunEvent("zita check", { kind: "ended" })).toBeNull();
   });

@@ -202,9 +202,12 @@ async function lookUpRuff(config: unknown, root: string, env: NodeJS.ProcessEnv)
  * lint, and a bad entry is refused with its reason. When an entry names ruff,
  * ruff is the file's `ruff.command`, a path from `root` (the repo's folder
  * holding `.zita/`, by default the folder holding `zitaDir`) or a program on
- * `env`'s `PATH`.
+ * `env`'s `PATH`. With `askRuff: false`, ruff is not started: its entries
+ * are read as written, unchecked by ruff, and the set says ruff is not needed.
+ * That is only for listing which checks a run would hold, before it may start
+ * a tool (`run-slots.ts`).
  */
-export async function loadLint(zitaDir: string, where: { root?: string; env?: NodeJS.ProcessEnv } = {}): Promise<LintSet> {
+export async function loadLint(zitaDir: string, where: { root?: string; env?: NodeJS.ProcessEnv; askRuff?: boolean } = {}): Promise<LintSet> {
   const file = join(zitaDir, LINT_FILE);
   const empty = (problem: string): LintSet => ({ file, problem, rules: [], refused: [], ruff: { kind: "not needed" }, python: null });
   let text: string;
@@ -225,7 +228,7 @@ export async function loadLint(zitaDir: string, where: { root?: string; env?: No
   const entries = Object.entries(parsed.data.rules).map(([name, raw]) => ({ name, entry: EntrySchema.safeParse(raw) }));
   const root = where.root ?? dirname(zitaDir);
   const namesRuff = entries.some(({ entry }) => entry.success && entry.data.linter === "ruff");
-  const { lookup, catalog } = namesRuff
+  const { lookup, catalog } = namesRuff && where.askRuff !== false
     ? await lookUpRuff(parsed.data.ruff, root, where.env ?? process.env)
     : { lookup: { kind: "not needed" } as const, catalog: null };
   const python = namesRuff ? projectsIn(await readStack(zitaDir, await readRoleMap(zitaDir)), "python") : null;
