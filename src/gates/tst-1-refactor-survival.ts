@@ -5,7 +5,7 @@ import { named, type Found, type TurnEndCheck } from "../turn-end/findings.ts";
 import type { Layout } from "../turn-end/layout.ts";
 import type { Repo } from "../turn-end/repo.ts";
 import type { Toolbox } from "../turn-end/toolbox.ts";
-import { noRunner, oneAtATime, PUSH, runVitestIn } from "./common.ts";
+import { noRunner, oneAtATime, runVitestIn, TURN_END_AND_PUSH } from "./common.ts";
 import { type ScratchTree, withScratchTree } from "./scratch-tree.ts";
 
 const SUFFIX = "Renamed";
@@ -71,11 +71,13 @@ function refactor(tree: ScratchTree, repo: Repo, layout: Layout, tools: Toolbox,
  * TST-1: a refactor that changes no behaviour breaks no test. On a copy, this
  * renames the hidden names of the changed code and reruns its tests. A test
  * that passed before and fails after depends on how the code is written.
+ * It runs at turn end and push, and only when the change touches judged
+ * production code: a change to tests or to unjudged files alone runs nothing.
  */
 export const refactorSurvivalCheck: TurnEndCheck = {
   id: "TST-1",
   roles: [],
-  stages: PUSH,
+  stages: TURN_END_AND_PUSH,
   unavailable: noRunner,
   async run(repo, layout, tools) {
     const targets = changedCode(repo).filter((path) => isJudged(layout, path) && !layout.plays(path, "test"));

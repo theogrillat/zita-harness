@@ -77,7 +77,7 @@ describe("the evidence for each check ID", () => {
     expect(describeEvidence(evidenceOf(where, "FEA-2"))).toBe("turn-end check (can run)");
     expect(describeEvidence(evidenceOf(where, "TST-9"))).toBe("turn-end check (off: role not mapped (needs domain, test))");
     expect(describeEvidence(evidenceOf(where, "PRD-13"))).toBe(
-      "commit check (off: cannot run here: gitleaks is not installed), rule prd-13-no-secrets-in-logs [TypeScript] (can run)",
+      "turn-end check (off: cannot run here: gitleaks is not installed), rule prd-13-no-secrets-in-logs [TypeScript] (can run)",
     );
     expect(describeEvidence(evidenceOf(where, "ARC-16"))).toContain("rule arc-16-pure-domain-imports [TypeScript] (off: role not mapped (needs one of domain))");
     expect(describeEvidence(evidenceOf(where, "ARC-16"))).toMatch(/; zita has no check of its own for it$/);

@@ -844,15 +844,15 @@ describe("checks when a turn ends", () => {
     // The code scans run after the git and tool checks, then the judged checks, and the type check last.
     const parsed = [...CODE_SCANS, ...JUDGED_CHECKS].map((check) => check.id);
     expect(run!.ran!.slice(-parsed.length - 1, -1)).toEqual(parsed);
-    // pigen's empty files install no vitest; the secrets scan runs at commit only.
-    expect(run!.unavailable!.map((off) => off.check)).toEqual(["BLD-2", "TST-8", "TST-19", "PRD-17"]);
+    // pigen's empty files install no vitest, which the tests and TST-1 need; the secrets scan runs where this machine has gitleaks.
+    expect(run!.unavailable!.map((off) => off.check).filter((check) => check !== "PRD-13")).toEqual(["BLD-2", "TST-8", "TST-19", "PRD-17", "TST-1"]);
     // BLD-1 is the type check, run again at the gate: the stack names each project's config.
     expect(run!.ran!.at(-1)).toBe("BLD-1");
-    // The secrets scan runs at commit only, and the gates at push only.
+    // The secrets scan, TST-1 and the history gates run at turn end; the other gates at push only.
     expect([...run!.ran!, ...run!.unavailable!.map((off) => off.check)].toSorted()).toEqual(
       [...checksOf("turn-end").map((check) => check.id), ...parsed, "BLD-1"].toSorted(),
     );
-    expect(run!.ran).not.toContain("PRD-13");
+    expect(run!.ran).toEqual(expect.arrayContaining(["FEA-5", "DES-15", "DES-22", "DES-23"]));
     expect(run!.ran).not.toContain("FEA-4");
     expect(result?.continue).toBe(true);
     expect(result!.entries[0]!.content).toContain("apps/server/src/common/utils.ts DES-20 · a file with this name collects unrelated functions");

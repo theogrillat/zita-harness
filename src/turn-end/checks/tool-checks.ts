@@ -1,6 +1,6 @@
 import type { TurnEndCheck } from "../findings.ts";
 import { featureWallsCheck, layerWallsCheck, platformWallsCheck, sharedTooEarlyCheck } from "./graph.ts";
-import { stagedSecretsCheck } from "./prd-13-staged-secrets.ts";
+import { secretsCheck } from "./prd-13-secrets.ts";
 import { securityCheck } from "./prd-17-security.ts";
 import { deadCodeCheck } from "./sim-1-dead-code.ts";
 import { copyPasteCheck } from "./sim-5-copy-paste.ts";
@@ -17,6 +17,6 @@ export const TOOL_CHECKS: readonly TurnEndCheck[] = [
   layerWallsCheck,
   sharedTooEarlyCheck,
   copyPasteCheck,
-  stagedSecretsCheck,
+  secretsCheck,
   securityCheck,
 ];

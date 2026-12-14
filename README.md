@@ -92,8 +92,8 @@ The agent cannot read or write `.zita/`. Otherwise it would write code to pass t
 | When | What runs |
 |---|---|
 | After each edit | Model reviewers, rules, lint, the type check (TypeScript only). |
-| When the agent stops | Git and tool checks, code scans, judged checks, then rules, lint and types again. |
-| At commit | The checks that need no tests, plus the secrets scan. |
+| When the agent stops | Git and tool checks, the secrets scan on the changed files, history checks, the refactor-survival test (`TST-1`), code scans, judged checks, then rules, lint and types again. |
+| At commit | The checks that need no tests, plus the secrets scan on what is staged. |
 | At push | Everything else: tests, mutation tests, history checks. |
 
 Install the git hooks to check commits and pushes made outside pi:

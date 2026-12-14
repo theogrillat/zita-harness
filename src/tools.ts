@@ -128,7 +128,7 @@ export interface MachineTool {
 
 export const GITLEAKS: MachineTool = {
   name: "gitleaks",
-  why: "scans staged changes for secrets (PRD-13)",
+  why: "scans changed and staged files for secrets (PRD-13)",
   install: () => "brew install gitleaks (or https://github.com/gitleaks/gitleaks#installing)",
   locate: (env) => which("gitleaks", env),
 };
