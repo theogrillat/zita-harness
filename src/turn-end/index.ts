@@ -7,7 +7,9 @@
  * finding, or a non-blocking one the agent has not decided in this session,
  * sends the agent back once, with every finding of the run it has not decided
  * yet, through the reviewers' decision step: a blocking one is fixed or
- * disputed, a non-blocking one accepted or rejected. When it stops again
+ * disputed, a non-blocking one accepted or rejected. The change's size and
+ * the history checks ride along: on their own they never send the agent back,
+ * they are only put to it beside a finding that does. When it stops again
  * having changed nothing, and nothing that sends it back is new, the turn ends
  * and the findings go to the developer.
  *
@@ -90,11 +92,13 @@ function toDecision(change: string, finding: CheckFinding): OutsideFinding {
 }
 
 /**
- * The checks whose findings never send the agent back on their own: the
- * change's size is found on every change, so it is put to the agent only
- * beside a finding that sends it back.
+ * The non-blocking checks whose findings never send the agent back on their
+ * own, and are put to it only beside a finding that does: the change's size,
+ * found on every change, and the history checks, design hints read from git
+ * history that are not worth a round with the agent each. A repo that marks
+ * one blocking still blocks on it.
  */
-const RIDES_ALONG: ReadonlySet<string> = new Set(["CTX-1"]);
+const RIDES_ALONG: ReadonlySet<string> = new Set(["CTX-1", "FEA-5", "DES-15", "DES-22", "DES-23"]);
 
 /** The findings held from the agent by their dispute, as the developer is shown them: the open ones wait for a person, the waived ones are notes. */
 function describeHeld(held: readonly CheckFinding[]): string {
