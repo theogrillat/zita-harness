@@ -26,7 +26,6 @@ export const CHECKS: readonly CheckDefinition[] = [
   check("FEA-1", "Nothing reaches into a feature", "feature-slices", "Code outside a feature reaches it only through the registries, never through its internals."),
   check("FEA-2", "Changes stay in the feature", "feature-slices", "A change to a feature stays mostly inside that feature's folders."),
   check("FEA-3", "Features rarely touch core", "feature-slices", "Work on a feature seldom needs changes to core or platform code."),
-  check("FEA-4", "Delete it, build stays green", "feature-slices", "Removing a feature and its registry entries leaves the build and every other test passing."),
   check("FEA-5", "Hidden coupling", "feature-slices", "Files that keep changing together depend on each other openly, so the link can be seen."),
   check("FEA-6", "Platform never imports up", "feature-slices", "Platform and shared code never depend on a feature or an app."),
   check("FEA-7", "Shared too early", "feature-slices", "A shared module has more than one consumer; code used by one feature stays in it."),
@@ -69,7 +68,6 @@ export const CHECKS: readonly CheckDefinition[] = [
   check("DAT-15", "Clean up after yourself", "choose-the-right-state", "Every listener, timer or subscription stops when its owner ends."),
 
   // Code design
-  check("DES-1", "Lots of work, small interface", "deep-modules", "A shared module does a lot behind a small interface, and its tests prove the work."),
   check("DES-2", "Interface cost", "deep-modules", "A shared module's exports, parameters and flags do not grow without a reason."),
   check("DES-3", "Methods that only pass along", "deep-modules", "A method does more than forward the call to another object."),
   check("DES-4", "Values passed straight through", "deep-modules", "A value is not handed down through layers that never use it."),
@@ -117,7 +115,6 @@ export const CHECKS: readonly CheckDefinition[] = [
   check("TST-4", "Don't check calls on stubs", "testing", "Tests assert on results, not on whether a stub was called."),
   check("TST-5", "No test-only code paths", "testing", "Production code has no branch that exists only for tests."),
   check("TST-6", "Don't weaken the suite", "testing", "Tests are not skipped, focused, deleted or loosened to make a change pass."),
-  check("TST-7", "Would a bug make it fail?", "testing", "A bug planted in new code makes a test fail."),
   check("TST-8", "New lines are covered", "testing", "Every line a change adds is run by a test."),
   check("TST-9", "Core rules have unit tests", "functional-core", "Every domain rule has a unit test next to it."),
   check("TST-10", "Every feature has a front-door test", "testing", "Each feature is tested through its entry point."),
@@ -128,9 +125,7 @@ export const CHECKS: readonly CheckDefinition[] = [
   check("TST-16", "One action per test", "testing", "A test performs one action and holds no logic of its own."),
   check("TST-17", "No snapshots or style checks", "testing", "Tests assert behaviour, not snapshots or styling."),
   check("TST-18", "Names say the behaviour", "testing", "A test's name says the behaviour it proves."),
-  check("TST-19", "Fast feedback", "testing", "The tests a change affects run quickly."),
   check("TST-20", "Tests don't share state", "testing", "Tests pass in any order."),
-  check("TST-21", "No flaky tests", "testing", "A test gives the same result on every run."),
 
   // Production
   check("PRD-1", "Every call has a timeout", "outside-services", "Every call to an outside service has a time limit."),

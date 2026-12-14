@@ -1,6 +1,6 @@
 /**
  * The disputes file: its states, how a person or the judge settles one, and
- * whether a finding with a dispute blocks at each stage.
+ * whether a finding with a dispute blocks.
  */
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import { describe, expect, test } from "vitest";
 import { DISPUTES_FILE, disputeId, putToAgent, readDisputes, recordDispute, settleDispute, withDisputes } from "../../src/turn-end/disputes.ts";
 import { flaggedCode, measured, named, subjectKey, type CheckFinding } from "../../src/turn-end/findings.ts";
 import { FINDINGS_LOG } from "../../src/turn-end/log.ts";
-import type { CheckRun, Stage } from "../../src/turn-end/run.ts";
+import type { CheckRun } from "../../src/turn-end/run.ts";
 import { makeDir, PROVENANCE } from "../helpers.ts";
 
 const cast = { source: "rule", check: "DAT-6", file: "src/user.ts", subjectHash: subjectKey(flaggedCode("input as User")), text: "input as User" } as const;
@@ -21,7 +21,7 @@ async function disputed(): Promise<string> {
   return dir;
 }
 
-const blocksAt = async (dir: string, stage: Stage) => (await withDisputes(dir, runOf([finding]), stage)).findings[0]!.blocking;
+const blocks = async (dir: string) => (await withDisputes(dir, runOf([finding]))).findings[0]!.blocking;
 
 describe("the disputes file", () => {
   test("a line written before disputes had a state reads as open", async () => {
@@ -54,7 +54,7 @@ describe("the disputes file", () => {
     mkdirSync(dir, { recursive: true });
     const { subjectHash: _hash, ...old } = cast;
     appendFileSync(join(dir, DISPUTES_FILE), `${JSON.stringify({ time: "2026-01-05T10:00:00.000Z", ...old, title: "t", reason: "old", state: "open" })}\n`);
-    expect((await withDisputes(dir, runOf([{ ...finding, line: 40 }]), "commit")).findings[0]!.dispute).toMatchObject({ state: "open", reason: "old" });
+    expect((await withDisputes(dir, runOf([{ ...finding, line: 40 }]))).findings[0]!.dispute).toMatchObject({ state: "open", reason: "old" });
   });
 });
 
@@ -62,18 +62,18 @@ describe("a finding's identity", () => {
   test("a finding moved down by inserted lines, or reindented, keeps its dispute", async () => {
     const dir = await disputed();
     const moved = { ...finding, line: 12, subject: flaggedCode("input  as\tUser") };
-    expect((await withDisputes(dir, runOf([moved]), "commit")).findings[0]!.dispute).toMatchObject({ state: "open" });
+    expect((await withDisputes(dir, runOf([moved]))).findings[0]!.dispute).toMatchObject({ state: "open" });
   });
 
   test("a finding on other code, or in another file, is another problem", async () => {
     const dir = await disputed();
-    const other = await withDisputes(dir, runOf([{ ...finding, subject: flaggedCode("input as Admin") }, { ...finding, file: "src/admin.ts" }]), "commit");
+    const other = await withDisputes(dir, runOf([{ ...finding, subject: flaggedCode("input as Admin") }, { ...finding, file: "src/admin.ts" }]));
     expect(other.findings.map((found) => found.dispute)).toEqual([undefined, undefined]);
   });
 
   test("a rule and lint flagging the same code under the same check are one problem", async () => {
     const dir = await disputed();
-    expect((await withDisputes(dir, runOf([{ ...finding, source: "lint" }]), "commit")).findings[0]!.dispute).toBeDefined();
+    expect((await withDisputes(dir, runOf([{ ...finding, source: "lint" }]))).findings[0]!.dispute).toBeDefined();
   });
 
   test("the kinds of subject never share a key", () => {
@@ -82,27 +82,23 @@ describe("a finding's identity", () => {
 });
 
 describe("a finding with a dispute", () => {
-  test("open: a note at turn end and commit, it stops the push", async () => {
+  test("open: a note, it never blocks, though its finding does", async () => {
     const dir = await disputed();
-    expect([await blocksAt(dir, "turn-end"), await blocksAt(dir, "commit"), await blocksAt(dir, "push")]).toEqual([false, false, true]);
+    expect(await blocks(dir)).toBe(false);
+    expect((await withDisputes(dir, runOf([{ ...finding, blocking: false }]))).findings[0]!.blocking).toBe(false);
   });
 
-  test("an open dispute of a finding that does not block stays a note at push", async () => {
-    const dir = await disputed();
-    expect((await withDisputes(dir, runOf([{ ...finding, blocking: false }]), "push")).findings[0]!.blocking).toBe(false);
-  });
-
-  test("upheld blocks everywhere; waived nowhere; a person can reverse the judge, and each settlement is logged", async () => {
+  test("upheld blocks, even a finding that would not; waived never; a person can reverse the judge, and each settlement is logged", async () => {
     const dir = await disputed();
     const id = disputeId(cast);
     expect(await settleDispute(dir, id, { verdict: "waived", by: "judge", reason: "it is parsed" }, PROVENANCE)).toMatchObject({ settled: { state: "waived", settledBy: "judge" } });
-    expect([await blocksAt(dir, "turn-end"), await blocksAt(dir, "commit"), await blocksAt(dir, "push")]).toEqual([false, false, false]);
+    expect(await blocks(dir)).toBe(false);
 
     expect(await settleDispute(dir, id, { verdict: "upheld", by: "person", reason: "parse at the edge" }, PROVENANCE)).toMatchObject({
       settled: { state: "upheld", settledBy: "person", settledReason: "parse at the edge", reason: "parsed by the caller" },
     });
-    expect([await blocksAt(dir, "turn-end"), await blocksAt(dir, "commit"), await blocksAt(dir, "push")]).toEqual([true, true, true]);
-    expect((await withDisputes(dir, runOf([{ ...finding, blocking: false }]), "commit")).findings[0]!.blocking).toBe(true);
+    expect(await blocks(dir)).toBe(true);
+    expect((await withDisputes(dir, runOf([{ ...finding, blocking: false }]))).findings[0]!.blocking).toBe(true);
 
     const log = readFileSync(join(dir, FINDINGS_LOG), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(log).toEqual([
@@ -130,7 +126,7 @@ describe("a finding with a dispute", () => {
     const dir = await disputed();
     await settleDispute(dir, disputeId(cast), { verdict: "upheld", by: "person", reason: "fix it" }, PROVENANCE);
     // DAT-6 is in a zone that is off: it did not run, so its dispute shows nowhere and is kept for when it runs again.
-    const run = await withDisputes(dir, { ran: ["SIM-1"], roleNotMapped: [], unavailable: [], findings: [] }, "push");
+    const run = await withDisputes(dir, { ran: ["SIM-1"], roleNotMapped: [], unavailable: [], findings: [] });
     expect(run.findings).toEqual([]);
     expect(await readDisputes(dir)).toHaveLength(1);
   });

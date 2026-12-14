@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { zitaHome } from "./home.ts";
 import { heldAlive, thisProcess, tryLock, type KnownOwners } from "./turn-end/base-run-lock.ts";
-import type { ProcessIdentity } from "./zone-records.ts";
+import type { ProcessIdentity } from "./process-identity.ts";
 
 /** The host's settings file, in zita's folder on the machine. */
 const HOST_FILE = "host.json";

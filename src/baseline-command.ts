@@ -300,7 +300,7 @@ async function shrink(place: Place): Promise<Result> {
 async function add(place: Place, id: string, reason: string): Promise<Result> {
   const { read } = place;
   if (isCheckId(id.toUpperCase()))
-    return { error: `--add takes one finding's ID, not a check ID: the ID in brackets after a finding, at turn end and in \`zita check\`. \`zita baseline --check ${id.toUpperCase()}\` records a whole check again.` };
+    return { error: `--add takes one finding's ID, not a check ID: the ID in brackets after a finding at turn end. \`zita baseline --check ${id.toUpperCase()}\` records a whole check again.` };
   if (read.kind === "missing") return { error: `There is no ${read.file} yet. \`zita baseline\` records one first.` };
   if (read.kind === "invalid") return { error: `${read.file} is invalid: ${read.problem}. \`zita baseline\` records it again.` };
   if (read.kind === "conflicted") return { error: `${read.file} has merge conflict markers. \`zita baseline --shrink\` settles it first.` };
@@ -310,7 +310,7 @@ async function add(place: Place, id: string, reason: string): Promise<Result> {
   const [entry] = entriesOf(matching, undefined);
   const check = matching[0]?.check;
   if (entry === undefined || check === undefined)
-    return { error: `No finding today has the ID ${id}. A finding's ID shows in brackets after it, at turn end and in \`zita check\`.` };
+    return { error: `No finding today has the ID ${id}. A finding's ID shows in brackets after it at turn end.` };
   const section = before.checks[check];
   if (section === undefined)
     return { error: `${named(check)} has no baseline yet: \`zita baseline --check ${check}\` records it, with every finding it has today.` };

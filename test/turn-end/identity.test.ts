@@ -13,7 +13,6 @@ import { passThroughValuesScan } from "../../src/code-scans/scans/des-4-pass-thr
 import { tooComplexToTestScan } from "../../src/code-scans/scans/tst-11-too-complex-to-test.ts";
 import { smallTestsScan } from "../../src/code-scans/scans/tst-13-small-tests.ts";
 import { outputsNotCallsScan } from "../../src/code-scans/scans/tst-14-outputs-not-calls.ts";
-import { depths } from "../../src/gates/mutation.ts";
 import { reuseWhatExistsCheck } from "../../src/judged/checks/sim-6-reuse-what-exists.ts";
 import { loadRules } from "../../src/rules.ts";
 import { emptyStack } from "../../src/stack.ts";
@@ -204,13 +203,6 @@ describe("tool checks and gates", () => {
       );
     expect(failed("clock stops", "expected 1 at line 9")).toEqual(failed("clock stops", "expected 1 at line 12"));
     expect(failed("clock stops", "x")).not.toEqual(failed("clock ticks", "x"));
-  });
-
-  test("DES-1 measures a module: its depth", () => {
-    const FILE = "apps/server/src/common/limits.ts";
-    const report = (statuses: string[]) => ({ files: { [FILE]: { mutants: statuses.map((status, index) => ({ mutatorName: "x", status, location: { start: { line: index + 1, column: 1 } } })) } } });
-    expect(identities("DES-1", depths(report(["Killed", "Survived"]), new Map([[FILE, 1]])))).toEqual(identities("DES-1", depths(report(["Survived", "Killed"]), new Map([[FILE, 1]]))));
-    expect(identities("DES-1", depths(report(["Killed", "Killed"]), new Map([[FILE, 1]])))).not.toEqual(identities("DES-1", depths(report(["Killed"]), new Map([[FILE, 1]]))));
   });
 
   test("FEA-1 names the import: from and to", () => {

@@ -3,11 +3,11 @@
  * were new: the working tree against the empty tree, whatever the zones.
  *
  * Left out, as ADR decision 19 and TECH-174 say: the reviewers and the judged
- * checks (they judge only what a change touched), the push gates (they test
- * the change), the checks that only look at the change itself (they have no
- * old code), and the secrets scan (it reads only the change: what is staged,
- * or the changed files). A rule or lint rule mapped to one of those IDs still
- * reads whole files, so its findings are recorded.
+ * checks (they judge only what a change touched), the gates (they test the
+ * change), the checks that only look at the change itself (they have no old
+ * code), and the secrets scan (it reads only the changed files). A rule or
+ * lint rule mapped to one of those IDs still reads whole files, so its
+ * findings are recorded.
  */
 import { codeCheckIds, codeCheckPhases, loadCodeChecks, runCodeChecks, typesNotRun, type CodeChecks } from "./turn-end/code-checks.ts";
 import { TYPE_CHECK } from "./type-check.ts";
@@ -31,10 +31,10 @@ import { fingerprintOf, readBaseline, staleChecks, type Definitions } from "./ba
 import { PHASES, SILENT, type Phase, type Progress } from "./progress.ts";
 
 /**
- * zita's checks that only look at the change, or only at what is staged or changed:
+ * zita's checks that only look at the change, or only at the changed files:
  * run on a whole repo they find nothing that was already there.
  */
-export const CHANGE_ONLY: ReadonlySet<string> = new Set(["CTX-1", "FEA-2", "FEA-3", "FEA-9", "FEA-10", "PRD-18", "TST-6", "TST-19", "PRD-13"]);
+export const CHANGE_ONLY: ReadonlySet<string> = new Set(["CTX-1", "FEA-2", "FEA-3", "FEA-9", "FEA-10", "PRD-18", "TST-6", "PRD-13"]);
 
 /** zita's single-run checks a baseline records: the git checks and the tool checks, but the change-only ones. */
 const RECORDED_CHECKS = [...GIT_CHECKS, ...TOOL_CHECKS].filter((check) => !CHANGE_ONLY.has(check.id));
@@ -143,16 +143,16 @@ export async function runBaselineChecks(
   const recordable = new Set(recordableIds(applied, code));
   const notRecorded: NotRecorded[] = [...applied]
     .filter((id) => !recordable.has(id))
-    .map((check) => ({ check, reason: "a baseline leaves it out: reviewers, judged checks, push gates and checks of the change alone have no old code to record" }));
+    .map((check) => ({ check, reason: "a baseline leaves it out: reviewers, judged checks, gates and checks of the change alone have no old code to record" }));
   const recorded = new Map<string, CheckFinding[]>();
   if (applied.size === 0) return { definitions, recorded, notRecorded };
 
   const repo = withoutUnread(gitRepo(gitRoot, roles.base, emptyTree(gitRoot)), roles);
-  // As at push: there, every project that runs its tests runs them, the full suite where it names no related tests.
+  // As at turn end: each project that names its related tests runs them, here for every file of the repo.
   const stack = await readStack(zitaDir, roles);
   // The stack says which projects the checks that parse the code read, and in which language.
   const read = withStack(settings, stack, roles);
-  const where = { base: roles.base, gitRoot, roles, applied, stack, stage: "push" as const, stateDir, settings: read, thresholds, progress, testFiles };
+  const where = { base: roles.base, gitRoot, roles, applied, stack, stateDir, settings: read, thresholds, progress, testFiles };
   if (phases.includes(PHASES.checks)) progress.phase?.(PHASES.checks);
   const tools = await withToolbox(where, (toolbox) => runChecks(repo, toolbox, RECORDED_CHECKS));
   const runScans = () => runCodeScans(repo, roles, applied, read, failedFinding, undefined, thresholds);

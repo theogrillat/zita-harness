@@ -228,8 +228,8 @@ async function copyMade(gitRoot: string, root: string, inside: string, unread: r
  * Runs `use` on a copy of `commit`: a git repo of its own in zita's folder
  * for the checkout, holding that commit's files, the `.zita/` of the working
  * tree in place of the commit's, and links to the folders that `.zita/` says
- * packages are installed in (`projects.<p>.installed`), as the push gates'
- * copy has them, and the made files of the working tree no commit holds
+ * packages are installed in (`projects.<p>.installed`), as the gates' copy
+ * has them, and the made files of the working tree no commit holds
  * (`copyMade`). It reads the objects of the repo at `gitRoot` and writes nothing
  * there. The copy is removed after, whatever `use` did.
  */
@@ -332,35 +332,6 @@ async function inChild(request: CopyRequest, tell: (event: BaseRunEvent) => void
   const result = await askChild<CopyRequest, BaseRunEvent, CopyAnswer[]>(childUrl(), request, tell);
   if (result.kind === "answered") return result.answer;
   throw new Error(result.kind === "failed" ? result.reason : "the run was stopped");
-}
-
-/** A run on the base commit started before it is asked: `finish` waits for it, asked or not. */
-export interface EarlyBaseRun {
-  runner: BaseRunner;
-  finish(): Promise<void>;
-}
-
-/**
- * Starts `runner` on `checks` now, before the sorter asks: the run on the
- * base commit then runs beside the change's checks. Each later ask is
- * answered from that run; a check it did not cover runs after it, as before.
- */
-export function startedEarly(runner: BaseRunner, checks: readonly string[]): EarlyBaseRun {
-  const early = runner(checks).catch((): ReadonlyMap<string, AtBase> => new Map());
-  return {
-    runner: async (asked, files) => {
-      const answered = await early;
-      const rest = asked.filter((check) => !answered.has(check));
-      const more = rest.length === 0 ? new Map<string, AtBase>() : await runner(rest, files);
-      return new Map(asked.flatMap((check) => {
-        const answer = answered.get(check) ?? more.get(check);
-        return answer === undefined ? [] : [[check, answer] as const];
-      }));
-    },
-    finish: async () => {
-      await early;
-    },
-  };
 }
 
 /**

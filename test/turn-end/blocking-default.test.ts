@@ -2,9 +2,8 @@
  * Engine seam: what blocks at a gate. No check blocks unless the repo marks
  * its ID blocking in `.zita/checks.json`: then its findings are fixed or
  * disputed, never rejected. One change gives a finding from each kind of
- * check that runs at commit: a turn-end check, a code scan, a rule, a lint
- * rule and the type check. The push gates go through the same engine; their
- * command seam is in `push-gates-command.test.ts`.
+ * check that runs at turn end: a turn-end check, a code scan, a rule, a lint
+ * rule and the type check.
  */
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -62,7 +61,7 @@ function changedRepo(blocking?: boolean): string {
 }
 
 async function findings(root: string): Promise<CheckFinding[]> {
-  const checked = await checkChange(root, join(root, ".zita"), "commit", { stateDir: makeDir("zita-state-") });
+  const checked = await checkChange(root, join(root, ".zita"), "turn-end", { stateDir: makeDir("zita-state-") });
   return checked!.run.findings;
 }
 
@@ -119,7 +118,7 @@ describe("what blocks at a gate", () => {
   test("a finding whose dispute was upheld blocks with no override, and can only be accepted", async () => {
     const root = changedRepo();
     const stateDir = makeDir("zita-state-");
-    const check = async () => (await checkChange(root, join(root, ".zita"), "commit", { stateDir }))!.run.findings;
+    const check = async () => (await checkChange(root, join(root, ".zita"), "turn-end", { stateDir }))!.run.findings;
     for (const [, finding] of byKind(await check())) {
       await recordDispute(stateDir, { ...keyOf(finding), title: finding.check, reason: "the check is wrong here" });
       const settled = await settleDispute(stateDir, disputeId(identityOf(finding)), { verdict: "upheld", by: "person", reason: "it is right" }, PROVENANCE);

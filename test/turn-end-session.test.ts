@@ -13,7 +13,7 @@ import { FINDINGS_LOG } from "../src/turn-end/log.ts";
 import { CODE_SCANS } from "../src/code-scans/run.ts";
 import { JUDGED_CHECKS } from "../src/judged/run.ts";
 import { checkChange } from "../src/turn-end/check-change.ts";
-import { checksOf, GIT_CHECKS } from "../src/turn-end/run.ts";
+import { GIT_CHECKS, TURN_END_CHECKS } from "../src/turn-end/run.ts";
 import { takeRunSlot } from "../src/run-slots.ts";
 import { allApplied, makeDir, makeRepo, NO_LOCKFILES_STACK, noModel, write, writeAllApplied, writeRoles, writeTypeScript, writeVitestTests } from "./helpers.ts";
 
@@ -335,21 +335,6 @@ describe("the judged checks at turn end", () => {
     expect((await pi.stop())?.continue).toBe(true);
     expect(judge.questions()).toHaveLength(2);
   });
-
-  test("the judged checks run at turn end only: a commit or a push asks nothing", async () => {
-    const root = repoForJudge();
-    const judge = fakeJudge(makeDir("judge-"));
-    judge.answer({ violation: true, reason: "Same job." });
-    write(root, "src/clock.ts", NEW_FUNCTION);
-    const court = { judge: { ask: () => Promise.reject(new Error("asked")) }, judgements: { get: () => null, set: () => undefined } };
-
-    for (const stage of ["commit", "push"] as const) {
-      expect(await checkChange(root, join(root, ".zita"), stage, { stateDir: makeDir("state-"), court })).toBeNull();
-    }
-    const atTurnEnd = await checkChange(root, join(root, ".zita"), "turn-end", { stateDir: makeDir("state-"), court });
-    expect(atTurnEnd?.run.ran).toEqual(["SIM-6"]);
-    expect(atTurnEnd?.run.unjudged).toEqual([{ check: "SIM-6", candidates: 1, reason: "the judge could not answer: asked" }]);
-  });
 });
 
 const CAST_RULE = `id: no-blind-casts
@@ -385,10 +370,11 @@ describe("the judge settles disputes at turn end", () => {
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { check: string; state: string; settledBy?: string; settledReason?: string });
-  const blockingAt = async (root: string, stage: "commit" | "push") =>
-    (await checkChange(root, join(root, ".zita"), stage, { stateDir: repoHome(root) }))!.run.findings.filter((finding) => finding.blocking);
+  /** The blocking findings of a turn end run outside pi, as the disputes stand now. */
+  const blocking = async (root: string) =>
+    (await checkChange(root, join(root, ".zita"), "turn-end", { stateDir: repoHome(root) }))!.run.findings.filter((finding) => finding.blocking);
 
-  test("a waived rule dispute blocks nowhere: not the turn end, the commit or the push; the verdict shows as a card", async () => {
+  test("a waived rule dispute blocks nowhere; the verdict shows as a card", async () => {
     const root = repoFor(["DAT-6"]);
     const judge = fakeJudge(makeDir("judge-"));
     judge.answer({ wrong: true, reason: "input is parsed by parseUser two lines above; the cast only renames the type." });
@@ -418,9 +404,8 @@ describe("the judge settles disputes at turn end", () => {
     expect(pi.notifications.at(-1)!.message).toContain("zita: waived disputes, notes only (1)");
     expect(pi.notifications.at(-1)!.message).toContain("Waived by the judge on");
 
-    // Neither the commit nor the push is stopped by it.
-    expect(await blockingAt(root, "commit")).toEqual([]);
-    expect(await blockingAt(root, "push")).toEqual([]);
+    // A later turn end does not block on it.
+    expect(await blocking(root)).toEqual([]);
     // The settlement went to the findings log.
     expect(logOf(root).filter((record) => record.type === "settlement")).toEqual([expect.objectContaining({ check: "DAT-6", state: "waived", settledBy: "judge" })]);
   });
@@ -444,10 +429,10 @@ describe("the judge settles disputes at turn end", () => {
     expect(judge.questions()[0]!.args).toEqual(expect.arrayContaining(["--model", "fake/model"]));
     expect(decisionCards(pi).at(-1)).toMatchObject({ decision: "judge-upheld", reason: "input comes straight from the request and nothing parses it." });
     expect(disputesOf(root)).toEqual([expect.objectContaining({ state: "upheld", settledBy: "judge" })]);
-    // It cannot be disputed again, and it blocks the commit.
+    // It cannot be disputed again, and it blocks.
     const id = /^- ([0-9a-f]{16}) /m.exec(content)![1]!;
     expect((await pi.tools[0]!.execute("c", { findingId: id, decision: "dispute", reason: "still parsed" })).details.saved).toBe(false);
-    expect((await blockingAt(root, "commit")).map((finding) => finding.check)).toEqual(["DAT-6"]);
+    expect((await blocking(root)).map((finding) => finding.check)).toEqual(["DAT-6"]);
     // Once: unchanged, the next stop ends the turn, and the judge is not asked again.
     expect(await pi.stop()).toBeUndefined();
     expect(judge.questions()).toHaveLength(1);
@@ -511,9 +496,8 @@ describe("the judge settles disputes at turn end", () => {
     expect(warning!.message).toContain("DAT-6 · No blind casts");
     expect(warning!.message).toContain("model unreachable");
     expect(disputesOf(root)).toEqual([expect.objectContaining({ state: "open" })]);
-    // Open: a note at commit, it stops the push.
-    expect(await blockingAt(root, "commit")).toEqual([]);
-    expect((await blockingAt(root, "push")).map((finding) => finding.check)).toEqual(["DAT-6"]);
+    // Open: a note, it never blocks.
+    expect(await blocking(root)).toEqual([]);
 
     // The judge is back: it is asked on the next stop.
     judge.answer({ wrong: true, reason: "parsed above" });
@@ -857,7 +841,7 @@ describe("checks when a turn ends", () => {
   test("the tests the change affects run with the repo's own vitest, and a new line no test runs is sent back", async () => {
     const root = makeRepo();
     write(root, ".zita/zita.json", '{"version":1}');
-    write(root, ".zita/checks.json", JSON.stringify({ checks: { "BLD-2": { status: "applied" }, "TST-8": { status: "applied", blocking: true }, "TST-19": { status: "applied" } } }));
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "BLD-2": { status: "applied" }, "TST-8": { status: "applied", blocking: true } } }));
     writeRoles(root);
     writeVitestTests(root);
     write(root, ".gitignore", "node_modules\n");
@@ -874,8 +858,7 @@ describe("checks when a turn ends", () => {
     const result = await pi.stop();
     expect(result?.continue).toBe(true);
     expect(result!.entries[0]!.content).toContain("src/clock.ts TST-8 · 1 new statements are not run by any test (lines 6)");
-    expect(result!.entries[0]!.content).toMatch(/TST-19 · 1 tests ran in \d+ ms; slowest: ticks/);
-    expect(runs(root)[0]!.ran).toEqual(["BLD-2", "TST-8", "TST-19"]);
+    expect(runs(root)[0]!.ran).toEqual(["BLD-2", "TST-8"]);
   });
 
   test("ending a turn in pigen runs the git checks, every tool check it can, the code scans and the type check, from zita alone", async () => {
@@ -901,15 +884,14 @@ describe("checks when a turn ends", () => {
     const parsed = [...CODE_SCANS, ...JUDGED_CHECKS].map((check) => check.id);
     expect(run!.ran!.slice(-parsed.length - 1, -1)).toEqual(parsed);
     // pigen's empty files install no vitest, which the tests and TST-1 need; the secrets scan runs where this machine has gitleaks.
-    expect(run!.unavailable!.map((off) => off.check).filter((check) => check !== "PRD-13")).toEqual(["BLD-2", "TST-8", "TST-19", "PRD-17", "TST-1"]);
+    expect(run!.unavailable!.map((off) => off.check).filter((check) => check !== "PRD-13")).toEqual(["BLD-2", "TST-8", "PRD-17", "TST-1"]);
     // BLD-1 is the type check, run again at the gate: the stack names each project's config.
     expect(run!.ran!.at(-1)).toBe("BLD-1");
-    // The secrets scan, TST-1 and the history gates run at turn end; the other gates at push only.
+    // Every single-run check runs at turn end: the secrets scan, TST-1 and the history gates too.
     expect([...run!.ran!, ...run!.unavailable!.map((off) => off.check)].toSorted()).toEqual(
-      [...checksOf("turn-end").map((check) => check.id), ...parsed, "BLD-1"].toSorted(),
+      [...TURN_END_CHECKS.map((check) => check.id), ...parsed, "BLD-1"].toSorted(),
     );
     expect(run!.ran).toEqual(expect.arrayContaining(["FEA-5", "DES-15", "DES-22", "DES-23"]));
-    expect(run!.ran).not.toContain("FEA-4");
     expect(result?.continue).toBe(true);
     expect(result!.entries[0]!.content).toContain("apps/server/src/common/utils.ts DES-20 · a file with this name collects unrelated functions");
   });

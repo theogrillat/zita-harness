@@ -1,8 +1,8 @@
 /**
  * A throwaway copy of the working tree, for the gates that rewrite code or
- * run tools that write: delete a feature, rename private names, plant bugs,
- * rerun the tests. The copy lives in zita's folder for the checkout, never in
- * the repo, and is removed afterwards, so the working tree is never touched.
+ * run tools that write: rename private names, rerun the tests. The copy
+ * lives in zita's folder for the checkout, never in the repo, and is removed
+ * afterwards, so the working tree is never touched.
  *
  * The copy holds the files git does not ignore, and the folders
  * `.zita/stack.json` says packages are installed in

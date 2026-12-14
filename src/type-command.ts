@@ -6,7 +6,7 @@
  * Nothing is guessed. zita does not look for a checker, or for a file that
  * would say a project uses one: a project the stack says is in a language a
  * command checks, with no `types`, has BLD-1 off there, and the reason names
- * the setting. The command runs at the gates (turn end, commit, push) from
+ * the setting. The command runs at turn end from
  * the project's root, with no shell. With `{files}` it gets the changed files
  * of the project in its language; without, it runs as written, on whatever it
  * names. Every error it reports in a file under the base is a finding.
@@ -297,7 +297,7 @@ export function describeTypeCommands(commands: readonly ShownTypeCommand[]): str
     return command.version === null ? `${checker}, version not read (${readerOf(checker).versionArgs.join(" ")} did not print it)` : `${checker} ${command.version}`;
   };
   return [
-    `Checked at turn end, commit and push by the command their types.command names in .zita/${STACK_FILE}, read as their types.checker says:`,
+    `Checked at turn end by the command their types.command names in .zita/${STACK_FILE}, read as their types.checker says:`,
     ...commands.map((command) => `- ${command.project.name}: ${command.kind === "ready" ? `${version(command)}; ` : ""}${describeTypeCommand(command)}`),
   ];
 }

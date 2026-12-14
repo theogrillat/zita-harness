@@ -1,19 +1,20 @@
 /**
  * The repo's tests, run with its own test commands (`.zita/stack.json`):
- * BLD-2 (they pass), TST-8 (the lines the change adds are run by a test) and
- * TST-19 (how long they took). One run of the stage's commands serves the
- * three, and is TST-21's first run at push; it is shuffled when TST-20 is applied, and measures coverage when
- * TST-8 is. The results are read from JUnit XML and the coverage from LCOV.
+ * BLD-2 (they pass) and TST-8 (the lines the change adds are run by a test).
+ * One run of the commands serves both; it is shuffled when TST-20 is applied,
+ * and measures coverage when TST-8 is. The results are read from JUnit XML
+ * and the coverage from LCOV.
  *
  * A project with `related` runs the tests its changed files affect, at turn
- * end and push; one without runs its full suite, at push only.
+ * end. zita runs no project's full suite: CI does. A project without
+ * `related` runs no test here, and the checks say so.
  */
-import { measured as measure, named, type Found, type Off, type StagesHere, type TurnEndCheck } from "../findings.ts";
+import { measured as measure, named, type Found, type Off, type TurnEndCheck } from "../findings.ts";
 import { layoutOf, type Layout } from "../layout.ts";
 import { isCodeFile, isSourceFile } from "../report.ts";
 import type { Repo } from "../repo.ts";
 import type { LineCoverage, TestCase } from "../test-reports.ts";
-import { commandsOff, measures, runProject, stagesOf, testProjects, writesCoverage, type ProjectRun } from "../test-runner.ts";
+import { commandsOff, measures, relatedSetting, runProject, testProjects, withoutRelated, writesCoverage, type ProjectRun } from "../test-runner.ts";
 import type { Toolbox, Where } from "../toolbox.ts";
 import { linesUnreachableByDesign } from "../unreachable.ts";
 import { LCOV_PLACEHOLDER, notSet, STACK_FILE } from "../../stack.ts";
@@ -46,7 +47,6 @@ function stageTestRun(repo: Repo, tools: Toolbox): Promise<StageTestRun> {
       // TST-20: tests pass in any order.
       const run = runProject(project, tools, {
         base: tools.base,
-        stage: tools.stage,
         repo,
         layout,
         shuffle: tools.applied.has("TST-20"),
@@ -155,36 +155,22 @@ export function uncoveredNewLines(repo: Repo, layout: Layout, coverage: LineCove
     });
 }
 
-/** TST-19: how long the tests took, so slow ones show up in the log. */
-export function testTimings(cases: readonly TestCase[]): Found[] {
-  const ms = (test: TestCase) => (test.seconds ?? 0) * 1000;
-  const [slowest] = cases.toSorted((first, second) => ms(second) - ms(first));
-  if (slowest === undefined) return [];
-  const total = cases.reduce((sum, test) => sum + ms(test), 0);
-  return [
-    {
-      subject: named("test timings"),
-      message: `${String(cases.length)} tests ran in ${String(Math.round(total))} ms; slowest: ${slowest.name} (${String(Math.round(ms(slowest)))} ms)`,
-    },
-  ];
-}
-
-/** The stages that run tests: never the commit, which must stay fast. */
-const TEST_STAGES = ["turn-end", "push"] as const;
-
-/** The stages the repo's tests run at, when fewer than turn end and push: push only, with no project that names its related tests. */
-export async function testStagesHere(where: Where): Promise<StagesHere | null> {
-  const stages = stagesOf(where);
-  if (stages.length === 0 || stages.length === TEST_STAGES.length) return null;
-  return { stages, reason: `the full suite, at ${stages.join(" and ")} only: no project in .zita/${STACK_FILE} names its related tests` };
+/**
+ * Where the tests run in part: the projects that name their tests but not
+ * their related tests run none, while another project runs its own. zita runs
+ * no full suite: CI does.
+ */
+export async function testsOffIn(where: Where): Promise<string | null> {
+  const without = withoutRelated(where);
+  if (without.length === 0 || without.length === testProjects(where).length) return null;
+  return `off in ${without.map((project) => project.name).join(", ")}: not set in .zita/${STACK_FILE}: ${without.map(relatedSetting).join(", ")}`;
 }
 
 export const testsPassCheck: TurnEndCheck = {
   id: "BLD-2",
   roles: [],
-  stages: TEST_STAGES,
-  stagesHere: testStagesHere,
   unavailable: runnerOff,
+  offIn: testsOffIn,
   startsFirst: startTests,
   async run(repo, _layout, tools) {
     return failedTests(casesOf(await stageTests(repo, tools)));
@@ -194,14 +180,13 @@ export const testsPassCheck: TurnEndCheck = {
 export const newLinesCoveredCheck: TurnEndCheck = {
   id: "TST-8",
   roles: [],
-  stages: TEST_STAGES,
-  stagesHere: testStagesHere,
   unavailable: async (where) => {
     const off = await runnerOff(where);
     if (off !== null) return off;
-    const writesLcov = testProjects(where).some((project) => [project.tests.command, project.tests.related ?? []].some(writesCoverage));
-    return writesLcov ? null : notSet(`projects.<project>.tests with ${LCOV_PLACEHOLDER}, where the tests write LCOV coverage`);
+    const writesLcov = testProjects(where).some((project) => writesCoverage(project.tests.related ?? []));
+    return writesLcov ? null : notSet(`projects.<project>.tests.related with ${LCOV_PLACEHOLDER}, where the tests write LCOV coverage`);
   },
+  offIn: testsOffIn,
   startsFirst: startTests,
   async run(repo, layout, tools) {
     const measured = (await stageTests(repo, tools)).filter((run) => run.coverage !== null);
@@ -211,17 +196,5 @@ export const newLinesCoveredCheck: TurnEndCheck = {
   },
 };
 
-export const testTimingsCheck: TurnEndCheck = {
-  id: "TST-19",
-  roles: [],
-  stages: TEST_STAGES,
-  stagesHere: testStagesHere,
-  unavailable: runnerOff,
-  startsFirst: startTests,
-  async run(repo, _layout, tools) {
-    return testTimings(casesOf(await stageTests(repo, tools)));
-  },
-};
-
-/** The checks that read the stage's run of the tests: on the base commit they run only the tests the sorter asks about. */
-export const READS_TESTS: ReadonlySet<string> = new Set([testsPassCheck.id, newLinesCoveredCheck.id, testTimingsCheck.id]);
+/** The checks that read the run of the tests: on the base commit they run only the tests the sorter asks about. */
+export const READS_TESTS: ReadonlySet<string> = new Set([testsPassCheck.id, newLinesCoveredCheck.id]);

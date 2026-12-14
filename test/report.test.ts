@@ -186,7 +186,7 @@ async function setup() {
     findings: [{ check: "DAT-6", blocking: true, message: "a cast <b>bold</b>", file: "src/x.ts", line: 3, subject: { kind: "code", text: '</script><img src="https://evil.example/x.png" onerror="alert(1)">' } }],
     baseline: { kind: "sorted", counts: [{ check: "DAT-6", old: 4, new: 1, drift: 1 }], shown: [], baseRunFailed: [] },
   };
-  await logRun(here, await logProvenance(root, here), { stage: "commit", size: { files: 1, lines: 3 }, run, outcome: "clean" }, new Date("2026-01-07T09:00:00.000Z"));
+  await logRun(here, await logProvenance(root, here), { stage: "turn-end", size: { files: 1, lines: 3 }, run, outcome: "clean" }, new Date("2026-01-07T09:00:00.000Z"));
 
   // Another repo, from two checkouts: their folders' repo.json give the same remote URL.
   const other = join(home, "repos", "other-0123456789ab");
@@ -321,7 +321,7 @@ describe("zita report", () => {
           "PRD-18": { status: "applied" },
           "DAT-6": { status: "applied" },
           "TST-1": { status: "pending", reason: "no mutation tool yet" },
-          "FEA-4": { status: "not-applicable", reason: "one app, no features" },
+          "FEA-1": { status: "not-applicable", reason: "one app, no features" },
         },
       }),
     );
@@ -337,7 +337,7 @@ describe("zita report", () => {
     expect(of("PRD-18")).toMatchObject({ status: "applied", measure: "judged-only" });
     expect(of("DAT-6")).toMatchObject({ status: "applied", measure: "needs-rule" });
     expect(of("TST-1")).toMatchObject({ status: "pending", measure: null });
-    expect(of("FEA-4")).toMatchObject({ status: "not-applicable", measure: null });
+    expect(of("FEA-1")).toMatchObject({ status: "not-applicable", measure: null });
     expect(of("SIM-1")).toMatchObject({ status: null, measure: null });
     expect(execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" })).toBe("");
   });

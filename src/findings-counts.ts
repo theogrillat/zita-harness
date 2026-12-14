@@ -20,7 +20,7 @@ import type { BaselineTrend, LatestBaseline, ReportCheck, ReportData, ReportDeci
 export interface Counts {
   /** The gate runs that logged a finding, plus the findings the agent decided after an edit. */
   fired: number;
-  /** The runs (turn end, commit, push) that logged a finding. */
+  /** The runs (turn end; commit and push in older logs) that logged a finding. */
   runs: number;
   /** How many times its findings were shown: the findings the runs logged, plus the findings the agent decided after an edit. */
   findings: number;

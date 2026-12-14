@@ -220,11 +220,11 @@ export async function judgeDisputes(run: CheckRun, court: DisputeCourt, stateDir
       continue;
     }
     settled.set(answer.id, result.settled);
-    judgements.push({ finding: withDispute(answer.finding, result.settled, "turn-end"), dispute: result.settled });
+    judgements.push({ finding: withDispute(answer.finding, result.settled), dispute: result.settled });
   }
   const findings = run.findings.map((finding) => {
     const dispute = settled.get(disputeId(keyOf(finding)));
-    return dispute === undefined ? finding : withDispute(finding, dispute, "turn-end");
+    return dispute === undefined ? finding : withDispute(finding, dispute);
   });
   return { run: { ...run, findings }, judgements };
 }

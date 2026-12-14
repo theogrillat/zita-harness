@@ -13,7 +13,7 @@ import { type Languages, languagesOf, reachIn } from "./code-scans/stack.ts";
 import { describeThresholds, type ThresholdSet } from "./thresholds.ts";
 import { describeStack, notTypeScript, stackFlagged, type Stack } from "./stack.ts";
 import { JUDGED_CHECKS } from "./judged/run.ts";
-import type { Off, StagesHere } from "./turn-end/findings.ts";
+import type { Off } from "./turn-end/findings.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
 import { describeOrigin, TYPE_CHECK, type ProjectInfo, type TypedProblems, type TypeScriptOrigin } from "./type-check.ts";
 import { describeTypeCommands, typeCheckReach, type ShownTypeCommand } from "./type-command.ts";
@@ -67,7 +67,6 @@ function enforcement(
   lint: LintSet,
   unavailable: ReadonlyMap<string, Off>,
   zones: readonly ZoneView[],
-  narrowed: ReadonlyMap<string, StagesHere>,
   offIn: ReadonlyMap<string, string>,
   stack: Stack,
   languages: Languages,
@@ -108,14 +107,12 @@ function enforcement(
   }
   const turnEnd = TURN_END_CHECKS.find((check) => check.id === id);
   if (turnEnd !== undefined) {
-    const here = narrowed.get(id);
-    const stages = here?.stages ?? turnEnd.stages;
     names.unshift(
       tagged(
-        stages?.length === 1 ? `${stages[0]!} check` : "turn-end check",
+        "turn-end check",
         offReason(roles, turnEnd.roles, unavailable.get(id)?.tag ?? null),
         checkBlocks,
-        `${checkBlocks && turnEnd.minor !== undefined ? `; never for ${turnEnd.minor}` : ""}${here === undefined ? "" : `; ${here.reason}`}${offIn.has(id) ? `; ${offIn.get(id)!}` : ""}`,
+        `${checkBlocks && turnEnd.minor !== undefined ? `; never for ${turnEnd.minor}` : ""}${offIn.has(id) ? `; ${offIn.get(id)!}` : ""}`,
       ),
     );
   }
@@ -185,7 +182,6 @@ function describeTypes(types: TypeCheckState, root: string): string[] {
  * mapping, its refusals listed likewise; `disputes` the findings
  * the agent disputed in this session, still open; `unavailable` the applied
  * checks that cannot run here, such as for a missing tool, with the reason;
- * `narrowed` the applied checks this repo keeps to fewer stages, with why;
  * `offIn` the applied checks off in some of its projects, with where and why;
  * `stack` the repo's `.zita/stack.json`, listed with its flags: it says which
  * projects are read as TypeScript or Python;
@@ -205,7 +201,6 @@ export function describeChecks(
   unavailable: ReadonlyMap<string, Off> = new Map(),
   thresholds: ThresholdSet | null = null,
   zones: readonly ZoneView[] = [],
-  narrowed: ReadonlyMap<string, StagesHere> = new Map(),
   offIn: ReadonlyMap<string, string> = new Map(),
 ): CheckReport {
   const languages = languagesOf(stack, roles);
@@ -222,7 +217,7 @@ export function describeChecks(
     row.status ?? "NO STATUS",
     blockingCell(row.check.id, row.blocking),
     row.reason ?? NONE,
-    enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable, zones, narrowed, offIn, stack, languages, types?.commands),
+    enforcement(row.check.id, manifest, reviewers, roles, rules, lint, unavailable, zones, offIn, stack, languages, types?.commands),
   ]);
   lines.push(...table([["ID", "Check", "Status", "Blocks", "Reason", "Enforced by"], ...rows]));
   lines.push(

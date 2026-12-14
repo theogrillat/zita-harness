@@ -53,7 +53,7 @@ describe("summarising the findings log", () => {
     const { records, unreadable } = fixture();
     expect(formatSummary(summarize(records, "2026-01-06", unreadable)).split("\n")).toEqual([
       "Findings since 2026-01-06: 1 run (1 push) and 4 decisions, 2026-01-06 to 2026-01-06.",
-      "fired: the runs (turn end, commit, push) that logged its findings, plus the findings the agent decided after an edit.",
+      "fired: the runs (turn end; commit and push in older logs) that logged its findings, plus the findings the agent decided after an edit.",
       "files: the files those runs found them in. rejected, disputed: of the findings the agent decided.",
       "waived, upheld: the disputes settled as wrong here or right, by a person or the judge.",
       "",
@@ -170,12 +170,12 @@ describe("zita findings", () => {
     const { root, home, log } = repoWithLog();
     const time = new Date("2026-01-07T10:00:00.000Z");
     const checked = { ran: ["DAT-6"], roleNotMapped: [], unavailable: [], findings: [{ check: "DAT-6", blocking: true, message: "cast", file: "b.ts", subject: named("a cast") }] };
-    await logRun(dirname(log), PROVENANCE, { stage: "commit", size: { files: 1, lines: 1 }, run: checked, outcome: "blocked" }, time);
+    await logRun(dirname(log), PROVENANCE, { stage: "turn-end", size: { files: 1, lines: 1 }, run: checked, outcome: "sent-back" }, time);
     await logDecision(dirname(log), PROVENANCE, { stage: "edit", check: "DAT-6", blocking: true, decision: "dispute", reason: "parsed upstream", title: "DAT-6 cast" }, time);
 
     const result = run(root, home);
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain("Findings: 3 runs (1 turn-end, 1 push, 1 commit) and 8 decisions, 2026-01-05 to 2026-01-07.");
+    expect(result.stdout).toContain("Findings: 3 runs (2 turn-end, 1 push) and 8 decisions, 2026-01-05 to 2026-01-07.");
     // Only the fixture's one broken line is left out.
     expect(result.stdout).toContain("1 line of the log could not be read and was left out.");
   });

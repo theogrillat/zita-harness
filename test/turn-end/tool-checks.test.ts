@@ -13,7 +13,7 @@ import { leakFindings, readLeaks } from "../../src/turn-end/checks/prd-13-secret
 import { readSecurity, securityFindings } from "../../src/turn-end/checks/prd-17-security.ts";
 import { deadCode, readKnip } from "../../src/turn-end/checks/sim-1-dead-code.ts";
 import { copyPaste, copyScope, readCopies } from "../../src/turn-end/checks/sim-5-copy-paste.ts";
-import { changedCode, failedTests, testTimings, uncoveredNewLines } from "../../src/turn-end/checks/tests.ts";
+import { changedCode, failedTests, uncoveredNewLines } from "../../src/turn-end/checks/tests.ts";
 import { isSourceFile } from "../../src/turn-end/report.ts";
 import { readJUnit, readLcov } from "../../src/turn-end/test-reports.ts";
 import { emptyStack, parseStack, UNSET_PROJECT, type ProjectTests, type Stack } from "../../src/stack.ts";
@@ -172,9 +172,9 @@ const reportsOf = (args: readonly string[]) => dirname(args.find((arg) => arg.st
 describe("the repo's test commands", () => {
   const PY = "apps/server/src/common/clock.py";
   const PY_TEST = "apps/server/src/common/test_clock.py";
-  /** pytest with coverage.py, as a Python project gives it: no related tests, so the full suite at push only. */
+  /** pytest with coverage.py, as a Python project gives it: no related tests, so zita runs none of them. */
   const PYTEST: ProjectTests = { command: ["bin/pytest", "--junit={junit}", "--cov", "--cov-report=lcov:{lcov}"], shuffle: ["-p", "randomly"] };
-  /** vitest, as a TypeScript project gives it: the related tests at turn end and push. */
+  /** vitest, as a TypeScript project gives it: the related tests at turn end. */
   const VITEST: ProjectTests = {
     command: ["bin/vitest", "run", "--reporter=junit", "--outputFile.junit={junit}"],
     related: ["bin/vitest", "related", "--run", "{changed}", "--passWithNoTests", "--reporter=junit", "--junit={junit}", "--coverage.enabled", "--lcov={lcov}"],
@@ -196,18 +196,18 @@ describe("the repo's test commands", () => {
       roles: pigenMap(),
       base: root,
       stack: stackOf({ web: VITEST }),
-      applied: ["BLD-2", "TST-8", "TST-19", "TST-20"],
+      applied: ["BLD-2", "TST-8", "TST-20"],
       exec: (call) => {
         write(reportsOf(call.args), "junit.xml", junit([["common/a.test.ts", "a", undefined, 0.003]]));
         write(reportsOf(call.args), "lcov.info", lcov({ "common/clock.ts": { 1: 1 } }));
       },
     });
 
-    const run = await runChecks(repo, tools, checksOf("BLD-2", "TST-8", "TST-19"));
+    const run = await runChecks(repo, tools, checksOf("BLD-2", "TST-8"));
 
-    expect(run.ran).toEqual(["BLD-2", "TST-8", "TST-19"]);
-    expect(run.findings).toEqual([{ check: "TST-19", blocking: false, subject: named("test timings"), message: "1 tests ran in 3 ms; slowest: a (3 ms)" }]);
-    // One run serves the three checks.
+    expect(run.ran).toEqual(["BLD-2", "TST-8"]);
+    expect(run.findings).toEqual([]);
+    // One run serves both checks.
     expect(tools.calls).toHaveLength(1);
     const [call] = tools.calls;
     expect(call).toMatchObject({ file: join(root, "apps/web/src/bin/vitest"), cwd: join(root, "apps/web/src") });
@@ -261,37 +261,34 @@ describe("the repo's test commands", () => {
     expect(flagsOf({ command, shuffle: ["{changedAbsolute}"] })).toEqual(["projects.web.tests: shuffle: the shuffle arguments take no placeholder"]);
   });
 
-  test("a project with no related tests runs nothing at turn end, and its full suite at push; both read JUnit and LCOV back to the repo's paths", async () => {
+  test("a project with no related tests runs none of its tests: zita runs no full suite, and the checks say which setting to write", async () => {
     const root = stackRepo();
     const repo = fakeRepo({ base: { [PY]: "def tick():\n    return 1\n" }, head: { [PY]: "def tick():\n    return 1\n\n\ndef tock():\n    return 2\n", [PY_TEST]: "x" } });
-    const make = (stage: "turn-end" | "push") =>
-      fakeTools({
-        roles: pigenMap(),
-        base: root,
-        stage,
-        stack: stackOf({ server: PYTEST }),
-        applied: ["BLD-2", "TST-8", "TST-19"],
-        exec: (call) => {
-          write(reportsOf(call.args), "junit.xml", junit([["common.test_clock", "test_ticks", "assert 1 == 2"]]));
-          write(reportsOf(call.args), "lcov.info", lcov({ "common/clock.py": { 1: 1, 2: 1, 5: 1, 6: 0 } }));
-        },
-      });
-    const checks = checksOf("BLD-2", "TST-8", "TST-19");
+    const tools = fakeTools({ roles: pigenMap(), base: root, stack: stackOf({ server: PYTEST }), applied: ["BLD-2", "TST-8"] });
 
-    const turnEnd = make("turn-end");
-    expect(await runChecks(repo, turnEnd, checks)).toMatchObject({ ran: [], unavailable: [], findings: [] });
-    expect(turnEnd.calls).toEqual([]);
+    expect(await runChecks(repo, tools, checksOf("BLD-2", "TST-8"))).toMatchObject({
+      ran: [],
+      unavailable: ["BLD-2", "TST-8"].map((check) => ({ check, reason: "not set in .zita/stack.json: projects.server.tests.related (run the stack stage of /zita align-harness)" })),
+      findings: [],
+    });
+    expect(tools.calls).toEqual([]);
+  });
 
-    const push = make("push");
-    expect((await runChecks(repo, push, checks)).findings).toEqual([
-      { check: "BLD-2", blocking: false, subject: named("test_ticks"), message: "test failed: test_ticks. AssertionError: assert 1 == 2", file: PY_TEST, fix: "quality-check › Fixing, not passing" },
-      { check: "TST-8", blocking: false, subject: measured("new statements not run", 1), message: expect.stringMatching(/^1 new statements are not run by any test \(lines 6\)/), file: PY, fix: "testing › A test must be able to fail" },
-      { check: "TST-19", blocking: false, subject: named("test timings"), message: "1 tests ran in 1 ms; slowest: test_ticks (1 ms)" },
-    ]);
-    const reports = reportsOf(push.calls[0]!.args);
-    expect(push.calls).toEqual([
-      { file: join(root, "apps/server/src/bin/pytest"), cwd: join(root, "apps/server/src"), args: [`--junit=${reports}/junit.xml`, "--cov", `--cov-report=lcov:${reports}/lcov.info`] },
-    ]);
+  test("beside a project that names its related tests, a project that does not runs none of its own, and the checks run in part", async () => {
+    const root = stackRepo();
+    const repo = fakeRepo({ head: { [CLOCK]: "b", [PY]: "x" } });
+    const tools = fakeTools({
+      roles: pigenMap(),
+      base: root,
+      stack: stackOf({ server: PYTEST, web: VITEST }),
+      applied: ["BLD-2"],
+      exec: (call) => void write(reportsOf(call.args), "junit.xml", junit([["common/a.test.ts", "a"]])),
+    });
+
+    const run = await runChecks(repo, tools, checksOf("BLD-2"));
+
+    expect(run).toMatchObject({ ran: ["BLD-2"], partly: [{ check: "BLD-2", reason: "off in server: not set in .zita/stack.json: projects.server.tests.related" }] });
+    expect(tools.calls.map((call) => call.file)).toEqual([join(root, "apps/web/src/bin/vitest")]);
   });
 
   test("a run that writes no report, or one it cannot read, is a blocking finding that says the check did not run", async () => {
@@ -313,15 +310,15 @@ describe("the repo's test commands", () => {
   test("with no test command the checks are off, not set in .zita/stack.json; TST-8 is off with no {lcov}; a missing program is a missing tool", async () => {
     const root = stackRepo();
     const repo = fakeRepo({ head: { [CLOCK]: "b" } });
-    const none = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, applied: ["BLD-2", "TST-8", "TST-21"] }), checksOf("BLD-2", "TST-8", "TST-21"));
+    const none = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, applied: ["BLD-2", "TST-8"] }), checksOf("BLD-2", "TST-8"));
     expect(none.unavailable).toEqual(
-      ["BLD-2", "TST-8", "TST-21"].map((check) => ({ check, reason: "not set in .zita/stack.json: projects.<project>.tests (run the stack stage of /zita align-harness)" })),
+      ["BLD-2", "TST-8"].map((check) => ({ check, reason: "not set in .zita/stack.json: projects.<project>.tests (run the stack stage of /zita align-harness)" })),
     );
 
-    const bare = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, stack: stackOf({ web: { command: ["bin/test", "--junit={junit}"] } }), applied: ["TST-8"] }), checksOf("TST-8"));
-    expect(bare.unavailable).toEqual([{ check: "TST-8", reason: expect.stringMatching(/^not set in \.zita\/stack\.json: projects\.<project>\.tests with \{lcov\}/) }]);
+    const bare = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, stack: stackOf({ web: { command: ["bin/test", "--junit={junit}"], related: ["bin/test", "--junit={junit}", "{changed}"] } }), applied: ["TST-8"] }), checksOf("TST-8"));
+    expect(bare.unavailable).toEqual([{ check: "TST-8", reason: expect.stringMatching(/^not set in \.zita\/stack\.json: projects\.<project>\.tests\.related with \{lcov\}/) }]);
 
-    const gone = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, stack: stackOf({ web: { command: ["pytest", "{junit}"] } }), applied: ["BLD-2"] }), checksOf("BLD-2"));
+    const gone = await runChecks(repo, fakeTools({ roles: pigenMap(), base: root, stack: stackOf({ web: { command: ["pytest", "{junit}"], related: ["pytest", "{junit}", "{changed}"] } }), applied: ["BLD-2"] }), checksOf("BLD-2"));
     expect(gone.unavailable).toEqual([{ check: "BLD-2", reason: "the test command of web: its program pytest is not found on PATH. Install it, or fix it in .zita/stack.json" }]);
   });
 
@@ -333,7 +330,7 @@ describe("the repo's test commands", () => {
   test("a gate that runs vitest on a copy is off, naming the setting, while no project lists its installed folders: the copy would hold no vitest", async () => {
     const root = makeDir("zita-vitest-");
     chmodSync(write(root, "node_modules/.bin/vitest", "#!/bin/sh\n"), 0o755);
-    const run = (stack: Stack) => runChecks(fakeRepo({ head: { [CLOCK]: "b" } }), fakeTools({ roles: pigenMap(), base: root, stage: "push", stack, applied: ["TST-1"] }), checksOf("TST-1"));
+    const run = (stack: Stack) => runChecks(fakeRepo({ head: { [CLOCK]: "b" } }), fakeTools({ roles: pigenMap(), base: root, stack, applied: ["TST-1"] }), checksOf("TST-1"));
     const notSet = "not set in .zita/stack.json: projects.<p>.installed (run the stack stage of /zita align-harness)";
 
     // No stack.json, or one whose entries say nothing of the project: nothing is linked by its name.
@@ -342,70 +339,12 @@ describe("the repo's test commands", () => {
     expect((await run(parseStack(JSON.stringify({ version: 1, projects: { web: { installed: ["../node_modules"] } } }), pigenMap()))).unavailable).toEqual([]);
   });
 
-  test("a gate that works on a copy of the tree is off, naming the setting, while a project the stack reads does not list its installed folders", async () => {
-    const root = stackRepo();
-    const run = (stack: Stack) => runChecks(fakeRepo({ head: { [PY]: "x" } }), fakeTools({ roles: pigenMap(), base: root, stage: "push", stack, applied: ["TST-21"] }), checksOf("TST-21"));
-
-    const related = { ...PYTEST, related: PYTEST.command };
-    expect(await run(stackWith({ server: related, web: related }, null))).toMatchObject({
-      ran: [],
-      unavailable: [{ check: "TST-21", reason: "not set in .zita/stack.json: projects.server.installed, projects.web.installed (run the stack stage of /zita align-harness)" }],
-    });
-    // Only the projects it reruns need their folders listed: web's full suite is never rerun.
-    expect((await run(stackWith({ server: related, web: PYTEST }, null))).unavailable).toEqual([
-      { check: "TST-21", reason: "not set in .zita/stack.json: projects.server.installed (run the stack stage of /zita align-harness)" },
-    ]);
-    // An empty list says the project installs nothing: the gate runs, where a project names its related tests.
-    expect((await run(stackWith({ server: PYTEST }, []))).unavailable).toEqual([
-      { check: "TST-21", reason: "not set in .zita/stack.json: projects.server.tests.related (run the stack stage of /zita align-harness)" },
-    ]);
-    expect((await run(stackWith({ server: related }, []))).unavailable).toEqual([]);
-    // Its first run is the stage's run of every project: a project it does not rerun whose program is missing turns it off, never a failure.
-    expect((await run(stackWith({ server: related, web: { command: ["bin/missing", "--junit={junit}"] } }, []))).unavailable).toEqual([
-      { check: "TST-21", reason: expect.stringContaining("the test command of web: its program bin/missing is not found") },
-    ]);
-  });
-
-  test("TST-21 reruns the test files that failed in the stage's run, shuffled with the project's shuffle arguments, in the runner's order without them", async () => {
-    const run = async (pytest: ProjectTests, failsFirst = true) => {
-      const root = stackRepo();
-      // The reruns work on a copy of the tree, which git lists. The programs sit in an ignored folder, as a
-      // virtual environment does: the copy has none, and they are found in the working tree.
-      execFileSync("git", ["init", "-q"], { cwd: root });
-      write(root, ".gitignore", "bin/\n");
-      const tools = fakeTools({
-        roles: pigenMap(),
-        base: root,
-        gitRoot: root,
-        stage: "push",
-        stack: stackOf({ server: pytest }),
-        applied: ["TST-21"],
-        // The stage's run, the first call, fails the test; the reruns pass it.
-        exec: (call) => void write(reportsOf(call.args), "junit.xml", junit([["common.test_clock", "test_ticks", failsFirst && tools.calls.length === 1 ? "flaky" : undefined]])),
-      });
-      const found = await runChecks(fakeRepo({ head: { [PY]: "x", [PY_TEST]: "x" } }), tools, checksOf("TST-21"));
-      return { found: found.findings, args: tools.calls.map((call) => call.args.slice(3)) };
-    };
-
-    // The related command is the full one here, so the arguments read the same.
-    const related = { ...PYTEST, related: PYTEST.command };
-    const shuffled = await run(related);
-    expect(shuffled.found).toMatchObject([{ check: "TST-21", file: PY_TEST, message: expect.stringMatching(/^this test passed 3 times and failed 1 times/) }]);
-    // The stage's run is shuffled only when TST-20 is applied; each rerun is.
-    expect(shuffled.args).toEqual([[], ...Array.from({ length: 3 }, () => ["-p", "randomly"])]);
-    const { shuffle: _shuffle, ...unshuffled } = related;
-    expect((await run(unshuffled)).args).toEqual(Array.from({ length: 4 }, () => []));
-    // Every test passed in the stage's run: nothing is rerun.
-    expect(await run(related, false)).toEqual({ found: [], args: [[]] });
-  });
-
   test("every project's tests run side by side, started before any other check; their findings come back in the projects' order", async () => {
     const root = stackRepo();
     const tools = fakeTools({
       roles: pigenMap(),
       base: root,
-      stage: "push",
-      stack: stackOf({ server: PYTEST, web: { command: ["bin/test", "--junit={junit}"] } }),
+      stack: stackOf({ server: { ...PYTEST, related: [...PYTEST.command, "{changed}"] }, web: { command: ["bin/test", "--junit={junit}"], related: ["bin/test", "--junit={junit}", "{changed}"] } }),
       applied: ["BLD-2", "SIM-1"],
       exec: (call) => void write(reportsOf(call.args), "junit.xml", junit([["suite", call.file.endsWith("pytest") ? "server test" : "web test", "broken"]])),
     });
@@ -429,69 +368,13 @@ describe("the repo's test commands", () => {
     const started: string[] = [];
     const deadCode = { id: "SIM-1", roles: [], run: () => (started.push(`SIM-1 after ${String(tools.calls.length)} test commands`), []) };
 
-    const run = await runChecks(fakeRepo({ head: { [PY]: "x" } }), tools, [deadCode, ...checksOf("BLD-2")]);
+    const run = await runChecks(fakeRepo({ head: { [PY]: "x", [CLOCK]: "x" } }), tools, [deadCode, ...checksOf("BLD-2")]);
 
     expect(started).toEqual(["SIM-1 after 2 test commands"]);
     expect(run.findings.map((finding) => finding.message)).toEqual(["test failed: server test. AssertionError: broken", "test failed: web test. AssertionError: broken"]);
   });
 
-  test("TST-21 reruns the failed tests whose file the report names, and a finding names those whose file it does not: never a silent pass", async () => {
-    const root = stackRepo();
-    execFileSync("git", ["init", "-q"], { cwd: root });
-    write(root, ".gitignore", "bin/\n");
-    const tools = fakeTools({
-      roles: pigenMap(),
-      base: root,
-      gitRoot: root,
-      stage: "push",
-      stack: stackOf({ server: { ...PYTEST, related: PYTEST.command } }),
-      applied: ["TST-21"],
-      // The stage's run fails a test of a known file, and one the report names no file for; the reruns pass the first.
-      exec: (call) =>
-        void write(
-          reportsOf(call.args),
-          "junit.xml",
-          junit([
-            ["common.test_clock", "test_ticks", tools.calls.length === 1 ? "flaky" : undefined],
-            ["nowhere.test_gone", "test_gone", "broken"],
-          ]),
-        ),
-    });
 
-    const run = await runChecks(fakeRepo({ head: { [PY]: "x", [PY_TEST]: "x" } }), tools, checksOf("TST-21"));
-
-    expect(run.findings).toMatchObject([
-      { check: "TST-21", file: PY_TEST, message: expect.stringMatching(/^this test passed 3 times and failed 1 times/) },
-      { check: "TST-21", message: expect.stringMatching(/^the test report names no file of the repo for 1 failed test, so TST-21 could not rerun them: test_gone \(server\)\./) },
-    ]);
-    expect(tools.calls).toHaveLength(4);
-  });
-
-  test("TST-21's reruns on a copy of the tree give {changedAbsolute} as paths in the copy", async () => {
-    const root = stackRepo();
-    execFileSync("git", ["init", "-q"], { cwd: root });
-    write(root, ".gitignore", "bin/\n");
-    const tools = fakeTools({
-      roles: pigenMap(),
-      base: root,
-      gitRoot: root,
-      stage: "push",
-      stack: stackOf({ web: { command: ["bin/vitest", "run", "--junit={junit}"], related: ["bin/vitest", "related", "{changedAbsolute}", "--junit={junit}"] } }),
-      applied: ["TST-21"],
-      exec: (call) => void write(reportsOf(call.args), "junit.xml", junit([["common/a.test.ts", "a", tools.calls.length === 1 ? "failed" : undefined]])),
-    });
-    await runChecks(fakeRepo({ head: { [CLOCK]: "x", "apps/web/src/common/a.test.ts": "x" } }), tools, checksOf("TST-21"));
-
-    // The stage's run, in the working tree, gives the changed files; each rerun, in the copy, gives the test file that failed.
-    const [stage, ...reruns] = tools.calls;
-    expect(stage!.cwd.startsWith(root)).toBe(true);
-    expect(stage!.args.slice(1, 3).toSorted()).toEqual([join(stage!.cwd, "common/a.test.ts"), join(stage!.cwd, "common/clock.ts")]);
-    expect(reruns).toHaveLength(3);
-    for (const call of reruns) {
-      expect(call.cwd.startsWith(root)).toBe(false);
-      expect(call.args.slice(1, -1)).toEqual([join(call.cwd, "common/a.test.ts")]);
-    }
-  });
 });
 
 describe("TST-8 new lines are covered", () => {
@@ -568,14 +451,6 @@ describe("TST-8 new lines are covered", () => {
     const repo = fakeRepo({ head: { "packages/catalog/vitest.config.ts": "export default () => 1;" } });
 
     expect(uncoveredNewLines(repo, pigen(), new Map(), () => true)).toMatchObject([{ file: "packages/catalog/vitest.config.ts", message: expect.stringMatching(/^no test runs this file/) }]);
-  });
-});
-
-describe("TST-19 fast feedback", () => {
-  test("reports the total time and the slowest test", () => {
-    const cases = readJUnit("vitest", junit([["a.test.ts", "quick", undefined, 0.0024], ["a.test.ts", "slow", undefined, 0.0402]]), [], "/repo");
-
-    expect(testTimings(cases)).toEqual([{ subject: named("test timings"), message: "2 tests ran in 43 ms; slowest: slow (40 ms)" }]);
   });
 });
 
@@ -866,10 +741,10 @@ describe("the import graph, its walls read from roles", () => {
     expect(await run(typed({ installed: [] }))).toMatchObject({ calls: 1, ran: ["FEA-1"], unavailable: [] });
   });
 
-  test("with no project the stack says is TypeScript, the graph checks and FEA-4 are off, naming the settings to write, and no tool runs", async () => {
-    const tools = fakeTools({ roles: pigenMap(), applied: ["FEA-1", "ARC-1", "FEA-4"], packageRoot: ZITA, stage: "push" });
+  test("with no project the stack says is TypeScript, the graph checks are off, naming the settings to write, and no tool runs", async () => {
+    const tools = fakeTools({ roles: pigenMap(), applied: ["FEA-1", "ARC-1"], packageRoot: ZITA });
 
-    const run = await runChecks(fakeRepo({ head: { "a.ts": "x" } }), tools, checksOf("FEA-1", "ARC-1", "FEA-4"));
+    const run = await runChecks(fakeRepo({ head: { "a.ts": "x" } }), tools, checksOf("FEA-1", "ARC-1"));
 
     const notSet = "not set in .zita/stack.json: projects.server.language, projects.web.language, projects.packages.language";
     expect(run.ran).toEqual([]);
@@ -877,7 +752,6 @@ describe("the import graph, its walls read from roles", () => {
     expect(run.unavailable).toEqual([
       { check: "FEA-1", reason: `the import graph is read in the projects .zita/stack.json says are TypeScript, and there is none: ${notSet}` },
       { check: "ARC-1", reason: `the import graph is read in the projects .zita/stack.json says are TypeScript, and there is none: ${notSet}` },
-      { check: "FEA-4", reason: `this check type-checks a copy of the repo with the feature deleted, and .zita/stack.json names no TypeScript project to check: ${notSet}` },
     ]);
   });
 });
@@ -957,26 +831,25 @@ describe("PRD-13 no secrets in the change", () => {
       JSON.stringify([{ RuleID: "generic-api-key", Description: "Detected a Generic API Key", File: "app/src/common/adapters/pi-runtime.ts", StartLine: 4, Secret: "REDACTED" }]),
     );
 
-    expect(leakFindings(report, "/repo", "/repo/app", "a secret is about to be committed")).toEqual([
+    expect(leakFindings(report, "/repo", "/repo/app", "a changed file holds a secret")).toEqual([
       {
         subject: named("generic-api-key"),
         file: "src/common/adapters/pi-runtime.ts",
         line: 4,
         message:
-          "a secret is about to be committed (generic-api-key: Detected a Generic API Key). Take it out, read it from the environment, and replace the real one if it was ever pushed",
+          "a changed file holds a secret (generic-api-key: Detected a Generic API Key). Take it out, read it from the environment, and replace the real one if it was ever pushed",
         fix: "outside-services › Secrets stay secret",
       },
     ]);
   });
 
-  /** A gitleaks on the machine that writes `leaks` as its report, and a toolbox at `stage` that finds it. */
-  function gitleaksTools(stage: "turn-end" | "commit", base: string, leaks: readonly object[] = []) {
+  /** A gitleaks on the machine that writes `leaks` as its report, and a toolbox that finds it. */
+  function gitleaksTools(base: string, leaks: readonly object[] = []) {
     const bin = makeDir("zita-bin-");
     chmodSync(write(bin, "gitleaks", "#!/bin/sh\n"), 0o755);
     return fakeTools({
       roles: pigenMap(),
       base,
-      stage,
       applied: ["PRD-13"],
       env: { PATH: bin },
       exec: (call) => {
@@ -984,21 +857,6 @@ describe("PRD-13 no secrets in the change", () => {
       },
     });
   }
-
-  test("runs at turn end and commit, not at push", () => {
-    expect(TURN_END_CHECKS.find((check) => check.id === "PRD-13")!.stages).toEqual(["turn-end", "commit"]);
-  });
-
-  test("at commit, runs gitleaks on the staged changes from the git root", async () => {
-    const tools = gitleaksTools("commit", "/repo");
-
-    const run = await runChecks(fakeRepo({ head: { "a.ts": "x" } }), tools, checksOf("PRD-13"));
-
-    expect(run).toMatchObject({ ran: ["PRD-13"], findings: [] });
-    expect(tools.calls[0]!.file).toMatch(/\/gitleaks$/);
-    expect(tools.calls[0]!.cwd).toBe("/repo");
-    expect(tools.calls[0]!.args.slice(0, 3)).toEqual(["git", "--pre-commit", "--staged"]);
-  });
 
   test("at turn end, runs gitleaks on a copy of the changed plain files as they are now, with the repo's gitleaks settings, and names each leak by its path from the folder holding .zita/", async () => {
     const gitRoot = makeDir();
@@ -1010,7 +868,7 @@ describe("PRD-13 no secrets in the change", () => {
     symlinkSync(join(base, "src/other.ts"), join(base, "src/link.ts"));
     mkdirSync(join(base, "src/sub"));
     const tools = {
-      ...gitleaksTools("turn-end", base, [{ RuleID: "generic-api-key", Description: "Detected a Generic API Key", File: "app/src/config.ts", StartLine: 1, Match: "key = REDACTED" }]),
+      ...gitleaksTools(base, [{ RuleID: "generic-api-key", Description: "Detected a Generic API Key", File: "app/src/config.ts", StartLine: 1, Match: "key = REDACTED" }]),
       gitRoot,
     };
     const repo = fakeRepo({
@@ -1035,7 +893,7 @@ describe("PRD-13 no secrets in the change", () => {
   });
 
   test("at turn end, a change that only deletes files runs no gitleaks", async () => {
-    const tools = gitleaksTools("turn-end", makeDir());
+    const tools = gitleaksTools(makeDir());
 
     const run = await runChecks(fakeRepo({ base: { "src/gone.ts": "x" }, head: {} }), tools, checksOf("PRD-13"));
 

@@ -11,9 +11,10 @@ export const FINDINGS_LOG = "findings.jsonl";
 
 /**
  * How a run ended. At turn end, for the agent: `sent-back` or `left-standing`.
- * In a git hook: `blocked`, the commit or push stopped.
+ * Older logs also hold `blocked`, a commit or push a git hook stopped: the
+ * report still reads it, and zita no longer writes it.
  */
-export type RunOutcome = "clean" | "sent-back" | "left-standing" | "recorded" | "blocked";
+export type RunOutcome = "clean" | "sent-back" | "left-standing" | "recorded";
 
 export interface LoggedRun {
   stage: Stage;

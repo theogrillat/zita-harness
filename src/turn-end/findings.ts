@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Layout } from "./layout.ts";
 import type { Repo } from "./repo.ts";
-import type { Stage } from "./run.ts";
 import type { Toolbox, Where } from "./toolbox.ts";
 import type { Role } from "../roles.ts";
 import type { Settler, Verdict } from "./disputes.ts";
@@ -157,20 +156,12 @@ export function offOf(reason: string | Off): Off {
   return typeof reason === "string" ? { tag: TOOL_MISSING, reason } : reason;
 }
 
-/** The stages a check runs at in one repo, when fewer than its own, and why. */
-export interface StagesHere {
-  stages: readonly Stage[];
-  reason: string;
-}
-
 /** A check that reads the change and the role map, and returns what it found. */
 export interface TurnEndCheck {
   /** The check ID it enforces. It runs only when the repo marks this ID `applied`. */
   id: string;
   /** The roles it cannot work without. When a project maps none of one, the check is off: "role not mapped". */
   roles: readonly Role[];
-  /** The stages it runs at; all of them when not set. A check that runs the repo's tests is left out of the commit. */
-  stages?: readonly Stage[];
   /**
    * Why it cannot run here; null when it can. A bare reason is a tool that
    * is missing (`TOOL_MISSING`); an `Off` carries its own tag, such as a
@@ -179,15 +170,9 @@ export interface TurnEndCheck {
    */
   unavailable?(where: Where): Promise<string | Off | null>;
   /**
-   * The stages it runs at in this repo, when they are fewer than `stages`, and
-   * why; null when it runs at all of them. A check left out of a stage here is
-   * not off: it simply does not run there.
-   */
-  stagesHere?(where: Where): Promise<StagesHere | null>;
-  /**
    * Where it runs only in part here: the projects it is off in, and the
    * setting each needs; null when it runs in every project. It still runs,
-   * and this never blocks: the push and `/zita status` say it.
+   * and this never blocks: `/zita status` says it.
    */
   offIn?(where: Where): Promise<string | null>;
   /**
@@ -235,7 +220,7 @@ export function describeDispute(dispute: ShownDispute): string {
   const agent = `disputed by the agent (dispute ${dispute.id}): “${dispute.reason}”.`;
   switch (dispute.state) {
     case "open":
-      return `${agent} Open until a person settles it with \`zita disputes waive|uphold ${dispute.id} <reason>\`: it does not stop a commit, it stops the push.`;
+      return `${agent} Open until a person settles it with \`zita disputes waive|uphold ${dispute.id} <reason>\`. Until then it does not block.`;
     case "waived":
       return `${agent} Waived by the ${dispute.settledBy} on ${dispute.settledAt.slice(0, DAY)}: “${dispute.settledReason}”. A note: it blocks nowhere.`;
     case "upheld":

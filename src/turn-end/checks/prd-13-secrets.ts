@@ -5,7 +5,6 @@ import { z } from "zod";
 import { flaggedCode, named, subjectKey, type Found, type TurnEndCheck } from "../findings.ts";
 import type { Repo } from "../repo.ts";
 import { readReport, readReportFile } from "../report.ts";
-import type { Stage } from "../run.ts";
 import type { Toolbox } from "../toolbox.ts";
 import { GITLEAKS, missingMachineTool } from "../../tools.ts";
 
@@ -25,9 +24,6 @@ export type LeakReport = z.infer<typeof ReportSchema>;
 export function readLeaks(text: string): LeakReport {
   return readReport("gitleaks", text, ReportSchema);
 }
-
-/** The stages PRD-13 runs at: the turn end reads the changed files, the commit what is staged. */
-const SECRET_STAGES = ["turn-end", "commit"] as const satisfies readonly Stage[];
 
 /**
  * PRD-13: one finding per secret gitleaks found, said as `found` ("a changed
@@ -79,8 +75,8 @@ async function isPlainFile(path: string): Promise<boolean> {
  * gitleaks scans one folder: the changed files are copied, at their paths
  * from the git root, into a folder of the run's scratch, and that folder is
  * scanned. Only plain files are copied: a deleted file has nothing left to
- * scan, and a link is not followed, as at commit. The scan reads the repo's
- * own gitleaks config and ignore file at the git root, as the commit's does.
+ * scan, and a link is not followed. The scan reads the repo's own gitleaks
+ * config and ignore file at the git root.
  */
 async function changedFileLeaks(gitleaks: string, repo: Repo, tools: Toolbox): Promise<LeakReport> {
   const fromRoot = (path: string) => relative(tools.gitRoot, join(tools.base, path));
@@ -100,27 +96,16 @@ async function changedFileLeaks(gitleaks: string, repo: Repo, tools: Toolbox): P
 }
 
 /**
- * gitleaks at turn end, on the changed files as they are now, and at commit,
- * on what is staged. The push does not run it. gitleaks must be on the
- * machine; without it the check is off and says so.
+ * gitleaks at turn end, on the changed files as they are now. gitleaks must
+ * be on the machine; without it the check is off and says so.
  */
 export const secretsCheck: TurnEndCheck = {
   id: "PRD-13",
   roles: [],
-  stages: SECRET_STAGES,
   unavailable: async (where) => ((await GITLEAKS.locate(where.env)) === null ? missingMachineTool(GITLEAKS, where.env) : null),
   async run(repo, _layout, tools) {
     const gitleaks = await GITLEAKS.locate(tools.env);
     if (gitleaks === null) throw new Error(missingMachineTool(GITLEAKS, tools.env));
-    switch (tools.stage) {
-      case "turn-end":
-        return leakFindings(await changedFileLeaks(gitleaks, repo, tools), tools.gitRoot, tools.base, "a changed file holds a secret");
-      case "commit": {
-        const staged = await gitleaksReport(gitleaks, ["git", "--pre-commit", "--staged"], tools.gitRoot, tools, "gitleaks");
-        return leakFindings(staged, tools.gitRoot, tools.base, "a secret is about to be committed");
-      }
-      case "push":
-        throw new Error("PRD-13 does not run at push");
-    }
+    return leakFindings(await changedFileLeaks(gitleaks, repo, tools), tools.gitRoot, tools.base, "a changed file holds a secret");
   },
 };

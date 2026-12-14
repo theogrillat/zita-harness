@@ -12,7 +12,8 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { CHECKS } from "../src/checks.ts";
 import zita from "../src/index.ts";
 import { DEFAULT_THRESHOLDS, readThresholds, THRESHOLDS, thresholdsWarning } from "../src/thresholds.ts";
-import { allApplied, loadExtension, makeContext, makeDir, makeRepo, write, writeRoles, writeTypeScript, writeZitaHooks } from "./helpers.ts";
+import { allApplied, loadExtension, makeContext, makeDir, makeRepo, write, writeRoles, writeTypeScript } from "./helpers.ts";
+import { checkAtTurnEnd } from "./turn-end-check.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -102,12 +103,12 @@ describe(".zita/thresholds.json", () => {
   });
 
   test("an override replaces the default for the checks; the rest keep zita's", async () => {
-    const set = await readThresholds(zitaDir(JSON.stringify({ thresholds: { "common-case-callers-min": 3, "planted-bugs-caught-share-min": 0.6 } })));
+    const set = await readThresholds(zitaDir(JSON.stringify({ thresholds: { "common-case-callers-min": 3, "coupled-commits-share-min": 0.6 } })));
     expect(set.problem).toBeNull();
-    expect(set.values).toEqual({ ...DEFAULT_THRESHOLDS, "common-case-callers-min": 3, "planted-bugs-caught-share-min": 0.6 });
+    expect(set.values).toEqual({ ...DEFAULT_THRESHOLDS, "common-case-callers-min": 3, "coupled-commits-share-min": 0.6 });
     expect(set.overrides.map(({ threshold, value }) => [threshold.name, value])).toEqual([
       ["common-case-callers-min", 3],
-      ["planted-bugs-caught-share-min", 0.6],
+      ["coupled-commits-share-min", 0.6],
     ]);
     expect(thresholdsWarning(set)).toBeNull();
   });
@@ -150,7 +151,6 @@ function activeRepo(thresholds: unknown): string {
 }
 
 async function status(root: string) {
-  writeZitaHooks(root);
   const { commands } = loadExtension(zita);
   const ctx = makeContext(root);
   await commands.get("zita")!("status", ctx);
@@ -166,14 +166,14 @@ describe("/zita status", () => {
   });
 
   test("lists each override beside zita's default, and only the overrides", async () => {
-    const root = activeRepo({ thresholds: { "test-lines-max": 50, "planted-bugs-caught-share-min": 0.6, "hotspots-ranked": 10 } });
+    const root = activeRepo({ thresholds: { "test-lines-max": 50, "coupled-commits-share-min": 0.6, "hotspots-ranked": 10 } });
     const { message } = await status(root);
     const lines = message.split("\n");
     const start = lines.indexOf(`Thresholds overridden in ${join(root, ".zita/thresholds.json")} (3 of ${String(THRESHOLDS.length)}):`);
     expect(start).toBeGreaterThan(-1);
     expect(lines.slice(start + 1, start + 4)).toEqual([
       "- test-lines-max (TST-13): 50, zita's default 30. Measures the most lines a test may take.",
-      "- planted-bugs-caught-share-min (TST-7): 0.6 (60%), zita's default 0.8 (80%). Measures the share of bugs planted in the new lines that the tests must catch for the push to go on.",
+      "- coupled-commits-share-min (FEA-5): 0.6 (60%), zita's default 0.7 (70%). Measures the share of a file's commits that also changed the other file, from which they usually change together.",
       "- hotspots-ranked (DES-22): 10, same as zita's default. Measures how many of the worst hotspots a change may not make longer.",
     ]);
     expect(message).not.toContain("state-combinations-max");
@@ -213,9 +213,8 @@ describe("onboarding.md", () => {
   });
 });
 
-/** Command seam: `zita check commit` on a temporary repo, a code scan judging by the repo's thresholds. */
-describe("zita check", () => {
-  const CLI = join(ROOT, "dist/cli.js");
+/** Command seam: the turn-end engine on a temporary repo, a code scan judging by the repo's thresholds. */
+describe("the turn end", () => {
   const home = makeDir("zita-home-");
   const globalConfig = join(home, "gitconfig");
   writeFileSync(globalConfig, "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n");
@@ -243,11 +242,11 @@ describe("zita check", () => {
     return root;
   }
 
-  test("an override changes whether the commit is stopped", () => {
-    expect(run(repoWithThreeCallers(null), process.execPath, CLI, "check", "commit")).toMatchObject({ code: 0 });
+  test("an override changes whether the agent is sent back", async () => {
+    expect(await checkAtTurnEnd(repoWithThreeCallers(null), env)).toMatchObject({ blocked: false });
 
-    const { code, stderr } = run(repoWithThreeCallers({ thresholds: { "common-case-callers-min": 3 } }), process.execPath, CLI, "check", "commit");
-    expect(code).toBe(1);
-    expect(stderr).toContain("3 of 3 callers of formatBytes pass true for binary. Make that the default");
+    const { blocked, text } = await checkAtTurnEnd(repoWithThreeCallers({ thresholds: { "common-case-callers-min": 3 } }), env);
+    expect(blocked).toBe(true);
+    expect(text).toContain("3 of 3 callers of formatBytes pass true for binary. Make that the default");
   });
 });

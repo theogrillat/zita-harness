@@ -4,7 +4,7 @@
  *
  * The per-edit run only sees pi's write and edit tools. A formatter, a
  * script, a file move or a commit by hand never passes through it, so each
- * gate (turn end, commit, push) runs these again on the change itself, with
+ * turn end runs these again on the change itself, with
  * the same rule reader and lint mapping. Rules and lint read the files the
  * change touched. The type check reads the whole project of each changed
  * file, among the configs `.zita/stack.json` names, and every one of them when

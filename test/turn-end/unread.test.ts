@@ -57,7 +57,7 @@ function changedRepo(): string {
   return root;
 }
 
-const check = (root: string) => checkChange(root, join(root, ".zita"), "commit", { stateDir: makeDir("zita-state-") });
+const check = (root: string) => checkChange(root, join(root, ".zita"), "turn-end", { stateDir: makeDir("zita-state-") });
 const filesOf = (findings: readonly { file?: string }[]) =>
   [...new Set(findings.flatMap((finding) => (finding.file === undefined ? [] : [finding.file])))].sort();
 

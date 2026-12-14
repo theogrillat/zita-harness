@@ -27,7 +27,8 @@ import type { ToolRun } from "../src/tools.ts";
 import { checkChange } from "../src/turn-end/check-change.ts";
 import { flaggedCode, subjectKey } from "../src/turn-end/findings.ts";
 import { locateTypeCommands, namedTypeCommands, runTypeCommand, typeCheckReach, typeCommandsSkipped, type LocatedTypeCommand } from "../src/type-command.ts";
-import { loadExtension, makeContext, makeDir, write, writeZitaHooks } from "./helpers.ts";
+import { loadExtension, makeContext, makeDir, write } from "./helpers.ts";
+import { checkAtTurnEnd } from "./turn-end-check.ts";
 import { fakeRepo, mapOf } from "./turn-end/fake-repo.ts";
 
 const CLI = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "dist/cli.js");
@@ -43,6 +44,8 @@ function run(command: string, args: readonly string[], cwd: string) {
 }
 const git = (cwd: string, ...args: string[]) => run("git", args, cwd);
 const zita = (cwd: string, ...args: string[]) => run(process.execPath, [CLI, ...args], cwd);
+/** The turn-end checks on the working tree of `root`, outside pi, with `more` in the environment. */
+const turnEnd = (root: string, more: NodeJS.ProcessEnv = {}) => checkAtTurnEnd(root, { ...env, ...more });
 
 /** Two projects: `web`, in TypeScript, and `api`, in Python. */
 const PROJECTS = [
@@ -317,128 +320,121 @@ function zitaRepo(stack: string | null, files: Record<string, string> = {}): str
 }
 
 describe("a type error in a project a command checks", () => {
-  test("stops the turn end, the commit and the push, with the same card as a TypeScript error", async () => {
+  test("sends the agent back at turn end, with the same card as a TypeScript error", async () => {
     const root = zitaRepo(pythonStack({ checker: "mypy", command: fakeMypy("{files}") }));
     write(root, "api/app/clock.py", BROKEN);
     const card = `BLD-1 · No type errors: ${ASSIGNMENT} (mypy, api) (api/app/clock.py:5) → quality-check › Fixing, not passing`;
 
-    const turnEnd = await checkChange(root, join(root, ".zita"), "turn-end", { stateDir: makeDir("zita-state-") });
-    expect(turnEnd!.run.ran).toEqual(["BLD-1"]);
-    expect(turnEnd!.run.findings).toEqual([
+    const checked = await checkChange(root, join(root, ".zita"), "turn-end", { stateDir: makeDir("zita-state-") });
+    expect(checked!.run.ran).toEqual(["BLD-1"]);
+    expect(checked!.run.findings).toEqual([
       expect.objectContaining({ check: "BLD-1", blocking: true, source: "types", by: "type check", file: "api/app/clock.py", line: 5, subject: flaggedCode('limit: int = "ten"'), fix: "quality-check › Fixing, not passing" }),
     ]);
 
-    const commit = zita(root, "check", "commit");
-    expect(commit.code).toBe(1);
-    expect(commit.stderr).toContain(`- ${card}`);
+    const { blocked, text } = await turnEnd(root);
+    expect(blocked).toBe(true);
+    expect(text).toContain(`- ${card}`);
     // The note under the error and the plugin's warning are not findings.
-    expect(commit.stderr).toContain("the checks found 1 blocking problem");
-
-    git(root, "switch", "-qc", "work");
-    git(root, "add", ".");
-    git(root, "commit", "-qm", "skip", "--no-verify");
-    const push = zita(root, "check", "push");
-    expect(push.code).toBe(1);
-    expect(push.stderr).toContain(`- ${card}`);
+    expect(text).toContain("1 blocking finding:");
   });
 
-  test("with {files}, only the changed files are checked; without it, the command runs on the project, and an old error in a file the change left alone is found", () => {
+  test("with {files}, only the changed files are checked; without it, the command runs on the project, and an old error in a file the change left alone is found", async () => {
     const old = { "api/app/old.py": 'size: int = "big"\n' };
     const files = zitaRepo(pythonStack({ checker: "mypy", command: fakeMypy("{files}") }), old);
     write(files, "api/app/clock.py", `${CLOCK}\n\ndef tock() -> int:\n    return 2\n`);
-    expect(zita(files, "check", "commit")).toMatchObject({ code: 0 });
+    expect(await turnEnd(files)).toMatchObject({ blocked: false });
 
     const whole = zitaRepo(pythonStack({ checker: "mypy", command: fakeMypy(".") }), old);
     write(whole, "api/app/clock.py", `${CLOCK}\n\ndef tock() -> int:\n    return 2\n`);
-    const { code, stderr } = zita(whole, "check", "commit");
-    expect(code).toBe(1);
-    expect(stderr).toContain(`- BLD-1 · No type errors: ${ASSIGNMENT} (mypy, api) (api/app/old.py:1)`);
+    const { blocked, text } = await turnEnd(whole);
+    expect(blocked).toBe(true);
+    expect(text).toContain(`- BLD-1 · No type errors: ${ASSIGNMENT} (mypy, api) (api/app/old.py:1)`);
     // A change outside the project runs nothing.
     git(whole, "checkout", "-q", "--", ".");
     write(whole, "web/src/cart.ts", "export const cart = 1;\n");
-    expect(zita(whole, "check", "commit")).toMatchObject({ code: 0 });
+    expect(await turnEnd(whole)).toMatchObject({ blocked: false });
   });
 
-  test("an error about the whole file is a finding on the file, with no line and no code", () => {
+  test("an error about the whole file is a finding on the file, with no line and no code", async () => {
     const root = zitaRepo(pythonStack({ checker: "mypy", command: fakeMypy("{files}") }));
     write(root, "api/app/clock.py", `${CLOCK}# found twice\n`);
 
-    const { code, stderr } = zita(root, "check", "commit");
+    const { blocked, text } = await turnEnd(root);
 
-    expect(code).toBe(1);
-    expect(stderr).toContain("- BLD-1 · No type errors: Source file found twice under different module names (mypy, api) (api/app/clock.py) → quality-check › Fixing, not passing");
+    expect(blocked).toBe(true);
+    expect(text).toContain("- BLD-1 · No type errors: Source file found twice under different module names (mypy, api) (api/app/clock.py) → quality-check › Fixing, not passing");
   });
 
-  test("at most ten per file, those on changed lines first", () => {
+  test("at most ten per file, those on changed lines first", async () => {
     const eleven = Array.from({ length: 11 }, (_, index) => `old${String(index)}: int = "x"`).join("\n");
     const root = zitaRepo(pythonStack({ checker: "mypy", command: fakeMypy("{files}") }), { "api/app/many.py": `${eleven}\n` });
     write(root, "api/app/many.py", `${eleven}\nnew: int = "y"\n`);
 
-    const { stderr } = zita(root, "check", "commit");
+    const { text } = await turnEnd(root);
 
-    expect(stderr).toContain("the checks found 10 blocking problems");
-    expect(stderr).toContain("(api/app/many.py:12)");
-    expect(stderr).not.toContain("(api/app/many.py:11)");
+    expect(text).toContain("10 blocking findings:");
+    expect(text).toContain("(api/app/many.py:12)");
+    expect(text).not.toContain("(api/app/many.py:11)");
   });
 
-  test("a Python project with no types: the commit goes on, and says the type check did not run there and which setting is missing", () => {
+  test("a Python project with no types: nothing blocks, and the turn end says the type check did not run there and which setting is missing", async () => {
     const root = zitaRepo(pythonStack(null));
     write(root, "api/app/clock.py", BROKEN);
 
-    const { code, stdout, stderr } = zita(root, "check", "commit");
+    const { blocked, text } = await turnEnd(root);
 
-    expect(code).toBe(0);
-    expect(stdout + stderr).toContain(
-      "zita: 1 check did not run at this commit:\n- BLD-1: type check: not set in .zita/stack.json: projects.api.types (run the stack stage of /zita align-harness)",
+    expect(blocked).toBe(false);
+    expect(text).toContain(
+      "1 check did not run:\n- BLD-1: type check: not set in .zita/stack.json: projects.api.types (run the stack stage of /zita align-harness)",
     );
     // A change that touches no Python file there says nothing.
     git(root, "checkout", "-q", "--", ".");
     write(root, "api/notes.txt", "notes\n");
-    const other = zita(root, "check", "commit");
-    expect(other.stdout + other.stderr).not.toContain("BLD-1");
+    const other = await turnEnd(root);
+    expect(other.text).not.toContain("BLD-1");
   });
 
-  test("a command whose program is not on this machine: the type check is off there, the commit says so and goes on; a mypy on PATH is not run in its place", () => {
+  test("a command whose program is not on this machine: the type check is off there, the turn end says so and nothing blocks; a mypy on PATH is not run in its place", async () => {
     const root = zitaRepo(pythonStack({ checker: "mypy", command: [".venv/bin/mypy", "-O", "json", "{files}"] }));
     write(root, "api/app/clock.py", BROKEN);
     // A mypy that would report the error, first on PATH: the stack names another program, so it is not looked for.
     const onPath = makeDir("path-");
     chmodSync(write(onPath, "mypy", `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`), 0o755);
 
-    const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "check", "commit"], { cwd: root, encoding: "utf8", env: { ...env, PATH: `${onPath}:${process.env["PATH"] ?? ""}` } });
+    const { blocked, text } = await turnEnd(root, { PATH: `${onPath}:${process.env["PATH"] ?? ""}` });
 
-    expect(status).toBe(0);
-    expect(stdout + stderr).toContain(
+    expect(blocked).toBe(false);
+    expect(text).toContain(
       `- BLD-1: type check: the type command of api: its program .venv/bin/mypy is not found at ${join(root, "api/.venv/bin/mypy")}. Install it, or fix it in .zita/stack.json`,
     );
-    expect(stdout + stderr).not.toContain("Incompatible types");
+    expect(text).not.toContain("Incompatible types");
   });
 
-  test("a Python project with no types runs no mypy, though one is on PATH", () => {
+  test("a Python project with no types runs no mypy, though one is on PATH", async () => {
     const root = zitaRepo(pythonStack(null));
     write(root, "api/app/clock.py", BROKEN);
     const onPath = makeDir("path-");
     chmodSync(write(onPath, "mypy", `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`), 0o755);
 
-    const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "check", "commit"], { cwd: root, encoding: "utf8", env: { ...env, PATH: `${onPath}:${process.env["PATH"] ?? ""}` } });
+    const { blocked, text } = await turnEnd(root, { PATH: `${onPath}:${process.env["PATH"] ?? ""}` });
 
-    expect(status).toBe(0);
-    expect(stdout + stderr).not.toContain("Incompatible types");
+    expect(blocked).toBe(false);
+    expect(text).not.toContain("Incompatible types");
   });
 
-  test("a command that fails and prints no report zita reads is a blocking finding that says it did not run", () => {
+  test("a command that fails and prints no report zita reads is a blocking finding that says it did not run", async () => {
     const root = zitaRepo(pythonStack({ checker: "mypy", command: fakeMypy("--crash", "{files}") }));
     write(root, "api/app/clock.py", `${CLOCK}\n`);
 
-    const { code, stderr } = zita(root, "check", "commit");
+    const { blocked, text } = await turnEnd(root);
 
-    expect(code).toBe(1);
-    expect(stderr).toContain(
+    expect(blocked).toBe(true);
+    expect(text).toContain(
       "- BLD-1 · the check itself failed, so it did not run: the type command of api (mypy) failed (status 2) and printed no report zita reads: mypy: error: unrecognized arguments: --crash. the command must make mypy print its errors as JSON (-O json); fix types.command in .zita/stack.json",
     );
   });
 
-  test("a TypeScript project is still checked in zita's process beside it, and each says its own checker", () => {
+  test("a TypeScript project is still checked in zita's process beside it, and each says its own checker", async () => {
     const stack = JSON.stringify({
       version: 1,
       projects: { web: { language: "typescript", typeConfig: "tsconfig.json", types: { checker: "typescript" } }, api: { language: "python", types: { checker: "mypy", command: fakeMypy("{files}") } } },
@@ -447,18 +443,18 @@ describe("a type error in a project a command checks", () => {
     write(root, "web/src/cart.ts", 'export const cart: number = "one";\n');
     write(root, "api/app/clock.py", BROKEN);
 
-    const { code, stderr } = zita(root, "check", "commit");
+    const { blocked, text } = await turnEnd(root);
 
-    expect(code).toBe(1);
-    expect(stderr).toMatch(/- BLD-1 · No type errors: TS2322 .*\(TypeScript [\d.]+, web\/tsconfig\.json\) \(web\/src\/cart\.ts:1\)/);
-    expect(stderr).toContain("(mypy, api) (api/app/clock.py:5)");
+    expect(blocked).toBe(true);
+    expect(text).toMatch(/- BLD-1 · No type errors: TS2322 .*\(TypeScript [\d.]+, web\/tsconfig\.json\) \(web\/src\/cart\.ts:1\)/);
+    expect(text).toContain("(mypy, api) (api/app/clock.py:5)");
   });
 });
 
 describe("zita baseline, with a type command", () => {
   const baselineOf = (root: string) => JSON.parse(readFileSync(join(root, ".zita/baseline.json"), "utf8")) as Baseline;
 
-  test("records every error of every Python file under the flagged line; at the gates the old one stays quiet and a new one blocks", () => {
+  test("records every error of every Python file under the flagged line; at turn end the old one stays quiet and a new one blocks", async () => {
     const root = zitaRepo(pythonStack({ checker: "mypy", command: fakeMypy("{files}") }), { "api/app/old.py": 'def size() -> int:\n    big: int = "big"\n    return big\n' });
 
     const recorded = zita(root, "baseline");
@@ -473,16 +469,16 @@ describe("zita baseline, with a type command", () => {
 
     // The old error moves down and is reindented: still old. The new one is the change's.
     write(root, "api/app/old.py", 'import os\n\n\ndef size() -> int:\n    if os.name:\n        big: int = "big"\n    return 1\n');
-    expect(zita(root, "check", "commit")).toMatchObject({ code: 0 });
+    expect(await turnEnd(root)).toMatchObject({ blocked: false });
     write(root, "api/app/old.py", 'def size() -> int:\n    big: int = "big"\n    small: int = "small"\n    return big\n');
-    const { code, stderr } = zita(root, "check", "commit");
-    expect(code).toBe(1);
-    expect(stderr).toContain("the checks found 1 blocking problem");
-    expect(stderr).toContain("(api/app/old.py:3)");
-    expect(stderr).not.toContain("(api/app/old.py:2)");
+    const { blocked, text } = await turnEnd(root);
+    expect(blocked).toBe(true);
+    expect(text).toContain("1 blocking finding:");
+    expect(text).toContain("(api/app/old.py:3)");
+    expect(text).not.toContain("(api/app/old.py:2)");
   });
 
-  test("an error a teammate merged after the baseline is drift: the command runs on a copy of the base commit, and the commit goes on", () => {
+  test("an error a teammate merged after the baseline is drift: the command runs on a copy of the base commit, and nothing blocks", async () => {
     const root = zitaRepo(pythonStack({ checker: "mypy", command: fakeMypy("{files}") }));
     expect(zita(root, "baseline").stdout).toContain("- BLD-1 No type errors: nothing\n");
     git(root, "add", ".");
@@ -494,11 +490,11 @@ describe("zita baseline, with a type command", () => {
 
     git(root, "switch", "-qc", "work");
     write(root, "api/app/clock.py", `${BROKEN}\n\ndef tock() -> int:\n    return 2\n`);
-    const result = zita(root, "check", "commit");
+    const result = await turnEnd(root);
 
-    expect(result.stdout).toContain("zita: drift, never blocking (1 finding).");
-    expect(result.stdout).toContain("(mypy, api) (api/app/clock.py:5)");
-    expect(result.code).toBe(0);
+    expect(result.text).toContain("zita: drift, never blocking (1 finding).");
+    expect(result.text).toContain("(mypy, api) (api/app/clock.py:5)");
+    expect(result.blocked).toBe(false);
   });
 
   describe("with the checker's program in a virtual environment, a folder git ignores", () => {
@@ -526,27 +522,27 @@ describe("zita baseline, with a type command", () => {
       return root;
     }
 
-    test("listed in installed, the folder is linked into the copy of the base commit: BLD-1 runs there, and a teammate's error is drift", () => {
+    test("listed in installed, the folder is linked into the copy of the base commit: BLD-1 runs there, and a teammate's error is drift", async () => {
       const root = driftRepo([".venv"]);
 
-      const result = zita(root, "check", "commit");
+      const result = await turnEnd(root);
 
-      expect(result.stdout).toContain("zita: drift, never blocking (1 finding).");
-      expect(result.stdout).toContain("(mypy, api) (api/app/clock.py:5)");
-      expect(result.stdout + result.stderr).not.toContain("could not run on the base commit");
-      expect(result.code).toBe(0);
+      expect(result.text).toContain("zita: drift, never blocking (1 finding).");
+      expect(result.text).toContain("(mypy, api) (api/app/clock.py:5)");
+      expect(result.text).not.toContain("could not run on the base commit");
+      expect(result.blocked).toBe(false);
     });
 
-    test("not listed, the copy does not hold the program: BLD-1 could not run on the base commit, the gate says so, and the error counts as new", () => {
+    test("not listed, the copy does not hold the program: BLD-1 could not run on the base commit, the turn end says so, and the error counts as new", async () => {
       const root = driftRepo(undefined);
 
-      const result = zita(root, "check", "commit");
+      const result = await turnEnd(root);
 
-      expect(result.stdout + result.stderr).toContain("zita: 1 check could not run on the base commit, so drift cannot be told from new there: what the baseline does not hold counts as new.");
-      expect(result.stdout + result.stderr).toMatch(/- BLD-1: .*the type command of api: its program \.venv\/bin\/mypy is not found at /);
-      expect(result.stdout).not.toContain("zita: drift, never blocking");
-      expect(result.stderr).toContain("(mypy, api) (api/app/clock.py:5)");
-      expect(result.code).toBe(1);
+      expect(result.text).toContain("zita: 1 check could not run on the base commit, so drift cannot be told from new there: what the baseline does not hold counts as new.");
+      expect(result.text).toMatch(/- BLD-1: .*the type command of api: its program \.venv\/bin\/mypy is not found at /);
+      expect(result.text).not.toContain("zita: drift, never blocking");
+      expect(result.text).toContain("(mypy, api) (api/app/clock.py:5)");
+      expect(result.blocked).toBe(true);
     });
   });
 
@@ -570,7 +566,6 @@ describe("what is shown of a type command", () => {
 
   /** What `/zita status` says in the repo at `root`. */
   async function statusOf(root: string) {
-    writeZitaHooks(root);
     const { commands } = loadExtension(zitaExtension);
     const ctx = makeContext(root);
     await commands.get("zita")!("status", ctx);
@@ -586,7 +581,7 @@ describe("what is shown of a type command", () => {
     expect(message).toMatch(/BLD-1 +No type errors +applied +yes \(override\) +- +type check \(blocks\)\n/);
     expect(level).toBe("info");
     expect(message).toContain(
-      `Checked at turn end, commit and push by the command their types.command names in .zita/stack.json, read as their types.checker says:\n- api: mypy 9.9.9; types.command ${command.join(" ")} (program at ${process.execPath})`,
+      `Checked at turn end by the command their types.command names in .zita/stack.json, read as their types.checker says:\n- api: mypy 9.9.9; types.command ${command.join(" ")} (program at ${process.execPath})`,
     );
     expect(message).toContain(`- api: language python; types.checker mypy; types.command ${command.join(" ")}; no tests`);
 
@@ -658,30 +653,29 @@ describe.skipIf(REAL === null)("with the machine's own mypy, on a small Python p
   const ADD = "def add(a: int, b: int) -> int:\n    return a + b\n";
   const files = { ".gitignore": ".mypy_cache\n__pycache__\n", "api/app/__init__.py": "", "api/app/add.py": ADD, "api/app/total.py": "from app.add import add\n\ntotal: int = add(1, 2)\n" };
 
-  test("an error the change made in the file it touched stops the commit, through {files}", () => {
+  test("an error the change made in the file it touched blocks, through {files}", async () => {
     const root = zitaRepo(pythonStack({ checker: "mypy", command: real("{files}") }), files);
     write(root, "api/app/add.py", `${ADD}\n\nwrong: int = add("a", 1)\n`);
 
-    const { code, stderr } = zita(root, "check", "commit");
+    const { blocked, text } = await turnEnd(root);
 
-    expect(code).toBe(1);
-    expect(stderr).toContain('- BLD-1 · No type errors: Argument 1 to "add" has incompatible type "str"; expected "int" [arg-type] (mypy, api) (api/app/add.py:5) → quality-check › Fixing, not passing');
+    expect(blocked).toBe(true);
+    expect(text).toContain('- BLD-1 · No type errors: Argument 1 to "add" has incompatible type "str"; expected "int" [arg-type] (mypy, api) (api/app/add.py:5) → quality-check › Fixing, not passing');
   });
 
-  test("an error the change causes in a file that imports the changed one is found by the command that checks the whole project", () => {
+  test("an error the change causes in a file that imports the changed one is found by the command that checks the whole project", async () => {
     const root = zitaRepo(pythonStack({ checker: "mypy", command: real(".") }), files);
     write(root, "api/app/add.py", "def add(a: int, b: int) -> str:\n    return str(a + b)\n");
 
-    const { code, stderr } = zita(root, "check", "commit");
+    const { blocked, text } = await turnEnd(root);
 
-    expect(code).toBe(1);
-    expect(stderr).toMatch(/- BLD-1 · No type errors: Incompatible types in assignment .* \[assignment\] \(mypy, api\) \(api\/app\/total\.py:3\)/);
+    expect(blocked).toBe(true);
+    expect(text).toMatch(/- BLD-1 · No type errors: Incompatible types in assignment .* \[assignment\] \(mypy, api\) \(api\/app\/total\.py:3\)/);
   });
 
   test("/zita status shows the version this mypy says", async () => {
     vi.stubEnv("ZITA_HOME", makeDir("zita-home-"));
     const root = zitaRepo(pythonStack({ checker: "mypy", command: real(".") }), files);
-    writeZitaHooks(root);
     const { commands } = loadExtension(zitaExtension);
     const ctx = makeContext(root);
     await commands.get("zita")!("status", ctx);

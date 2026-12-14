@@ -100,10 +100,6 @@
       "status": "applied",
       "reason": "on in pigen; here: lint noPrivateImports"
     },
-    "DES-1": {
-      "status": "applied",
-      "reason": "on in pigen; here: push check"
-    },
     "DES-2": {
       "status": "applied",
       "reason": "on in pigen; here: code scan"
@@ -252,10 +248,6 @@
       "status": "applied",
       "reason": "on in pigen; here: turn-end check"
     },
-    "FEA-4": {
-      "status": "applied",
-      "reason": "on in pigen; here: push check"
-    },
     "FEA-5": {
       "status": "applied",
       "reason": "on in pigen; here: push check"
@@ -304,10 +296,6 @@
       "status": "applied",
       "reason": "on in pigen; here: turn-end check, lint noFocusedTests, lint noSkippedTests"
     },
-    "TST-7": {
-      "status": "applied",
-      "reason": "on in pigen; here: push check"
-    },
     "TST-8": {
       "status": "applied",
       "reason": "on in pigen; here: turn-end check"
@@ -340,17 +328,9 @@
       "status": "pending",
       "reason": "on in pigen through reviewer test-intent; zita has nothing for it here until the applied-text stage writes one"
     },
-    "TST-19": {
-      "status": "applied",
-      "reason": "on in pigen; here: turn-end check"
-    },
     "TST-20": {
       "status": "applied",
       "reason": "on in pigen; here: rule tst-20-tests-dont-share-state [TypeScript]"
-    },
-    "TST-21": {
-      "status": "applied",
-      "reason": "on in pigen; here: push check"
     },
     "ARC-8": {
       "status": "applied",

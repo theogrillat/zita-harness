@@ -149,7 +149,7 @@ export function formatSummary(summary: Summary): string {
     .join(", ");
   const lines = [
     `Findings${scope}: ${plural(summary.runs, "run")}${stages === "" ? "" : ` (${stages})`} and ${plural(summary.decisions, "decision")}, ${summary.days.first} to ${summary.days.last}.`,
-    "fired: the runs (turn end, commit, push) that logged its findings, plus the findings the agent decided after an edit.",
+    "fired: the runs (turn end; commit and push in older logs) that logged its findings, plus the findings the agent decided after an edit.",
     "files: the files those runs found them in. rejected, disputed: of the findings the agent decided.",
     "waived, upheld: the disputes settled as wrong here or right, by a person or the judge.",
     "",

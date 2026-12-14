@@ -341,7 +341,7 @@ describe("findings a baseline never records", () => {
       { check: "CTX-1", blocking: false, message: "1 lines changed in 1 files", subject: measured("change", 1) },
       { check: "SIM-6", blocking: false, judged: "new", message: "does what parse already does", file: "src/orders.ts", subject: named("a", "src/parse.ts", "parse") },
       { check: "TST-8", blocking: true, message: "2 new statements are not run by any test", file: "src/orders.ts", subject: measured("new statements not run", 2) },
-      { check: "TST-7", blocking: true, message: "1 planted bug survived", file: "src/orders.ts", subject: measured("src/orders.ts", 1) },
+      { check: "TST-1", blocking: true, message: "this test fails once the private names are renamed", file: "src/orders.test.ts", subject: named("orders total") },
     ];
 
     const run = await sortByBaseline(runOf(...kept), {

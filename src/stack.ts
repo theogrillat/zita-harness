@@ -191,18 +191,18 @@ const Command = z
   });
 
 const TestsSchema = z.strictObject({
-  /** The full suite. It runs at push when there is no `related`. */
+  /** The full suite. zita does not run it: CI does. */
   command: Command.superRefine((args, context) => {
     for (const placeholder of CHANGED_PLACEHOLDERS)
       if (args.includes(placeholder)) context.addIssue({ code: "custom", message: `the full suite takes no ${placeholder}: put that in related` });
   }),
-  /** The tests the changed files affect. With it, the tests run at turn end and push; without it, only the full suite, at push. */
+  /** The tests the changed files affect. With it, the tests run at turn end; without it, zita runs none of the project's tests. */
   related: Command.refine((args) => args.some(isChangedPlaceholder), { message: `related must take the changed files, ${CHANGED_PLACEHOLDERS.join(" or ")}` })
     .refine((args) => CHANGED_PLACEHOLDERS.some((placeholder) => !args.includes(placeholder)), {
       message: `related takes ${CHANGED_PLACEHOLDERS.join(" or ")}, not both: each stands for the same files`,
     })
     .optional(),
-  /** The arguments that run the tests in a random order, added when TST-20 is applied and on TST-21's reruns. */
+  /** The arguments that run the tests in a random order, added when TST-20 is applied. */
   shuffle: z
     .array(z.string().min(1))
     .min(1)
@@ -612,7 +612,7 @@ export function describeStack(stack: Stack): string[] {
     const testsText =
       tests === null
         ? "no tests"
-        : `tests ${tests.command.join(" ")}${tests.related === undefined ? " (the full suite, at push only)" : `; related ${tests.related.join(" ")} (at turn end and push)`}`;
+        : `tests ${tests.command.join(" ")}${tests.related === undefined ? " (the full suite, which zita does not run: no related tests)" : `; related ${tests.related.join(" ")} (at turn end)`}`;
     lines.push(`- ${name}: language ${project.language ?? "not set"}${typedText(project)}${checkedText(project)}; ${testsText}${packagesText(project)}`);
   }
   lines.push(lockfilesText(stack));

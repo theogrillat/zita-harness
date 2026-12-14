@@ -13,6 +13,7 @@ import { fingerprintOf, readBaseline, type Baseline } from "../src/baseline.ts";
 import { readDefinitions } from "../src/baseline-run.ts";
 import { findingId, flaggedCode, named, subjectKey } from "../src/turn-end/findings.ts";
 import { makeDir, write, writeRoles } from "./helpers.ts";
+import { checkAtTurnEnd } from "./turn-end-check.ts";
 
 const CLI = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "dist/cli.js");
 
@@ -170,13 +171,15 @@ describe("zita baseline", () => {
     ]);
   });
 
-  test("a test command that runs past its time limit is stopped with what it started: not recorded, with why, and the push stops: it did not run", async () => {
+  test("a test command that runs past its time limit is stopped with what it started: not recorded, with why, and the turn end blocks: it did not run", async () => {
     const pids = makeDir("zita-pids-");
     const pidFile = join(pids, "sleeper.pid");
     const root = zitaRepo(["BLD-2"], {
+      // A file that plays a role: the related command gets it as a changed file.
+      "src/orders.ts": "export const a = 0;\n",
       // The runner starts a child that would outlive it, and waits for it.
       "hang.sh": `#!/bin/sh\nsleep 600 &\necho $! > "${pidFile}"\nwait\n`,
-      ".zita/stack.json": JSON.stringify({ version: 1, projects: { app: { tests: { command: ["./hang.sh", "{junit}"] } } } }),
+      ".zita/stack.json": JSON.stringify({ version: 1, projects: { app: { tests: { command: ["./hang.sh", "{junit}"], related: ["./hang.sh", "{junit}", "{changed}"] } } } }),
       ".zita/thresholds.json": JSON.stringify({ thresholds: { "test-command-seconds-max": 1 } }),
     });
     chmodSync(join(root, "hang.sh"), 0o755);
@@ -186,10 +189,10 @@ describe("zita baseline", () => {
 
     expect(result.code).toBe(0);
     const why =
-      "the test command of app (./hang.sh {junit}) ran past its time limit of 1 s, and it and what it started were stopped. If it needs longer, raise test-command-seconds-max in .zita/thresholds.json";
+      "the test command of app (./hang.sh {junit} {changed}) ran past its time limit of 1 s, and it and what it started were stopped. If it needs longer, raise test-command-seconds-max in .zita/thresholds.json";
     expect(result.stdout).toContain(`Not recorded:\n- BLD-2 Tests pass: the check itself failed, so it did not run: ${why}`);
     expect(result.stderr).toContain("zita baseline: started the test command of app\n");
-    expect(result.stderr).toMatch(/zita baseline: the test command of app did not run, after \d+(\.\d)? s: the test command of app \(\.\/hang\.sh \{junit\}\) ran past/);
+    expect(result.stderr).toMatch(/zita baseline: the test command of app did not run, after \d+(\.\d)? s: the test command of app \(\.\/hang\.sh \{junit\} \{changed\}\) ran past/);
     const sleeper = Number(readFileSync(pidFile, "utf8").trim());
     expect(await gone(sleeper)).toBe(true);
 
@@ -197,9 +200,9 @@ describe("zita baseline", () => {
     write(root, "src/orders.ts", "export const a = 1;\n");
     git(root, "add", ".");
     git(root, "commit", "-qm", "work");
-    const pushed = zita(root, "check", "push");
-    expect(pushed.code).toBe(1);
-    expect(pushed.stderr).toContain(`- BLD-2 · the check itself failed, so it did not run: ${why} [`);
+    const checked = await checkAtTurnEnd(root, env);
+    expect(checked.blocked).toBe(true);
+    expect(checked.text).toContain(`- BLD-2 · the check itself failed, so it did not run: ${why} [`);
     expect(await gone(Number(readFileSync(pidFile, "utf8").trim()))).toBe(true);
   });
 
@@ -344,15 +347,15 @@ describe("zita baseline", () => {
     ]);
   });
 
-  test("--add takes one finding by the ID zita check shows, and needs a reason", () => {
+  test("--add takes one finding by the ID the turn end shows, and needs a reason", async () => {
     const root = zitaRepo(["DAT-6"], { "src/orders.ts": "export const a = input as Order;\n" });
     expect(zita(root, "baseline").code).toBe(0);
     git(root, "add", ".");
     git(root, "commit", "-qm", "baseline");
     write(root, "src/orders.ts", "export const a = input as Order;\nexport const n = fresh as New;\n");
     const id = findingId({ check: "DAT-6", file: "src/orders.ts", subjectHash: castHash("fresh as New") });
-    // The gate shows the ID a person needs.
-    expect(zita(root, "check", "commit").stderr).toContain(`(src/orders.ts:2) → choose-the-right-state [${id}]`);
+    // The turn end shows the ID a person needs.
+    expect((await checkAtTurnEnd(root, env)).text).toContain(`(src/orders.ts:2) → choose-the-right-state [${id}]`);
 
     expect(zita(root, "baseline", "--add", id)).toMatchObject({ code: 2, stderr: "--add needs a reason: `--add <id> --reason <text>`.\n" });
     expect(zita(root, "baseline", "--add", id, "--reason")).toMatchObject({ code: 2 });
