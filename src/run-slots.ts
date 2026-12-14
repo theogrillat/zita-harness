@@ -24,10 +24,10 @@ import { heldAlive, thisProcess, tryLock, type KnownOwners } from "./turn-end/ba
 import type { ProcessIdentity } from "./zone-records.ts";
 
 /** The host's settings file, in zita's folder on the machine. */
-export const HOST_FILE = "host.json";
+const HOST_FILE = "host.json";
 
 /** How many check runs may run at once when `host.json` does not say. */
-export const DEFAULT_RUN_SLOTS = 2;
+const DEFAULT_RUN_SLOTS = 2;
 
 const HostSchema = z.object({ runSlots: z.number().int().positive().optional() });
 
@@ -39,7 +39,7 @@ export const slotsDir = (env: NodeJS.ProcessEnv = process.env) => join(zitaHome(
  * `<zitaHome>/host.json`. The default when the file, or the key, is missing,
  * and when the file cannot be read as the host's settings.
  */
-export async function readRunSlots(env: NodeJS.ProcessEnv = process.env): Promise<number> {
+async function readRunSlots(env: NodeJS.ProcessEnv = process.env): Promise<number> {
   try {
     const parsed = HostSchema.safeParse(JSON.parse(await readFile(join(zitaHome(env), HOST_FILE), "utf8")));
     return parsed.success ? (parsed.data.runSlots ?? DEFAULT_RUN_SLOTS) : DEFAULT_RUN_SLOTS;
@@ -50,8 +50,6 @@ export async function readRunSlots(env: NodeJS.ProcessEnv = process.env): Promis
 
 /** A slot held by this run. `release` gives it back; a second call does nothing. */
 export interface RunSlot {
-  /** Whether the run waited in the queue before it got its slot. */
-  waited: boolean;
   release(): Promise<void>;
 }
 
@@ -60,17 +58,17 @@ const POLL_MS = 250;
 
 const TICKET = /^ticket\.(\d+)$/;
 const SLOT = /^slot\.\d+$/;
-const ticketFile = (dir: string, number: number) => join(dir, `ticket.${String(number).padStart(12, "0")}`);
+const ticketFile = (dir: string, number: number) => join(dir, `ticket.${String(number).padStart(16, "0")}`);
 const slotFile = (dir: string, index: number) => join(dir, `slot.${String(index)}`);
 
 /** The numbers of the live tickets in `dir`, lowest first. A ticket whose process is gone is removed. */
 async function liveTickets(dir: string, known: KnownOwners): Promise<number[]> {
-  const numbers = (await readdir(dir)).flatMap((name) => {
+  const tickets = (await readdir(dir)).flatMap((name) => {
     const number = TICKET.exec(name)?.[1];
-    return number === undefined ? [] : [Number(number)];
+    return number === undefined ? [] : [{ name, number: Number(number) }];
   });
   const live: number[] = [];
-  for (const number of numbers.toSorted((one, other) => one - other)) if (await heldAlive(ticketFile(dir, number), known)) live.push(number);
+  for (const { name, number } of tickets.toSorted((one, other) => one.number - other.number)) if (await heldAlive(join(dir, name), known)) live.push(number);
   return live;
 }
 
@@ -81,20 +79,26 @@ async function heldSlots(dir: string, known: KnownOwners): Promise<number> {
   return held;
 }
 
-/** Takes a ticket in the queue: numbered after every ticket there, so it goes after them. */
+/**
+ * Takes a ticket in the queue, numbered by the clock in milliseconds, and
+ * after every ticket there: a number never goes down, so a run that comes
+ * later, even as an earlier one leaves the queue, goes after it.
+ */
 async function takeTicket(dir: string, self: ProcessIdentity, known: KnownOwners): Promise<{ number: number; release: () => Promise<void> }> {
   for (;;) {
-    const number = ((await liveTickets(dir, known)).at(-1) ?? 0) + 1;
+    const number = Math.max(Date.now(), ((await liveTickets(dir, known)).at(-1) ?? 0) + 1);
     const ticket = await tryLock(ticketFile(dir, number), self, known);
-    // Another run took that number first: the next one is after it.
+    // Another run took that number first: the next look numbers this one after it.
     if (ticket !== null) return { number, release: ticket.release };
   }
 }
 
-/** Where the slots are and who takes one. Tests set them; zita uses the defaults. */
+/** Where the slots are, and when to stop waiting. */
 export interface SlotPlace {
+  /** Where zita's folder is: tests set their own. */
   env?: NodeJS.ProcessEnv;
-  self?: ProcessIdentity;
+  /** Ends the wait: the run leaves the queue and this throws the signal's reason. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -104,14 +108,17 @@ export interface SlotPlace {
  * came before go first; a slot or a place held by a process that is gone is
  * taken over.
  */
-export async function takeRunSlot(waiting: (position: number) => void, { env = process.env, self = thisProcess() }: SlotPlace = {}): Promise<RunSlot> {
+export async function takeRunSlot(waiting: (position: number) => void, { env = process.env, signal }: SlotPlace = {}): Promise<RunSlot> {
+  signal?.throwIfAborted();
   const dir = slotsDir(env);
   await mkdir(dir, { recursive: true });
+  const self = thisProcess();
   const known: KnownOwners = new Set();
   const ticket = await takeTicket(dir, self, known);
   let shown: number | null = null;
   try {
     for (;;) {
+      signal?.throwIfAborted();
       const slots = await readRunSlots(env);
       const ahead = (await liveTickets(dir, known)).filter((number) => number < ticket.number).length;
       // Only as many runs as there are free slots may take one: the first in the queue.
@@ -121,7 +128,6 @@ export async function takeRunSlot(waiting: (position: number) => void, { env = p
           if (slot === null) continue;
           let released = false;
           return {
-            waited: shown !== null,
             release: async () => {
               if (released) return;
               released = true;
@@ -148,19 +154,16 @@ export interface SlotTurn {
   release(): Promise<void>;
 }
 
-/** The slot `take` gives, taken when the run first asks for it. */
+/** The slot `take` gives, taken when the run first asks for it. A slot's own `release` gives it back once. */
 export function slotWhenNeeded(take: () => Promise<RunSlot>): SlotTurn {
   let held: Promise<RunSlot> | null = null;
-  let released = false;
   return {
     take: async () => {
       held ??= take();
       await held;
     },
     release: async () => {
-      if (held === null || released) return;
-      released = true;
-      await held.then(
+      await held?.then(
         (slot) => slot.release(),
         () => undefined,
       );

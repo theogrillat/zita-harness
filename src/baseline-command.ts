@@ -184,19 +184,22 @@ function uncommitted(place: Place): string | null {
 /**
  * Runs the checks over the whole repo in one of the host's run slots
  * (`run-slots.ts`). When every slot is held it waits its turn first, before
- * anything is loaded, and says so as a step, with its place in the queue.
+ * anything is loaded, and says so: each place in the queue is a step, which
+ * ends when the run moves up or gets its slot.
  */
 async function checkWhole(place: BaselinePlace, ids: ReadonlySet<string>, progress: Progress): Promise<BaselineRun> {
-  const { promise: taken, resolve } = Promise.withResolvers<void>();
-  let waiting: Promise<void> | null = null;
+  /** The steps of the wait, one per place in the queue, each ended by `done`. */
+  const steps: { done: () => void; step: Promise<void> }[] = [];
   let slot: RunSlot;
   try {
     slot = await takeRunSlot((position) => {
-      waiting ??= progress.step(describeQueued(position), () => taken);
+      steps.at(-1)?.done();
+      const { promise, resolve } = Promise.withResolvers<void>();
+      steps.push({ done: resolve, step: progress.step(describeQueued(position), () => promise) });
     });
   } finally {
-    resolve();
-    await waiting;
+    steps.at(-1)?.done();
+    await Promise.all(steps.map(({ step }) => step));
   }
   try {
     return await runBaselineChecks(place, ids, progress);

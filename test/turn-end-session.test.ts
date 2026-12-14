@@ -3,7 +3,7 @@
  * temporary git repo with a `.zita/`.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import zita from "../src/index.ts";
@@ -1281,6 +1281,46 @@ appendFileSync(process.argv[2], "ran\\n");
     expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", ran: ["BLD-1"] });
     expect(queueLines().at(-1)).toBeUndefined();
     await second!.release();
+  });
+
+  test("a turn end that waits does not ask the repo's linter anything: ruff starts only once the run has its slot", { timeout: 60_000 }, async () => {
+    const { root, pi, queueLines } = await pythonRepo();
+    const asked = join(makeDir("ruff-"), "asked.log");
+    chmodSync(write(root, ".venv/bin/ruff", `#!/bin/sh\necho "$*" >> "${asked}"\necho "ruff 0.0.1"\n`), 0o755);
+    write(root, ".zita/lint.json", JSON.stringify({ rules: { S113: { linter: "ruff", check: "BLD-1" } }, ruff: { command: ".venv/bin/ruff" } }));
+    commitAll(root);
+    const held = await holdAll();
+    write(root, "api/app/clock.py", "def tick() -> int:\n    return 2\n");
+
+    const stopped = pi.stop();
+    await vi.waitFor(() => expect(queueLines()).toHaveLength(1), { timeout: 10_000, interval: 50 });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(existsSync(asked)).toBe(false);
+
+    await held[0]!.release();
+    await stopped;
+    expect(readFileSync(asked, "utf8")).toContain("--version");
+    await held[1]!.release();
+  });
+
+  test("a turn end whose session ends while it waits leaves the queue and runs nothing", { timeout: 60_000 }, async () => {
+    const { root, pi, ran, queueLines } = await pythonRepo();
+    const held = await holdAll();
+    write(root, "api/app/clock.py", "def tick() -> int:\n    return 2\n");
+
+    const stopped = pi.stop();
+    await vi.waitFor(() => expect(queueLines()).toHaveLength(1), { timeout: 10_000, interval: 50 });
+    await pi.emit("session_shutdown", { type: "session_shutdown" });
+
+    expect(await stopped).toBeUndefined();
+    expect(ran()).toBe(0);
+    expect(runs(root)).toEqual([]);
+    // It left the queue: a run that comes now is first in line.
+    const next: number[] = [];
+    const waiting = takeRunSlot((position) => next.push(position));
+    await vi.waitFor(() => expect(next).toEqual([1]));
+    for (const slot of held) await slot!.release();
+    await (await waiting).release();
   });
 
   test("a turn end with no change does not wait, though every slot is held", { timeout: 60_000 }, async () => {

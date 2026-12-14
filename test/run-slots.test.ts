@@ -34,7 +34,6 @@ describe("the host's run slots", () => {
   test("with 2 slots held, a third run waits and starts when one frees, in arrival order", async () => {
     const first = await takeRunSlot(() => undefined, { env });
     const second = await takeRunSlot(() => undefined, { env });
-    expect([first.waited, second.waited]).toEqual([false, false]);
 
     const third = run();
     await vi.waitFor(() => expect(third.told).toEqual([1]));
@@ -43,14 +42,13 @@ describe("the host's run slots", () => {
 
     await first.release();
     const got = await third.taken;
-    expect(got.waited).toBe(true);
     // The fourth came later: it moves up, and still waits.
     await vi.waitFor(() => expect(fourth.told).toEqual([2, 1]));
     await settle();
     expect(fourth.has()).toBe(false);
 
     await second.release();
-    expect((await fourth.taken).waited).toBe(true);
+    await fourth.taken;
     await got.release();
     await (await fourth.taken).release();
     // Nothing is left behind: no slot, no ticket.
@@ -87,6 +85,22 @@ describe("the host's run slots", () => {
     expect(told).toEqual([]);
     expect(existsSync(join(dir, "ticket.000000000001"))).toBe(false);
     await first.release();
+    await second.release();
+  });
+
+  test("a run whose wait is ended leaves the queue: the run after it moves up", async () => {
+    const first = await takeRunSlot(() => undefined, { env });
+    const second = await takeRunSlot(() => undefined, { env });
+    const stop = new AbortController();
+    const ended = takeRunSlot(() => undefined, { env, signal: stop.signal });
+    const later = run();
+    await vi.waitFor(() => expect(later.told).toEqual([2]));
+
+    stop.abort(new Error("the session ended"));
+    await expect(ended).rejects.toThrow("the session ended");
+    await vi.waitFor(() => expect(later.told).toEqual([2, 1]));
+    await first.release();
+    await (await later.taken).release();
     await second.release();
   });
 

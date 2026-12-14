@@ -279,10 +279,11 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const checks = checksOf(stage);
   // Only the applied IDs whose zone is on run, whatever kind of check they are.
   const applied = runnable(manifest.applied, effectiveZones(manifest.zonesOff, context.zoneSessions ?? []));
-  const code = await loadCodeChecks(zitaDir, roles, applied, thresholds.values);
+  // Listed from `.zita/` alone, before the run may start a tool: ruff is asked about its rules once the run has its slot.
+  const listed = await loadCodeChecks(zitaDir, roles, applied, thresholds.values, { askRuff: false });
   // Every ID that would run here: the stage's checks, the code scans, and the rules, lint and type check.
   const ids = [
-    ...new Set([...[...checks, ...CODE_SCANS, ...judged].map((check) => check.id).filter((id) => applied.has(id)), ...codeCheckIds(code)]),
+    ...new Set([...[...checks, ...CODE_SCANS, ...judged].map((check) => check.id).filter((id) => applied.has(id)), ...codeCheckIds(listed)]),
   ];
   if (ids.length === 0) return null;
 
@@ -306,6 +307,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const readsUnread = checks.filter((check) => READS_UNREAD.has(check.id));
   if (onlyUnread && !readsUnread.some((check) => applied.has(check.id))) return null;
   await context.slot?.take();
+  const code = await loadCodeChecks(zitaDir, roles, applied, thresholds.values);
   const limits = thresholds.values;
   const stack = await readStack(zitaDir, roles);
   const where = { base: roles.base, gitRoot, roles, applied, stack, stage, stateDir, settings, thresholds: limits, progress };
