@@ -96,6 +96,8 @@ The agent cannot read or write `.zita/`. Otherwise it would write code to pass t
 | At commit | The checks that need no tests, plus the secrets scan on what is staged. |
 | At push | Everything else: tests, mutation tests, history checks. |
 
+A check run takes a lot of memory, so at most 2 run at once on a machine, across every repo, worktree and session: the turn-end run, the run on the base commit, and `zita baseline`. A run that finds both slots taken waits its turn, first come first served, before it loads anything. The status line shows its place in the queue. Its time limits start when it gets a slot. A turn end with no change does not wait. To change the number of slots on a machine, write `{ "runSlots": 1 }` to `~/.pi/agent/zita/host.json`.
+
 Install the git hooks to check commits and pushes made outside pi:
 
 ```bash

@@ -14,6 +14,7 @@ import { CODE_SCANS } from "../src/code-scans/run.ts";
 import { JUDGED_CHECKS } from "../src/judged/run.ts";
 import { checkChange } from "../src/turn-end/check-change.ts";
 import { checksOf, GIT_CHECKS } from "../src/turn-end/run.ts";
+import { takeRunSlot } from "../src/run-slots.ts";
 import { allApplied, makeDir, makeRepo, NO_LOCKFILES_STACK, noModel, write, writeAllApplied, writeRoles, writeTypeScript, writeVitestTests } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
@@ -959,6 +960,18 @@ else {
     expect(baseLines(pi).at(-1)).toBeUndefined();
   });
 
+  test("with one run slot on the host, a turn end that asks the base commit still ends: it gives its slot back before the base run takes one", { timeout: 60_000 }, async () => {
+    write(process.env["ZITA_HOME"]!, "host.json", JSON.stringify({ runSlots: 1 }));
+    const repo = await driftRepo();
+    repo.release();
+    const pi = await repo.started();
+
+    expect(await pi.stop()).toBeUndefined();
+
+    expect(repo.reached()).toHaveLength(1);
+    expect(pi.notifications.at(-1)!.message).toContain("zita: drift, never blocking (1 finding).");
+  });
+
   test("two sessions that need the same run run it once: the second waits, says so, and uses what the first kept", { timeout: 60_000 }, async () => {
     const repo = await driftRepo();
     const first = await repo.started();
@@ -1215,5 +1228,77 @@ fixtures:
     expect(result!.entries[0]!.content).toContain("`input as Order`");
     expect(pi.notifications.at(-1)!.message).toContain("The agent is sent back once to decide on each.\nNo baseline: there is no ");
     expect(pi.notifications.at(-1)!.message).toContain("so every finding counts as new. `zita baseline` records what is already wrong.");
+  });
+});
+
+describe("the host's run queue at turn end", () => {
+  /** A stand-in for mypy, as a type command: it logs each run, then finds nothing. */
+  const LOGGED = write(
+    makeDir("logged-mypy-"),
+    "mypy.mjs",
+    `import { appendFileSync } from "node:fs";
+appendFileSync(process.argv[2], "ran\\n");
+`,
+  );
+
+  /** A Python repo where only BLD-1 is applied, its type command the logged stand-in with a limit of `limit` seconds, and a session started in it. */
+  async function pythonRepo(limit = 600) {
+    const runs = join(makeDir("runs-"), "runs.log");
+    const root = makeRepo();
+    write(root, ".zita/zita.json", '{"version":1}');
+    write(root, ".zita/checks.json", JSON.stringify({ checks: { "BLD-1": { status: "applied", blocking: true } } }));
+    write(root, ".zita/thresholds.json", JSON.stringify({ thresholds: { "type-command-seconds-max": limit } }));
+    writeRoles(root, [{ name: "api", root: "api", roles: { domain: { include: ["app/**/*.py"] } } }]);
+    const command = [process.execPath, LOGGED, runs, "-O", "json", "{files}"];
+    write(root, ".zita/stack.json", JSON.stringify({ version: 1, projects: { api: { language: "python", types: { checker: "mypy", command } } } }));
+    write(root, "api/app/clock.py", "def tick() -> int:\n    return 1\n");
+    commitAll(root);
+    const pi = session(root);
+    await pi.emit("session_start", { type: "session_start", reason: "startup" });
+    const ran = () => (existsSync(runs) ? readFileSync(runs, "utf8").trim().split("\n").length : 0);
+    const queueLines = () => pi.statuses.filter((status) => status.key === "zita-run-queue").map((status) => status.text);
+    return { root, pi, ran, queueLines };
+  }
+
+  /** Every slot of the host held by this test's process, as other runs would hold them. */
+  const holdAll = async () => [await takeRunSlot(() => undefined), await takeRunSlot(() => undefined)];
+
+  test("with every slot held, the turn end waits before it starts any tool, says its place in the queue, and runs once a slot frees; the wait does not count in a time limit", { timeout: 60_000 }, async () => {
+    const { root, pi, ran, queueLines } = await pythonRepo(2);
+    const [first, second] = await holdAll();
+    write(root, "api/app/clock.py", "def tick() -> int:\n    return 2\n");
+
+    const stopped = pi.stop();
+    await vi.waitFor(() => expect(queueLines()).toEqual(["zita: turn-end checks waiting for a free run slot on this machine, position 1 in the queue"]), { timeout: 10_000, interval: 50 });
+    // Longer than the type command's limit of 2 s: had the limit started with the wait, it would have run out.
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(ran()).toBe(0);
+    expect(runs(root)).toEqual([]);
+
+    await first!.release();
+    expect(await stopped).toBeUndefined();
+    expect(ran()).toBe(1);
+    expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", ran: ["BLD-1"] });
+    expect(queueLines().at(-1)).toBeUndefined();
+    await second!.release();
+  });
+
+  test("a turn end with no change does not wait, though every slot is held", { timeout: 60_000 }, async () => {
+    const { root, pi, ran, queueLines } = await pythonRepo();
+    // Nothing changed since the base commit.
+    const held = await holdAll();
+    expect(await pi.stop()).toBeUndefined();
+    for (const slot of held) await slot!.release();
+
+    // A change, checked; then a turn that changed nothing more.
+    write(root, "api/app/clock.py", "def tick() -> int:\n    return 2\n");
+    expect(await pi.stop()).toBeUndefined();
+    expect(ran()).toBe(1);
+    const again = await holdAll();
+    expect(await pi.stop()).toBeUndefined();
+    for (const slot of again) await slot!.release();
+
+    expect(ran()).toBe(1);
+    expect(queueLines()).toEqual([]);
   });
 });

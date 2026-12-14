@@ -5,6 +5,9 @@
  * start time. A gate that finds it held by a live process waits for it to go;
  * one held by a process that is gone, or by another process with the same ID,
  * is taken over.
+ *
+ * The host's run slots are locks of the same kind (`run-slots.ts`): `tryLock`
+ * takes one without waiting.
  */
 import { link, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -105,6 +108,39 @@ export function thisProcess(): ProcessIdentity {
 }
 
 /**
+ * The owners whose start time was already read, by their hold's token: a
+ * caller that looks at the same locks again keeps one, so `ps` is asked once
+ * per owner.
+ */
+export type KnownOwners = Set<string>;
+
+/**
+ * Takes the lock at `file` as `self` once, without waiting: null while a live
+ * process holds it. A lock whose owner is gone is removed and taken. `release`
+ * removes the lock only while this hold still has it.
+ */
+export async function tryLock(file: string, self: ProcessIdentity, known: KnownOwners): Promise<{ release: () => Promise<void> } | null> {
+  const owner: Owner = { pid: self.pid, started: self.started, token: randomUUID() };
+  for (;;) {
+    if (await take(file, owner)) {
+      const text = JSON.stringify(owner);
+      return { release: () => removeIfStill(file, text) };
+    }
+    if (await heldAlive(file, known)) return null;
+  }
+}
+
+/** Whether a live process holds the lock at `file`. A lock whose owner is gone, or that names none, is removed. */
+export async function heldAlive(file: string, known: KnownOwners): Promise<boolean> {
+  const text = await readLock(file);
+  if (text === null) return false;
+  const held = ownerOf(text);
+  if (held !== null && ownerAlive(held, known)) return true;
+  await removeIfStill(file, text);
+  return false;
+}
+
+/**
  * Takes the lock of `commit`'s run in `stateDir`. While a live process holds
  * it, `waiting` is called once and this waits; it returns once the lock is
  * taken, telling whether it had to wait. A lock whose owner is gone is
@@ -118,21 +154,11 @@ export async function lockBaseRun(
   self: ProcessIdentity = thisProcess(),
 ): Promise<{ waited: boolean; release: () => Promise<void> }> {
   const file = lockFile(stateDir, commit);
-  const owner: Owner = { pid: self.pid, started: self.started, token: randomUUID() };
-  const known = new Set<string>();
+  const known: KnownOwners = new Set();
   let waited = false;
   for (;;) {
-    if (await take(file, owner)) {
-      const text = JSON.stringify(owner);
-      return { waited, release: () => removeIfStill(file, text) };
-    }
-    const text = await readLock(file);
-    if (text === null) continue;
-    const held = ownerOf(text);
-    if (held === null || !ownerAlive(held, known)) {
-      await removeIfStill(file, text);
-      continue;
-    }
+    const held = await tryLock(file, self, known);
+    if (held !== null) return { waited, release: held.release };
     if (!waited) waiting();
     waited = true;
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));

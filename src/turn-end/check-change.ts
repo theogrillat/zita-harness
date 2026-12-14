@@ -30,6 +30,7 @@ import { readThresholds } from "../thresholds.ts";
 import type { TypeCheck } from "../type-check.ts";
 import { effectiveZones, runnable, type ZoneSession } from "../zones.ts";
 import { SILENT, type Progress } from "../progress.ts";
+import type { SlotTurn } from "../run-slots.ts";
 
 const noop = (): void => undefined;
 
@@ -167,6 +168,13 @@ export interface StageContext {
   earlier?: FoundBefore | undefined;
   /** Told of each step while the checks run, with how long it took: `zita check <stage> --timings`. Silent by default. */
   progress?: Progress | undefined;
+  /**
+   * The host's run slot (`run-slots.ts`): taken once the change is known to
+   * need a run, before any code is loaded or tool started, and given back once
+   * the change's own checks are done, before the run on the base commit, which
+   * takes a slot of its own. None: the run takes no slot.
+   */
+  slot?: SlotTurn | undefined;
 }
 
 /**
@@ -297,6 +305,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const onlyUnread = change.changedFiles.length === 0;
   const readsUnread = checks.filter((check) => READS_UNREAD.has(check.id));
   if (onlyUnread && !readsUnread.some((check) => applied.has(check.id))) return null;
+  await context.slot?.take();
   const limits = thresholds.values;
   const stack = await readStack(zitaDir, roles);
   const where = { base: roles.base, gitRoot, roles, applied, stack, stage, stateDir, settings, thresholds: limits, progress };
@@ -342,6 +351,8 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
     );
   }
   const found = withOverrides(withoutUnreadFindings(run, roles), manifest.overrides);
+  // The slot is not held while this run waits for the run on the base commit: that run needs one.
+  await context.slot?.release();
   const sort = async (held: Baseline): Promise<CheckRun> => {
     const atBase = early?.runner ?? context.atBase ?? runAtBase();
     const sorted = await sortByBaseline(found, { baseline: held, fingerprint, repo: change, atBase });
