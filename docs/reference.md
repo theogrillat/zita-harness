@@ -612,7 +612,7 @@ pigen's mapping, the one its lint scan uses today, is in `test/fixtures/pigen/.z
 
 When the agent stops, before pi settles the run, zita checks the change itself. No hook file and no other extension is needed.
 
-The change is the working tree (committed, staged, unstaged and untracked files) against the commit where the branch left the repo's default branch. The default branch is the one a remote's `HEAD` names (`origin` first), else `init.defaultBranch` when that branch exists; with neither, the change is the working tree against `HEAD`. Only files under the folder holding `.zita/` count, `.zita/` itself and the [paths no check reads](#roles) left out. A turn with no change runs nothing.
+The change is the working tree (committed, staged, unstaged and untracked files) against the base commit: where the branch left its parent branch. The parent is the nearest local branch the branch was made from: of every other local branch and the default branch, the one whose merge base with `HEAD` is closest to `HEAD` (fewest commits between them), on a tie the default branch, then the first name. A branch at `HEAD` or ahead of it is never the parent. So on a stack `main → A → B`, B is checked on its own commits, and breakage B causes in A's tests is left to CI; a stray local branch can be taken as the parent. With no such branch, when `HEAD` is detached, or when `HEAD` is already on the default branch, the base is where `HEAD` left the default branch. The default branch is the one a remote's `HEAD` names (`origin` first), else `init.defaultBranch` when that branch exists; with neither and no parent, the change is the working tree against `HEAD`. Everything that reads the base commit uses this one: the history gates, the run on the base commit, and the findings log's `base`. Only files under the folder holding `.zita/` count, `.zita/` itself and the [paths no check reads](#roles) left out. A turn with no change runs nothing.
 
 These checks need only git and the role map. Each runs only when its ID is `applied`, and is off when it needs a role no project maps (`/zita status` shows `turn-end check (off: role not mapped)`):
 
@@ -832,9 +832,9 @@ It exits 1 when it is refused in the agent's shell, zita is off there, the tree 
 
 At turn end, commit and push, zita sorts each finding with the baseline, after the checks ran and the repo's `blocking` overrides applied, and before [disputes](#disputes). Only what the change made can block.
 
-- **Old**: the finding matches an entry (same check, file and subject) that still holds at the base commit, the commit where the branch left the default branch. It stays quiet: counted in the [findings log](#the-findings-log), never listed, never put to the agent, and it needs no `zita_decide`. An entry covers as many findings as its count.
+- **Old**: the finding matches an entry (same check, file and subject) that still holds at the base commit, the commit where the branch left its [parent branch](#checks-when-a-turn-ends) (the default branch unless the branch is stacked on another). It stays quiet: counted in the [findings log](#the-findings-log), never listed, never put to the agent, and it needs no `zita_decide`. An entry covers as many findings as its count.
 - **New**: the change made it. It is flagged as before, and blocks when its check blocks.
-- **Drift**: in neither. It reached the default branch after the baseline was recorded, such as code a teammate merged without zita. It is shown to the developer at turn end and printed by `zita check`. It never blocks and is never put to the agent. `zita baseline --add <id> --reason <text>` records one; recording its check again takes them all.
+- **Drift**: in neither. It reached the default branch after the baseline was recorded, such as code a teammate merged without zita, or, on a stacked branch, the parent branch brought it. It is shown to the developer at turn end and printed by `zita check`. It never blocks and is never put to the agent. `zita baseline --add <id> --reason <text>` records one; recording its check again takes them all.
 
 Matching is exact. Flagged code that moved to another file, or was rewritten, is new: whoever refactors brings it up to the checks. A reindent, lines inserted above it, or a move inside its file keep it old.
 
@@ -879,7 +879,7 @@ Every line, of every type, also says where it comes from, so a log can be read p
 
 - `branch`: the branch HEAD is on; `null` when HEAD is detached.
 - `commit`: the commit HEAD names; `null` in a repo with no commit.
-- `base`: the commit where the branch left the default branch, as the gates compute it; `null` in a repo with no commit.
+- `base`: the base commit used, where the branch left its parent branch (see [Checks when a turn ends](#checks-when-a-turn-ends)), as the gates compute it; `null` in a repo with no commit.
 - `repo`: `{"name": ..., "url": ...}`, the name of the main checkout's folder (the one holding the `.git` folder every worktree shares, so all worktrees of a repo give the same name) and the URL of its `origin` remote, with any credentials removed (the user name and password of a `scheme://` URL; a `user@host:path` URL has no password and is kept as it is); `url` is `null` with no `origin` remote.
 - `developer`: `{"name": ..., "email": ...}`, git's `user.name` and `user.email` as they apply in the checkout; either is `null` when git has none. zita asks for nothing and keeps no other identity.
 
@@ -1049,7 +1049,7 @@ The slow checks run at push and nowhere else. TST-1 and the ones that read git h
 - **Mutation.** zita brings [Stryker](https://stryker-mutator.io/) and its vitest runner, which runs the repo's own vitest. Each push starts fresh (no incremental run), with zita's settings; a Stryker config in the repo is not read. Bugs planted on lines that cannot run by design (an `assertNever` function and each statement that only calls it) are not counted, nor bugs planted in styling: a `className` or `style` attribute, code typed `CSSProperties`, or a call the repo names in `code.classNameCalls` in `zita.json`. One run serves TST-7 and DES-1.
 - **The type check** of FEA-4 uses the repo's `tsc` when it has one, else zita's, with unused locals and parameters allowed: the gate asks what breaks, not what is left over.
 - **vitest only, for now.** FEA-4, TST-1, TST-7 and DES-1 run the repo's `node_modules/.bin/vitest`; they do not read `.zita/stack.json` yet. Without one they are off, tagged `vitest only for now` in `/zita status`, not `tool missing`.
-- **History** is read from git: up to 500 commits before where the branch left the default branch, and blame at that commit.
+- **History** is read from git: up to 500 commits before the base commit, where the branch left its parent branch, and blame at that commit.
 - The 80% of TST-7, the three reruns of TST-21 and the history gates' numbers are [thresholds](#thresholds) a repo can override.
 
 On pigen, with every check ID applied, a push of a 390-line change in 15 files (pigen's commit `8c6537c`) took 105 s on an Apple Silicon laptop, about as long as pigen's own pre-push (103 s). Mutation is most of it (75 s alone), then FEA-4 (29 s), TST-1 and TST-21 (8 s each); the history gates take about a second. The gates gave the findings pigen's own gates gave on that change (DES-1 on `packages/protocol/src/session.ts`, DES-22 on `apps/server/src/app/main.ts`). The number of bugs caught varies by a few from run to run, in pigen's harness and in zita alike: a planted bug that makes a test hang ends as a timeout or not.
