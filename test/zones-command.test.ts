@@ -85,7 +85,7 @@ function session(cwd: string) {
     modelRegistry: { streamSimple: () => undefined },
     isIdle: () => true,
     sessionManager: { getHeader: () => ({ id: "s" }), getSessionId: () => "s", getEntries: () => [], getBranch: () => [], getLeafId: () => null },
-    ui: { notify: (message: string) => notifications.push(message), setWidget: () => undefined, custom: () => Promise.resolve() },
+    ui: { notify: (message: string) => notifications.push(message), setStatus: () => undefined, setWidget: () => undefined, custom: () => Promise.resolve() },
   };
   const emit = async (name: string, event: unknown) => {
     for (const handler of handlers.get(name) ?? []) await handler(event, ctx);

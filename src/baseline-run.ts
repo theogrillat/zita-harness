@@ -27,7 +27,7 @@ import { readRoleMap } from "./roles.ts";
 import { loadRules } from "./rules.ts";
 import { readStack } from "./stack.ts";
 import { readThresholds } from "./thresholds.ts";
-import type { Definitions } from "./baseline.ts";
+import { fingerprintOf, readBaseline, staleChecks, type Definitions } from "./baseline.ts";
 import { PHASES, SILENT, type Phase, type Progress } from "./progress.ts";
 
 /**
@@ -88,6 +88,18 @@ async function readRun(zitaDir: string, ids: ReadonlySet<string>): Promise<{ def
   const [manifest, definitions] = await Promise.all([readManifest(zitaDir), readDefinitions(zitaDir)]);
   const applied = new Set([...manifest.applied].filter((id) => ids.has(id)));
   return { definitions, applied, code: await loadCodeChecks(zitaDir, definitions.roles, applied, definitions.thresholds) };
+}
+
+/**
+ * The applied checks a baseline records that `.zita/baseline.json` holds
+ * under another definition than today's, in order: their findings never block
+ * until a person records them again. None when the file counts as no baseline.
+ */
+export async function readStaleChecks(zitaDir: string): Promise<string[]> {
+  const baseline = await readBaseline(zitaDir);
+  if (baseline.kind !== "valid") return [];
+  const { definitions, applied, code } = await readRun(zitaDir, (await readManifest(zitaDir)).applied);
+  return staleChecks(baseline, (check) => fingerprintOf(check, definitions), recordableIds(applied, code));
 }
 
 /** The phases a run of `applied` goes through, in order. */

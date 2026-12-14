@@ -84,7 +84,7 @@ The agent cannot read or write `.zita/`. Otherwise it would write code to pass t
 - **Checks.** zita has a fixed list of check IDs (`DAT-2`, `TST-7`, ...), grouped by area. The repo marks each one `applied`, `pending` or `not-applicable`. Only applied checks run.
 - **Blocking.** Nothing blocks unless `checks.json` says so. For a blocking finding, the agent fixes it or disputes it. For the rest, it accepts or rejects.
 - **Disputes.** A person, or a separate judge model, settles a dispute: the finding is right (fix it) or wrong here (drop it).
-- **Baseline.** Old problems stay quiet. Only what a change makes worse can block.
+- **Baseline.** Old problems stay quiet. Only what a change makes worse can block. A check whose definition changed since it was recorded is stale and never blocks: zita says how many at session start and once per run at the gates, and `/zita status` lists them, until `zita baseline` records them again.
 - **Zones.** Turn a whole group of checks off for the repo or for one session (`/zita zone off PRD`).
 
 ## When checks run

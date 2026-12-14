@@ -295,6 +295,17 @@ describe("a check the baseline cannot sort", () => {
     expect(sorted(run).shown).toEqual(findings.map((finding) => ({ why: "stale", finding: { ...finding, blocking: false } })));
     expect(sorted(run).counts).toEqual([]);
     expect(base.asked).toEqual([]);
+    expect(describeSorted(run.baseline)).toEqual(["zita: 1 check is stale in the baseline (DAT-6), so its 2 findings never block: run `zita baseline` to record it again."]);
+  });
+
+  test("several stale checks are told as one line, whatever the number of findings", async () => {
+    const vague: CheckFinding = { check: "DES-20", blocking: true, file: "src/utils.ts", subject: named("utils.ts"), message: "a file with this name collects unrelated functions" };
+    const old = { "DAT-6": "0".repeat(16), "DES-20": "0".repeat(16) };
+
+    const run = await sortByBaseline(runOf(...findings, vague), { baseline: baselineOf({ "DAT-6": [], "DES-20": [] }, old), fingerprint, repo, atBase: baseRun().atBase });
+
+    expect(run.findings).toEqual([]);
+    expect(describeSorted(run.baseline)).toEqual(["zita: 2 checks are stale in the baseline (DAT-6, DES-20), so their 3 findings never block: run `zita baseline` to record them again."]);
   });
 
   test("with no section in the baseline: every finding is shown and none blocks", async () => {
