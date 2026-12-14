@@ -39,42 +39,57 @@ export function defaultBranch(gitRoot: string): string | null {
   return null;
 }
 
-/** A branch the work may have started from, and where HEAD left it. */
-interface Parent {
+/** A branch HEAD's branch may have been made from: its name, the commit it points to, and whether it is the default branch. */
+interface Candidate {
   name: string;
+  tip: string;
   isDefault: boolean;
+}
+
+/** A candidate HEAD left: where it left it, and the commits from there to HEAD. */
+interface Parent extends Candidate {
   mergeBase: string;
-  /** The commits from `mergeBase` to HEAD. */
   distance: number;
 }
 
 /**
- * What git answered about commits, by repo and the commits' IDs: the same IDs
- * name the same history, so an answer never goes stale. It spares a turn end
- * a git run per local branch when HEAD and the branches have not moved.
- * Bounded, since a session asks at every turn end.
+ * How many answers `byCommits` keeps; the oldest goes first past it. A turn
+ * end asks two per local branch, and HEAD moves with each commit.
  */
-const answers = new Map<string, string | null>();
+const ANSWERS_LIMIT = 4096;
+
+/**
+ * What git answered about given commits, by repo and the commits' IDs. It
+ * spares a turn end two git runs per local branch when HEAD and the branches
+ * have not moved. A failure is not kept: the next turn end asks again.
+ */
+const answers = new Map<string, string>();
 
 function byCommits(gitRoot: string, args: readonly string[]): string | null {
   const key = `${gitRoot}\0${args.join(" ")}`;
-  if (!answers.has(key)) {
-    if (answers.size >= 4096) answers.clear();
-    answers.set(key, tryGit(gitRoot, args)?.trim() || null);
+  const known = answers.get(key);
+  if (known !== undefined) return known;
+  const answer = tryGit(gitRoot, args)?.trim();
+  if (!answer) return null;
+  if (answers.size >= ANSWERS_LIMIT) {
+    const oldest = answers.keys().next();
+    if (oldest.done !== true) answers.delete(oldest.value);
   }
-  return answers.get(key) ?? null;
+  answers.set(key, answer);
+  return answer;
 }
 
 function mergeBase(gitRoot: string, head: string, tip: string): string | null {
   return byCommits(gitRoot, ["merge-base", head, tip]);
 }
 
-/** Where HEAD left the branch at `tip`, and how far behind HEAD that is; null when they share no commit or the base is HEAD itself. */
-function parentAt(gitRoot: string, head: string, candidate: { name: string; tip: string; isDefault: boolean }): Parent | null {
+/** Where HEAD left `candidate`, and how far behind HEAD that is; null when they share no commit, the base is HEAD itself, or git cannot say. */
+function parentAt(gitRoot: string, head: string, candidate: Candidate): Parent | null {
   const base = mergeBase(gitRoot, head, candidate.tip);
   if (base === null || base === head) return null;
-  const distance = Number(byCommits(gitRoot, ["rev-list", "--count", `${base}..${head}`]));
-  return Number.isInteger(distance) ? { name: candidate.name, isDefault: candidate.isDefault, mergeBase: base, distance } : null;
+  const count = byCommits(gitRoot, ["rev-list", "--count", `${base}..${head}`]);
+  const distance = count === null ? Number.NaN : Number(count);
+  return Number.isInteger(distance) && distance > 0 ? { ...candidate, mergeBase: base, distance } : null;
 }
 
 /** Closest to HEAD first; on a tie the default branch, then the branch name. */
@@ -82,11 +97,11 @@ function closer(a: Parent, b: Parent): number {
   return a.distance - b.distance || Number(b.isDefault) - Number(a.isDefault) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 }
 
-/** The local branches but `current`, with the commit each points to. */
-function otherLocalBranches(gitRoot: string, current: string): { name: string; tip: string }[] {
+/** The local branches but those named in `left`, with the commit each points to. */
+function localBranchesBut(gitRoot: string, left: readonly (string | null)[]): Candidate[] {
   return lines(tryGit(gitRoot, ["for-each-ref", "--format=%(objectname)%00%(refname:short)", "refs/heads"]) ?? "").flatMap((line) => {
     const [tip = "", name = ""] = line.split("\0");
-    return name === current ? [] : [{ name, tip }];
+    return left.includes(name) ? [] : [{ name, tip, isDefault: false }];
   });
 }
 
@@ -110,7 +125,7 @@ export function baseCommit(gitRoot: string): string {
   if (current === null || fromDefault === head) return fromDefault ?? head;
   const candidates = [
     ...(branch === null || defaultTip === null ? [] : [{ name: branch, tip: defaultTip, isDefault: true }]),
-    ...otherLocalBranches(gitRoot, current).map((local) => ({ ...local, isDefault: false })),
+    ...localBranchesBut(gitRoot, [current, branch]),
   ];
   const nearest = candidates.flatMap((candidate) => parentAt(gitRoot, head, candidate) ?? []).toSorted(closer)[0];
   return nearest?.mergeBase ?? fromDefault ?? head;

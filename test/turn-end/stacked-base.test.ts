@@ -108,6 +108,22 @@ describe("the base commit on a stack of branches", () => {
     expect(baseCommit(lone)).toBe(loneTip);
   });
 
+  test("on a tie, the default branch wins, then the branch name in sort order", () => {
+    // HEAD merges two branches, so each is two commits behind it: one commit of the other and the merge.
+    const { root } = repoOnMain();
+    git(root, "checkout", "-q", "-b", "beta");
+    const betaTip = commit(root, "b1");
+    git(root, "checkout", "-q", "-b", "alpha", "main");
+    const alphaTip = commit(root, "a1");
+    git(root, "checkout", "-q", "-b", "work", "beta");
+    git(root, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "--no-edit", "alpha");
+
+    expect(baseCommit(root)).toBe(alphaTip);
+    // main moved to where beta is: the default branch wins the tie over alpha.
+    git(root, "branch", "-f", "main", "beta");
+    expect(baseCommit(root)).toBe(betaTip);
+  });
+
   test("with no default branch named, a local branch HEAD left is the parent", () => {
     const { root } = repoOnMain();
     git(root, "config", "--unset", "init.defaultBranch");
