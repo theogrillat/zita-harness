@@ -205,7 +205,7 @@ describe("in a session", () => {
     expect(ctx.notifications.filter((note) => note.message.includes("stale"))).toEqual([
       {
         level: "warning",
-        message: "zita: 1 check is stale in the baseline: run `zita baseline`. Its definition changed since it was recorded, so its findings never block until then. `/zita status` lists it.",
+        message: "zita: 1 check is stale in the baseline: run `zita baseline`. The definition changed since it was recorded, so its findings never block until then. `/zita status` lists it.",
       },
     ]);
     expect(ctx.statuses.at(-1)).toEqual({ key: "zita-stale", text: "zita: 1 check is stale in the baseline: run `zita baseline`" });
@@ -239,10 +239,10 @@ describe("in a session", () => {
     write(root, ".zita/rules/casts.yml", castRule.replace("kind: as_expression", "kind: as_expression\n  not:\n    pattern: $V as const"));
     await commands.get("zita")!("status", ctx);
     expect(ctx.notifications.at(-1)!.message).toContain(
-      "stale: its definition changed since it was recorded, `zita baseline --check DAT-6` records it again; until then its findings are shown and never block",
+      "stale: its definition changed since it was recorded, `zita baseline --check DAT-6` records it again; until then its findings never block",
     );
     expect(ctx.notifications.at(-1)!.message).toContain(
-      "Stale (1 applied check): their definition changed since they were recorded, so their findings are shown and never block until `zita baseline` records them again:\n- DAT-6 No blind casts",
+      "Stale (1 applied check): the definition changed since it was recorded, so its findings never block until `zita baseline` records it again:\n- DAT-6 No blind casts",
     );
 
     // A check applied after the recording has no section: it never blocks until it is recorded. A check a baseline leaves out is not listed.

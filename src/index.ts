@@ -625,8 +625,8 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[], zones: Se
   async function refresh(ctx: ExtensionContext, warn: boolean): Promise<void> {
     status = await resolveStatus(ctx.cwd);
     if (warn && status.state === "invalid") say(ctx, describeStatus(status), "warning");
-    // A session in a repo where zita is off shows no count left from another.
-    if (warn && status.state !== "active") await showStale(ctx, status);
+    // The status line follows the session's repo, whichever event changed it; the warning is for a start only.
+    const stale = await showStale(ctx, status);
     // One warning when the manifest is invalid or leaves an ID without a status, a reason or a known ID.
     if (warn && status.state === "active") {
       const warning = manifestWarning(await readManifest(status.zitaDir));
@@ -642,8 +642,8 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[], zones: Se
       const baseline = baselineWarning(await readBaseline(status.zitaDir));
       if (baseline !== null) say(ctx, baseline, "warning");
       // For the developer: a stale check stops blocking, which nothing else would tell.
-      const stale = staleWarning(await showStale(ctx, status));
-      if (stale !== null) say(ctx, stale, "warning");
+      const staleNote = staleWarning(stale);
+      if (staleNote !== null) say(ctx, staleNote, "warning");
       // For the developer only: the agent is not told. Reads the hooks folder; never changes it.
       const hooks = hooksWarning(await readHooks(ctx.cwd), CLI_FILE);
       if (hooks !== null) say(ctx, hooks, "warning");

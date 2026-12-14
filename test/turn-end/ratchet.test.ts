@@ -295,7 +295,7 @@ describe("a check the baseline cannot sort", () => {
     expect(sorted(run).shown).toEqual(findings.map((finding) => ({ why: "stale", finding: { ...finding, blocking: false } })));
     expect(sorted(run).counts).toEqual([]);
     expect(base.asked).toEqual([]);
-    expect(describeSorted(run.baseline)).toEqual(["zita: 1 check is stale in the baseline (DAT-6), so its 2 findings never block: run `zita baseline` to record it again."]);
+    expect(describeSorted(run.baseline)).toEqual(["zita: 2 findings of 1 stale check in the baseline (DAT-6) never block: run `zita baseline` to record it again."]);
   });
 
   test("several stale checks are told as one line, whatever the number of findings", async () => {
@@ -305,7 +305,9 @@ describe("a check the baseline cannot sort", () => {
     const run = await sortByBaseline(runOf(...findings, vague), { baseline: baselineOf({ "DAT-6": [], "DES-20": [] }, old), fingerprint, repo, atBase: baseRun().atBase });
 
     expect(run.findings).toEqual([]);
-    expect(describeSorted(run.baseline)).toEqual(["zita: 2 checks are stale in the baseline (DAT-6, DES-20), so their 3 findings never block: run `zita baseline` to record them again."]);
+    const one = await sortByBaseline(runOf(vague), { baseline: baselineOf({ "DES-20": [] }, old), fingerprint, repo, atBase: baseRun().atBase });
+    expect(describeSorted(one.baseline)).toEqual(["zita: 1 finding of 1 stale check in the baseline (DES-20) never blocks: run `zita baseline` to record it again."]);
+    expect(describeSorted(run.baseline)).toEqual(["zita: 3 findings of 2 stale checks in the baseline (DAT-6, DES-20) never block: run `zita baseline` to record them again."]);
   });
 
   test("with no section in the baseline: every finding is shown and none blocks", async () => {

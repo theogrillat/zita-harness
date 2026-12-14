@@ -327,14 +327,18 @@ export function staleChecks(read: BaselineRead, current: (check: string) => stri
     .toSorted(compareCheckIds);
 }
 
+/** The words that refer back to one thing or to several. */
+export const referTo = (count: number) =>
+  count === 1 ? { its: "its", it: "it", itWas: "it was", blocks: "blocks" } : { its: "their", it: "them", itWas: "they were", blocks: "block" };
+
 /** "1 check is" or "N checks are" stale in the baseline. */
-export const staleCount = (count: number) => `${plural(count, "check")} ${count === 1 ? "is" : "are"} stale in the baseline`;
+const staleCount = (count: number) => `${plural(count, "check")} ${count === 1 ? "is" : "are"} stale in the baseline`;
 
 /** The warning at session start when applied checks are stale, or null when none is. */
 export function staleWarning(stale: readonly string[]): string | null {
   if (stale.length === 0) return null;
-  const one = stale.length === 1;
-  return `zita: ${staleCount(stale.length)}: run \`zita baseline\`. ${one ? "Its definition" : "Their definitions"} changed since ${one ? "it was" : "they were"} recorded, so ${one ? "its" : "their"} findings never block until then. \`/zita status\` lists ${one ? "it" : "them"}.`;
+  const { its, it, itWas } = referTo(stale.length);
+  return `zita: ${staleCount(stale.length)}: run \`zita baseline\`. The definition changed since ${itWas} recorded, so ${its} findings never block until then. \`/zita status\` lists ${it}.`;
 }
 
 /** The status line while applied checks are stale, or undefined to clear it. */
@@ -346,6 +350,9 @@ export function staleStatus(stale: readonly string[]): string | undefined {
 export function findingCount(section: BaselineSection): number {
   return section.entries.reduce((sum, entry) => sum + entry.count, 0);
 }
+
+/** A check's line in a list: its ID and name. */
+const namedLine = (check: string) => `- ${check} ${findCheck(check)?.name ?? ""}`.trimEnd();
 
 /**
  * The lines `/zita status` shows for the baseline: per recorded check, its
@@ -374,16 +381,17 @@ export function describeBaseline(read: BaselineRead, current: (check: string) =>
       ? []
       : [
           `Not recorded (${plural(unrecorded.length, "applied check")}): their findings are shown and never block until \`zita baseline --check <ID>\` records them:`,
-          ...unrecorded.map((check) => `- ${check} ${findCheck(check)?.name ?? ""}`.trimEnd()),
+          ...unrecorded.map(namedLine),
         ];
   if (checks.length === 0) return [`Baseline in ${read.file}: no check recorded.`, ...notRecorded];
   const stale = staleChecks(read, current, recordable);
+  const { its, it, itWas } = referTo(stale.length);
   const staleList =
     stale.length === 0
       ? []
       : [
-          `Stale (${plural(stale.length, "applied check")}): their definition changed since they were recorded, so their findings are shown and never block until \`zita baseline\` records them again:`,
-          ...stale.map((check) => `- ${check} ${findCheck(check)?.name ?? ""}`.trimEnd()),
+          `Stale (${plural(stale.length, "applied check")}): the definition changed since ${itWas} recorded, so ${its} findings never block until \`zita baseline\` records ${it} again:`,
+          ...stale.map(namedLine),
         ];
   const lines = [
     `Baseline in ${read.file} (${plural(checks.length, "check")}). At the gates a finding it holds stays quiet, one the change made is flagged, and one that reached the default branch since (drift) is shown and never blocks:`,
@@ -391,7 +399,7 @@ export function describeBaseline(read: BaselineRead, current: (check: string) =>
   for (const [check, section] of checks) {
     const name = findCheck(check)?.name ?? "";
     const count = findingCount(section);
-    const stale = section.fingerprint === current(check) ? "" : `; stale: its definition changed since it was recorded, \`zita baseline --check ${check}\` records it again; until then its findings are shown and never block`;
+    const stale = section.fingerprint === current(check) ? "" : `; stale: its definition changed since it was recorded, \`zita baseline --check ${check}\` records it again; until then its findings never block`;
     const zero = count === 0 ? "; nothing left: it can be made blocking" : "";
     lines.push(`- ${check} ${name}: ${plural(count, "finding")} in ${plural(new Set(section.entries.map((entry) => entry.file)).size, "file")}${zero}${stale}`);
     for (const { file, subjectHash, reason } of section.entries)

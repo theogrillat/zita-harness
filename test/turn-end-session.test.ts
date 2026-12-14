@@ -1149,7 +1149,7 @@ fixtures:
 
     const shown = pi.notifications.at(-1)!;
     expect(shown.level).toBe("info");
-    expect(shown.message).toBe("zita: 1 check is stale in the baseline (DAT-6), so its 2 findings never block: run `zita baseline` to record it again.");
+    expect(shown.message).toBe("zita: 2 findings of 1 stale check in the baseline (DAT-6) never block: run `zita baseline` to record it again.");
     expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", findings: 0, baseline: { stale: ["DAT-6"] } });
   });
 

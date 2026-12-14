@@ -23,7 +23,7 @@
  * With no valid baseline nothing is sorted: every finding counts as new, as
  * on a repo that never recorded one.
  */
-import { compareCheckIds, entryKey, plural, staleCount, type Baseline, type BaselineEntry, type BaselineRead } from "../baseline.ts";
+import { compareCheckIds, entryKey, plural, referTo, type Baseline, type BaselineEntry, type BaselineRead } from "../baseline.ts";
 // Read inside functions only: `baseline-run.ts` imports the engine, which imports this module.
 import { RECORDED_IDS } from "../baseline-run.ts";
 import { identityOf, measured, showFinding, subjectKey, type CheckFinding } from "./findings.ts";
@@ -426,14 +426,14 @@ function listed(findings: readonly CheckFinding[]): string[] {
 const idsOf = (findings: readonly CheckFinding[]) => [...new Set(findings.map((finding) => finding.check))].toSorted(compareCheckIds).join(", ");
 
 /**
- * The stale checks' findings, told as one line: their count, never the
- * findings themselves. A whole baseline gone stale holds thousands, and a
- * list of them hides that the checks stopped blocking.
+ * The findings of the stale checks that found something in this run, told as
+ * one line: their count, never the findings themselves. A whole baseline gone
+ * stale holds thousands, and a list of them hides that the checks stopped
+ * blocking.
  */
 function describeStaleRun(findings: readonly CheckFinding[]): string {
-  const checks = new Set(findings.map((finding) => finding.check));
-  const one = checks.size === 1;
-  return `zita: ${staleCount(checks.size)} (${idsOf(findings)}), so ${one ? "its" : "their"} ${plural(findings.length, "finding")} never block: run \`zita baseline\` to record ${one ? "it" : "them"} again.`;
+  const checks = new Set(findings.map((finding) => finding.check)).size;
+  return `zita: ${plural(findings.length, "finding")} of ${plural(checks, "stale check")} in the baseline (${idsOf(findings)}) never ${referTo(findings.length).blocks}: run \`zita baseline\` to record ${referTo(checks).it} again.`;
 }
 
 /** How each group of shown findings is told: what it is, and what a person does about it. */

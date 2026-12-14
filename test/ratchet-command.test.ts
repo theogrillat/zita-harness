@@ -356,7 +356,7 @@ describe("zita check with a baseline", () => {
 
     expect(result.code).toBe(0);
     expect(result.stderr).toBe("");
-    expect(result.stdout).toContain("zita: 1 check is stale in the baseline (DAT-6), so its 2 findings never block: run `zita baseline` to record it again.\n");
+    expect(result.stdout).toContain("zita: 2 findings of 1 stale check in the baseline (DAT-6) never block: run `zita baseline` to record it again.\n");
     // Counted once, not listed finding by finding.
     expect(result.stdout).not.toContain(CAST("input as Order", 1));
     expect(result.stdout).not.toContain(CAST("other as Item", 2));
