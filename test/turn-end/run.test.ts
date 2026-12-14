@@ -3,13 +3,28 @@ import { describe, expect, test } from "vitest";
 import { named } from "../../src/turn-end/findings.ts";
 import { baseCommit, defaultBranch, gitRepo } from "../../src/turn-end/git-repo.ts";
 import { fingerprintOf, isRepeat } from "../../src/turn-end/repeat.ts";
-import { GIT_CHECKS, runChecks, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
+import { checksOf, GIT_CHECKS, runChecks, STAGES, TURN_END_CHECKS } from "../../src/turn-end/run.ts";
 import { parseStack } from "../../src/stack.ts";
 import { fakeTools } from "./fake-tools.ts";
 import { makeRepo, write } from "../helpers.ts";
 import { fakeRepo, mapOf, pigenMap } from "./fake-repo.ts";
 
 const ALL = TURN_END_CHECKS.map((check) => check.id);
+
+describe("where each check runs", () => {
+  test("the tests at turn end and push; TST-1 and the history gates at turn end and push; the secrets scan at turn end and commit; the slow gates at push; every other check at every stage", () => {
+    const every = ["turn-end", "commit", "push"];
+    const stagesOf = (id: string) => STAGES.filter((stage) => checksOf(stage).some((check) => check.id === id));
+    expect(Object.fromEntries(ALL.map((id) => [id, stagesOf(id)]))).toEqual({
+      ...Object.fromEntries(["CTX-1", "DES-20", "FEA-10", "FEA-2", "FEA-3", "FEA-8", "FEA-9", "PRD-18", "SIM-4", "TST-10", "TST-6", "TST-9"].map((id) => [id, every])),
+      ...Object.fromEntries(["SIM-1", "FEA-1", "FEA-6", "ARC-1", "FEA-7", "SIM-5", "PRD-17"].map((id) => [id, every])),
+      ...Object.fromEntries(["BLD-2", "TST-8", "TST-19"].map((id) => [id, ["turn-end", "push"]])),
+      "PRD-13": ["turn-end", "commit"],
+      ...Object.fromEntries(["TST-1", "FEA-5", "DES-15", "DES-22", "DES-23"].map((id) => [id, ["turn-end", "push"]])),
+      ...Object.fromEntries(["FEA-4", "TST-21", "TST-7", "DES-1"].map((id) => [id, ["push"]])),
+    });
+  });
+});
 
 describe("running the checks", () => {
   test("runs only the checks whose ID is applied, and stamps each finding with its ID", async () => {

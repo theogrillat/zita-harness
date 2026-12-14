@@ -9,7 +9,7 @@ import { dirname, join, relative } from "node:path";
 import { describe, expect, test } from "vitest";
 import { SKILLS } from "../../src/skills.ts";
 import { featureWalls, layerWalls, platformWalls, readGraph, sharedTooEarly, type Graph } from "../../src/turn-end/checks/graph.ts";
-import { leakFindings, readLeaks } from "../../src/turn-end/checks/prd-13-staged-secrets.ts";
+import { leakFindings, readLeaks } from "../../src/turn-end/checks/prd-13-secrets.ts";
 import { readSecurity, securityFindings } from "../../src/turn-end/checks/prd-17-security.ts";
 import { deadCode, readKnip } from "../../src/turn-end/checks/sim-1-dead-code.ts";
 import { copyPaste, copyScope, readCopies } from "../../src/turn-end/checks/sim-5-copy-paste.ts";
@@ -957,7 +957,7 @@ describe("PRD-13 no secrets in the change", () => {
       JSON.stringify([{ RuleID: "generic-api-key", Description: "Detected a Generic API Key", File: "app/src/common/adapters/pi-runtime.ts", StartLine: 4, Secret: "REDACTED" }]),
     );
 
-    expect(leakFindings(report, "/repo", "/repo/app", "commit")).toEqual([
+    expect(leakFindings(report, "/repo", "/repo/app", "a secret is about to be committed")).toEqual([
       {
         subject: named("generic-api-key"),
         file: "src/common/adapters/pi-runtime.ts",
@@ -1000,12 +1000,23 @@ describe("PRD-13 no secrets in the change", () => {
     expect(tools.calls[0]!.args.slice(0, 3)).toEqual(["git", "--pre-commit", "--staged"]);
   });
 
-  test("at turn end, runs gitleaks on a copy of the changed files as they are now, and names each leak by its path from the folder holding .zita/", async () => {
-    const base = makeDir();
+  test("at turn end, runs gitleaks on a copy of the changed plain files as they are now, with the repo's gitleaks settings, and names each leak by its path from the folder holding .zita/", async () => {
+    const gitRoot = makeDir();
+    const base = join(gitRoot, "app");
+    write(gitRoot, ".gitleaks.toml", "[extend]\nuseDefault = true\n");
     write(base, "src/config.ts", "export const key = 1;\n");
     write(base, "src/other.ts", "unchanged\n");
-    const tools = gitleaksTools("turn-end", base, [{ RuleID: "generic-api-key", Description: "Detected a Generic API Key", File: "src/config.ts", StartLine: 1, Match: "key = REDACTED" }]);
-    const repo = fakeRepo({ base: { "src/gone.ts": "x", "src/other.ts": "unchanged\n" }, head: { "src/config.ts": "export const key = 1;\n", "src/other.ts": "unchanged\n" } });
+    // A link, a folder (a submodule) and a file gone since the change was read: none is copied.
+    symlinkSync(join(base, "src/other.ts"), join(base, "src/link.ts"));
+    mkdirSync(join(base, "src/sub"));
+    const tools = {
+      ...gitleaksTools("turn-end", base, [{ RuleID: "generic-api-key", Description: "Detected a Generic API Key", File: "app/src/config.ts", StartLine: 1, Match: "key = REDACTED" }]),
+      gitRoot,
+    };
+    const repo = fakeRepo({
+      base: { "src/gone.ts": "x", "src/other.ts": "unchanged\n" },
+      head: { "src/config.ts": "export const key = 1;\n", "src/other.ts": "unchanged\n", "src/link.ts": "", "src/sub": "", "src/raced.ts": "" },
+    });
     let scanned: string[] = [];
     const exec = tools.exec;
     tools.exec = async (file, args, cwd) => {
@@ -1015,9 +1026,9 @@ describe("PRD-13 no secrets in the change", () => {
 
     const run = await runChecks(repo, tools, checksOf("PRD-13"));
 
-    expect(tools.calls[0]!.args.slice(0, 2)).toEqual(["dir", "."]);
-    // The changed file only: not the unchanged one, nor the deleted one.
-    expect(scanned).toEqual(["src/config.ts"]);
+    expect(tools.calls[0]!.args.slice(0, 4)).toEqual(["dir", ".", `--config=${join(gitRoot, ".gitleaks.toml")}`, `--gitleaks-ignore-path=${gitRoot}`]);
+    // The changed plain file only, at its path from the git root: not the unchanged one, the deleted one, the link or the folder.
+    expect(scanned).toEqual(["app/src/config.ts"]);
     expect(run.findings).toEqual([
       expect.objectContaining({ check: "PRD-13", file: "src/config.ts", line: 1, message: expect.stringMatching(/^a changed file holds a secret \(generic-api-key: /) }),
     ]);
@@ -1166,7 +1177,7 @@ describe("the tool-backed checks", () => {
       "outside-services › Secrets stay secret",
       "server-use-case › Who can reach the server",
     ];
-    const sources = ["tests", "sim-1-dead-code", "graph", "sim-5-copy-paste", "prd-13-staged-secrets", "prd-17-security"]
+    const sources = ["tests", "sim-1-dead-code", "graph", "sim-5-copy-paste", "prd-13-secrets", "prd-17-security"]
       .map((name) => readFileSync(join(ZITA, "src", "turn-end", "checks", `${name}.ts`), "utf8"))
       .join("\n");
     const used = [...new Set([...sources.matchAll(/"([a-z-]+ › [^"]+)"/g)].map((match) => match[1]!))];

@@ -183,7 +183,7 @@ describe("a Python project's tests, with the repo's own test command", () => {
   });
 });
 
-describe("staged secrets", () => {
+describe("secrets", () => {
   const SECRET = 'export const key = "AKIAIOSFODNN7EXAMPLA";\n';
 
   test.skipIf(GITLEAKS === null)("stop a real commit through zita's hook, with gitleaks on the machine", () => {
@@ -243,6 +243,16 @@ describe("staged secrets", () => {
 
     // src/old.ts is unchanged: its secret is not the change's.
     expect(run.findings.map(({ file, line }) => ({ file, line }))).toEqual([{ file: "src/vendor/token.ts", line: 1 }]);
+  });
+
+  test.skipIf(GITLEAKS === null)("a turn end reads the repo's own gitleaks config, as the commit does", async () => {
+    const root = zitaRepo(["PRD-13"], { ".gitleaks.toml": "[extend]\nuseDefault = true\n\n[allowlist]\npaths = ['''src/fixture\\.ts''']\n" });
+    write(root, "src/fixture.ts", SECRET);
+    write(root, "src/token.ts", SECRET);
+
+    const run = await turnEnd(root);
+
+    expect(run.findings.map(({ file }) => file)).toEqual(["src/token.ts"]);
   });
 
   test("with no gitleaks on the machine, the check is off and the commit says so", () => {

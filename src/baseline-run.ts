@@ -6,9 +6,8 @@
  * checks (they judge only what a change touched), the push gates (they test
  * the change), the checks that only look at the change itself (they have no
  * old code), and the secrets scan (it reads only the change: what is staged,
- * or the changed files). A
- * rule or lint rule mapped to one of those IDs still reads whole files, so its
- * findings are recorded.
+ * or the changed files). A rule or lint rule mapped to one of those IDs still
+ * reads whole files, so its findings are recorded.
  */
 import { codeCheckIds, codeCheckPhases, loadCodeChecks, runCodeChecks, typesNotRun, type CodeChecks } from "./turn-end/code-checks.ts";
 import { TYPE_CHECK } from "./type-check.ts";
