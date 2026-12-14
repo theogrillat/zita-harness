@@ -4,12 +4,12 @@
  * scans, with its folder rules replaced by roles.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { describe, expect, test } from "vitest";
 import { SKILLS } from "../../src/skills.ts";
 import { featureWalls, layerWalls, platformWalls, readGraph, sharedTooEarly, type Graph } from "../../src/turn-end/checks/graph.ts";
-import { readLeaks, stagedSecrets } from "../../src/turn-end/checks/prd-13-staged-secrets.ts";
+import { leakFindings, readLeaks } from "../../src/turn-end/checks/prd-13-staged-secrets.ts";
 import { readSecurity, securityFindings } from "../../src/turn-end/checks/prd-17-security.ts";
 import { deadCode, readKnip } from "../../src/turn-end/checks/sim-1-dead-code.ts";
 import { copyPaste, copyScope, readCopies } from "../../src/turn-end/checks/sim-5-copy-paste.ts";
@@ -951,13 +951,13 @@ describe("SIM-5 no copy-paste", () => {
   });
 });
 
-describe("PRD-13 no secrets in a commit", () => {
+describe("PRD-13 no secrets in the change", () => {
   test("turns each leak gitleaks reports into a finding, its path relative to the folder holding .zita/", () => {
     const report = readLeaks(
       JSON.stringify([{ RuleID: "generic-api-key", Description: "Detected a Generic API Key", File: "app/src/common/adapters/pi-runtime.ts", StartLine: 4, Secret: "REDACTED" }]),
     );
 
-    expect(stagedSecrets(report, "/repo", "/repo/app")).toEqual([
+    expect(leakFindings(report, "/repo", "/repo/app", "commit")).toEqual([
       {
         subject: named("generic-api-key"),
         file: "src/common/adapters/pi-runtime.ts",
@@ -969,24 +969,67 @@ describe("PRD-13 no secrets in a commit", () => {
     ]);
   });
 
-  test("runs at commit only, gitleaks on the staged changes from the git root", async () => {
+  /** A gitleaks on the machine that writes `leaks` as its report, and a toolbox at `stage` that finds it. */
+  function gitleaksTools(stage: "turn-end" | "commit", base: string, leaks: readonly object[] = []) {
     const bin = makeDir("zita-bin-");
     chmodSync(write(bin, "gitleaks", "#!/bin/sh\n"), 0o755);
-    const tools = fakeTools({
+    return fakeTools({
       roles: pigenMap(),
-      base: "/repo",
+      base,
+      stage,
       applied: ["PRD-13"],
       env: { PATH: bin },
       exec: (call) => {
-        writeFileSync(call.args.find((arg) => arg.startsWith("--report-path="))!.slice("--report-path=".length), "[]");
+        writeFileSync(call.args.find((arg) => arg.startsWith("--report-path="))!.slice("--report-path=".length), JSON.stringify(leaks));
       },
     });
+  }
 
-    expect(TURN_END_CHECKS.find((check) => check.id === "PRD-13")!.stages).toEqual(["commit"]);
+  test("runs at turn end and commit, not at push", () => {
+    expect(TURN_END_CHECKS.find((check) => check.id === "PRD-13")!.stages).toEqual(["turn-end", "commit"]);
+  });
+
+  test("at commit, runs gitleaks on the staged changes from the git root", async () => {
+    const tools = gitleaksTools("commit", "/repo");
+
     const run = await runChecks(fakeRepo({ head: { "a.ts": "x" } }), tools, checksOf("PRD-13"));
+
     expect(run).toMatchObject({ ran: ["PRD-13"], findings: [] });
-    expect(tools.calls[0]!.file).toBe(join(bin, "gitleaks"));
+    expect(tools.calls[0]!.file).toMatch(/\/gitleaks$/);
+    expect(tools.calls[0]!.cwd).toBe("/repo");
     expect(tools.calls[0]!.args.slice(0, 3)).toEqual(["git", "--pre-commit", "--staged"]);
+  });
+
+  test("at turn end, runs gitleaks on a copy of the changed files as they are now, and names each leak by its path from the folder holding .zita/", async () => {
+    const base = makeDir();
+    write(base, "src/config.ts", "export const key = 1;\n");
+    write(base, "src/other.ts", "unchanged\n");
+    const tools = gitleaksTools("turn-end", base, [{ RuleID: "generic-api-key", Description: "Detected a Generic API Key", File: "src/config.ts", StartLine: 1, Match: "key = REDACTED" }]);
+    const repo = fakeRepo({ base: { "src/gone.ts": "x", "src/other.ts": "unchanged\n" }, head: { "src/config.ts": "export const key = 1;\n", "src/other.ts": "unchanged\n" } });
+    let scanned: string[] = [];
+    const exec = tools.exec;
+    tools.exec = async (file, args, cwd) => {
+      scanned = readdirSync(cwd, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => relative(cwd, join(entry.parentPath, entry.name)));
+      return exec(file, args, cwd);
+    };
+
+    const run = await runChecks(repo, tools, checksOf("PRD-13"));
+
+    expect(tools.calls[0]!.args.slice(0, 2)).toEqual(["dir", "."]);
+    // The changed file only: not the unchanged one, nor the deleted one.
+    expect(scanned).toEqual(["src/config.ts"]);
+    expect(run.findings).toEqual([
+      expect.objectContaining({ check: "PRD-13", file: "src/config.ts", line: 1, message: expect.stringMatching(/^a changed file holds a secret \(generic-api-key: /) }),
+    ]);
+  });
+
+  test("at turn end, a change that only deletes files runs no gitleaks", async () => {
+    const tools = gitleaksTools("turn-end", makeDir());
+
+    const run = await runChecks(fakeRepo({ base: { "src/gone.ts": "x" }, head: {} }), tools, checksOf("PRD-13"));
+
+    expect(run).toMatchObject({ ran: ["PRD-13"], findings: [] });
+    expect(tools.calls).toEqual([]);
   });
 
   test("is off, with how to install it, when gitleaks is not on the machine", async () => {

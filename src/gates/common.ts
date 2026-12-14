@@ -15,8 +15,11 @@ import { describeDuration } from "../progress.ts";
 import { locateInRepo } from "../tools.ts";
 import type { ScratchTree } from "./scratch-tree.ts";
 
-/** The only stage the gates run at. */
+/** The stage the slow gates run at, and nowhere else. */
 export const PUSH = ["push"] as const;
+
+/** The stages TST-1 and the history gates run at. */
+export const TURN_END_AND_PUSH = ["turn-end", "push"] as const;
 
 /** The working tree's code, parsed once per run for every gate that reads it. Read only: no gate changes it. */
 export function workingCode(repo: Repo, tools: Toolbox): Promise<Code> {

@@ -5,7 +5,8 @@
  * Left out, as ADR decision 19 and TECH-174 say: the reviewers and the judged
  * checks (they judge only what a change touched), the push gates (they test
  * the change), the checks that only look at the change itself (they have no
- * old code), and the staged secrets scan (it reads only what is staged). A
+ * old code), and the secrets scan (it reads only the change: what is staged,
+ * or the changed files). A
  * rule or lint rule mapped to one of those IDs still reads whole files, so its
  * findings are recorded.
  */
@@ -31,7 +32,7 @@ import { fingerprintOf, readBaseline, staleChecks, type Definitions } from "./ba
 import { PHASES, SILENT, type Phase, type Progress } from "./progress.ts";
 
 /**
- * zita's checks that only look at the change, or only at what is staged:
+ * zita's checks that only look at the change, or only at what is staged or changed:
  * run on a whole repo they find nothing that was already there.
  */
 export const CHANGE_ONLY: ReadonlySet<string> = new Set(["CTX-1", "FEA-2", "FEA-3", "FEA-9", "FEA-10", "PRD-18", "TST-6", "TST-19", "PRD-13"]);

@@ -4,7 +4,7 @@
  * gitleaks on this machine through a real `git commit`.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
@@ -213,6 +213,36 @@ describe("staged secrets", () => {
 
     expect(commit.code).not.toBe(0);
     expect(commit.stderr).toMatch(/PRD-13 · a secret is about to be committed \(aws-access-token: .*\(src\/vendor\/token\.ts:1\)/);
+  });
+
+  const turnEnd = async (root: string) => (await checkChange(root, join(root, ".zita"), "turn-end", { stateDir: makeDir("zita-state-") }))!.run;
+
+  test.skipIf(GITLEAKS === null)("a turn end reports a secret on its file and line, in the changed file as it is now, staged or not", async () => {
+    const root = zitaRepo(["PRD-13"], { "src/config.ts": 'export const region = "eu";\n' });
+    write(root, "src/config.ts", `export const region = "eu";\n\n${SECRET}`);
+    write(root, "src/token.ts", SECRET);
+
+    const run = await turnEnd(root);
+
+    expect(run.ran).toContain("PRD-13");
+    expect(run.findings.map(({ check, file, line, message }) => ({ check, file, line, message }))).toEqual([
+      { check: "PRD-13", file: "src/config.ts", line: 3, message: expect.stringMatching(/^a changed file holds a secret \(aws-access-token: /) },
+      { check: "PRD-13", file: "src/token.ts", line: 1, message: expect.stringMatching(/^a changed file holds a secret \(aws-access-token: /) },
+    ]);
+  });
+
+  test.skipIf(GITLEAKS === null)("a turn end scans only the changed files, reads a file no check reads, and skips a deleted one", async () => {
+    const root = zitaRepo(["PRD-13"], { "src/old.ts": SECRET, "src/gone.ts": SECRET });
+    write(root, ".zita/roles.json", JSON.stringify({ unread: ["src/vendor/**"], projects: [{ name: "app", root: ".", roles: { domain: { include: ["src/**/*.ts"] } } }] }));
+    git(root, "add", ".zita");
+    expect(git(root, "commit", "-qm", "unread", "--no-verify").code).toBe(0);
+    rmSync(join(root, "src/gone.ts"));
+    write(root, "src/vendor/token.ts", SECRET);
+
+    const run = await turnEnd(root);
+
+    // src/old.ts is unchanged: its secret is not the change's.
+    expect(run.findings.map(({ file, line }) => ({ file, line }))).toEqual([{ file: "src/vendor/token.ts", line: 1 }]);
   });
 
   test("with no gitleaks on the machine, the check is off and the commit says so", () => {

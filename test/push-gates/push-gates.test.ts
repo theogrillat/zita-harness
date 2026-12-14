@@ -47,14 +47,22 @@ function runGate(gate: HistoryGate, history: History, code: Code, repo: Repo, li
 }
 
 describe("where the gates run", () => {
-  test("every gate runs at push, and only there", () => {
+  const runsAt = (id: string) => (["turn-end", "commit", "push"] as const).filter((stage) => checksOf(stage).some((check) => check.id === id));
+
+  test("TST-1 and the history gates run at turn end and push, the other gates at push only, and none at commit", () => {
     const ids = GATES.map((gate) => gate.id);
     expect(ids).toEqual(["FEA-4", "TST-1", "TST-21", "TST-7", "DES-1", "FEA-5", "DES-15", "DES-22", "DES-23"]);
-    for (const id of ids) {
-      expect(checksOf("turn-end").some((check) => check.id === id)).toBe(false);
-      expect(checksOf("commit").some((check) => check.id === id)).toBe(false);
-      expect(checksOf("push").some((check) => check.id === id)).toBe(true);
-    }
+    expect(Object.fromEntries(ids.map((id) => [id, runsAt(id)]))).toEqual({
+      "FEA-4": ["push"],
+      "TST-1": ["turn-end", "push"],
+      "TST-21": ["push"],
+      "TST-7": ["push"],
+      "DES-1": ["push"],
+      "FEA-5": ["turn-end", "push"],
+      "DES-15": ["turn-end", "push"],
+      "DES-22": ["turn-end", "push"],
+      "DES-23": ["turn-end", "push"],
+    });
   });
 });
 

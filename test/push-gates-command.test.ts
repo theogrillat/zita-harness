@@ -13,6 +13,7 @@ import { describe, expect, test } from "vitest";
 import { repoHome } from "../src/home.ts";
 import { baseRunFile, baseRunsHome } from "../src/turn-end/base-run.ts";
 import { recordDispute } from "../src/turn-end/disputes.ts";
+import { checkChange } from "../src/turn-end/check-change.ts";
 import { flaggedCode, subjectKey } from "../src/turn-end/findings.ts";
 import { makeDir, write, writeRoles } from "./helpers.ts";
 
@@ -188,6 +189,61 @@ describe("TST-7 planted bugs, at push", () => {
     expect(stderr).toContain("(src/core/limits.ts) → testing › A test must be able to fail");
     expect(code).toBe(1);
     expect(snapshot(root)).toEqual(before);
+  });
+});
+
+describe("TST-1 and the history gates, at turn end as at push", () => {
+  /** The turn end's checks on the working tree, with the name of each step they took. */
+  async function turnEnd(root: string) {
+    const steps: string[] = [];
+    const progress = { step: <T>(name: string, work: () => Promise<T>) => (steps.push(name), work()) };
+    const checked = await checkChange(root, join(root, ".zita"), "turn-end", { stateDir: makeDir("zita-state-"), progress });
+    return { run: checked!.run, steps };
+  }
+  const shown = (findings: readonly { check: string; file?: string; message: string }[]) => findings.map(({ check, file, message }) => ({ check, file, message }));
+
+  /** Shared code whose test reads how it is written: renaming its private helper breaks the test. */
+  const GREET = 'function shout(text: string): string {\n  return text.toUpperCase();\n}\n\nexport const greet = (name: string): string => shout(name);\n';
+  const GREET_TEST = 'import { expect, test } from "vitest";\nimport { greet } from "./greet.ts";\n\ntest("greets by calling shout", () => {\n  expect(String(greet)).toContain("shout(name)");\n});\n';
+  const tst1Repo = () => zitaRepo(["TST-1"], { "src/core/greet.ts": GREET, "src/core/greet.test.ts": GREET_TEST, "scripts/tool.ts": "export const tool = 1;\n" });
+
+  test("a turn end runs TST-1 when judged production code changed, and reports what push reports", async () => {
+    const root = tst1Repo();
+    write(root, "src/core/greet.ts", `${GREET}\nexport const wave = 1;\n`);
+
+    const { run, steps } = await turnEnd(root);
+
+    expect(steps).toContain("vitest, tests-before-refactor");
+    expect(shown(run.findings)).toEqual([
+      { check: "TST-1", file: "src/core/greet.test.ts", message: expect.stringContaining("this test passes, and fails once the private names of the changed files are renamed: greets by calling shout") },
+    ]);
+    const push = zita(root, ["check", "push"]);
+    expect(push.stdout + push.stderr).toContain("TST-1 · this test passes, and fails once the private names of the changed files are renamed: greets by calling shout");
+  });
+
+  test("a turn end runs no TST-1 test run when only tests or files that play no role changed", async () => {
+    const root = tst1Repo();
+    write(root, "src/core/greet.test.ts", `${GREET_TEST}// a note\n`);
+    write(root, "scripts/tool.ts", "export const tool = 2;\n");
+
+    const { run, steps } = await turnEnd(root);
+
+    expect(run.ran).toContain("TST-1");
+    expect(steps.filter((step) => step.startsWith("vitest") || step.startsWith("TST-1 renaming"))).toEqual([]);
+    expect(run.findings).toEqual([]);
+  });
+
+  test("a turn end reports a history gate as push does, on the same change", async () => {
+    // Shared code written today, then mostly rewritten: DES-23.
+    const root = zitaRepo(["DES-23", "FEA-5", "DES-15", "DES-22"], { "src/core/limits.ts": "export const A = 1;\nexport const B = 2;\nexport const C = 3;\nexport const D = 4;\nexport const E = 5;\n" });
+    write(root, "src/core/limits.ts", "export const A = 10;\nexport const B = 20;\nexport const C = 30;\nexport const D = 40;\nexport const E = 50;\n");
+
+    const { run } = await turnEnd(root);
+
+    expect(run.ran).toEqual(expect.arrayContaining(["DES-23", "FEA-5", "DES-15", "DES-22"]));
+    expect(shown(run.findings)).toEqual([{ check: "DES-23", file: "src/core/limits.ts", message: expect.stringContaining("this change rewrites 5 lines written less than 14 days ago") }]);
+    const push = zita(root, ["check", "push"]);
+    expect(push.stdout + push.stderr).toContain(`DES-23 · ${run.findings[0]!.message} (src/core/limits.ts)`);
   });
 });
 

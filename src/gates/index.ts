@@ -1,7 +1,8 @@
 /**
- * The push gates: the slow checks, which rewrite a copy of the tree or rerun
- * the tests, and the history gates, which read the past and only report. They
- * run at push and nowhere else.
+ * The gates: the slow checks, which rewrite a copy of the tree or rerun the
+ * tests, and the history gates, which read the past and only report. The
+ * history gates and TST-1 run at turn end and push; the others at push and
+ * nowhere else.
  */
 import type { TurnEndCheck } from "../turn-end/findings.ts";
 import { reasonsToChangeGate } from "./des-15-reasons-to-change.ts";

@@ -37,13 +37,13 @@ export const GIT_CHECKS: readonly (GitCheck | StackCheck)[] = [
   domainHasUnitTestsCheck,
 ];
 
-/** Every single-run check: the git ones, the ones that run a tool, then the gates that run at push only. */
+/** Every single-run check: the git ones, the ones that run a tool, then the gates, most of them at push only. */
 export const TURN_END_CHECKS: readonly TurnEndCheck[] = [...GIT_CHECKS, ...TOOL_CHECKS, ...GATES];
 
 /**
  * Where the single-run checks run: when the agent ends a turn, and in the git
- * hooks at commit and push. Commit runs what needs no tests, and is the only
- * stage that scans the staged secrets.
+ * hooks at commit and push. Commit runs what needs no tests, and scans the
+ * staged secrets; the turn end scans the changed files for them instead.
  */
 export const STAGES = ["turn-end", "commit", "push"] as const;
 export type Stage = (typeof STAGES)[number];

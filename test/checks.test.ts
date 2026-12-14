@@ -234,7 +234,7 @@ describe("/zita status", () => {
     // A machine with no gitleaks, no opengrep and no rule pack; the repo installs no vitest.
     vi.stubEnv("PATH", makeDir("zita-empty-path-"));
     const { message } = await status(root);
-    expect(row(message, "PRD-13").at(-1)).toBe("commit check (off: tool missing)");
+    expect(row(message, "PRD-13").at(-1)).toBe("turn-end check (off: tool missing)");
     expect(row(message, "PRD-17").at(-1)).toBe("turn-end check (off: tool missing)");
     // No test command: there is nothing to install, the repo has to list its command.
     expect(row(message, "BLD-2").at(-1)).toBe("turn-end check (off: not set in .zita/stack.json: projects.<project>.tests)");
