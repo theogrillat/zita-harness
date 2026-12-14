@@ -416,7 +416,7 @@ function describe(findings: readonly Finding[]): string {
       `- ${finding.id} ${findingPlace(finding.file, finding.line)} ${finding.title}\n  ${finding.evidence}${finding.blocking === true ? "\n  Blocking: fix it and accept it, or dispute it." : ""}`,
   );
   const guidance = findings.some((finding) => finding.reviewer === TURN_END_REVIEWER) ? `\n${TURN_END_GUIDANCE}` : "";
-  return `Review findings:\n${lines.join("\n")}${guidance}\nDecide every finding with zita_decide(findingId, decision, reason) before using another tool; decide several in one call with zita_decide(decisions: [{findingId, decision, reason}, ...]). Tools that only read or search still run. A finding marked blocking cannot be rejected: accept it and fix it, or dispute it if you believe the check is wrong; a dispute stays open for a person to settle: you are not sent back with it again, and it stops the push until a person settles it. A finding whose dispute was upheld can only be fixed. Accept or reject every other finding. Give a concrete reason for each decision.`;
+  return `Review findings:\n${lines.join("\n")}${guidance}\nDecide every finding with zita_decide(findingId, decision, reason) before using another tool; decide several in one call with zita_decide(decisions: [{findingId, decision, reason}, ...]). Tools that only read or search still run. A finding marked blocking cannot be rejected: accept it and fix it, or dispute it if you believe the check is wrong; a dispute stays open for a person to settle: you are not sent back with it again, and it does not block while it is open. A finding whose dispute was upheld can only be fixed. Accept or reject every other finding. Give a concrete reason for each decision.`;
 }
 
 const OwnDecisionSchema = z.object({

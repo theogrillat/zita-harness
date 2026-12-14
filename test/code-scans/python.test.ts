@@ -351,7 +351,7 @@ describe("a gate on a repo with a Python project", () => {
     execFileSync("git", ["-C", root, "add", "-A"]);
     execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
     write(root, "api/tests/test_more.py", `def test_more():\n${SETUP}\n    assert True\n`);
-    const check = async () => (await checkChange(root, join(root, ".zita"), "commit", { stateDir: makeDir("zita-state-") }))?.run;
+    const check = async () => (await checkChange(root, join(root, ".zita"), "turn-end", { stateDir: makeDir("zita-state-") }))?.run;
 
     expect((await check())?.findings).toMatchObject([{ check: "TST-13", file: "api/tests/test_more.py", line: 1 }]);
     rmSync(join(root, ".zita/stack.json"));

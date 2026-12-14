@@ -38,9 +38,9 @@ export function zoneOf(checkId: string): Zone | null {
 /** A session's override: the zones it turned on or off, over the repo default. */
 export type ZoneOverride = ReadonlyMap<Zone, ZoneState>;
 
-/** A live session holding an override, as the hooks see it. */
+/** A session holding an override. */
 export interface ZoneSession {
-  /** How the session is named where a zone's source is shown: `this session`, or its pi process. */
+  /** How the session is named where a zone's source is shown: `this session`. */
   label: string;
   override: ZoneOverride;
 }

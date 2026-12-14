@@ -257,7 +257,7 @@ function distancePanel(state, filter) {
     })));
   var leftOut = DATA.setup.state === "read"
     ? h("p", { class: "cap" }, "Not counted: ",
-        item(h("span", { class: "ac", text: plural(m.judgedOnly, "check") + " judged on each change only" }), "left:judged", { view: "checks", measure: "judged-only", check: null }, "Reviewers, judged checks, push gates and change-only checks judge what a change touched: a baseline never holds them."), " · ",
+        item(h("span", { class: "ac", text: plural(m.judgedOnly, "check") + " judged on each change only" }), "left:judged", { view: "checks", measure: "judged-only", check: null }, "Reviewers, judged checks, gates and change-only checks judge what a change touched: a baseline never holds them."), " · ",
         item(h("span", { class: "ac", text: m.needsRule + " measurable once a rule is written" }), "left:rule", { view: "checks", measure: "needs-rule", check: null }, "None of zita's scans records them; a rule or lint rule in .zita/ would."), " · ",
         item(h("span", { class: "ac", text: m.pending + " pending" }), "left:pending", { view: "checks", measure: "pending", check: null }, "Checks this repo cannot check yet."))
     : h("p", { class: "cap fa", text: "What a baseline can measure here was not read: " + DATA.setup.reason });
@@ -358,7 +358,7 @@ function calibrationPanel(state, filter, rows) {
   var anyLine = DATA.repos.some(function (r) { return (filter.repo === null || r.key === filter.repo) && r.runs.length + r.decisions.length > 0; });
   if (!anyLine)
     return panel(Object.assign(base, { kind: "double dotted", level: "low" }), h("div", { class: "stack grow" }, h("div", { class: "ghost", "aria-hidden": "true" }, sized(function (W, H) { return scatterChart(null, W, H); }, 236, 160)),
-      h("div", { class: "over" }, h("div", null, h("b", { text: "No run logged in " + (filter.repo === null ? "any repo" : repoName(filter.repo)) + " yet." }), h("span", { class: "mu", text: "Once zita runs at turn end, commit and push there," }), h("span", { class: "mu", text: "the checks that fire often and are often overruled show up here." })))));
+      h("div", { class: "over" }, h("div", null, h("b", { text: "No run logged in " + (filter.repo === null ? "any repo" : repoName(filter.repo)) + " yet." }), h("span", { class: "mu", text: "Once zita runs at turn end there," }), h("span", { class: "mu", text: "the checks that fire often and are often overruled show up here." })))));
   var chart = calibrationOf(rows, ENOUGH, OFTEN);
   var isNarrowed = narrowed(state, ["repo", "zone", "stage", "branch", "developer", "from", "to"]);
   if (chart.dots.length === 0)
@@ -477,7 +477,7 @@ function driftPanel(state, filter) {
   var isNarrowed = narrowed(state, ["zone", "stage", "branch", "developer", "from", "to"]);
   if (dr.runs.length === 0) {
     var anyRun = DATA.repos.some(function (r) { return (filter.repo === null || r.key === filter.repo) && r.runs.length > 0; });
-    return panel(Object.assign(base, emptyFrame(isNarrowed)), emptyState(anyRun ? "No run sorted its findings with a baseline " + (isNarrowed ? "under these filters." : "here.") : "No run logged yet.", isNarrowed ? "Filters: " + filtersSet(state).join(", ") + ". Esc clears them." : anyRun ? "Old, new and drift are counted once a run reads .zita/baseline.json." : "Each turn end, commit and push zita runs will be counted here."));
+    return panel(Object.assign(base, emptyFrame(isNarrowed)), emptyState(anyRun ? "No run sorted its findings with a baseline " + (isNarrowed ? "under these filters." : "here.") : "No run logged yet.", isNarrowed ? "Filters: " + filtersSet(state).join(", ") + ". Esc clears them." : anyRun ? "Old, new and drift are counted once a run reads .zita/baseline.json." : "Each turn end zita runs will be counted here."));
   }
   var runs = h("details", { "data-key": "drift-runs" }, h("summary", { text: "runs, one by one (" + fmt(dr.runs.length) + ")" }),
     h("div", { class: "scroll tall" }, h("table", null, h("thead", null, h("tr", null, ["when", "repo", "stage", "branch", "outcome", "old", "new", "drift"].map(function (x, i) { return h("th", { class: i >= 5 ? "n" : "", text: x }); }))),
@@ -747,8 +747,8 @@ var TERMS = [
   ["accepted · rejected · disputed", "What the agent decided on a finding: fix it, set aside a non-blocking one, or dispute a blocking one."],
   ["waived · upheld", "How a dispute was settled, by the judge or a person: the finding was wrong here (waived), or right (upheld)."],
   ["overruled", "Rejected, or disputed and then waived, out of the decided findings. A check often overruled may need calibrating."],
-  ["stages", "after an edit (reviewers, rules), turn end, commit and push. A settlement has no stage: waived and upheld count with all stages only."],
-  ["outcomes", "clean: nothing to show. sent back: the agent was given findings. left standing: findings stayed after the agent's decisions. recorded: logged, nothing blocked. blocked: a commit or push stopped."],
+  ["stages", "after an edit (reviewers, rules) and turn end. Older logs also hold commit and push runs, from before zita stopped checking there. A settlement has no stage: waived and upheld count with all stages only."],
+  ["outcomes", "clean: nothing to show. sent back: the agent was given findings. left standing: findings stayed after the agent's decisions. recorded: logged, nothing blocked. blocked: a commit or push stopped, in older logs."],
 ];
 function terms() { return h("dl", { class: "terms" }, TERMS.map(function (t) { return [h("dt", { text: t[0] }), h("dd", { text: t[1] })]; })); }
 function reposView(state, filter) {
@@ -791,7 +791,7 @@ function nothingYet() {
       h("b", { text: "zita has no findings log on this machine, and this repo has no baseline yet." }),
       h("span", { class: "mu", text: "This page shows how far a repo is from zita's target, and which checks are noisy or wrong." }),
       h("span", { class: "mu", text: "To start: in a repo with zita set up, run zita baseline (or /zita baseline in pi) and commit .zita/baseline.json;" }),
-      h("span", { class: "mu", text: "then work with zita in pi: each turn end, commit and push it runs at is logged here. Make the report again from that repo." }))));
+      h("span", { class: "mu", text: "then work with zita in pi: each turn end it runs at is logged here. Make the report again from that repo." }))));
 }
 /* For print: the four views, one after another. */
 function printAll() {

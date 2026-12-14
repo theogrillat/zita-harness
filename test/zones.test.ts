@@ -30,7 +30,7 @@ describe("the repo default", () => {
     expect(manifest.flags).toEqual([]);
     const runs = runnable(manifest.applied, effectiveZones(manifest.zonesOff, []));
     expect(runs.has("PRD-14")).toBe(false);
-    expect(runs.has("TST-7")).toBe(true);
+    expect(runs.has("TST-8")).toBe(true);
     expect(runs.has("DAT-6")).toBe(true);
   });
 

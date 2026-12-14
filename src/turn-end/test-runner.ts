@@ -4,18 +4,17 @@
  * coverage. zita names no test runner: everything about one is the repo's.
  *
  * A project with `related` runs the tests its changed files affect, at turn
- * end and push. One without runs its full suite (`command`), at push only.
+ * end. zita never runs a project's full suite (`command`): CI does.
  */
 import { mkdtemp, readFile } from "node:fs/promises";
 import { join, posix, resolve } from "node:path";
-import { CHANGED_ABSOLUTE_PLACEHOLDER, CHANGED_PLACEHOLDER, isChangedPlaceholder, JUNIT_PLACEHOLDER, LCOV_PLACEHOLDER, notSet, REPORTS_PLACEHOLDER, STACK_FILE, type ProjectTests, type Stack } from "../stack.ts";
+import { CHANGED_ABSOLUTE_PLACEHOLDER, CHANGED_PLACEHOLDER, isChangedPlaceholder, JUNIT_PLACEHOLDER, LCOV_PLACEHOLDER, notSet, REPORTS_PLACEHOLDER, settingOff, STACK_FILE, type ProjectTests, type Stack } from "../stack.ts";
 import { locateCommandProgram, type ToolRun } from "../tools.ts";
 import { TOOL_MISSING, type Off } from "./findings.ts";
 import type { Layout } from "./layout.ts";
 import { printedBy } from "./report.ts";
 import type { Repo } from "./repo.ts";
 import type { RoleMap } from "../roles.ts";
-import type { Stage } from "./run.ts";
 import { readJUnit, readLcov, type LineCoverage, type TestCase } from "./test-reports.ts";
 import type { Toolbox } from "./toolbox.ts";
 import { passedTimeLimit, timeLimitMs } from "../thresholds.ts";
@@ -43,16 +42,15 @@ export function testProjects(where: { stack: Stack; roles: RoleMap }): TestProje
 /** Why the checks that run the tests are off in a repo whose stack names no test command. */
 export const NO_TEST_COMMAND: Off = notSet("projects.<project>.tests");
 
-/** The arguments a project runs at a stage: `related` at turn end, `related` or else `command` at push; none at a stage it does not run at. */
-export function commandAt(tests: ProjectTests, stage: Stage): readonly string[] | null {
-  if (stage === "commit") return null;
-  if (tests.related !== undefined) return tests.related;
-  return stage === "push" ? tests.command : null;
-}
+/** The arguments a project runs its tests with: `related`, or none when it names no related tests. */
+export const commandOf = (tests: ProjectTests): readonly string[] | null => tests.related ?? null;
 
-/** The stages any project runs its tests at. */
-export const stagesOf = (where: { stack: Stack; roles: RoleMap }): Stage[] =>
-  (["turn-end", "push"] as const).filter((stage) => testProjects(where).some((project) => commandAt(project.tests, stage) !== null));
+/** The projects that name their tests but not their related tests: zita runs none of their tests. */
+export const withoutRelated = (where: { stack: Stack; roles: RoleMap }): TestProject[] =>
+  testProjects(where).filter((project) => commandOf(project.tests) === null);
+
+/** The setting a project without related tests needs, as a person writes it. */
+export const relatedSetting = (project: TestProject) => `projects.${project.name}.tests.related`;
 
 /** A project's root, in the form the repo's paths use. */
 const rootOf = (project: TestProject) => posix.normalize(project.root.split("\\").join("/")).replace(/\/$/, "");
@@ -77,16 +75,21 @@ export async function locateProgram(base: string, project: TestProject, args: re
   return "path" in program ? program : { missing: `the test command of ${project.name}: its program ${named} is not found ${program.notFound}` };
 }
 
-/** Why the tests cannot run here: none is set, or a program is missing. Null when every one can. */
+/** Why the tests cannot run here: none is set, none names its related tests, or a program is missing. Null when every one can. */
 export async function commandsOff(where: { base: string; stack: Stack; roles: RoleMap; env: NodeJS.ProcessEnv }): Promise<Off | null> {
   const { base, env } = where;
   const projects = testProjects(where);
   if (projects.length === 0) return NO_TEST_COMMAND;
-  for (const project of projects)
-    for (const args of [project.tests.command, ...(project.tests.related === undefined ? [] : [project.tests.related])]) {
-      const program = await locateProgram(base, project, args, env);
-      if ("missing" in program) return { tag: TOOL_MISSING, reason: `${program.missing}. Install it, or fix it in .zita/${STACK_FILE}` };
-    }
+  const running = projects.flatMap((project) => {
+    const args = commandOf(project.tests);
+    return args === null ? [] : [{ project, args }];
+  });
+  // zita runs no full suite: with no related tests anywhere, the checks that read the tests are off.
+  if (running.length === 0) return settingOff(where.stack, projects.map(relatedSetting).join(", "));
+  for (const { project, args } of running) {
+    const program = await locateProgram(base, project, args, env);
+    if ("missing" in program) return { tag: TOOL_MISSING, reason: `${program.missing}. Install it, or fix it in .zita/${STACK_FILE}` };
+  }
   return null;
 }
 
@@ -127,30 +130,27 @@ function changedUnder(project: TestProject, repo: Repo, layout: Layout): string[
 }
 
 /**
- * Runs one project's tests at `stage`, from its root under `base` (the
- * working tree, or a copy of it), and reads its reports. Null when it runs
- * nothing there: not at that stage, or `related` with no changed file under
- * its root. A run that writes no report has crashed: this throws, and the
- * check says it did not run.
+ * Runs one project's related tests, from its root under `base` (the working
+ * tree, or a copy of it), and reads its reports. Null when it runs nothing:
+ * no `related`, or no changed file under its root. A run that writes no
+ * report has crashed: this throws, and the check says it did not run.
  */
 export async function runProject(
   project: TestProject,
   tools: Toolbox,
   options: {
     base: string;
-    stage: Stage;
     repo: Repo;
     layout: Layout;
     shuffle: boolean;
     coverage: boolean;
-    step?: string;
-    /** The files `{changed}` stands for, from the folder holding `.zita/`, in place of the change's: TST-21's reruns give the test files that failed. */
+    /** The files `{changed}` stands for, from the folder holding `.zita/`, in place of the change's: the run on the base commit gives those the sorter asks about. */
     files?: readonly string[];
     /** Told once its command has started. */
     started?: () => void;
   },
 ): Promise<ProjectRun | null> {
-  const args = commandAt(project.tests, options.stage);
+  const args = commandOf(project.tests);
   if (args === null) return null;
   const changed = options.files === undefined ? changedUnder(project, options.repo, options.layout) : options.files.flatMap((path) => within(project, path) ?? []);
   if (args.some(isChangedPlaceholder) && changed.length === 0) return null;
@@ -173,7 +173,7 @@ export async function runProject(
     ...(options.shuffle ? (project.tests.shuffle ?? []) : []),
   ];
   const command = `the test command of ${project.name}`;
-  const run = await tools.progress.step(options.step ?? command, async () => {
+  const run = await tools.progress.step(command, async () => {
     const running = tools.exec(program.path, filled, cwd, timeLimitMs(tools.thresholds, TEST_LIMIT));
     options.started?.();
     const ran = await running;

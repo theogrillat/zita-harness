@@ -179,7 +179,7 @@ export type BaselineTrend =
 /**
  * Whether a baseline can measure a check in the repo the report was made in:
  * - `measurable`: zita's own recordable checks, and the IDs the repo has a rule, lint rule or type check for (as `zita baseline` records);
- * - `judged-only`: judged on each change only, so a baseline never holds it: reviewers, judged checks, push gates and change-only checks;
+ * - `judged-only`: judged on each change only, so a baseline never holds it: reviewers, judged checks, gates and change-only checks;
  * - `needs-rule`: none of zita's scans records it, but a rule or lint rule the repo writes for it would.
  * Null for a check that is not applied, or when the repo's `.zita/` was not read.
  */

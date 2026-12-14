@@ -66,7 +66,7 @@ describe("settling the open disputes of a run", () => {
   /** A run with the cast finding, its dispute recorded and read back as at a gate. */
   async function disputedRun(stateDir: string, finding: CheckFinding = cast): Promise<CheckRun> {
     await recordDispute(stateDir, { ...keyOf(finding), title: finding.message, reason: "the caller parses it" });
-    return withDisputes(stateDir, { ran: [finding.check], roleNotMapped: [], unavailable: [], findings: [finding, { ...finding, line: 9 }] }, "turn-end");
+    return withDisputes(stateDir, { ran: [finding.check], roleNotMapped: [], unavailable: [], findings: [finding, { ...finding, line: 9 }] });
   }
   const judgeThat = (answer: (question: Question) => Promise<{ violation: boolean; reason: string }>) => {
     const asked: Question[] = [];

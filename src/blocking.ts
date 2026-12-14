@@ -12,8 +12,8 @@ import type { DisputeState } from "./turn-end/disputes.ts";
 
 /**
  * What produces a finding: per edit, a rule, lint, the type check or a
- * reviewer; at the gates, those three again or one of zita's own checks
- * (a turn-end check, a code scan, a judged check or a push gate).
+ * reviewer; at turn end, those three again or one of zita's own checks
+ * (a turn-end check, a code scan, a judged check or a gate).
  */
 export type FindingSource = "rule" | "lint" | "types" | "reviewer" | "check";
 

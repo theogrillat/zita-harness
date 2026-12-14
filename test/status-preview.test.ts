@@ -156,7 +156,7 @@ describe("the check-status preview", () => {
     expect(manifest.problem).toBeNull();
     expect(flagged).toBe(false);
     expect(lines.filter((line) => line.startsWith("    ! "))).toEqual([]);
-    expect(lines.at(-1)).toBe(`${String(CHECKS.length)} check IDs: 98 applied, 13 pending, 0 not-applicable, 0 not decided yet, 0 undecided.`);
+    expect(lines.at(-1)).toBe(`${String(CHECKS.length)} check IDs: 93 applied, 13 pending, 0 not-applicable, 0 not decided yet, 0 undecided.`);
     // pigen ran these through reviewers and LLM judges, which zita does not carry yet: they wait.
     expect(manifest.rows.filter((row) => row.status === "pending").map((row) => row.check.id)).toEqual([
       "ARC-17",
@@ -188,7 +188,7 @@ describe("the check-status preview", () => {
     const rest = CHECKS.filter((check) => check.skill !== "feature-slices").map((check) => check.id);
 
     expect(flagged).toBe(false);
-    expect(lines).toContain("feature-slices: 10 check IDs (10 applied, 0 pending, 0 not-applicable)");
+    expect(lines).toContain("feature-slices: 9 check IDs (9 applied, 0 pending, 0 not-applicable)");
     expect(lines).toContain("  DAT-1 Count the possible states: pending, not decided yet");
     expect(lines).toContain(`Not decided yet (${String(rest.length)}): ${rest.join(", ")}`);
     expect(lines).toContain("/zita status would flag nothing in it.");

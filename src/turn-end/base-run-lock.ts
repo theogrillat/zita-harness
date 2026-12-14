@@ -13,7 +13,7 @@ import { link, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
-import { isRunning, processStart, type ProcessIdentity } from "../zone-records.ts";
+import { isRunning, processStart, type ProcessIdentity } from "../process-identity.ts";
 
 const OwnerSchema = z.strictObject({
   pid: z.number().int().positive(),

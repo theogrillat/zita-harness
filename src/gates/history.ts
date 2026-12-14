@@ -15,7 +15,7 @@ import type { Repo } from "../turn-end/repo.ts";
 import type { Toolbox } from "../turn-end/toolbox.ts";
 import type { Role } from "../roles.ts";
 import type { Thresholds } from "../thresholds.ts";
-import { TURN_END_AND_PUSH, workingCode } from "./common.ts";
+import { workingCode } from "./common.ts";
 
 /** One commit made before this change, and the files it touched, relative to the folder holding `.zita/`. */
 export interface Commit {
@@ -62,7 +62,7 @@ function tryGit(cwd: string, args: readonly string[]): string | null {
  * left the default branch, and blame at that commit. Paths are read relative
  * to `base`, the folder holding `.zita/`; files outside it are left out.
  * At most `maxCommits` are read: enough to see what changes together,
- * without reading years of history on each push.
+ * without reading years of history at each turn end.
  */
 export function gitHistory(gitRoot: string, base: string, maxCommits: number): History {
   const commit = baseCommit(gitRoot);
@@ -100,12 +100,11 @@ function historyOf(tools: Toolbox): Promise<History> {
   return tools.once("gates:history", () => Promise.resolve(gitHistory(tools.gitRoot, tools.base, tools.thresholds["history-commits-max"])));
 }
 
-/** A history gate as a check at turn end and push: git's history and the parsed working tree, each read once per run. */
+/** A history gate as a check at turn end: git's history and the parsed working tree, each read once per run. */
 export function historyCheck(gate: HistoryGate): TurnEndCheck {
   return {
     id: gate.id,
     roles: gate.roles,
-    stages: TURN_END_AND_PUSH,
     async run(repo, _layout, tools) {
       const [history, code] = await Promise.all([historyOf(tools), workingCode(repo, tools)]);
       return gate.run(history, code, repo, tools.thresholds);

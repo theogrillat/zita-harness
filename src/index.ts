@@ -13,9 +13,7 @@ import { DISPUTE_BRIEF, disputeJudgeModel } from "./judged/dispute-judge.ts";
 import { ONBOARDING_FILE } from "./onboarding.ts";
 import { refusalForCall, refusalMessage } from "./guard.ts";
 import { CLOSED_SECTION, closedList, closedNotice, closedRefusalForCall, closedRefusalMessage, closedWarning, describeClosed } from "./closed-paths.ts";
-import { hookSkipForCall, hookSkipMessage, pushIn } from "./hook-guard.ts";
-import { checkBeforePush, commandAfter } from "./push-check.ts";
-import { describeHooks, hooksWarning, readHooks } from "./hooks.ts";
+import { describeHooksRemoved, removeHooks } from "./hooks.ts";
 import { manifestWarning, readManifest } from "./manifest.ts";
 import { loadReviewers } from "./reviews/reviewers.ts";
 import { REVIEWER_CORES, type ReviewerCore } from "./reviewer-cores.ts";
@@ -32,7 +30,7 @@ import reviews, { type ReviewHandle } from "./reviews/index.ts";
 import { loadLint, lintWarning } from "./lint.ts";
 import { loadRules, rulesWarning } from "./rules.ts";
 import { buildSkills, findShadows, readApplied, servedFile, SKILLS } from "./skills.ts";
-import turnEnd, { baseRunShown } from "./turn-end/index.ts";
+import turnEnd from "./turn-end/index.ts";
 import { loadCodeChecks } from "./turn-end/code-checks.ts";
 import { nameRepo } from "./turn-end/provenance.ts";
 import { fileJudgements } from "./judged/judgements.ts";
@@ -40,7 +38,7 @@ import { piJudge } from "./judged/pi-judge.ts";
 import { hostOf } from "./reviews/host.ts";
 import { TYPE_CHECK, typedProblems, typeScriptFor } from "./type-check.ts";
 import { shownTypeCommands } from "./type-command.ts";
-import { narrowedChecks, partlyChecks, unavailableChecks } from "./turn-end/run.ts";
+import { partlyChecks, unavailableChecks } from "./turn-end/run.ts";
 import { PACKAGE_ROOT } from "./tools.ts";
 import { readThresholds, thresholdsWarning } from "./thresholds.ts";
 import { readStack, stackWarning, typedProjects } from "./stack.ts";
@@ -83,6 +81,21 @@ function sessionModel(ctx: ExtensionContext): string | null {
 function say(ctx: ExtensionContext, message: string, level: Level): void {
   if (ctx.hasUI) ctx.ui.notify(message, level);
   else process.stdout.write(`${message}\n`);
+}
+
+/**
+ * Removes the git hooks an older zita installed in the session's checkout,
+ * and puts back the hooks they kept: zita no longer checks at commit or push,
+ * and an old hook would refuse every commit. Says so in one line when it
+ * changed something. A failure never stops the session.
+ */
+async function removeOldHooks(ctx: ExtensionContext): Promise<void> {
+  try {
+    const removed = describeHooksRemoved(await removeHooks(ctx.cwd));
+    if (removed !== null) say(ctx, removed, "info");
+  } catch (error) {
+    say(ctx, `zita could not remove its old git hooks: ${error instanceof Error ? error.message : String(error)}. Run \`node ${CLI_FILE} hooks uninstall\` in the checkout.`, "warning");
+  }
 }
 
 /** The status line that says how many applied checks are stale in the baseline, while any is. */
@@ -178,16 +191,6 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       const closed = status.state === "active" ? closedRefusalForCall(event.input, ctx.cwd, closedList(status.zitaDir, status.config)) : null;
       if (closed !== null) return { block: true, reason: closedRefusalMessage(closed, ctx.cwd) };
     }
-    // Opening `.zita/` for an alignment opens nothing else: the hooks stay closed.
-    const skip = await hookSkipForCall(event.input, ctx.cwd);
-    if (skip !== null) return { block: true, reason: hookSkipMessage(skip, ctx.cwd) };
-    // The push checks run before git connects to the remote, which the hook would hold open while they ran.
-    // A push that may go from another checkout is left to that checkout's hook.
-    const push = event.toolName === "bash" ? pushIn(event.input) : { kind: "none" as const };
-    if (push.kind === "here") {
-      const refusal = commandAfter(await checkBeforePush(ctx, baseRunShown(ctx)), push.gitOnly, (message, level) => say(ctx, message, level));
-      if (refusal !== null) return { block: true, reason: refusal };
-    }
   });
 
   /** This session's zones: the repo default and the developer's override, in memory only. */
@@ -195,14 +198,15 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
 
   pi.on("session_shutdown", async (_event, ctx) => {
     open.delete(sessionOf(ctx));
-    await zones.end();
+    zones.end();
   });
 
-  // Each session starts from the repo default, with no record of this process left behind.
+  // Each session starts from the repo default.
   pi.on("session_start", async (_event, ctx) => {
+    await removeOldHooks(ctx);
     const status = await resolveStatus(ctx.cwd);
     if (status.state !== "active") return;
-    await zones.startIn(repoHome(status.gitRoot), (await readManifest(status.zitaDir)).zonesOff);
+    zones.startIn((await readManifest(status.zitaDir)).zonesOff);
     // zita's folder for the repo is first used here: it names the repo it belongs to. A failed write never stops the session.
     await nameRepo(status.gitRoot, repoHome(status.gitRoot)).catch(() => undefined);
   });
@@ -346,7 +350,6 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
       unavailable,
       await readThresholds(status.zitaDir),
       zoneViews,
-      await narrowedChecks(where),
       await partlyChecks(where),
     );
     const baseline = await readBaseline(status.zitaDir);
@@ -354,11 +357,10 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
     // The applied IDs a baseline records, whatever the zones: one with no section never blocks until it is recorded.
     const recordable = recordableIds(manifest.applied, await loadCodeChecks(status.zitaDir, roles, manifest.applied, definitions.thresholds));
     const baselineLines = describeBaseline(baseline, (check) => fingerprintOf(check, definitions), recordable);
-    const hooks = describeHooks(await readHooks(ctx.cwd), CLI_FILE);
     const list = closedList(status.zitaDir, status.config);
     const closed = describeClosed(list, await listRepoFiles(list.base));
-    const flagged = report.flagged || hooks.flagged || closed.flagged || baselineWarning(baseline) !== null;
-    say(ctx, `${report.text}\n\n${baselineLines.join("\n")}\n\n${closed.text}\n\n${hooks.text}`, flagged ? "warning" : "info");
+    const flagged = report.flagged || closed.flagged || baselineWarning(baseline) !== null;
+    say(ctx, `${report.text}\n\n${baselineLines.join("\n")}\n\n${closed.text}`, flagged ? "warning" : "info");
   };
 
   /** The active status and the repo's zone default as `.zita/checks.json` holds it now; null, after saying why zita is off. */
@@ -369,7 +371,7 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
   };
 
   /** `/zita zones`: each zone, on or off, and why. */
-  const listZones = (ctx: ExtensionCommandContext, repoOff: ReadonlySet<Zone>, before: string[] = [], hooks: string | null = null) => {
+  const listZones = (ctx: ExtensionCommandContext, repoOff: ReadonlySet<Zone>, before: string[] = []) => {
     say(
       ctx,
       [
@@ -377,20 +379,19 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
         "Zones in this session:",
         ...describeZones(zones.view(repoOff)),
         "A check runs only when its status is applied and its zone is on. /zita zone off|on <ZONE> overrides a zone for this session; /zita zone reset goes back to the repo default.",
-        ...(hooks === null ? [] : [hooks]),
       ].join("\n"),
       "info",
     );
   };
 
-  /** `/zita zone on|off <ZONE>` and `/zita zone reset`: this session's override, which the commit and push hooks follow while it lasts. */
+  /** `/zita zone on|off <ZONE>` and `/zita zone reset`: this session's override. */
   const changeZone = async (args: readonly string[], ctx: ExtensionCommandContext) => {
     const [action = "", name = "", ...extra] = args;
     const zone = name.toUpperCase();
     if (action === "reset" && name === "") {
       const here = await activeZones(ctx);
       if (here === null) return;
-      await zones.reset();
+      zones.reset();
       listZones(ctx, here.repoOff, ["Every zone is back to the repo default."]);
       return;
     }
@@ -400,12 +401,8 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
     }
     const here = await activeZones(ctx);
     if (here === null) return;
-    const problem = await zones.set(repoHome(here.status.gitRoot), zone, action);
-    const hooks =
-      problem === null
-        ? "The commit and push hooks in this checkout follow this override while this session lasts."
-        : `The override record could not be written (${problem}): the commit and push hooks follow the repo default.`;
-    listZones(ctx, here.repoOff, [`${zone} is ${action} for this session.`], hooks);
+    zones.set(zone, action);
+    listZones(ctx, here.repoOff, [`${zone} is ${action} for this session.`]);
   };
 
   pi.registerCommand("zita", {
@@ -644,9 +641,6 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[], zones: Se
       // For the developer: a stale check stops blocking, which nothing else would tell.
       const staleNote = staleWarning(stale);
       if (staleNote !== null) say(ctx, staleNote, "warning");
-      // For the developer only: the agent is not told. Reads the hooks folder; never changes it.
-      const hooks = hooksWarning(await readHooks(ctx.cwd), CLI_FILE);
-      if (hooks !== null) say(ctx, hooks, "warning");
       const stack = stackWarning(await readStack(status.zitaDir, await readRoleMap(status.zitaDir)));
       if (stack !== null) say(ctx, stack, "warning");
       const closed = closedWarning(closedList(status.zitaDir, status.config));

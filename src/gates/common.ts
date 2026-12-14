@@ -1,6 +1,6 @@
 /**
- * What the push gates share: the parsed working tree, the repo's test runner
- * run in a copy, and a queue so the slow gates run one after the other.
+ * What the gates share: the parsed working tree, the repo's test runner run
+ * in a copy, and a queue so the slow gates run one after the other.
  */
 import { join } from "node:path";
 import { type Code, loadCode } from "../code-scans/code.ts";
@@ -15,12 +15,6 @@ import { describeDuration } from "../progress.ts";
 import { locateInRepo } from "../tools.ts";
 import type { ScratchTree } from "./scratch-tree.ts";
 
-/** The stage the slow gates run at, and nowhere else. */
-export const PUSH = ["push"] as const;
-
-/** The stages TST-1 and the history gates run at. */
-export const TURN_END_AND_PUSH = ["turn-end", "push"] as const;
-
 /** The working tree's code, parsed once per run for every gate that reads it. Read only: no gate changes it. */
 export function workingCode(repo: Repo, tools: Toolbox): Promise<Code> {
   return tools.once("gates:code", () => Promise.resolve(loadCode(tools.base, repo.files, layoutOf(tools.roles), tools.settings)));
@@ -30,10 +24,9 @@ const queues = new WeakMap<Toolbox, Promise<unknown>>();
 
 /**
  * Runs `job` once the slow gates queued before it on this run have ended.
- * Each one plants bugs or reruns the tests: side by side, they would slow
- * each other down, and a test that depends on time would flake. `name` is
- * the job's step: it starts when the job's turn comes, and says how long it
- * waited for it.
+ * Each one reruns the tests: side by side, they would slow each other down,
+ * and a test that depends on time would flake. `name` is the job's step: it
+ * starts when the job's turn comes, and says how long it waited for it.
  */
 export function oneAtATime<T>(tools: Toolbox, name: string, job: () => Promise<T>): Promise<T> {
   const previous = queues.get(tools) ?? Promise.resolve();
@@ -69,7 +62,7 @@ export async function runVitestIn(tree: ScratchTree, tools: Toolbox, args: reado
  * (`projects.<p>.installed`), so the copy would hold none of them and every
  * test in it would fail. Nothing is looked for by name.
  */
-export function noInstalled(where: Pick<Where, "stack" | "roles">): Off | null {
+function noInstalled(where: Pick<Where, "stack" | "roles">): Off | null {
   return notListed(where.stack, "installed", readProjects(where.stack, where.roles));
 }
 

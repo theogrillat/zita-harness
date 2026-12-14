@@ -1,6 +1,6 @@
 /**
  * Old, new and drift (ADR decision 19): what `.zita/baseline.json` does with
- * a run's findings at turn end, commit and push.
+ * a run's findings at turn end.
  *
  * - **Old**: the finding matches an entry that still holds at the base commit
  *   (where the branch left the default branch). It leaves the run: counted,
@@ -103,7 +103,7 @@ const aboutTheChange = (finding: CheckFinding) => finding.check === "TST-8" && f
 /**
  * Whether a baseline records this finding, so it can be sorted: one from a
  * rule, lint or the type check, a code scan's, or a single-run check's that
- * reads more than the change. Never a judged verdict, a push gate's finding,
+ * reads more than the change. Never a judged verdict, a gate's finding,
  * or one that says its check did not run.
  */
 export function isRecorded(finding: CheckFinding): boolean {

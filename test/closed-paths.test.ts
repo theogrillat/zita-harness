@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { closedList, parseClosed } from "../src/closed-paths.ts";
 import { zitaWith } from "../src/index.ts";
-import { allApplied, listFiles, loadExtension, makeContext, makeDir, makeRepo, write, writeRoles, writeZitaHooks } from "./helpers.ts";
+import { allApplied, listFiles, loadExtension, makeContext, makeDir, makeRepo, write, writeRoles } from "./helpers.ts";
 
 /** zita with no reviewer, so a session start runs none. */
 const zita = zitaWith({ reviewers: [] });
@@ -300,7 +300,6 @@ describe("/zita status", () => {
   const status = async (root: string) => {
     write(root, ".zita/checks.json", JSON.stringify({ checks: allApplied() }));
     writeRoles(root);
-    writeZitaHooks(root);
     const { commands } = loadExtension(zita);
     const ctx = makeContext(root);
     await commands.get("zita")!("status", ctx);

@@ -7,8 +7,8 @@ import { zitaWith } from "../src/index.ts";
 import type { ReviewerCore } from "../src/reviewer-cores.ts";
 import { readRoleMap, type Role } from "../src/roles.ts";
 import { readStack } from "../src/stack.ts";
-import { narrowedChecks, partlyChecks, unavailableChecks } from "../src/turn-end/run.ts";
-import { loadExtension, makeContext, makeDir, makeRepo, write, writeAllApplied, writeRoles, writeZitaHooks } from "./helpers.ts";
+import { partlyChecks, unavailableChecks } from "../src/turn-end/run.ts";
+import { loadExtension, makeContext, makeDir, makeRepo, write, writeAllApplied, writeRoles } from "./helpers.ts";
 
 beforeEach(() => {
   vi.stubEnv("ZITA_HOME", makeDir("zita-home-"));
@@ -35,18 +35,16 @@ const core = (name: string, checks: string[], roles: Role[]): ReviewerCore => ({
 });
 
 /**
- * `/zita status` in `root`, with `reviewers` standing for the ones zita ships, and
- * zita's hooks in place. The hooks block that ends it when zita is on is left out
- * (`hooks-notice.test.ts`).
+ * `/zita status` in `root`, with `reviewers` standing for the ones zita ships.
+ * The blocks that follow the table, from the baseline on, are left out.
  */
 async function status(root: string, reviewers: readonly ReviewerCore[] = []) {
-  writeZitaHooks(root);
   const { commands } = loadExtension(zitaWith({ reviewers }));
   const ctx = makeContext(root);
   await commands.get("zita")!("status", ctx);
   expect(ctx.notifications).toHaveLength(1);
   const { message, level } = ctx.notifications[0]!;
-  // The baseline and the hooks come last, each in its own block.
+  // The baseline and the closed paths come last, each in its own block.
   const end = message.search(/\n\nBaseline/);
   return { message: end < 0 ? message : message.slice(0, end), level };
 }
@@ -62,7 +60,7 @@ describe("check definitions", () => {
   test("zita defines every check ID once, each with a name, what it protects and a skill", () => {
     const ids = CHECKS.map((check) => check.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toHaveLength(111);
+    expect(ids).toHaveLength(106);
     for (const prefix of ["FEA", "ARC", "DAT", "DES", "SIM", "TST", "PRD", "CTX", "BLD"]) {
       expect(ids.some((id) => id.startsWith(`${prefix}-`)), prefix).toBe(true);
     }
@@ -94,9 +92,11 @@ describe("/zita status", () => {
           "FEA-10": { status: "applied" },
           "FEA-5": { status: "pending", reason: "  history too short to read  " },
           "PRD-17": { status: "not-applicable", reason: "nothing listens on a port" },
-          "TST-7": { status: "pending" },
+          "TST-20": { status: "pending" },
           "ARC-10": { status: "not-applicable", reason: "   " },
           "XYZ-1": { status: "applied" },
+          // A check zita removed (TECH-627) reads as any unknown ID.
+          "TST-21": { status: "applied" },
         },
       }),
     );
@@ -127,22 +127,23 @@ describe("/zita status", () => {
     ]);
     expect(row(message, "FEA-5")).toEqual(["FEA-5", "Hidden coupling", "pending", "no (default)", "history too short to read", "off"]);
     expect(row(message, "PRD-17")).toEqual(["PRD-17", "Security findings", "not-applicable", "no (default)", "nothing listens on a port", "off"]);
-    expect(row(message, "TST-7")).toEqual(["TST-7", "Would a bug make it fail?", "pending", "no (default)", "-", "off"]);
+    expect(row(message, "TST-20")).toEqual(["TST-20", "Tests don't share state", "pending", "no (default)", "-", "off"]);
     expect(row(message, "SIM-1")).toEqual(["SIM-1", "No dead code", "NO STATUS", "no (default)", "-", "off"]);
     // Every ID zita defines has a row, in zita's order.
     const listed = message.split("\n").flatMap((line) => /^([A-Z]{3}-\d+) /.exec(line)?.[1] ?? []);
     expect(listed).toEqual(CHECKS.map((check) => check.id));
 
     const flags = message.slice(message.indexOf("Flagged ("));
-    expect(flags).toContain("Flagged (106):");
+    expect(flags).toContain("Flagged (102):");
     expect(flags).toContain("- SIM-1 has no status.");
     expect(flags).toContain("- XYZ-1 is not a zita check ID; its status is ignored.");
-    expect(flags).toContain("- TST-7 is pending with no reason.");
+    expect(flags).toContain("- TST-21 is not a zita check ID; its status is ignored.");
+    expect(flags).toContain("- TST-20 is pending with no reason.");
     expect(flags).toContain("- ARC-10 is not-applicable with no reason.");
     expect(flags).not.toContain("FEA-5");
     expect(flags).not.toContain("DAT-2");
 
-    expect(message.split("\n").at(-1)).toBe("111 check IDs: 4 applied, 2 not-applicable, 2 pending, 103 with no status.");
+    expect(message.split("\n").at(-1)).toBe("106 check IDs: 4 applied, 2 not-applicable, 2 pending, 98 with no status.");
   });
 
   test("shows the role map of each project and how many files play no role", async () => {
@@ -226,7 +227,7 @@ describe("/zita status", () => {
     const { message, level } = await status(root);
     expect(level).toBe("info");
     expect(message).not.toContain("Flagged");
-    expect(message.split("\n").at(-1)).toBe("111 check IDs: 111 applied, 0 not-applicable, 0 pending, 0 with no status.");
+    expect(message.split("\n").at(-1)).toBe("106 check IDs: 106 applied, 0 not-applicable, 0 pending, 0 with no status.");
   });
 
   test("lists each applied check whose tool is missing, and why it is off", async () => {
@@ -247,7 +248,7 @@ describe("/zita status", () => {
     ]);
   });
 
-  test("says the tests run at push only when the test commands say so, and lists the commands with the ones refused", async () => {
+  test("says the tests are off when no project names its related tests, since zita runs no full suite, and lists the commands with the ones refused", async () => {
     const root = repoWith(JSON.stringify({ checks: { "BLD-2": { status: "applied" }, "TST-8": { status: "applied" } } }));
     chmodSync(write(root, "bin/pytest", "#!/bin/sh\n"), 0o755);
     writeRoles(root);
@@ -257,15 +258,15 @@ describe("/zita status", () => {
       JSON.stringify({ version: 1, projects: { app: { tests: { command: ["bin/pytest", "--junitxml={junit}"] } }, gone: { tests: { command: ["x", "{junit}"] } } } }),
     );
     const { message, level } = await status(root);
-    expect(row(message, "BLD-2").at(-1)).toBe("push check (does not block; the full suite, at push only: no project in .zita/stack.json names its related tests)");
-    expect(row(message, "TST-8").at(-1)).toBe("push check (off: not set in .zita/stack.json: projects.<project>.tests with {lcov}, where the tests write LCOV coverage)");
-    expect(message).toContain("- app: language not set; tests bin/pytest --junitxml={junit} (the full suite, at push only)");
+    expect(row(message, "BLD-2").at(-1)).toBe("turn-end check (off: not set in .zita/stack.json: projects.app.tests.related)");
+    expect(row(message, "TST-8").at(-1)).toBe("turn-end check (off: not set in .zita/stack.json: projects.app.tests.related)");
+    expect(message).toContain("- app: language not set; tests bin/pytest --junitxml={junit} (the full suite, which zita does not run: no related tests)");
     expect(message).toContain("- projects.gone: no project of that name in roles.json: ignored");
     expect(level).toBe("warning");
   });
 
   test("names the setting to write on each check a missing list turns off, and lists each project's manifests and installed folders and the lockfiles", async () => {
-    const applied = Object.fromEntries(["CTX-1", "PRD-18", "SIM-1", "TST-21"].map((id) => [id, { status: "applied" }]));
+    const applied = Object.fromEntries(["CTX-1", "PRD-18", "SIM-1", "BLD-2"].map((id) => [id, { status: "applied" }]));
     const root = repoWith(JSON.stringify({ checks: applied }));
     chmodSync(write(root, "bin/pytest", "#!/bin/sh\n"), 0o755);
     writeRoles(root);
@@ -277,11 +278,11 @@ describe("/zita status", () => {
     expect(row(unset, "CTX-1").at(-1)).toBe("turn-end check (off: not set in .zita/stack.json: files.lockfiles)");
     expect(row(unset, "PRD-18").at(-1)).toBe("turn-end check (off: not set in .zita/stack.json: projects.app.manifests)");
     expect(row(unset, "SIM-1").at(-1)).toBe("turn-end check (off: not set in .zita/stack.json: projects.app.manifests)");
-    // TST-21 never reruns a full suite: with no related tests, it is off before its installed folders are asked.
-    expect(row(unset, "TST-21").at(-1)).toBe("push check (off: not set in .zita/stack.json: projects.app.tests.related)");
+    // zita never runs a full suite: with no related tests, the tests are off.
+    expect(row(unset, "BLD-2").at(-1)).toBe("turn-end check (off: not set in .zita/stack.json: projects.app.tests.related)");
     expect(unset).toContain("- CTX-1: not set in .zita/stack.json: files.lockfiles (run the stack stage of /zita align-harness)");
-    expect(unset).toContain("- TST-21: not set in .zita/stack.json: projects.app.tests.related (run the stack stage of /zita align-harness)");
-    expect(unset).toContain("- app: language python; types not set; tests bin/pytest --junitxml={junit} (the full suite, at push only); manifests not set; installed not set");
+    expect(unset).toContain("- BLD-2: not set in .zita/stack.json: projects.app.tests.related (run the stack stage of /zita align-harness)");
+    expect(unset).toContain("- app: language python; types not set; tests bin/pytest --junitxml={junit} (the full suite, which zita does not run: no related tests); manifests not set; installed not set");
     expect(unset).toContain("- files.lockfiles: not set");
 
     const app = { language: "python", tests, manifests: [{ path: "pyproject.toml", format: "pep621" }], installed: [".venv"] };
@@ -290,13 +291,13 @@ describe("/zita status", () => {
     const set = (await status(root)).message;
 
     for (const id of ["CTX-1", "PRD-18"]) expect(row(set, id).at(-1), id).not.toContain("off");
-    expect(row(set, "TST-21").at(-1)).toBe("push check (off: not set in .zita/stack.json: projects.app.tests.related)");
+    expect(row(set, "BLD-2").at(-1)).toBe("turn-end check (off: not set in .zita/stack.json: projects.app.tests.related)");
     expect(set).toContain("; manifests pyproject.toml (pep621); installed .venv");
     expect(set).toContain("- files.lockfiles: uv.lock");
   });
 
-  test("says TST-21 is off in a project that does not name its related tests, with the setting to write", async () => {
-    const root = repoWith(JSON.stringify({ checks: { "TST-21": { status: "applied" } } }));
+  test("says the tests are off in a project that does not name its related tests, with the setting to write", async () => {
+    const root = repoWith(JSON.stringify({ checks: { "BLD-2": { status: "applied" } } }));
     for (const project of ["web", "api"]) chmodSync(write(root, `${project}/bin/pytest`, "#!/bin/sh\n"), 0o755);
     const roles = { core: { include: ["src/**"] } };
     writeRoles(root, [
@@ -309,15 +310,15 @@ describe("/zita status", () => {
 
     const { message } = await status(root);
 
-    expect(row(message, "TST-21").at(-1)).toBe("push check (does not block; off in api: not set in .zita/stack.json: projects.api.tests.related)");
+    expect(row(message, "BLD-2").at(-1)).toBe("turn-end check (does not block; off in api: not set in .zita/stack.json: projects.api.tests.related)");
 
     // The evidence says it runs, in part.
     const roleMap = await readRoleMap(join(root, ".zita"));
     const stack = await readStack(join(root, ".zita"), roleMap);
-    const where = { base: roleMap.base, gitRoot: root, roles: roleMap, stack, applied: new Set(["TST-21"]), env: process.env, packageRoot: root };
-    const evidence = gatherEvidence({ roles: roleMap, reviewers: null, rules: null, lint: null, stack, unavailable: await unavailableChecks(where), narrowed: await narrowedChecks(where), offIn: await partlyChecks(where) });
-    expect(describeEvidence(evidence.find((entry) => entry.check.id === "TST-21")!)).toBe(
-      "push check (can run); the push check is off in api: not set in .zita/stack.json: projects.api.tests.related",
+    const where = { base: roleMap.base, gitRoot: root, roles: roleMap, stack, applied: new Set(["BLD-2"]), env: process.env, packageRoot: root };
+    const evidence = gatherEvidence({ roles: roleMap, reviewers: null, rules: null, lint: null, stack, unavailable: await unavailableChecks(where), offIn: await partlyChecks(where) });
+    expect(describeEvidence(evidence.find((entry) => entry.check.id === "BLD-2")!)).toBe(
+      "turn-end check (can run); the turn-end check is off in api: not set in .zita/stack.json: projects.api.tests.related",
     );
   });
 
@@ -326,8 +327,8 @@ describe("/zita status", () => {
     const { message, level } = await status(root);
     expect(level).toBe("warning");
     expect(message.split("\n")[0]).toBe(`No ${join(root, ".zita/checks.json")}: no check ID has a status.`);
-    expect(message).toContain("Flagged (111):");
-    expect(message.split("\n").at(-1)).toBe("111 check IDs: 0 applied, 0 not-applicable, 0 pending, 111 with no status.");
+    expect(message).toContain("Flagged (106):");
+    expect(message.split("\n").at(-1)).toBe("106 check IDs: 0 applied, 0 not-applicable, 0 pending, 106 with no status.");
   });
 
   test("an invalid checks.json is named, and every ID counts as having no status", async () => {
@@ -336,7 +337,7 @@ describe("/zita status", () => {
     expect(message.split("\n")[0]).toMatch(
       new RegExp(`^${join(root, ".zita/checks.json").replaceAll(".", "\\.")} is invalid: checks\\.DAT-2\\.status: `),
     );
-    expect(message.split("\n").at(-1)).toBe("111 check IDs: 0 applied, 0 not-applicable, 0 pending, 111 with no status.");
+    expect(message.split("\n").at(-1)).toBe("106 check IDs: 0 applied, 0 not-applicable, 0 pending, 106 with no status.");
   });
 
   test("shows per ID whether it blocks, tags each enforcer, and marks every override", async () => {

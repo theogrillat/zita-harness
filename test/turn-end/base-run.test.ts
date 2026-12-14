@@ -7,8 +7,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import { baseRunFile, baseRunner, baseRunsHome, startedEarly, withBaseTree } from "../../src/turn-end/base-run.ts";
-import type { AskedFiles, AtBase } from "../../src/turn-end/ratchet.ts";
+import { baseRunFile, baseRunner, baseRunsHome, withBaseTree } from "../../src/turn-end/base-run.ts";
 import { baseRunStatus, describeBaseRunEvent, showBaseRun, MAX_STATUS_LENGTH, type BaseRunEvent } from "../../src/turn-end/base-run-progress.ts";
 import { flaggedCode, subjectKey } from "../../src/turn-end/findings.ts";
 import { takeRunSlot } from "../../src/run-slots.ts";
@@ -209,23 +208,6 @@ describe("the run on the base commit", () => {
     expect((await missing(["DAT-6"])).get("DAT-6")).toEqual({ kind: "failed", reason: expect.stringContaining("the copy of the base commit could not be checked (git read-tree failed") });
     // Nothing is left behind, and nothing is kept.
     expect(readdirSync(place.stateDir)).toEqual([]);
-  });
-
-  test("started early, it answers each later ask from that run, and runs after it only what that run did not cover", async () => {
-    const asked: string[][] = [];
-    const runner = async (checks: readonly string[], files?: AskedFiles) => (asked.push([...checks, ...(files === undefined ? [] : [...files.keys()].map((check) => `files of ${check}`))]), new Map(checks.map((check): [string, AtBase] => [check, { kind: "ran", findings: [] }])));
-
-    const early = startedEarly(runner, ["DAT-6", "SIM-1"]);
-    expect(asked).toEqual([["DAT-6", "SIM-1"]]);
-
-    expect([...(await early.runner(["SIM-1", "TST-9"], new Map([["TST-9", ["src/a.ts"]]]))).keys()]).toEqual(["SIM-1", "TST-9"]);
-    // What it runs after is told the files the sorter asks about.
-    expect(asked).toEqual([["DAT-6", "SIM-1"], ["TST-9", "files of TST-9"]]);
-    await early.finish();
-
-    // A run started early that crashed answers nothing: the checks asked run again.
-    const crashed = startedEarly(async (checks) => (checks.length === 2 ? Promise.reject(new Error("boom")) : runner(checks)), ["DAT-6", "SIM-1"]);
-    expect([...(await crashed.runner(["DAT-6"])).keys()]).toEqual(["DAT-6"]);
   });
 });
 
@@ -461,7 +443,7 @@ describe("a tool in an installed folder that is not node_modules", () => {
     git(place.gitRoot, "add", "-A");
     git(place.gitRoot, "commit", "-qm", "ignore");
     write(place.base, ".zita/checks.json", JSON.stringify({ checks: { "BLD-2": { status: "applied" } } }));
-    write(place.base, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { language: "python", tests: { command: [".venv/bin/run-tests", "{junit}"] }, installed } } }));
+    write(place.base, ".zita/stack.json", JSON.stringify({ version: 1, projects: { app: { language: "python", tests: { command: [".venv/bin/run-tests", "{junit}"], related: [".venv/bin/run-tests", "{junit}", "{changed}"] }, installed } } }));
     const report = '<testsuites><testsuite name="s"><testcase classname="tests.test_orders" name="test_total" time="0.001"><failure message="assert 1 == 2">x</failure></testcase></testsuite></testsuites>';
     chmodSync(write(place.base, ".venv/bin/run-tests", `#!/bin/sh\nprintf '%s' '${report}' > "$1"\n`), 0o755);
     return { ...place, commit: git(place.gitRoot, "rev-parse", "HEAD") };

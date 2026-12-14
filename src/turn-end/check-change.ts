@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
-import { baseRunner, startedEarly } from "./base-run.ts";
+import { baseRunner } from "./base-run.ts";
 import type { BaseRunEvent } from "./base-run-progress.ts";
 import { changeSize } from "./checks/ctx-1-change-size.ts";
-import { READS_TESTS } from "./checks/tests.ts";
 import { codeCheckIds, loadCodeChecks, runCodeChecks } from "./code-checks.ts";
 import { withDisputes } from "./disputes.ts";
 import type { CheckFinding } from "./findings.ts";
@@ -12,7 +11,7 @@ import { fingerprintOf } from "./repeat.ts";
 import type { Repo } from "./repo.ts";
 import { withToolbox } from "./toolbox.ts";
 import { checksKey } from "../run-key.ts";
-import { CHECK_FAILED, checksOf, failedFinding, runChecks, type CheckRun, type Stage } from "./run.ts";
+import { CHECK_FAILED, failedFinding, runChecks, TURN_END_CHECKS, type CheckRun, type Stage } from "./run.ts";
 import { fingerprintOf as definitionOf, readBaseline, type Baseline } from "../baseline.ts";
 import { readDefinitions } from "../baseline-run.ts";
 import { blocks, type BlockingOverrides } from "../blocking.ts";
@@ -143,18 +142,15 @@ async function readCodeSettings(zitaDir: string): Promise<CodeSettings> {
 export interface StageContext {
   /** zita's folder for the checkout: the tools write their reports under it, and the disputes are read from it. */
   stateDir: string;
-  /** The session's loaded type check, at turn end in pi; a gate outside pi loads its own. */
+  /** The session's loaded type check; without one, the run loads its own. */
   types?: TypeCheck | undefined;
   /** Where the code scans get the parsed code. */
   loadCode?: CodeLoader | undefined;
-  /** The judge and its verdicts. The judged checks run at turn end only, and only with one. */
+  /** The judge and its verdicts. The judged checks run only with one. */
   court?: Court | undefined;
-  /**
-   * The live sessions' zone overrides over the repo default: the session's
-   * own at turn end, every live session's at a hook. None: the repo default.
-   */
+  /** The session's zone overrides over the repo default. None: the repo default. */
   zoneSessions?: readonly ZoneSession[] | undefined;
-  /** What the checks find on the base commit, for the baseline to tell drift from new. A gate runs them on a copy of that commit. */
+  /** What the checks find on the base commit, for the baseline to tell drift from new. By default they run on a copy of that commit. */
   atBase?: BaseRunner | undefined;
   /** Told what a run on a copy of the base commit does, while it runs: shown to the developer. */
   tellBaseRun?: ((event: BaseRunEvent) => void) | undefined;
@@ -166,7 +162,7 @@ export interface StageContext {
    * disputes, which the agent may have made since, are read anew.
    */
   earlier?: FoundBefore | undefined;
-  /** Told of each step while the checks run, with how long it took: `zita check <stage> --timings`. Silent by default. */
+  /** Told of each step while the checks run, with how long it took. Silent by default. */
   progress?: Progress | undefined;
   /**
    * The host's run slot (`run-slots.ts`): taken once the change is known to
@@ -246,8 +242,8 @@ function merge(first: CheckRun, ...others: CheckRun[]): CheckRun {
 }
 
 /**
- * The one engine behind the turn end and the git hooks: reads the repo's
- * statuses and role map, reads the change, and runs the stage's checks whose
+ * The engine behind the turn end: reads the repo's statuses and role map,
+ * reads the change, and runs the single-run checks whose
  * ID is `applied` (the git checks and the tool checks) and, once those have
  * started their processes, beside them the code scans, then the rules, lint
  * and type check again on what the change touched, with
@@ -255,7 +251,7 @@ function merge(first: CheckRun, ...others: CheckRun[]): CheckRun {
  * findings: the old ones leave the run, drift and the findings of a stale or
  * unrecorded check are kept apart to be shown, and only the new ones stay to
  * be flagged (`ratchet.ts`). Each finding left carries the agent's dispute of
- * it, when it made one, and blocks as that dispute's state says at this stage. Null when no such check exists or the change is
+ * it, when it made one, and blocks as that dispute's state says. Null when no such check exists or the change is
  * empty: nothing ran. A change to paths no check reads is empty to every
  * check but those that still read them (`READS_UNREAD`), which get the whole
  * change.
@@ -264,8 +260,8 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const { stateDir, types } = context;
   const progress = context.progress ?? SILENT;
   const loadCode = once(context.loadCode ?? loadFromDisk);
-  // The judged checks run at turn end only, and only with a judge.
-  const court = stage === "turn-end" ? context.court : undefined;
+  // The judged checks run only with a judge.
+  const court = context.court;
   const judged = court === undefined ? [] : JUDGED_CHECKS;
   const [manifest, roles, names, thresholds, baseline] = await Promise.all([
     readManifest(zitaDir),
@@ -276,12 +272,12 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   ]);
   // The stack says which projects are Python, and how their tests are written.
   const settings = withStack(names, await readStack(zitaDir, roles), roles);
-  const checks = checksOf(stage);
+  const checks = TURN_END_CHECKS;
   // Only the applied IDs whose zone is on run, whatever kind of check they are.
   const applied = runnable(manifest.applied, effectiveZones(manifest.zonesOff, context.zoneSessions ?? []));
   // Listed from `.zita/` alone, before the run may start a tool: ruff is asked about its rules once the run has its slot.
   const listed = await loadCodeChecks(zitaDir, roles, applied, thresholds.values, { askRuff: false });
-  // Every ID that would run here: the stage's checks, the code scans, and the rules, lint and type check.
+  // Every ID that would run here: the single-run checks, the code scans, and the rules, lint and type check.
   const ids = [
     ...new Set([...[...checks, ...CODE_SCANS, ...judged].map((check) => check.id).filter((id) => applied.has(id)), ...codeCheckIds(listed)]),
   ];
@@ -297,7 +293,7 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
     // A verdict a judge gave in the earlier run was put to the agent then.
     const known = { ...context.earlier.run, findings: context.earlier.run.findings.map((finding) => (finding.judged === "new" ? { ...finding, judged: "known" as const } : finding)) };
     return {
-      run: await withDisputes(stateDir, known, stage),
+      run: await withDisputes(stateDir, known),
       size: changeSize(change, await readStack(zitaDir, roles)),
       fingerprint: fingerprintOf(change),
       found: { key, run: known },
@@ -310,20 +306,12 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   const code = await loadCodeChecks(zitaDir, roles, applied, thresholds.values);
   const limits = thresholds.values;
   const stack = await readStack(zitaDir, roles);
-  const where = { base: roles.base, gitRoot, roles, applied, stack, stage, stateDir, settings, thresholds: limits, progress };
+  const where = { base: roles.base, gitRoot, roles, applied, stack, stateDir, settings, thresholds: limits, progress };
   // A change to unread files alone runs only the checks that still read them.
   const others = onlyUnread ? [] : checks.filter((check) => !READS_UNREAD.has(check.id));
   const definitions = baseline.kind === "valid" ? await readDefinitions(zitaDir) : null;
   const fingerprint = (check: string) => (definitions === null ? "" : definitionOf(check, definitions));
   const runAtBase = () => baseRunner({ gitRoot, zitaDir, stateDir, commit: () => baseCommit(gitRoot), fingerprint, tell: context.tellBaseRun, keptIn: context.baseRunsDir });
-  // At push the run on the base commit starts now, in its own process, beside the checks: on every
-  // check the baseline holds as defined today, which the sorter may ask of it. What it runs is kept
-  // for the next push on this base commit.
-  // A change to unread files alone runs no check a baseline records. The checks that read the
-  // tests run there only the tests the sorter asks about, which the change's run tells: they wait for it.
-  const heldToday =
-    baseline.kind === "valid" && !onlyUnread ? ids.filter((id) => !READS_TESTS.has(id) && baseline.baseline.checks[id]?.fingerprint === fingerprint(id)) : [];
-  const early = stage === "push" && heldToday.length > 0 ? startedEarly(context.atBase ?? runAtBase(), heldToday) : null;
   const { promise: started, resolve: processesStarted } = Promise.withResolvers<void>();
   const toolsRun = progress.step("the git, tool and gate checks", () =>
     withToolbox(where, async (toolbox) => merge(await runChecks(change, toolbox, others, processesStarted), await runChecks(whole, toolbox, readsUnread))),
@@ -356,16 +344,14 @@ export async function checkChange(gitRoot: string, zitaDir: string, stage: Stage
   // The slot is not held while this run waits for the run on the base commit: that run needs one.
   await context.slot?.release();
   const sort = async (held: Baseline): Promise<CheckRun> => {
-    const atBase = early?.runner ?? context.atBase ?? runAtBase();
+    const atBase = context.atBase ?? runAtBase();
     const sorted = await sortByBaseline(found, { baseline: held, fingerprint, repo: change, atBase });
-    // A run on the base commit the sorter did not ask of still ends here, not after the push.
-    await early?.finish();
     return { ...sorted, findings: capped(sorted.findings) };
   };
   const undisputed =
     baseline.kind === "valid" ? await progress.step("sorting by the baseline, with the run on the base commit", () => sort(baseline.baseline)) : withoutBaseline(found, baseline);
   return {
-    run: await withDisputes(stateDir, undisputed, stage),
+    run: await withDisputes(stateDir, undisputed),
     size: changeSize(change, stack),
     fingerprint: fingerprintOf(change),
     found: { key, run: undisputed },

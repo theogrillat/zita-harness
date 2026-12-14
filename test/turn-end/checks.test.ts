@@ -43,7 +43,7 @@ function backend(...manifests: [path: string, format: string][]) {
 const WEB_MANIFESTS = { projects: { web: { manifests: [{ path: "../package.json", format: "npm" }, { path: "../../../package.json", format: "npm" }] } } };
 
 describe("the turn-end checks", () => {
-  test("are the twelve that need only git and paths, the eleven that run a tool, then the nine push gates, each a check ID zita defines", () => {
+  test("are the twelve that need only git and paths, the ten that run a tool, then TST-1 and the four history gates, each a check ID zita defines", () => {
     expect(GIT_CHECKS.map((check) => check.id)).toEqual([
       "CTX-1",
       "DES-20",
@@ -61,7 +61,6 @@ describe("the turn-end checks", () => {
     expect(TURN_END_CHECKS.slice(GIT_CHECKS.length).map((check) => check.id)).toEqual([
       "BLD-2",
       "TST-8",
-      "TST-19",
       "SIM-1",
       "FEA-1",
       "FEA-6",
@@ -70,11 +69,7 @@ describe("the turn-end checks", () => {
       "SIM-5",
       "PRD-13",
       "PRD-17",
-      "FEA-4",
       "TST-1",
-      "TST-21",
-      "TST-7",
-      "DES-1",
       "FEA-5",
       "DES-15",
       "DES-22",

@@ -10,7 +10,7 @@ import { coreText, REVIEWER_CORES, type ReviewerCore } from "../src/reviewer-cor
 import { repoHome } from "../src/home.ts";
 import { which } from "../src/tools.ts";
 import { DISPUTE_JUDGE_MODEL } from "../src/judged/dispute-judge.ts";
-import { allApplied, makeDir, makeRepo, NO_LOCKFILES_STACK, noModel, until, write, writeAllApplied, writeRoles, writeTypeScript, writeZitaHooks } from "./helpers.ts";
+import { allApplied, makeDir, makeRepo, NO_LOCKFILES_STACK, noModel, until, write, writeAllApplied, writeRoles, writeTypeScript } from "./helpers.ts";
 
 /** The outside model service is a fake that is never reachable. */
 const service = vi.hoisted(() => vi.fn(() => Promise.reject(new Error("outside model service is offline in tests"))));
@@ -108,8 +108,6 @@ const started: (() => Promise<unknown>)[] = [];
  * a test says so. Every session is shut down after the test.
  */
 function session(cwd: string, entries: unknown[] = [], reviewers: readonly ReviewerCore[] = []) {
-  // zita's hooks are in place, so the notice about missing hooks stays out of these tests (`hooks-notice.test.ts`).
-  writeZitaHooks(cwd);
   const handlers = new Map<string, Handler[]>();
   const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
   const tools: Tool[] = [];
@@ -1435,7 +1433,7 @@ describe("the check manifest at session start", () => {
     await pi.emit("session_start", { type: "session_start", reason: "startup" });
     expect(pi.notifications).toEqual([
       {
-        message: `zita: ${manifest(root)} is missing: 111 check IDs have no status. /zita status lists them.`,
+        message: `zita: ${manifest(root)} is missing: 106 check IDs have no status. /zita status lists them.`,
         level: "warning",
       },
     ]);
@@ -1895,15 +1893,15 @@ describe("zones on and off", () => {
 
     await pi.command("zone on PRD");
     await pi.command("zone off TST");
-    expect(pi.notifications.at(-1)!.message).toContain("The commit and push hooks in this checkout follow this override while this session lasts.");
+    expect(pi.notifications.at(-1)!.message).toContain("TST is off for this session.");
     shown = await zonesShown(pi);
-    expect(shown).toMatch(/^PRD production +on {3}session override \(this session, pi process \d+\)$/m);
-    expect(shown).toMatch(/^TST tests +off {2}session override \(this session, pi process \d+\)$/m);
+    expect(shown).toMatch(/^PRD production +on {3}session override \(this session\)$/m);
+    expect(shown).toMatch(/^TST tests +off {2}session override \(this session\)$/m);
 
     await pi.command("status");
     const status = pi.notifications.at(-1)!.message;
-    expect(status).toContain(`Zones off (1); their applied checks do not run:\n- TST (tests): session override (this session, pi process ${String(process.pid)})`);
-    expect(status.split("\n").find((line) => line.startsWith("TST-7 "))).toMatch(/off: zone TST off$/);
+    expect(status).toContain(`Zones off (1); their applied checks do not run:\n- TST (tests): session override (this session)`);
+    expect(status.split("\n").find((line) => line.startsWith("TST-8 "))).toMatch(/off: zone TST off$/);
     expect(status.split("\n").find((line) => line.startsWith("PRD-14 "))).toMatch(/lint noConsole \(does not block\)$/);
 
     await pi.command("zone off XYZ");

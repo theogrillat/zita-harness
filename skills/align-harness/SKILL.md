@@ -214,14 +214,14 @@ The preview shows how many files each config includes, and the TypeScript files 
 - `types.command` is the program and its arguments, run with no shell from the project's root, like a test command. A program with a `/` is a path from that root; any other is looked for on `PATH`. Use the repo's own mypy: find where the project installs it and how its CI or its hooks call it.
 - The command must pass `-O json`: zita reads mypy's errors from its JSON lines, and never from its exit status. Pass what the repo's own run passes besides: its config file when mypy does not find it from the project's root, and the paths it checks. zita adds no option and chooses none of mypy's settings.
 - Write first the command that checks the whole project, as the repo's own run does (`.`, or the packages it names). It runs when the change touches a file under the project's root, and it also finds an error the change causes in a file that imports the changed one.
-- Only when that takes too long, write `{files}` in place of the paths: a whole argument that stands for the changed Python files of the project (`.py` and `.pyi`), from its root. An error the change causes in another file is then found only when that file changes. Time both before choosing: run each twice and keep the second run, once mypy's cache is warm. The command runs at turn end, commit and push, never on each edit.
+- Only when that takes too long, write `{files}` in place of the paths: a whole argument that stands for the changed Python files of the project (`.py` and `.pyi`), from its root. An error the change causes in another file is then found only when that file changes. Time both before choosing: run each twice and keep the second run, once mypy's cache is warm. The command runs at turn end, never on each edit.
 - When the program sits in a folder git ignores, such as the project's virtual environment, list that folder in the project's `installed` (see [Manifests, installed folders and lockfiles](#manifests-installed-folders-and-lockfiles)). The run on the base commit finds the program only in a folder listed there; without it, a `BLD-1` finding the baseline does not hold counts as new.
 
 Run the command once if the developer agrees. The preview shows the command and where its program is, and does not run it; `/zita status` shows the version the checker says, once the stack is written.
 
 ### Tests
 
-zita names no test runner. For each project, it runs the commands in `projects.<project>.tests` from the project's root, and reads what they write: JUnit XML for the results, LCOV for the coverage. With no project's tests set, BLD-2, TST-8, TST-19 and TST-21 are off. Find how each project runs its tests (its package scripts, its config, its CI), and write:
+zita names no test runner. For each project, it runs the commands in `projects.<project>.tests` from the project's root, and reads what they write: JUnit XML for the results, LCOV for the coverage. With no project's tests set, BLD-2 and TST-8 are off. Find how each project runs its tests (its package scripts, its config, its CI), and write:
 
 ```json
 "web": { "language": "typescript", "tests": {
@@ -236,7 +236,7 @@ zita names no test runner. For each project, it runs the commands in `projects.<
 
 - Each command is the program and its arguments, run with no shell from the project's root. A program with a `/` is a path from that root; any other is looked for on `PATH`. Use the repo's own runner and environment.
 - `{junit}` is where it writes JUnit XML; `{lcov}` where it writes LCOV; `{reports}` is the folder both live in, for a runner that takes a folder (it writes `junit.xml` and `lcov.info` there). Ask for coverage only when the project can measure it; otherwise TST-8 stays off for it.
-- `command` is the full suite. `related` (optional) takes `{changed}`, a whole argument: the changed files under the root that play a role, relative to it. When the command moves the runner's root away from the project's root (a `--root` or `--config` that points elsewhere), write `{changedAbsolute}` in its place (not both): the same files as absolute paths, which the runner resolves wherever it is rooted. Write it only for a runner that can pick the tests those files affect: with it, the tests run at turn end and push; without it (pytest), only the full suite runs, at push, so a turn end stays fast, and TST-21 (flaky tests) is off in the project: it reruns only `related`, never a full suite.
+- `command` is the full suite. `related` (optional) takes `{changed}`, a whole argument: the changed files under the root that play a role, relative to it. When the command moves the runner's root away from the project's root (a `--root` or `--config` that points elsewhere), write `{changedAbsolute}` in its place (not both): the same files as absolute paths, which the runner resolves wherever it is rooted. Write it only for a runner that can pick the tests those files affect: with it, the tests run at turn end. zita never runs `command`, the full suite: CI does. Without `related` (pytest), zita runs none of the project's tests, and BLD-2 and TST-8 say the setting is missing there.
 - `shuffle` (optional): the arguments that run the tests in a random order, only when the runner or a plugin the repo has supports it.
 
 Show the developer each command and why, run it once if they agree, check the reports land where the placeholders say, and only then write it. The stack preview says whether each program is found, and so does the tool check in the next run.
@@ -258,7 +258,7 @@ zita knows no file or folder of a package manager by its name: no manifest, no l
 An empty list is an answer, and a key left out is not. Write `[]` when the project has no manifest, installs nothing, or the repo has no lockfile: the checks then run. Leave a key out only when you could not tell, and say what it turns off:
 
 - a project with a `language` or `tests` and no `manifests`: PRD-18 is off, naming the project. SIM-1 needs an `npm` manifest: knip runs from the folder of each one listed, and from the top one alone when the others sit under it; with none listed it is off.
-- a project with a `language` or `tests` and no `installed`: FEA-4, TST-1, TST-7, DES-1 and TST-21 are off, and the import graph (FEA-1, FEA-6, FEA-7, ARC-1) while a TypeScript project it reads has none. The run on the base commit links only what is listed, so a tool in an ignored folder cannot run there, and what its check finds counts as new. While no project lists its folders, the code scans read no package of the repo through the folder it is linked into.
+- a project with a `language` or `tests` and no `installed`: TST-1 is off, and the import graph (FEA-1, FEA-6, FEA-7, ARC-1) while a TypeScript project it reads has none. The run on the base commit links only what is listed, so a tool in an ignored folder cannot run there, and what its check finds counts as new. While no project lists its folders, the code scans read no package of the repo through the folder it is linked into.
 - no `files.lockfiles`: CTX-1 is off.
 
 A repo aligned before these keys existed has none of them: its `/zita status` shows those checks `off: not set in .zita/stack.json: <key>`. Run this part of the stage for it and write the three lists.
@@ -346,7 +346,7 @@ Write a reason for every ID, `applied` included: what enforces it, why it waits,
 
 ### The evidence
 
-Run the check-status preview given in the message on `.zita/checks.json`, even when the file does not exist yet. For every ID, grouped by the skill it belongs to, it prints what the check protects, its status and reason, and the evidence: what would enforce it here (zita's own turn-end, commit or push check, code scan or type check; the repo's reviewers, rules and lint rules) and, for each, whether it can run or why it is off (a role not mapped, a tool missing, a setting not written in `.zita/stack.json`). IDs with no status show as `UNDECIDED`: new in this zita, or never proposed.
+Run the check-status preview given in the message on `.zita/checks.json`, even when the file does not exist yet. For every ID, grouped by the skill it belongs to, it prints what the check protects, its status and reason, and the evidence: what would enforce it here (zita's own turn-end check, code scan or type check; the repo's reviewers, rules and lint rules) and, for each, whether it can run or why it is off (a role not mapped, a tool missing, a setting not written in `.zita/stack.json`). IDs with no status show as `UNDECIDED`: new in this zita, or never proposed.
 
 A proposal rests on that evidence and on the repo itself. For each ID ask, in this order:
 

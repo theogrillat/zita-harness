@@ -18,7 +18,7 @@ import {
 } from "../src/baseline.ts";
 import zita from "../src/index.ts";
 import { findingId } from "../src/turn-end/findings.ts";
-import { loadExtension, makeContext, makeDir, makeRepo, write, writeRoles, writeZitaHooks } from "./helpers.ts";
+import { loadExtension, makeContext, makeDir, makeRepo, write, writeRoles } from "./helpers.ts";
 
 const A = "aaaaaaaaaaaaaaaa";
 const B = "bbbbbbbbbbbbbbbb";
@@ -133,7 +133,6 @@ function activeRepo(): string {
   write(root, ".zita/rules/casts.yml", castRule);
   writeRoles(root);
   write(root, "src/orders.ts", "export const a = input as Order;\n");
-  writeZitaHooks(root);
   // A check is recorded at a commit: the code must be committed.
   execFileSync("git", ["-C", root, "add", "."]);
   execFileSync("git", ["-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "start", "--no-verify"]);

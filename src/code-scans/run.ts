@@ -1,6 +1,6 @@
 /**
  * The code scans: the checks that read the parsed code. They run when a turn
- * ends, at commit and at push, on the role-map projects `.zita/stack.json`
+ * ends, on the role-map projects `.zita/stack.json`
  * says are TypeScript (and, for the scans that read it, Python).
  * The code is parsed once per run and shared by every scan.
  */

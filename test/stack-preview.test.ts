@@ -63,7 +63,7 @@ const STAGE = "(run the stack stage of /zita align-harness)";
 const manifestsNotSet = (project: string) =>
   `  not set in .zita/stack.json: projects.${project}.manifests ${STAGE}: no new dependency of this project is reported (PRD-18), and no dead code is looked for from a manifest of its own (SIM-1); write [] when it has no manifest`;
 const installedNotSet = (project: string) =>
-  `  not set in .zita/stack.json: projects.${project}.installed ${STAGE}: the push gates that work on a copy of the tree are off, and the import graph of a TypeScript project; write [] when it installs nothing`;
+  `  not set in .zita/stack.json: projects.${project}.installed ${STAGE}: TST-1, which works on a copy of the tree, is off, and the import graph of a TypeScript project; write [] when it installs nothing`;
 
 describe("zita stack", () => {
   test("previews a proposed stack from outside the repo, read against the role map's projects, and writes nothing", () => {
@@ -82,7 +82,7 @@ describe("zita stack", () => {
       "  typeConfig config/tsconfig.test.json: 1 file",
       `  types.compiler: not set: zita's own TypeScript ${OWN} checks it`,
       `  tests.command: bin/test --junit={junit} (program at ${join(root, "web/bin/test")})`,
-      "  tests.related: not set: the full suite runs, at push only",
+      "  tests.related: not set: zita runs none of this project's tests (it never runs the full suite)",
       manifestsNotSet("web"),
       installedNotSet("web"),
       "",

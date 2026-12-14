@@ -3,10 +3,7 @@
  * zita's command line:
  *
  *   zita test-rules              runs each rule in `.zita/rules/` on its own examples
- *   zita hooks install           installs zita's pre-commit and pre-push hooks in this checkout
- *   zita hooks uninstall         removes them and puts back the hooks that were there
- *   zita check <commit|push> [--timings] [dir]  runs a stage's checks; the hooks call it.
- *                                `--timings` also says on stderr how long each step took
+ *   zita hooks uninstall         removes the git hooks an older zita installed, and puts back the hooks they kept
  *   zita roles <file>            shows what a role map (proposed, or `.zita/roles.json`) does to this repo
  *   zita stack <file>            shows what a stack (proposed, or `.zita/stack.json`) says of this repo's projects
  *   zita statuses <file>         shows a manifest (proposed, or `.zita/checks.json`) beside the evidence, by skill
@@ -24,10 +21,8 @@
  *
  * - test-rules: 1 when a rule is refused, does not flag an example it should,
  *   or flags one it should accept; 0 when every rule passes.
- * - hooks: 1 when zita is off here or a hook could not be installed or
- *   removed; 0 otherwise.
- * - check: 1 when a blocking finding stops the commit or the push; 0
- *   otherwise, also when zita is off.
+ * - hooks uninstall: 1 when git does not read this checkout's hooks from its
+ *   git folder; 0 otherwise.
  * - roles: 1 when there is no `.zita/` here or the map is missing or
  *   invalid; 0 otherwise.
  * - stack: 1 when there is no `.zita/` here, the stack is missing or invalid,
@@ -64,8 +59,7 @@ import { BASELINE_USAGE, readBaselineArgs, runBaseline } from "./baseline-comman
 import { describeProgress, reportProgress, SILENT } from "./progress.ts";
 import { readDisputesArgs, runDisputes, type DisputesRequest } from "./disputes-command.ts";
 import { FINDINGS_USAGE, summarizeFindings } from "./findings-summary.ts";
-import { checkStage, type HookStage } from "./gate.ts";
-import { installHooks, uninstallHooks } from "./hooks.ts";
+import { uninstallHooks } from "./hooks.ts";
 import { loadLint, ruffOf } from "./lint.ts";
 import { findGitRoot, findZitaDir } from "./locate.ts";
 import { previewManifest } from "./manifest-preview.ts";
@@ -78,13 +72,12 @@ import { describeRefusal, loadRules, testRule, type FixtureFailure } from "./rul
 import { findSkill, readApplied, SKILLS } from "./skills.ts";
 import { describeStatus, resolveStatus } from "./status.ts";
 import { PACKAGE_ROOT } from "./tools.ts";
-import { narrowedChecks, partlyChecks, unavailableChecks } from "./turn-end/run.ts";
+import { partlyChecks, unavailableChecks } from "./turn-end/run.ts";
 import { locateTypeCommands } from "./type-command.ts";
 
 const USAGE = [
   "Usage: zita test-rules",
-  "       zita hooks install | uninstall",
-  "       zita check commit | push [--timings] [dir]",
+  "       zita hooks uninstall",
   "       zita roles <file>",
   "       zita stack <file>",
   "       zita statuses <file>",
@@ -98,9 +91,6 @@ const USAGE = [
 
 /** Set by pi in every shell it starts, the agent's included. */
 const AGENT_SHELL = "PI_CODING_AGENT";
-/** `zita check`'s flag that says how long each step took. */
-const TIMINGS = "--timings";
-const isHookStage = (value: string | undefined): value is HookStage => value === "commit" || value === "push";
 
 interface Output {
   out: (text: string) => void;
@@ -321,7 +311,6 @@ async function evidenceHere(gitRoot: string, zitaDir: string, roles: RoleMap, en
     roles,
     ...enforcers,
     unavailable: await unavailableChecks(where),
-    narrowed: await narrowedChecks(where),
     offIn: await partlyChecks(where),
     stack,
     typeCommands: await locateTypeCommands(where),
@@ -381,8 +370,6 @@ export async function previewAppliedPart(cwd: string, name: string, dirArg: stri
 export async function main(args: readonly string[], cwd: string, output: Output): Promise<number> {
   const [command, ...rest] = args;
   if (command === "test-rules" && rest.length === 0) return testRules(cwd, output);
-  if (command === "hooks" && rest.length === 1 && rest[0] === "install")
-    return installHooks(cwd, { node: process.execPath, cli: realpathSync(fileURLToPath(import.meta.url)) }, output);
   if (command === "hooks" && rest.length === 1 && rest[0] === "uninstall") return uninstallHooks(cwd, output);
   if (command === "roles" && rest.length === 1) return previewRoles(cwd, rest[0]!, output);
   if (command === "stack" && rest.length === 1) return previewStackFile(cwd, rest[0]!, output);
@@ -394,10 +381,6 @@ export async function main(args: readonly string[], cwd: string, output: Output)
   const disputes = command === "disputes" ? readDisputesArgs(rest) : undefined;
   if (disputes !== undefined) return showDisputes(cwd, disputes, process.env, output);
   if (command === "baseline") return recordBaseline(cwd, rest, process.env, output);
-  const timings = rest.includes(TIMINGS);
-  const [stage, dir, ...extra] = rest.filter((arg) => arg !== TIMINGS);
-  if (command === "check" && isHookStage(stage) && extra.length === 0)
-    return checkStage(stage, resolve(cwd, dir ?? "."), output, undefined, { timings });
   output.err(USAGE);
   return 2;
 }

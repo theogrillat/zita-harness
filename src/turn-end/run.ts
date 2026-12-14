@@ -12,7 +12,7 @@ import { weakenedSuiteCheck } from "./checks/tst-6-weakened-suite.ts";
 import { domainHasUnitTestsCheck } from "./checks/tst-9-domain-has-unit-tests.ts";
 import { TOOL_CHECKS } from "./checks/tool-checks.ts";
 import { GATES } from "../gates/index.ts";
-import { named, offOf, type CheckFinding, type GitCheck, type Off, type StackCheck, type StagesHere, type TurnEndCheck } from "./findings.ts";
+import { named, offOf, type CheckFinding, type GitCheck, type Off, type StackCheck, type TurnEndCheck } from "./findings.ts";
 import { layoutOf } from "./layout.ts";
 import type { Repo } from "./repo.ts";
 import type { Toolbox, Where } from "./toolbox.ts";
@@ -37,21 +37,16 @@ export const GIT_CHECKS: readonly (GitCheck | StackCheck)[] = [
   domainHasUnitTestsCheck,
 ];
 
-/** Every single-run check: the git ones, the ones that run a tool, then the gates, most of them at push only. */
+/** Every single-run check: the git ones, the ones that run a tool, then the gates. */
 export const TURN_END_CHECKS: readonly TurnEndCheck[] = [...GIT_CHECKS, ...TOOL_CHECKS, ...GATES];
 
 /**
- * Where the single-run checks run: when the agent ends a turn, and in the git
- * hooks at commit and push. Commit runs what needs no tests, and scans the
- * staged secrets; the turn end scans the changed files for them instead.
+ * Where the single-run checks run: when the agent ends a turn. The per-edit
+ * checks run apart, after each edit. zita has no commit or push stage: CI
+ * runs the full test suites. Old log lines may still name `commit` or `push`.
  */
-export const STAGES = ["turn-end", "commit", "push"] as const;
+export const STAGES = ["turn-end"] as const;
 export type Stage = (typeof STAGES)[number];
-
-/** The checks a stage runs. */
-export function checksOf(stage: Stage): readonly TurnEndCheck[] {
-  return TURN_END_CHECKS.filter((check) => check.stages === undefined || check.stages.includes(stage));
-}
 
 /** What one run of the checks did. */
 export interface CheckRun {
@@ -115,19 +110,7 @@ async function offIn(check: TurnEndCheck, where: Where): Promise<string | null> 
   return check.offIn === undefined ? null : check.offIn(where).catch(() => null);
 }
 
-/** Whether a check is kept out of `stage` in this repo, though it runs there elsewhere. */
-async function keptOut(check: TurnEndCheck, where: Where, stage: Stage): Promise<boolean> {
-  if (check.stagesHere === undefined) return false;
-  try {
-    const here = await check.stagesHere(where);
-    return here !== null && !here.stages.includes(stage);
-  } catch {
-    // Unsure: it runs, and its own run says what is wrong.
-    return false;
-  }
-}
-
-/** What `runChecks` makes of one check before it runs: not applied, a role not mapped, off here and why, kept to other stages, or run, maybe in part. */
+/** What `runChecks` makes of one check before it runs: not applied, a role not mapped, off here and why, or run, maybe in part. */
 type Decision =
   | { kind: "skip" }
   | { kind: "role not mapped" }
@@ -139,7 +122,6 @@ async function decide(check: TurnEndCheck, tools: Toolbox): Promise<Decision> {
   if (unmappedRoles(tools.roles, check.roles).length > 0) return { kind: "role not mapped" };
   const off = await unavailable(check, tools);
   if (off !== null) return { kind: "unavailable", reason: off.reason };
-  if (await keptOut(check, tools, tools.stage)) return { kind: "skip" };
   return { kind: "run", partly: await offIn(check, tools) };
 }
 
@@ -162,9 +144,7 @@ const delay = (ms: number): Promise<void> =>
 
 /**
  * Runs every check whose ID is `applied`, whose roles are mapped and that can
- * run here, on `repo`. At the toolbox's stage, a check this repo keeps to other stages
- * does not run, and is not off either. Whether each can run is asked of all
- * at once. The checks run side by side: what some start first (the tests)
+ * run here, on `repo`. Whether each can run is asked of all at once. The checks run side by side: what some start first (the tests)
  * starts before the rest, then those that start a process (the tests, the
  * scanners, the gates), then, after a head start, the git checks, which hold
  * zita's thread. Their findings come back in the checks' order.
@@ -229,18 +209,4 @@ export async function partlyChecks(where: Where, checks: readonly TurnEndCheck[]
     if (reason !== null) partly.set(check.id, reason);
   }
   return partly;
-}
-
-/** For `/zita status`: each applied check that runs at fewer stages in this repo, with those stages and why. */
-export async function narrowedChecks(
-  where: Where,
-  checks: readonly TurnEndCheck[] = TURN_END_CHECKS,
-): Promise<Map<string, StagesHere>> {
-  const narrowed = new Map<string, StagesHere>();
-  for (const check of checks) {
-    if (!where.applied.has(check.id) || check.stagesHere === undefined) continue;
-    const here = await check.stagesHere(where).catch(() => null);
-    if (here !== null) narrowed.set(check.id, here);
-  }
-  return narrowed;
 }

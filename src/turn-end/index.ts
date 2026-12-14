@@ -107,7 +107,7 @@ function describeHeld(held: readonly CheckFinding[]): string {
   const waived = held.filter((finding) => finding.dispute?.state === "waived");
   return [
     ...(open.length > 0
-      ? [`zita: open disputes wait for a person (${String(open.length)}). The agent is not sent back with them; each stops the push until it is settled with \`zita disputes\`:`, ...list(open)]
+      ? [`zita: open disputes wait for a person (${String(open.length)}). The agent is not sent back with them, and they do not block; settle each with \`zita disputes\`:`, ...list(open)]
       : []),
     ...(waived.length > 0 ? [`zita: waived disputes, notes only (${String(waived.length)}):`, ...list(waived)] : []),
   ].join("\n");

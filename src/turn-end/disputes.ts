@@ -1,6 +1,6 @@
 /**
- * The disputes an agent made, kept on the machine so that every gate can read
- * them: the turn end, and the commit and push hooks, which run outside pi.
+ * The disputes an agent made, kept on the machine so that the turn end and
+ * `zita disputes` can read them.
  *
  * A dispute is written when the agent makes it, in zita's folder for the
  * checkout (`disputes.jsonl`), never in the repo. A gate matches a finding to
@@ -10,12 +10,11 @@
  * A dispute is open until it is settled: upheld (the finding is right, fix it)
  * or waived (the finding is wrong here). A person settles it with
  * `zita disputes`; the judge settles the ones it may at turn end
- * (`judged/dispute-judge.ts`), and a person can reverse its verdict. The gates treat each state as follows:
+ * (`judged/dispute-judge.ts`), and a person can reverse its verdict. The turn end treats each state as follows:
  *
- * - waived: a note everywhere, never put to the agent again;
- * - upheld: blocks everywhere, and cannot be disputed again;
- * - open: not put to the agent again at turn end, a note at commit, and it
- *   stops the push.
+ * - waived: a note, never put to the agent again;
+ * - upheld: blocks, and cannot be disputed again;
+ * - open: a note, not put to the agent again; it never blocks.
  *
  * A record whose check ran again and found nothing like it is dropped, so the
  * file only holds disputes still standing.
@@ -27,7 +26,7 @@ import { z } from "zod";
 import { findingId, flaggedCode, identityOf, subjectKey, type CheckFinding, type Identity, type ShownDispute } from "./findings.ts";
 import { logSettlement } from "./log.ts";
 import type { Provenance } from "./provenance.ts";
-import { CHECK_FAILED, type CheckRun, type Stage } from "./run.ts";
+import { CHECK_FAILED, type CheckRun } from "./run.ts";
 
 /** The disputes file's name inside zita's folder for one checkout. */
 export const DISPUTES_FILE = "disputes.jsonl";
@@ -240,39 +239,38 @@ export function putToAgent(state: DisputeState, when: "edit" | "turn-end"): bool
   }
 }
 
-/** Whether a finding with this dispute blocks at `stage`. */
-function blocksWith(state: DisputeState, stage: Stage, blocking: boolean): boolean {
+/** Whether a finding with this dispute blocks: only an upheld one does. */
+function blocksWith(state: DisputeState): boolean {
   switch (state) {
     case "waived":
+    case "open":
       return false;
     case "upheld":
       return true;
-    case "open":
-      return stage === "push" && blocking;
   }
 }
 
-/** The finding with its dispute shown under it, blocking at `stage` as the dispute's state says. */
-export function withDispute(finding: CheckFinding, dispute: Dispute, stage: Stage): CheckFinding {
-  return { ...finding, blocking: blocksWith(dispute.state, stage, finding.blocking), dispute: shownDispute(dispute) };
+/** The finding with its dispute shown under it, blocking as the dispute's state says. */
+export function withDispute(finding: CheckFinding, dispute: Dispute): CheckFinding {
+  return { ...finding, blocking: blocksWith(dispute.state), dispute: shownDispute(dispute) };
 }
 
 /**
  * Shows each finding of `run` with the dispute of the same problem, and
- * whether it blocks at `stage` given that dispute's state. Drops from `dir`
+ * whether it blocks given that dispute's state. Drops from `dir`
  * the disputes whose check ran here and found nothing like them. A check that
  * failed to run, or did not run, drops nothing.
  */
-export function withDisputes(dir: string, run: CheckRun, stage: Stage): Promise<CheckRun> {
-  return oneAtATime(dir, () => withDisputesNow(dir, run, stage));
+export function withDisputes(dir: string, run: CheckRun): Promise<CheckRun> {
+  return oneAtATime(dir, () => withDisputesNow(dir, run));
 }
 
-async function withDisputesNow(dir: string, run: CheckRun, stage: Stage): Promise<CheckRun> {
+async function withDisputesNow(dir: string, run: CheckRun): Promise<CheckRun> {
   const disputes = await readDisputes(dir);
   if (disputes.length === 0) return run;
   const findings = run.findings.map((finding) => {
     const dispute = disputeOf(disputes, keyOf(finding));
-    return dispute === undefined ? finding : withDispute(finding, dispute, stage);
+    return dispute === undefined ? finding : withDispute(finding, dispute);
   });
   const failed = new Set(run.findings.filter((finding) => finding.message.startsWith(CHECK_FAILED)).map((finding) => finding.check));
   const standing = disputes.filter(

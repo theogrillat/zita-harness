@@ -3,7 +3,7 @@
  * the evidence a status rests on. It is read whatever the ID's status is, so
  * the alignment can tell what applying an ID would switch on.
  *
- * zita's own checks (the turn-end, commit and push checks, the code scans and
+ * zita's own checks (the turn-end checks, the code scans and
  * the type check) are off when a role they need is not mapped, when their
  * tool cannot run here, or when `.zita/stack.json` does not say the code they
  * read is TypeScript (or, for the checks that read it, Python). The type
@@ -21,14 +21,14 @@ import { roleNotMapped, type ReviewerConfig } from "./reviews/reviewers.ts";
 import { unmappedRoles, type Role, type RoleMap } from "./roles.ts";
 import { ruleRoleNotMapped, type RuleSet } from "./rules.ts";
 import type { Stack } from "./stack.ts";
-import type { Off, StagesHere } from "./turn-end/findings.ts";
+import type { Off } from "./turn-end/findings.ts";
 import { TURN_END_CHECKS } from "./turn-end/run.ts";
 import { TYPE_CHECK } from "./type-check.ts";
 import { typeCheckReach, type LocatedTypeCommand } from "./type-command.ts";
 
 /** One thing that would enforce a check ID here. */
 export interface Enforcer {
-  /** What it is: `turn-end check`, `push check`, `code scan`, `reviewer <name>`, `rule <id>`, ... */
+  /** What it is: `turn-end check`, `code scan`, `reviewer <name>`, `rule <id>`, ... */
   name: string;
   /** `zita` for zita's own checks; `repo` for the reviewers, rules and lint rules the repo writes. */
   owner: "zita" | "repo";
@@ -54,8 +54,6 @@ export interface Surroundings {
   lint: LintSet | null;
   /** zita's checks that cannot run here, by ID, with why: a tool that is missing, say. */
   unavailable: ReadonlyMap<string, Off>;
-  /** zita's checks that run at fewer stages here, by ID, with those stages and why. */
-  narrowed?: ReadonlyMap<string, StagesHere>;
   /** zita's checks that are off in some projects here, by ID, with where and why. */
   offIn?: ReadonlyMap<string, string>;
   /** The repo's stack: which role-map projects are TypeScript or Python, and what each is read with. */
@@ -81,14 +79,9 @@ export function gatherEvidence(where: Surroundings): Evidence[] {
     if (single !== undefined) {
       const missing = unmappedRoles(roles, single.roles);
       const cannot = where.unavailable.get(check.id);
-      const here = where.narrowed?.get(check.id);
-      const stages = here?.stages ?? single.stages;
-      zita(
-        `${stages?.length === 1 ? `${stages[0]!} check` : "turn-end check"}${here === undefined ? "" : ` (${here.reason})`}`,
-        missing.length > 0 ? roleOff(missing) : cannot !== undefined ? `cannot run here: ${cannot.reason}` : null,
-      );
+      zita("turn-end check", missing.length > 0 ? roleOff(missing) : cannot !== undefined ? `cannot run here: ${cannot.reason}` : null);
       const offIn = where.offIn?.get(check.id);
-      if (missing.length === 0 && cannot === undefined && offIn !== undefined) partly = `the ${stages?.length === 1 ? `${stages[0]!} check` : "turn-end check"} is ${offIn}`;
+      if (missing.length === 0 && cannot === undefined && offIn !== undefined) partly = `the turn-end check is ${offIn}`;
     }
     const scan = CODE_SCANS.find((candidate) => candidate.id === check.id);
     if (scan !== undefined) {

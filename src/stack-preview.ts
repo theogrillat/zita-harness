@@ -87,7 +87,7 @@ async function testLines(base: string, project: Project, entry: StackProject, en
   const lines: string[] = [];
   for (const [label, args] of [["command", tests.command], ["related", tests.related]] as const) {
     if (args === undefined) {
-      lines.push(`  tests.${label}: not set: the full suite runs, at push only`);
+      lines.push(`  tests.${label}: not set: zita runs none of this project's tests (it never runs the full suite)`);
       continue;
     }
     const program = await locateProgram(base, { name: project.name, root: project.root, tests }, args, env);
@@ -116,7 +116,7 @@ async function packageLines(base: string, project: Project, entry: StackProject,
     lines.push(found ? `  manifests ${manifest.path}: ${manifest.format}` : `! manifests ${manifest.path}: ${inRepo(manifest.path)} is not a file of the repo`);
   }
   if (entry.installed === null) {
-    lines.push(leftOut(`projects.${project.name}.installed`, "the push gates that work on a copy of the tree are off, and the import graph of a TypeScript project; write [] when it installs nothing"));
+    lines.push(leftOut(`projects.${project.name}.installed`, "TST-1, which works on a copy of the tree, is off, and the import graph of a TypeScript project; write [] when it installs nothing"));
     notSet.push(`projects.${project.name}.installed`);
   } else if (entry.installed.length === 0) lines.push("  installed: none listed: the project installs nothing");
   for (const folder of entry.installed ?? []) {

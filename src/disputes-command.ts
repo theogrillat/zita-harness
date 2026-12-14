@@ -94,7 +94,7 @@ export function formatDisputes(disputes: readonly Dispute[]): string {
   const count = (state: Dispute["state"]) => disputes.filter((dispute) => dispute.state === state).length;
   const lines = [
     `Disputes in this checkout: ${String(count("open"))} open, ${String(count("upheld"))} upheld, ${String(count("waived"))} waived.`,
-    "Open: not put to the agent again, a note at commit, it stops the push. Upheld: blocks everywhere, cannot be disputed again. Waived: a note everywhere.",
+    "Open: not put to the agent again, a note until a person settles it. Upheld: blocks, cannot be disputed again. Waived: a note.",
   ];
   for (const dispute of disputes.toSorted((left, right) => ORDER[left.state] - ORDER[right.state] || left.time.localeCompare(right.time))) {
     const place = dispute.file === "" ? "" : ` (${dispute.file})`;

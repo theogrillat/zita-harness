@@ -212,21 +212,6 @@ const DEFINITIONS = [
     measures: "the smallest copy that counts, in tokens",
   },
   {
-    name: "planted-bugs-caught-share-min",
-    checks: ["TST-7"],
-    default: 0.8,
-    kind: "share",
-    measures: "the share of bugs planted in the new lines that the tests must catch for the push to go on",
-  },
-  {
-    name: "flaky-test-reruns",
-    checks: ["TST-21"],
-    default: 3,
-    kind: "count",
-    min: 2,
-    measures: "how many times the test files where a test failed are rerun to find one that passes and fails on the same code",
-  },
-  {
     name: "history-commits-max",
     checks: ["FEA-5", "DES-15", "DES-22", "DES-23"],
     default: 500,
@@ -321,7 +306,7 @@ const DEFINITIONS = [
   },
   {
     name: "test-command-seconds-max",
-    checks: ["BLD-2", "TST-8", "TST-19", "TST-21"],
+    checks: ["BLD-2", "TST-8"],
     default: 1800,
     kind: "seconds",
     min: 1,

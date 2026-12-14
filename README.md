@@ -5,7 +5,7 @@ zita is a pi extension. It moves a codebase toward a fixed target for architectu
 It does three things:
 
 - **Teaches.** It gives the agent skills: zita's way of writing code, plus notes on how this repo does it.
-- **Checks.** It checks the agent's code after each edit, when the agent stops, and at commit and push.
+- **Checks.** It checks the agent's code after each edit and when the agent stops. It does not check at commit or push: CI runs the full test suites.
 - **Holds.** When a check finds a problem, the agent must fix it, or dispute it with a reason, before it goes on.
 
 The full reference is in [docs/reference.md](docs/reference.md). Work is tracked in Linear, in the "Engineering harness" project.
@@ -81,7 +81,7 @@ The agent cannot read or write `.zita/`. Otherwise it would write code to pass t
 
 ## Main ideas
 
-- **Checks.** zita has a fixed list of check IDs (`DAT-2`, `TST-7`, ...), grouped by area. The repo marks each one `applied`, `pending` or `not-applicable`. Only applied checks run.
+- **Checks.** zita has a fixed list of check IDs (`DAT-2`, `TST-8`, ...), grouped by area. The repo marks each one `applied`, `pending` or `not-applicable`. Only applied checks run.
 - **Blocking.** Nothing blocks unless `checks.json` says so. For a blocking finding, the agent fixes it or disputes it. For the rest, it accepts or rejects.
 - **Disputes.** A person, or a separate judge model, settles a dispute: the finding is right (fix it) or wrong here (drop it).
 - **Baseline.** Old problems stay quiet. Only what a change makes worse can block. A check whose definition changed since it was recorded is stale and never blocks: zita says how many at session start and once per run at the gates, and `/zita status` lists them, until `zita baseline` records them again.
@@ -92,19 +92,13 @@ The agent cannot read or write `.zita/`. Otherwise it would write code to pass t
 | When | What runs |
 |---|---|
 | After each edit | Model reviewers, rules, lint, the type check (TypeScript only). |
-| When the agent stops | Git and tool checks, the secrets scan on the changed files, history checks, the refactor-survival test (`TST-1`), code scans, judged checks, then rules, lint and types again. |
-| At commit | The checks that need no tests, plus the secrets scan on what is staged. |
-| At push | Everything else: tests, mutation tests, history checks. |
+| When the agent stops | Git and tool checks, the tests the change affects (each project's `related` command; zita never runs a full suite), the secrets scan on the changed files, history checks, the refactor-survival test (`TST-1`), code scans, judged checks, then rules, lint and types again. |
 
 When the agent stops, zita sends it back once when a finding blocks or a non-blocking one is still undecided. The agent then decides on each. The change's size (`CTX-1`) and the history checks (`FEA-5`, `DES-15`, `DES-22`, `DES-23`) ride along: on their own they never send the agent back and get no notice; they are only logged (`/zita findings` and `/zita report` show them). Beside a finding that sends the agent back, they are put to it too. A repo that marks one of them blocking still blocks on it.
 
-A check run takes a lot of memory, so zita queues its runs: at most 2 at once on a machine, across every repo, worktree and session. The queue covers the turn-end run, the run on the base commit, and `zita baseline`; the commit and push checks do not take part. A run that finds both slots taken waits its turn, first come first served. It reads the change first, to know there is something to check, then waits before it loads the code or starts a tool. The status line shows its place in the queue. Its time limits start when it gets a slot. A turn end with no change does not wait. To change the number of slots on a machine, write `{ "runSlots": 1 }` to `~/.pi/agent/zita/host.json`.
+A check run takes a lot of memory, so zita queues its runs: at most 2 at once on a machine, across every repo, worktree and session. The queue covers the turn-end run, the run on the base commit, and `zita baseline`. A run that finds both slots taken waits its turn, first come first served. It reads the change first, to know there is something to check, then waits before it loads the code or starts a tool. The status line shows its place in the queue. Its time limits start when it gets a slot. A turn end with no change does not wait. To change the number of slots on a machine, write `{ "runSlots": 1 }` to `~/.pi/agent/zita/host.json`.
 
-Install the git hooks to check commits and pushes made outside pi:
-
-```bash
-node <zita>/dist/cli.js hooks install
-```
+zita installs no git hooks. An older zita did: at session start, zita removes its own hooks from the checkout (those marked `# zita-hook`), puts back the hook each one kept, and says so in one line. In a checkout no session opens, run `node <zita>/dist/cli.js hooks uninstall`. The findings report still shows the commit and push runs of older logs.
 
 ## Commands
 
@@ -124,7 +118,7 @@ In pi:
 | `/zita toggle`, `/zita clear` | Turn reviewers off/on, clear findings. |
 | `/zita feed` (`alt+r`), `/zita stats` | Live review sidebar, session stats. |
 
-From the shell (`node <zita>/dist/cli.js <command>`): `check commit|push`, `hooks install|uninstall`, `baseline`, `report`, `findings`, `disputes`, `test-rules`, and the setup previews `roles`, `stack`, `statuses`, `applied`.
+From the shell (`node <zita>/dist/cli.js <command>`): `hooks uninstall`, `baseline`, `report`, `findings`, `disputes`, `test-rules`, and the setup previews `roles`, `stack`, `statuses`, `applied`.
 
 ## Where files go
 

@@ -6,7 +6,6 @@ import { execTool, PACKAGE_ROOT, type ToolRun } from "../tools.ts";
 import type { RoleMap } from "../roles.ts";
 import { codeSettings, type CodeSettings } from "../config.ts";
 import type { Stack } from "../stack.ts";
-import type { Stage } from "./run.ts";
 import { DEFAULT_THRESHOLDS, type Thresholds } from "../thresholds.ts";
 import { SILENT, type Progress } from "../progress.ts";
 
@@ -27,8 +26,6 @@ export interface Where {
 
 /** What a tool-backed check uses to run its tool. Tests hand a check a fake one. */
 export interface Toolbox extends Where {
-  /** The stage the checks run at. */
-  stage: Stage;
   /** A folder of zita's, outside the repo, for the reports tools write. Emptied after the run. */
   scratch: string;
   /** The repo's library names, from `zita.json`: what the checks that parse the code need to know. */
@@ -37,15 +34,14 @@ export interface Toolbox extends Where {
   thresholds: Thresholds;
   /** Runs a program and waits for it. With `timeoutMs`, one still running then is stopped with what it started, and `timedOut` is set. */
   exec(file: string, args: readonly string[], cwd: string, timeoutMs?: number): Promise<ToolRun>;
-  /** What the run says of its steps while it works: `zita baseline`'s, and `zita check --timings`'s; silent at the gates otherwise. */
+  /** What the run says of its steps while it works: `zita baseline`'s; silent at turn end. */
   progress: Progress;
   /** Runs `make` once per run and key: checks that read one tool's report share it. */
   once<T>(key: string, make: () => Promise<T>): Promise<T>;
   /**
-   * The files whose tests the stage's test run runs, by each project's related
+   * The files whose tests the test run runs, by each project's related
    * command, in place of the change's: the run on the base commit gives those
-   * of the change's findings. A project without a related command runs its
-   * full suite still. Not set: the change's files.
+   * of the change's findings. Not set: the change's files.
    */
   testFiles?: readonly string[] | undefined;
 }
@@ -71,7 +67,6 @@ export function inScanScope(found: readonly Found[], repo: Repo, scope: "tree" |
 /** Runs `use` with a real toolbox whose scratch folder lives in `stateDir`, and removes that folder after. */
 export async function withToolbox<T>(
   where: Omit<Where, "env" | "packageRoot"> & {
-    stage: Stage;
     stateDir: string;
     env?: NodeJS.ProcessEnv;
     settings?: CodeSettings;
