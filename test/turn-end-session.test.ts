@@ -689,6 +689,61 @@ describe("checks when a turn ends", () => {
     expect(logOf(root)).toContainEqual(expect.objectContaining({ type: "finding", check: "CTX-1" }));
   });
 
+  describe("the history checks ride along, as the change's size does", () => {
+    const HOT = "src/router.ts";
+    const BRANCHY = "export function route(a: number): number {\n  if (a > 1) { return 1; }\n  return a > 3 ? 3 : 4;\n}\n";
+    /** A repo where `applied` are applied (those in `blocking` blocking) and `src/router.ts` is a hotspot: complex, and changed in 3 commits, as many as DES-22 asks for here. */
+    function repoWithHotspot(applied: readonly string[], blocking: readonly string[] = []): string {
+      const root = typeScriptRepo(applied, { [HOT]: BRANCHY, ".zita/thresholds.json": JSON.stringify({ thresholds: { "hotspot-changes-min": 3 } }) }, { version: 1 }, blocking);
+      for (const step of [1, 2]) {
+        write(root, HOT, `${BRANCHY}// step ${String(step)}\n`);
+        commitAll(root);
+      }
+      return root;
+    }
+    /** The change makes the hotspot longer with a new function. */
+    const growHotspot = (root: string) => write(root, HOT, `${BRANCHY}// step 2\nexport function reroute(): number {\n  return 2;\n}\n`);
+
+    test("a history finding alone does not send the agent back: it is logged and the turn ends", async () => {
+      const root = repoWithHotspot(["DES-22"]);
+      const pi = session(root);
+      await pi.emit("session_start", { type: "session_start", reason: "startup" });
+      growHotspot(root);
+
+      expect(await pi.stop()).toBeUndefined();
+      expect(runs(root).map((run) => run.outcome)).toEqual(["recorded"]);
+      expect(logOf(root)).toContainEqual(expect.objectContaining({ type: "finding", check: "DES-22", blocking: false }));
+    });
+
+    test("beside a finding that sends the agent back, the undecided history finding is put to it too", async () => {
+      const root = repoWithHotspot(["DES-22", "TST-9"], ["TST-9"]);
+      const pi = session(root);
+      await pi.emit("session_start", { type: "session_start", reason: "startup" });
+      growHotspot(root);
+
+      const first = await pi.stop();
+      expect(first?.continue).toBe(true);
+      const content = first!.entries[0]!.content;
+      expect(content).toContain("TST-9 · domain function reroute has no unit test beside it");
+      expect(content).toContain(`${HOT} DES-22 · hotspot #1: changed 3 times`);
+      expect(content).toContain("Non-blocking: accept or reject it. → deep-modules › One job");
+      // It rides along: what sent the agent back is the blocking findings alone.
+      expect(pi.notifications.at(-1)).toMatchObject({ level: "info", message: expect.stringMatching(/found 2 blocking problems\. The agent is sent back once/) });
+    });
+
+    test("a history check the repo marks blocking sends the agent back on its own", async () => {
+      const root = repoWithHotspot(["DES-22"], ["DES-22"]);
+      const pi = session(root);
+      await pi.emit("session_start", { type: "session_start", reason: "startup" });
+      growHotspot(root);
+
+      const first = await pi.stop();
+      expect(first?.continue).toBe(true);
+      expect(first!.entries[0]!.content).toContain(`${HOT} DES-22 · hotspot #1: changed 3 times`);
+      expect(runs(root).map((run) => run.outcome)).toEqual(["sent-back"]);
+    });
+  });
+
   test("a finding the agent decided per edit is not put to it again at turn end", async () => {
     const root = typeScriptRepo(["DAT-6"], { ".zita/rules/casts.yml": CAST_RULE, "src/start.ts": "export const start = 1;\n" });
     const pi = session(root);
