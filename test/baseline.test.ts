@@ -162,12 +162,10 @@ describe("in a session", () => {
     expect(ctx.notifications.at(-1)).toEqual({ level: "error", message: "--add needs a reason: `--add <id> --reason <text>`." });
   });
 
-  test("an invalid file warns once at session start and never turns zita off", async () => {
-    const root = activeRepo();
-    write(root, ".zita/baseline.json", "{ nope");
-    const pi = loadExtension(zita);
+  /** A context a session can start in: the reviewers start with it. */
+  function sessionContext(root: string) {
     const base = makeContext(root);
-    const ctx = {
+    return {
       ...base,
       mode: "rpc",
       model: { provider: "fake", id: "model" },
@@ -175,11 +173,46 @@ describe("in a session", () => {
       ui: { ...base.ui, setWidget: () => undefined, custom: () => Promise.resolve() },
       sessionManager: { getSessionId: () => "s", getEntries: () => [], getBranch: () => [], getHeader: () => ({ id: "s" }), getLeafId: () => null },
     };
+  }
+
+  test("an invalid file warns once at session start and never turns zita off", async () => {
+    const root = activeRepo();
+    write(root, ".zita/baseline.json", "{ nope");
+    const pi = loadExtension(zita);
+    const ctx = sessionContext(root);
     await pi.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
     const warnings = ctx.notifications.filter((note) => note.message.includes("baseline.json"));
     expect(warnings).toEqual([{ level: "warning", message: expect.stringMatching(/baseline\.json is invalid: not valid JSON.*It counts as no baseline/) }]);
     await pi.commands.get("zita")!("", ctx);
     expect(ctx.notifications.at(-1)!.message).toContain("zita is active");
+  });
+
+  test("a session that starts with stale checks says how many on start and in the status line, until the baseline is recorded again", async () => {
+    const root = activeRepo();
+    const pi = loadExtension(zita);
+    const ctx = sessionContext(root);
+    await pi.commands.get("zita")!("baseline", ctx);
+
+    // Recorded as defined today: nothing new is shown.
+    await pi.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
+    expect(ctx.notifications.filter((note) => note.message.includes("stale"))).toEqual([]);
+    expect(ctx.statuses.filter((status) => status.text !== undefined && status.text.includes("stale"))).toEqual([]);
+
+    // A changed rule changes the check's definition: DAT-6 is stale. Each session starts in a fresh pi.
+    write(root, ".zita/rules/casts.yml", castRule.replace("kind: as_expression", "kind: as_expression\n  not:\n    pattern: $V as const"));
+    const next = loadExtension(zita);
+    await next.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
+    expect(ctx.notifications.filter((note) => note.message.includes("stale"))).toEqual([
+      {
+        level: "warning",
+        message: "zita: 1 check is stale in the baseline: run `zita baseline`. The definition changed since it was recorded, so its findings never block until then. `/zita status` lists it.",
+      },
+    ]);
+    expect(ctx.statuses.at(-1)).toEqual({ key: "zita-stale", text: "zita: 1 check is stale in the baseline: run `zita baseline`" });
+
+    // Recorded again: the status line clears.
+    await next.commands.get("zita")!("baseline", ctx);
+    expect(ctx.statuses.at(-1)).toEqual({ key: "zita-stale", text: undefined });
   });
 
   test("/zita status shows each check's count, the reasons a person gave, a stale check and an unrecorded one, and what each does at the gates", async () => {
@@ -199,13 +232,17 @@ describe("in a session", () => {
     expect(status).toContain("(1 check). At the gates a finding it holds stays quiet, one the change made is flagged, and one that reached the default branch since (drift) is shown and never blocks:");
     expect(status).toContain("- DAT-6 No blind casts: 1 finding in 1 file\n");
     expect(status).not.toContain("Not recorded (");
+    expect(status).not.toContain("Stale (");
     expect(status).toContain(`    added ${findingId({ check: "DAT-6", ...added })} (src/orders.ts): “the vendor types it as any”`);
 
     // A changed rule changes the check's definition: it is stale until recorded again.
     write(root, ".zita/rules/casts.yml", castRule.replace("kind: as_expression", "kind: as_expression\n  not:\n    pattern: $V as const"));
     await commands.get("zita")!("status", ctx);
     expect(ctx.notifications.at(-1)!.message).toContain(
-      "stale: its definition changed since it was recorded, `zita baseline --check DAT-6` records it again; until then its findings are shown and never block",
+      "stale: its definition changed since it was recorded, `zita baseline --check DAT-6` records it again; until then its findings never block",
+    );
+    expect(ctx.notifications.at(-1)!.message).toContain(
+      "Stale (1 applied check): the definition changed since it was recorded, so its findings never block until `zita baseline` records it again:\n- DAT-6 No blind casts",
     );
 
     // A check applied after the recording has no section: it never blocks until it is recorded. A check a baseline leaves out is not listed.

@@ -21,10 +21,10 @@ import { loadReviewers } from "./reviews/reviewers.ts";
 import { REVIEWER_CORES, type ReviewerCore } from "./reviewer-cores.ts";
 import { repoHome } from "./home.ts";
 import { DISPUTES_USAGE, readDisputesArgs, runDisputes } from "./disputes-command.ts";
-import { baselineWarning, describeBaseline, fingerprintOf, readBaseline } from "./baseline.ts";
+import { baselineWarning, describeBaseline, fingerprintOf, readBaseline, staleStatus, staleWarning } from "./baseline.ts";
 import { readBaselineArgs, runBaseline } from "./baseline-command.ts";
 import { describeProgress, reportProgress, SILENT, type ProgressEvent } from "./progress.ts";
-import { readDefinitions, recordableIds } from "./baseline-run.ts";
+import { readDefinitions, readStaleChecks, recordableIds } from "./baseline-run.ts";
 import { summarizeFindings } from "./findings-summary.ts";
 import { describePage, readReportArgs, writeReport } from "./report/command.ts";
 import { listRepoFiles, readRoleMap, roleMapWarning } from "./roles.ts";
@@ -83,6 +83,20 @@ function sessionModel(ctx: ExtensionContext): string | null {
 function say(ctx: ExtensionContext, message: string, level: Level): void {
   if (ctx.hasUI) ctx.ui.notify(message, level);
   else process.stdout.write(`${message}\n`);
+}
+
+/** The status line that says how many applied checks are stale in the baseline, while any is. */
+const STALE_STATUS = "zita-stale";
+
+/**
+ * Reads which applied checks are stale in the baseline, for zita's status in
+ * `ctx`, and shows their count on the status line, or clears it when none is.
+ * None while zita is off.
+ */
+async function showStale(ctx: ExtensionContext, status: ZitaStatus): Promise<string[]> {
+  const stale = status.state === "active" ? await readStaleChecks(status.zitaDir) : [];
+  if (ctx.hasUI) ctx.ui.setStatus(STALE_STATUS, staleStatus(stale));
+  return stale;
 }
 
 /** The status line `/zita baseline` keeps while a step runs. */
@@ -471,6 +485,8 @@ function start(pi: ExtensionAPI, cores: readonly ReviewerCore[]): void {
             progress?.stop();
             if (ctx.hasUI) ctx.ui.setStatus(PROGRESS_STATUS, undefined);
           }
+          // A check recorded again is no longer stale.
+          await showStale(ctx, await resolveStatus(ctx.cwd));
           return;
         }
         case ALIGN_SKILL:
@@ -609,6 +625,8 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[], zones: Se
   async function refresh(ctx: ExtensionContext, warn: boolean): Promise<void> {
     status = await resolveStatus(ctx.cwd);
     if (warn && status.state === "invalid") say(ctx, describeStatus(status), "warning");
+    // The status line follows the session's repo, whichever event changed it; the warning is for a start only.
+    const stale = await showStale(ctx, status);
     // One warning when the manifest is invalid or leaves an ID without a status, a reason or a known ID.
     if (warn && status.state === "active") {
       const warning = manifestWarning(await readManifest(status.zitaDir));
@@ -623,6 +641,9 @@ function gateReviews(pi: ExtensionAPI, cores: readonly ReviewerCore[], zones: Se
       if (thresholds !== null) say(ctx, thresholds, "warning");
       const baseline = baselineWarning(await readBaseline(status.zitaDir));
       if (baseline !== null) say(ctx, baseline, "warning");
+      // For the developer: a stale check stops blocking, which nothing else would tell.
+      const staleNote = staleWarning(stale);
+      if (staleNote !== null) say(ctx, staleNote, "warning");
       // For the developer only: the agent is not told. Reads the hooks folder; never changes it.
       const hooks = hooksWarning(await readHooks(ctx.cwd), CLI_FILE);
       if (hooks !== null) say(ctx, hooks, "warning");

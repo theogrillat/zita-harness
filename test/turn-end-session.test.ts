@@ -1140,7 +1140,7 @@ fixtures:
     expect(runs(root).at(-1)).toMatchObject({ outcome: "sent-back", findings: 1, baseline: { counts: [{ check: "DAT-6", old: 1, new: 1, drift: 0 }] } });
   });
 
-  test("a stale check's findings go to the developer, never to the agent, and do not block", async () => {
+  test("a stale check's findings go to the developer as one count, never to the agent, and do not block", async () => {
     const { root, pi } = await recorded();
     write(root, ".zita/rules/casts.yml", castRule("any:\n    - kind: as_expression\n    - kind: satisfies_expression"));
     write(root, "src/orders.ts", `${OLD}export const b = other as Item;\n`);
@@ -1149,8 +1149,7 @@ fixtures:
 
     const shown = pi.notifications.at(-1)!;
     expect(shown.level).toBe("info");
-    expect(shown.message).toContain("zita: stale in the baseline, never blocking (2 findings: DAT-6). The check's definition changed since it was recorded. `zita baseline --check <ID>` records it again:");
-    expect(shown.message).toContain("`other as Item`");
+    expect(shown.message).toBe("zita: 2 findings of 1 stale check in the baseline (DAT-6) never block: run `zita baseline` to record it again.");
     expect(runs(root).at(-1)).toMatchObject({ outcome: "clean", findings: 0, baseline: { stale: ["DAT-6"] } });
   });
 

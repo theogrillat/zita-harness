@@ -23,7 +23,7 @@
  * With no valid baseline nothing is sorted: every finding counts as new, as
  * on a repo that never recorded one.
  */
-import { compareCheckIds, entryKey, plural, type Baseline, type BaselineEntry, type BaselineRead } from "../baseline.ts";
+import { compareCheckIds, entryKey, plural, referTo, type Baseline, type BaselineEntry, type BaselineRead } from "../baseline.ts";
 // Read inside functions only: `baseline-run.ts` imports the engine, which imports this module.
 import { RECORDED_IDS } from "../baseline-run.ts";
 import { identityOf, measured, showFinding, subjectKey, type CheckFinding } from "./findings.ts";
@@ -425,16 +425,27 @@ function listed(findings: readonly CheckFinding[]): string[] {
 
 const idsOf = (findings: readonly CheckFinding[]) => [...new Set(findings.map((finding) => finding.check))].toSorted(compareCheckIds).join(", ");
 
-/** How each group of shown findings is introduced: what it is, and what a person does about it. */
-function introOf(why: ShownWhy, findings: readonly CheckFinding[]): string {
+/**
+ * The findings of the stale checks that found something in this run, told as
+ * one line: their count, never the findings themselves. A whole baseline gone
+ * stale holds thousands, and a list of them hides that the checks stopped
+ * blocking.
+ */
+function describeStaleRun(findings: readonly CheckFinding[]): string {
+  const checks = new Set(findings.map((finding) => finding.check)).size;
+  return `zita: ${plural(findings.length, "finding")} of ${plural(checks, "stale check")} in the baseline (${idsOf(findings)}) never ${referTo(findings.length).blocks}: run \`zita baseline\` to record ${referTo(checks).it} again.`;
+}
+
+/** How each group of shown findings is told: what it is, and what a person does about it. */
+function describeShown(why: ShownWhy, findings: readonly CheckFinding[]): string {
   const count = plural(findings.length, "finding");
   switch (why) {
     case "drift":
-      return `zita: drift, never blocking (${count}). They reached the default branch after the baseline was recorded. Fix one, or record it with \`zita baseline --add <id> --reason <text>\`:`;
+      return [`zita: drift, never blocking (${count}). They reached the default branch after the baseline was recorded. Fix one, or record it with \`zita baseline --add <id> --reason <text>\`:`, ...listed(findings)].join("\n");
     case "stale":
-      return `zita: stale in the baseline, never blocking (${count}: ${idsOf(findings)}). The check's definition changed since it was recorded. \`zita baseline --check <ID>\` records it again:`;
+      return describeStaleRun(findings);
     case "not-recorded":
-      return `zita: not recorded in the baseline, never blocking (${count}: ${idsOf(findings)}). The baseline has no section for the check. \`zita baseline --check <ID>\` records it:`;
+      return [`zita: not recorded in the baseline, never blocking (${count}: ${idsOf(findings)}). The baseline has no section for the check. \`zita baseline --check <ID>\` records it:`, ...listed(findings)].join("\n");
   }
 }
 
@@ -442,14 +453,15 @@ const SHOWN_ORDER: readonly ShownWhy[] = ["drift", "stale", "not-recorded"];
 
 /**
  * What a person is told of the findings the baseline kept out of the run,
- * one block per case: drift, stale checks, checks with no section, and checks
- * that could not run on the base commit. Old findings are not listed.
+ * one block per case: drift, stale checks (one line, with their count),
+ * checks with no section, and checks that could not run on the base commit.
+ * Old findings are not listed.
  */
 export function describeSorted(use: BaselineUse | undefined): string[] {
   if (use?.kind !== "sorted") return [];
   const blocks = SHOWN_ORDER.flatMap((why) => {
     const findings = use.shown.filter((kept) => kept.why === why).map((kept) => kept.finding);
-    return findings.length === 0 ? [] : [[introOf(why, findings), ...listed(findings)].join("\n")];
+    return findings.length === 0 ? [] : [describeShown(why, findings)];
   });
   if (use.baseRunFailed.length === 0) return blocks;
   return [

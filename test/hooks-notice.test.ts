@@ -67,6 +67,7 @@ function session(cwd: string) {
     },
     ui: {
       notify: (message: string, level: string) => notifications.push({ message, level }),
+      setStatus: () => undefined,
       setWidget: () => undefined,
       custom: () => Promise.resolve(),
     },

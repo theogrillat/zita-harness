@@ -356,9 +356,10 @@ describe("zita check with a baseline", () => {
 
     expect(result.code).toBe(0);
     expect(result.stderr).toBe("");
-    expect(result.stdout).toContain("zita: stale in the baseline, never blocking (2 findings: DAT-6). The check's definition changed since it was recorded. `zita baseline --check <ID>` records it again:");
-    expect(result.stdout).toContain(CAST("input as Order", 1));
-    expect(result.stdout).toContain(CAST("other as Item", 2));
+    expect(result.stdout).toContain("zita: 2 findings of 1 stale check in the baseline (DAT-6) never block: run `zita baseline` to record it again.\n");
+    // Counted once, not listed finding by finding.
+    expect(result.stdout).not.toContain(CAST("input as Order", 1));
+    expect(result.stdout).not.toContain(CAST("other as Item", 2));
     expect(lastRun(root)).toMatchObject({ outcome: "clean", findings: 0, baseline: { state: "used", counts: [], stale: ["DAT-6"], notRecorded: [] } });
   });
 
