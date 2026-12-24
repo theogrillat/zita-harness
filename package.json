@@ -30,7 +30,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "prepare": "npm run build",
+    "prepare": "tsc -p tsconfig.install.json",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && vitest run"
   },
