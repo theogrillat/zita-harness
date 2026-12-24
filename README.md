@@ -13,7 +13,8 @@
   <a href="#what-it-teaches">What it teaches</a> ·
   <a href="#what-it-checks">What it checks</a> ·
   <a href="#it-fits-your-stack">Your stack</a> ·
-  <a href="#it-shows-you-whats-working">Reports</a> ·
+  <a href="#watch-your-tech-debt-shrink">Tech debt</a> ·
+  <a href="#learn-from-every-finding">Learning</a> ·
   <a href="#install">Install</a>
 </p>
 
@@ -306,21 +307,46 @@ It proposes, you correct, and it all lands in a `.zita/` folder your team can re
 
 `/zita status` always tells you which checks are off in your repo, and why.
 
-### Start with the codebase you have
+## Watch your tech debt shrink
 
-You don't need a clean repo. `/zita baseline` records what's already wrong, and old problems stay quiet from then on. **Only what a change makes worse can block it.** Your agent isn't sent off to fix five years of debt because it touched one file.
+You don't need a clean repo to start. You need to know where you stand, stop it getting worse, and see it get better.
 
-## It shows you what's working
+1. **Record it.** `/zita baseline` runs every check that can measure a whole codebase, and writes down what's already wrong, file by file.
+2. **Hold the line.** Those old problems stay quiet, so your agent isn't sent off to fix five years of debt because it touched one file. What a change makes worse gets flagged, and can block.
+3. **Lock in progress.** After a cleanup, `/zita baseline --shrink` removes what's been fixed. It never adds anything. If a fixed problem comes back, it counts as new.
 
-zita records every finding, every decision, and the agent's reason for it. `/zita report` turns that into one local page:
+Every finding that can be compared with the baseline is sorted into one of three kinds:
+
+| | What it means | What happens |
+| --- | --- | --- |
+| **Old** | It was there when you recorded the baseline | Counted, never put to the agent |
+| **New** | This change caused it | The agent has to deal with it |
+| **Drift** | It reached your main branch some other way, such as a teammate not using zita | Shown to you, never blocks |
+
+The baseline is a plain file you commit, so **your Git history becomes the history of your tech debt**. `/zita report` draws it, with no server and no account:
 
 ![zita report: the number of known problems falling over three months, broken down by area, beside a chart of which checks get overruled most](docs/images/report-overview.png)
 
 <p align="center"><sub>Made-up data for a team of six.</sub></p>
 
-- **Is the codebase getting better?** Follow the known problems over time, by area and by folder.
-- **Which checks are wrong?** A check that keeps getting overruled is noisy. Tune it or turn it off.
-- **What does the agent keep missing?** Go from a check to its findings, decisions and reasons.
+**Is it getting better?** The line shows how far you are from the target, what's been fixed, and what someone chose to add. Turning on a new check makes the number jump, so the report marks that separately. Measuring more isn't the same as getting worse.
+
+**Where should we start?** The same debt, by folder. Click in to find the files that hold it:
+
+![Where the debt is: a map of the codebase where each folder's size is its number of known problems, beside a ranked list](docs/images/report-debt.png)
+
+**Is anything slipping through?** Week by week, compare what zita caught with the drift that reached your main branch anyway.
+
+## Learn from every finding
+
+zita logs each check run, the findings it raises, what the agent decided, and why. That tells you as much about your checks and your agent as it does about your code:
+
+- **Which checks are wrong?** One that's often overruled is noise. The report puts the worst first, so you can tune them or turn them off.
+- **What does the agent keep missing?** Open any check to see its findings, the flagged code, and the agent's reasons.
+- **How did this branch go?** Follow it run by run: what appeared, what was fixed, what was disputed.
+- **What about our other repos?** Every repo you've used zita on from this machine is in the same report.
+
+The report never ranks developers.
 
 Then close the loop. `/skill:skills-retrospective` looks for findings that keep coming back and proposes **better teaching, never stricter checks**: a sharper red flag, a clearer example. You approve every change.
 

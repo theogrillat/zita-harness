@@ -91,6 +91,12 @@ try {
   // Cut under the first row of panels.
   const box = await report.locator('[data-key="panel:distance"]').boundingBox();
   await report.screenshot({ path: join(out, "report-overview.png"), clip: { x: 0, y: 0, width: 1440, height: box.y + box.height + 16 } });
+  // The debt panel alone, with room for the title set into its top edge.
+  const debt = report.locator('[data-key="panel:debt"]');
+  await debt.evaluate((element) => { element.scrollIntoView({ block: "start" }); window.scrollBy(0, -160); });
+  await report.waitForTimeout(200);
+  const at = await debt.boundingBox();
+  await report.screenshot({ path: join(out, "report-debt.png"), clip: { x: 0, y: at.y - 14, width: 1440, height: at.height + 28 } });
 } finally {
   await browser.close();
 }
