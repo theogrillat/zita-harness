@@ -2,7 +2,7 @@
  * The host's run slots: at most a few check runs at once on this machine,
  * whichever worktree or session starts them. A check run holds 6 to 10 GB at
  * its peak, so too many side by side fill the memory and every run slows
- * down (`docs/capacity-report.md`).
+ * down.
  *
  * Every check run zita starts takes a slot first: the turn-end run, the run
  * on the base commit and `zita baseline`. A run that finds every slot held

@@ -2,8 +2,6 @@
 
 The full reference for zita: every file, check and command. For a short intro, see the [README](../README.md).
 
-Work is tracked in Linear, in the "Engineering harness" project.
-
 ## Install
 
 zita is a pi package. It runs on Node 24 or later and needs no Bun.
@@ -988,7 +986,7 @@ Each line keeps what the findings log has. A field an older line lacks is `null`
 
 ## No checks at commit or push
 
-zita does not check at commit or push, and installs no git hooks: the checks run after each edit and at turn end, and CI runs the full test suites (decided on 2026-12-10, see `docs/capacity-report.md`). There is no `zita check` command.
+zita does not check at commit or push, and installs no git hooks: the checks run after each edit and at turn end, and CI runs the full test suites. There is no `zita check` command.
 
 An older zita installed a pre-commit and a pre-push hook in the checkout's git folder, each calling `zita check commit|push`. With that command gone, such a hook would fail and refuse every commit. So:
 
